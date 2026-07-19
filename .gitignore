@@ -1,0 +1,38 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+env/
+.venv/
+.env.local
+.env.*.local
+
+# But DO track .env (project convention — .env is source of truth for admin + platform Meta creds)
+# NOTE: In a public repo this should be flipped. Currently .env stays tracked per CLAUDE.md.
+!.env
+
+# Byte-compiled / optimized
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Editors
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+
+# Runtime
+media/**/*
+!media/.gitkeep
+*.log
+
+# Local overrides
+docker-compose.override.yml

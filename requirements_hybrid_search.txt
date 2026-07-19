@@ -1,0 +1,40 @@
+# Hybrid Search & Inventory Management Dependencies
+# Production-Grade Installations for:
+#   - Dense embedding vectors (pgvector)
+#   - Cross-encoder reranking (sentence-transformers)
+#   - Async/parallel execution (asyncio, already in stdlib)
+
+# Core dependencies (assumed already installed)
+# fastapi>=0.104.0
+# sqlalchemy>=2.0.0
+# psycopg2-binary>=2.9.0
+# asyncio  (stdlib)
+# openai>=1.0.0
+
+# ============================================================================
+# PGVECTOR: PostgreSQL Vector Extension (already in use)
+# ============================================================================
+pgvector>=0.2.4
+
+# ============================================================================
+# CROSS-ENCODER: BAAI/bge-reranker-large via SentenceTransformers
+# Install if you want local cross-encoder inference (large model, ~1.5GB)
+# ============================================================================
+sentence-transformers>=3.0.0
+
+# OR use HuggingFace Inference API (recommended for cloud/serverless):
+# - Set HF_TOKEN environment variable
+# - Use endpoints: https://api-inference.huggingface.co/models/BAAI/bge-reranker-large
+# - No local model loading required
+
+# ============================================================================
+# OPTIONAL: Monitoring & Tracing for Hybrid Search Performance
+# ============================================================================
+# For detailed latency/performance metrics
+prometheus-client>=0.19.0
+
+# ============================================================================
+# DEVELOPMENT & TESTING
+# ============================================================================
+pytest>=7.4.0
+pytest-asyncio>=0.21.0

@@ -1,0 +1,13 @@
+fastapi
+uvicorn[standard]
+python-dotenv
+httpx
+sqlalchemy
+psycopg2-binary
+bcrypt>=4.0.0,<5.0.0
+python-jose
+openai
+pandas
+pgvector
+python-multipart
+slowapi

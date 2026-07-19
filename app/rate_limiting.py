@@ -1,0 +1,50 @@
+"""Rate Limiting Configuration for API Endpoints.
+
+Uses slowapi (FastAPI rate limiting library) for per-customer and per-IP rate limiting.
+
+Configuration:
+  - SEARCH_RATE_LIMIT_PER_CUSTOMER: Requests per minute per authenticated customer (default 60)
+  - SEARCH_RATE_LIMIT_PER_IP: Requests per minute per IP address (default 120)
+  - Can be configured via environment variables
+
+Entry Points:
+  get_rate_limiter() — Get configured limiter instance
+"""
+
+import os
+import logging
+from slowapi import Limiter
+from slowapi.util import get_remote_address
+from slowapi.errors import RateLimitExceeded
+from fastapi import Request
+from starlette.responses import JSONResponse
+
+logger = logging.getLogger(__name__)
+
+# Configuration (environment variables)
+SEARCH_RATE_LIMIT_PER_CUSTOMER = os.getenv("SEARCH_RATE_LIMIT_PER_CUSTOMER", "60")  # per minute
+SEARCH_RATE_LIMIT_PER_IP = os.getenv("SEARCH_RATE_LIMIT_PER_IP", "120")  # per minute
+
+# Initialize limiter
+limiter = Limiter(key_func=get_remote_address)
+
+
+def custom_rate_limit_exceeded_handler(request: Request, exc: RateLimitExceeded) -> JSONResponse:
+    """Custom handler for rate limit exceeded errors."""
+    return JSONResponse(
+        status_code=429,
+        content={
+            "detail": "Rate limit exceeded. Please wait before making another request.",
+            "rate_limit_info": str(exc.detail)
+        }
+    )
+
+
+def get_customer_rate_limit_key(request: Request, customer_email: str) -> str:
+    """Generate rate limit key for per-customer limiting."""
+    return f"customer:{customer_email}"
+
+
+def get_ip_rate_limit_key(request: Request) -> str:
+    """Generate rate limit key for per-IP limiting."""
+    return f"ip:{get_remote_address(request)}"
