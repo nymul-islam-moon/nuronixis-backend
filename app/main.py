@@ -145,6 +145,18 @@ async def _start_intent_cache_cleanup_scheduler():
     asyncio.create_task(_cart_cleanup_loop())
 
 
+@app.on_event("startup")
+def _expire_due_subscriptions_once():
+    """Sweep any subscriptions whose expires_at has already passed to 'expired'
+    and mirror onto Page.llm_enabled=False. Runs once at startup."""
+    from app.services_admin import subscription_service as _subs
+    _db = SessionLocal()
+    try:
+        _subs.expire_due(_db)
+    finally:
+        _db.close()
+
+
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request, exc):
     problems = []

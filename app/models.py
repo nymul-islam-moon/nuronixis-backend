@@ -166,13 +166,37 @@ class BusinessProfile(Base):
     page = relationship("Page", back_populates="business_profile")
 
 
+class Plan(Base):
+    """Reusable subscription plan template (super_admin-managed).
+    A subscription copies its price/duration/limits at creation for historical stability."""
+    __tablename__ = "plans"
+
+    id = Column(Integer, primary_key=True, index=True)
+    code = Column(String, unique=True, index=True, nullable=False)  # e.g. "starter_7d"
+    display_name = Column(String, nullable=False)
+    price_cents = Column(Integer, nullable=False)  # integer cents (e.g. 500000 = 5,000.00 BDT)
+    currency = Column(String, default="BDT", nullable=False)
+    duration_days = Column(Integer, nullable=False)
+    monthly_message_limit = Column(Integer, nullable=True)  # NULL = unlimited
+    monthly_upload_limit = Column(Integer, nullable=True)
+    max_concurrent_conversations = Column(Integer, nullable=True)
+    is_active = Column(Boolean, default=True, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
 class LLMSubscription(Base):
     __tablename__ = "llm_subscriptions"
 
     id = Column(Integer, primary_key=True, index=True)
     page_id = Column(Integer, ForeignKey("pages.id"), nullable=False, index=True)
 
-    # Subscription plan
+    # Optional FK to the Plan template it was created from.
+    # NOTE: Because Base.metadata.create_all() only creates missing tables,
+    # adding this column to an existing llm_subscriptions table requires a
+    # DROP TABLE llm_subscriptions CASCADE in dev (see CLAUDE.md).
+    plan_id = Column(Integer, ForeignKey("plans.id"), nullable=True, index=True)
+
+    # Subscription plan (denormalized snapshot at creation-time for history)
     plan_name = Column(String, nullable=False)  # starter_7d, pro_15d, premium_30d, enterprise_custom
     plan_duration_days = Column(Integer, nullable=False)
 
@@ -201,6 +225,27 @@ class LLMSubscription(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     page = relationship("Page", back_populates="llm_subscriptions")
+    plan = relationship("Plan")
+    payments = relationship("Payment", back_populates="subscription", cascade="all, delete-orphan")
+
+
+class Payment(Base):
+    """Manual cash-flow payment record — recorded by an admin against a subscription.
+    Multiple payments can add up to satisfy a plan's price."""
+    __tablename__ = "payments"
+
+    id = Column(Integer, primary_key=True, index=True)
+    subscription_id = Column(Integer, ForeignKey("llm_subscriptions.id"), nullable=False, index=True)
+    amount_cents = Column(Integer, nullable=False)
+    currency = Column(String, default="BDT", nullable=False)
+    method = Column(String, nullable=False)  # cash | bkash | nagad | bank_transfer | other
+    receipt_ref = Column(String, nullable=True)
+    note = Column(Text, nullable=True)
+    received_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    recorded_by_admin_id = Column(Integer, ForeignKey("admins.id"), nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    subscription = relationship("LLMSubscription", back_populates="payments")
 
 
 class LLMUsageLog(Base):
