@@ -606,6 +606,7 @@ async def process_messaging_event(event: dict, page_id: str):
         # No intent to classify here, so no session write — just a read-only
         # language lookup for a PSID that already switched to English earlier.
         if message.get("attachments"):
+            convo_log.set_path("attachment_redirect")
             attachment_lang = intent.get_preferred_language(db, sender_psid, page_id)
             reply = _t(attachment_lang, ATTACHMENT_REDIRECT_REPLY_BN, ATTACHMENT_REDIRECT_REPLY_EN)
             for attachment in message["attachments"]:
@@ -632,6 +633,7 @@ async def process_messaging_event(event: dict, page_id: str):
             if session_row and session_row.phase == "checkout":
                 active_draft = _get_active_draft_order(db, profile.id)
                 if active_draft:
+                    convo_log.set_path("checkout_flow")
                     handled = await _handle_checkout_flow(
                         db, profile, session_row, active_draft, sender_psid,
                         page_id, access_token, customer_id, text,
@@ -643,6 +645,7 @@ async def process_messaging_event(event: dict, page_id: str):
             # (what was just shown to THIS customer), not a general language pattern.
             followup_result = await intent.try_resolve_followup(db, sender_psid, page_id, text)
             if followup_result:
+                convo_log.set_path("followup")
                 session_info = intent.get_or_update_session(db, sender_psid, page_id, customer_id, "product_search")
                 lang = session_info.get("preferred_language")
                 p = followup_result["results"][0]
@@ -656,6 +659,7 @@ async def process_messaging_event(event: dict, page_id: str):
                 return
 
             intent_result = await intent.classify_intent(db, text)
+            convo_log.set_path(f"intent:{intent_result['intent']}")
             session_info = intent.get_or_update_session(
                 db, sender_psid, page_id, customer_id, intent_result["intent"]
             )
@@ -943,6 +947,11 @@ async def process_messaging_event(event: dict, page_id: str):
                     result = {"results": intent_result["search_results"], "tier": "found"}
                 else:
                     result = await search.search_products(db, customer_id, search_query, category=target_category, limit=3)
+
+                # Refine the response_path with the actual search tier so the log
+                # distinguishes "found" from "similar" from "none" fallbacks.
+                convo_log.set_path(f"intent:product_search:tier={result['tier']}"
+                                   + (f":cat={target_category}" if target_category else ""))
 
                 if result["tier"] == "choose":
                     names = "\n".join(
