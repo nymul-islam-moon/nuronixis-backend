@@ -571,27 +571,43 @@ def process_upload(job_id: uuid.UUID, customer_id, rows: list[dict], column_map:
                 discount_price = _to_optional_decimal(_to_native(original_row.get(discount_col))) if discount_col else None
                 enriched_metadata = merged_row.get("enriched_metadata") or {}
 
-                db.add(models.Product(
-                    customer_id=customer_id,
-                    product_name=str(original["product_name"] or "").strip(),
-                    category=category_name,
-                    # price/stock always come from OUR deterministic parse of the original CSV
-                    # value, never the LLM's echoed number — an LLM can occasionally mangle
-                    # numerals (esp. Bangla-digit ones) even when asked only to "clean" them.
-                    price=_to_decimal(original["price"]),
-                    discount_price=discount_price,
-                    stock=_to_int(original["stock"]),
-                    description=str(original["description"] or "").strip(),
-                    post_link=str(original["post_link"] or "").strip(),
-                    attributes=attributes,
-                    search_text=merged_row.get("search_text") or "",
-                    embedding=vector,
-                    enriched_metadata=enriched_metadata,
-                    # Model version tracking for audit trail and reproducibility
-                    llm_model_used="gpt-4o",  # Merged normalize+enrich call uses gpt-4o
-                    embedding_model_used="text-embedding-3-large",
-                    version=0,  # Optimistic locking version starts at 0
-                ))
+                pname = str(original["product_name"] or "").strip()
+                # UPSERT — the (customer_id, product_name) unique constraint means
+                # a re-upload of the same CSV updates the existing row (fresh
+                # enrichment + embedding + latest price/stock) instead of failing
+                # the whole job on the first duplicate.
+                existing = (
+                    db.query(models.Product)
+                    .filter(models.Product.customer_id == customer_id,
+                            models.Product.product_name == pname)
+                    .first()
+                )
+                # price/stock always come from OUR deterministic parse of the original CSV
+                # value, never the LLM's echoed number — an LLM can occasionally mangle
+                # numerals (esp. Bangla-digit ones) even when asked only to "clean" them.
+                fields = {
+                    "customer_id": customer_id,
+                    "product_name": pname,
+                    "category": category_name,
+                    "price": _to_decimal(original["price"]),
+                    "discount_price": discount_price,
+                    "stock": _to_int(original["stock"]),
+                    "description": str(original["description"] or "").strip(),
+                    "post_link": str(original["post_link"] or "").strip(),
+                    "attributes": attributes,
+                    "search_text": merged_row.get("search_text") or "",
+                    "embedding": vector,
+                    "enriched_metadata": enriched_metadata,
+                    "llm_model_used": "gpt-4o",
+                    "embedding_model_used": "text-embedding-3-large",
+                }
+                if existing:
+                    for k, v in fields.items():
+                        setattr(existing, k, v)
+                    existing.version = (existing.version or 0) + 1
+                else:
+                    fields["version"] = 0
+                    db.add(models.Product(**fields))
 
                 fields = category_fields.setdefault(category_name, ["price", "stock", "description"])
                 for key in attributes.keys():
