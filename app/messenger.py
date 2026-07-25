@@ -641,6 +641,13 @@ async def process_messaging_event(event: dict, page_id: str):
             elif intent_result["intent"] == "business_info":
                 reply = await _answer_business_info_query(page, text, lang)
 
+            elif intent_result["intent"] == "catalog_overview":
+                catalog_summary = _get_catalog_summary(db, customer_id, lang)
+                if lang == "en":
+                    reply = f"{catalog_summary}\n\nWhat would you like to know more about?"
+                else:
+                    reply = f"{catalog_summary}\n\nকোনটা সম্পর্কে আরও জানতে চান?"
+
             elif intent_result["intent"] == "off_topic":
                 if lang == "en":
                     reply = "We're mainly here to help you find products! Looking for something?"

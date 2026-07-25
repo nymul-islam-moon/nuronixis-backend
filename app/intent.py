@@ -55,7 +55,7 @@ QUANTITY_PATTERN = r'\d+\s*(kg|g|packet|bottle|piece|pcs|টা|কেজি|গ
 CACHE_CLEANUP_AGE_DAYS = 90
 CACHE_CLEANUP_BATCH_SIZE = 500
 
-VALID_INTENTS = {"greeting", "identity_probe", "business_info", "off_topic", "product_search",
+VALID_INTENTS = {"greeting", "identity_probe", "business_info", "catalog_overview", "off_topic", "product_search",
                  "switch_to_english", "unrecognized", "order_intent", "cart_modify", "checkout_intent"}
 
 # Follow-up resolution word lists (Part 2) — plain grammatical/referential function words,
@@ -124,8 +124,14 @@ these keys: intent, normalized_query, suggested_reply
   automated system, or a real human (e.g. "is this a bot", "are you real", "ata ki bot", "tumi ki manush
   na robot"). This is DIFFERENT from "business_info" — a question specifically about the nature of
   WHO/WHAT is replying belongs here, not business_info.
-- "business_info": what do you sell / what is this page / apnara ki koren / any question ABOUT the
-  business itself rather than a specific product or who/what is replying.
+- "business_info": questions about the shop's OPERATIONAL info (address, phone, delivery charges,
+  business hours, return policy, payment methods, whether COD is available, etc.). Do NOT use this
+  for "what do you sell / what products do you have" — that is "catalog_overview".
+- "catalog_overview": the customer is asking a general "what do you sell / what products do you have
+  / what's in your shop" question — they want to know the SHAPE of the catalog, not a specific
+  product. Examples: "what product you have?", "what do you sell?", "apnara ki bikri koren",
+  "আপনাদের কাছে কী আছে?", "আপনাদের দোকানে কী পাওয়া যায়?", "show me your catalog",
+  "কোন কোন প্রোডাক্ট আছে". Distinct from product_search (which asks for a SPECIFIC item type).
 - "off_topic": clearly unrelated to shopping/business (random philosophical questions, spam, abuse) — still
   gets a polite generic deflection, never blocked/ignored.
 - "product_search": anything expressing a want/need for an item, in any phrasing, in Bangla/English/Banglish
@@ -175,7 +181,7 @@ short, warm, generic reply in Bangla suitable as a Facebook auto-reply. Tone rul
     খুঁজছেন বলুন?"
   - business_info: a short generic placeholder since the real description is filled in separately
   - off_topic: a polite redirect toward shopping, never hostile
-Omit/null for product_search, order_intent, cart_modify, checkout_intent, and unrecognized (the caller builds those replies itself).
+Omit/null for product_search, catalog_overview, order_intent, cart_modify, checkout_intent, and unrecognized (the caller builds those replies itself).
 
 quantity: ONLY when intent is "order_intent" — an integer (at least 1, usually extracted from the message).
 If a quantity is mentioned or extractable (e.g., "১ কেজি ৫ প্যাকেট", "3 bottles", "२ किलो"), use the number
