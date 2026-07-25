@@ -297,14 +297,6 @@ class UploadJobResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
-class SchemaResponse(BaseModel):
-    customer_id: uuid.UUID
-    schema_: dict[str, Any] = Field(alias="schema")   # "schema_" avoids shadowing BaseModel.schema()
-    updated_at: datetime
-
-    model_config = {"from_attributes": True, "populate_by_name": True}
-
-
 class OrderItemResponse(BaseModel):
     """A single line item in an Order (snapshot from CartItem at checkout)."""
     product_name: str

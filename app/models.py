@@ -288,16 +288,6 @@ class Product(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
-class ProductSchema(Base):
-    """One row per customer: the union of per-category field maps built up across uploads."""
-    __tablename__ = "product_schemas"
-
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
-    customer_id = Column(UUID(as_uuid=True), ForeignKey("customers.id"), unique=True, index=True)
-    schema = Column(JSONB, default=dict)                # { "category": {"fields": [...]}, ... }
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
-
-
 class SeedPhrase(Base):
     """Table 1 — static, hardcoded, seeded at startup (see app.intent.seed_static_phrases).
     Fast pg_trgm fuzzy match for common greetings/bot-probes, checked BEFORE

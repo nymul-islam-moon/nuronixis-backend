@@ -475,31 +475,6 @@ def _to_optional_decimal(value) -> Decimal | None:
     return Decimal(str(number)) if number is not None else None
 
 
-def _merge_product_schema(db: Session, customer_id, category_fields: dict):
-    """UPSERT the customer's ProductSchema, unioning new category/fields into
-    whatever schema already exists — never wipes categories from earlier uploads."""
-    existing = db.query(models.ProductSchema).filter(models.ProductSchema.customer_id == customer_id).first()
-    schema_data = dict(existing.schema) if existing and existing.schema else {}
-
-    for category, fields in category_fields.items():
-        current_fields = schema_data.get(category, {}).get("fields", [])
-        merged_fields = list(current_fields)
-        seen = {f.lower() for f in merged_fields if isinstance(f, str)}
-        for field in fields:
-            key = field.lower() if isinstance(field, str) else field
-            if key not in seen:
-                merged_fields.append(field)
-                seen.add(key)
-        schema_data[category] = {"fields": merged_fields}
-
-    if existing:
-        existing.schema = schema_data
-        existing.updated_at = datetime.utcnow()
-    else:
-        db.add(models.ProductSchema(customer_id=customer_id, schema=schema_data))
-    db.commit()
-
-
 def process_upload(job_id: uuid.UUID, customer_id, rows: list[dict], column_map: dict):
     """Background task: normalize (Azure gpt-4o) + embed (OpenAI) + store, in
     batches, then merge the per-category field schema. Runs in its own DB session."""
@@ -508,8 +483,6 @@ def process_upload(job_id: uuid.UUID, customer_id, rows: list[dict], column_map:
         job = db.query(models.UploadJob).filter(models.UploadJob.id == job_id).first()
         job.status = "processing"
         db.commit()
-
-        category_fields = {}  # category -> ordered list of field names seen this upload
 
         for start in range(0, len(rows), NORMALIZE_BATCH_SIZE):
             batch_index = (start // NORMALIZE_BATCH_SIZE) + 1
@@ -609,15 +582,9 @@ def process_upload(job_id: uuid.UUID, customer_id, rows: list[dict], column_map:
                     fields["version"] = 0
                     db.add(models.Product(**fields))
 
-                fields = category_fields.setdefault(category_name, ["price", "stock", "description"])
-                for key in attributes.keys():
-                    if key not in fields:
-                        fields.append(key)
-
             job.processed = min(job.processed + len(batch), job.total)
             db.commit()
 
-        _merge_product_schema(db, customer_id, category_fields)
         intent.generate_catalog_summary(db, customer_id)
         job.status = "done"
         db.commit()
@@ -697,8 +664,6 @@ def get_product_schema_template():
 
 # Cache endpoints moved to /page/cache/* (see routers/page.py).
 
-
-# Schema endpoint moved to /page/schema (see routers/page.py).
 
 
 @app.get("/webhook")
