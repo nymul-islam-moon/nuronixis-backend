@@ -8,6 +8,7 @@ Three entry points used by messenger:
     resolve_cart_item(db, cart_id, product_reference) -> CartItem | None  # match product name in cart
 """
 import re
+import uuid
 from sqlalchemy import func
 from app import models
 
@@ -80,7 +81,7 @@ def determine_delivery_zone(business_address: str | None, customer_address: str 
     return "outside"
 
 
-def resolve_cart_item(db, cart_id: int, product_reference: str) -> models.CartItem | None:
+def resolve_cart_item(db, cart_id: uuid.UUID, product_reference: str) -> models.CartItem | None:
     """Match product_reference against the cart's current CartItems using fuzzy
     matching (pg_trgm similarity). Returns the CartItem if exactly one clear match
     is found; returns None if zero matches or multiple ambiguous matches.

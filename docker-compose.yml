@@ -36,6 +36,8 @@ services:
     image: pgvector/pgvector:pg16
     container_name: cuebee-postgres
     restart: unless-stopped
+    ports:
+      - "55432:5432"   # host:container — high port to avoid conflict with any local Postgres
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres123

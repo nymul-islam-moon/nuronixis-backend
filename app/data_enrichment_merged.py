@@ -235,49 +235,41 @@ def normalize_and_enrich_batch(rows: list[dict]) -> list[dict]:
     if not rows:
         return []
 
+    client = _get_openai_client()
+
+    # Call merged normalize + enrich (single API call).
+    # Any failure below propagates — process_upload will mark the job as
+    # failed instead of silently degrading products with fallback data.
+    response = client.chat.completions.create(
+        model=MERGED_MODEL,
+        messages=[
+            {"role": "system", "content": MERGED_NORMALIZE_ENRICH_SYSTEM_PROMPT},
+            {"role": "user", "content": json.dumps(rows, default=str)},
+        ],
+        temperature=0.2,
+        max_tokens=12000,
+    )
+
+    content = response.choices[0].message.content
     try:
-        client = _get_openai_client()
-
-        # Call merged normalize + enrich (single API call)
-        response = client.chat.completions.create(
-            model=MERGED_MODEL,
-            messages=[
-                {"role": "system", "content": MERGED_NORMALIZE_ENRICH_SYSTEM_PROMPT},
-                {"role": "user", "content": json.dumps(rows, default=str)},
-            ],
-            temperature=0.2,  # Deterministic processing
-            max_tokens=4096,  # Sufficient for batch of 10-15 products with enrichment
-        )
-
-        content = response.choices[0].message.content
         parsed = json.loads(_strip_code_fences(content))
+    except json.JSONDecodeError as e:
+        raise RuntimeError(
+            f"Enrichment LLM returned invalid JSON ({e}). "
+            f"Likely output truncated — reduce batch size or raise max_tokens."
+        ) from e
 
-        if not isinstance(parsed, list) or len(parsed) != len(rows):
-            raise ValueError(f"Expected {len(rows)} rows, got {len(parsed)}")
+    if not isinstance(parsed, list) or len(parsed) != len(rows):
+        raise RuntimeError(f"Enrichment LLM returned {len(parsed) if isinstance(parsed, list) else 'non-list'} rows, expected {len(rows)}")
 
-        # Validate each row
-        result = []
-        for original_row, processed_row in zip(rows, parsed):
-            is_valid, error = _sanity_check_merged_enrichment(
-                processed_row,
-                original_row.get("product_name", ""),
-                original_row.get("category", "")
-            )
-
-            if not is_valid:
-                print(f"[MERGED_ENRICH] SANITY CHECK FAILED: {error}, using fallback", flush=True)
-                result.append(_fallback_merged_row(original_row))
-            else:
-                result.append(processed_row)
-
-        print(
-            f"[MERGED_ENRICH] Merged normalize+enrich batch: "
-            f"{len(rows)} products processed in 1 API call",
-            flush=True
+    for original_row, processed_row in zip(rows, parsed):
+        is_valid, error = _sanity_check_merged_enrichment(
+            processed_row,
+            original_row.get("product_name", ""),
+            original_row.get("category", ""),
         )
+        if not is_valid:
+            raise RuntimeError(f"Enrichment sanity check failed for product '{original_row.get('product_name', '?')}': {error}")
 
-        return result
-
-    except Exception as e:
-        print(f"[MERGED_ENRICH] Failed, using fallback: {e}", flush=True)
-        return [_fallback_merged_row(row) for row in rows]
+    print(f"[MERGED_ENRICH] Merged normalize+enrich batch: {len(rows)} products processed in 1 API call", flush=True)
+    return parsed

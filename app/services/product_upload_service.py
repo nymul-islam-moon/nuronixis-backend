@@ -124,7 +124,7 @@ class ProductUploadService(BaseService):
 
     async def process_upload_async(
         self,
-        job_id: int,
+        job_id: UUID,
         customer_id: UUID,
         rows: List[Dict[str, Any]],
         column_map: Dict[str, str],
@@ -218,7 +218,7 @@ class ProductUploadService(BaseService):
         finally:
             db.close()
 
-    def get_upload_status(self, job_id: int, customer_id: UUID) -> Dict[str, Any]:
+    def get_upload_status(self, job_id: UUID, customer_id: UUID) -> Dict[str, Any]:
         """Get current upload job status.
 
         Args:

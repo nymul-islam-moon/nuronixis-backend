@@ -1,0 +1,36 @@
+import uuid
+from typing import List, Optional
+from sqlalchemy.orm import Session
+from app import models
+
+
+def get_by_id(db: Session, customer_id: uuid.UUID) -> Optional[models.Customer]:
+    return db.query(models.Customer).filter(models.Customer.id == customer_id).first()
+
+
+def get_by_email(db: Session, email: str) -> Optional[models.Customer]:
+    return db.query(models.Customer).filter(models.Customer.email == email).first()
+
+
+def list_all(db: Session) -> List[models.Customer]:
+    return db.query(models.Customer).order_by(models.Customer.created_at.desc()).all()
+
+
+def create(db: Session, customer: models.Customer) -> models.Customer:
+    db.add(customer)
+    db.commit()
+    db.refresh(customer)
+    return customer
+
+
+def update(db: Session, customer: models.Customer, changes: dict) -> models.Customer:
+    for key, value in changes.items():
+        setattr(customer, key, value)
+    db.commit()
+    db.refresh(customer)
+    return customer
+
+
+def delete(db: Session, customer: models.Customer) -> None:
+    db.delete(customer)
+    db.commit()

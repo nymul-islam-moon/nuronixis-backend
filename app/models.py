@@ -12,12 +12,10 @@ EMBEDDING_DIM = 3072
 class Admin(Base):
     __tablename__ = "admins"
 
-    id = Column(Integer, primary_key=True, index=True)
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
     email = Column(String, unique=True, index=True)
     password = Column(String)
     full_name = Column(String, nullable=True)
-    role = Column(String, default="moderator")  # super_admin, moderator, support
-    is_active = Column(Boolean, default=True)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -31,34 +29,15 @@ class Customer(Base):
     email = Column(String, unique=True, index=True, nullable=False)
     password = Column(String, nullable=False)
 
-    # Company contact info
-    company_name = Column(String, nullable=False)
-    primary_contact_name = Column(String, nullable=True)
-    primary_contact_phone = Column(String, nullable=True)
-    primary_contact_email = Column(String, nullable=True)
+    # Contact info — a customer is a person; business info lives on their pages
+    name = Column(String, nullable=False)
+    phone = Column(String, nullable=True)
 
-    # Company info
-    company_address = Column(Text, nullable=True)
-    company_city = Column(String, nullable=True)
-    company_country = Column(String, nullable=True)
-    company_phone = Column(String, nullable=True)
-    tax_id = Column(String, nullable=True)
-
-    # Subscription metadata
-    total_pages_quota = Column(Integer, default=5)
-    total_active_pages = Column(Integer, default=0)
-    billing_email = Column(String, nullable=True)
-    billing_address = Column(Text, nullable=True)
-
-    # System settings (customer-wide defaults)
-    default_timezone = Column(String, default="Asia/Dhaka")
-    default_language = Column(String(2), default="bn")  # bn or en
-    notifications_email_enabled = Column(Boolean, default=True)
-
-    # Account status
-    account_status = Column(String, default="active")  # active, suspended, inactive
-    account_verified = Column(Boolean, default=False)
-    verification_token = Column(String, nullable=True)
+    # Admin can activate/deactivate — a deactivated customer cannot log in.
+    # NOTE: Because Base.metadata.create_all() only creates missing tables,
+    # adding this column to an existing customers table requires DROP TABLE
+    # customers CASCADE in dev (see CLAUDE.md).
+    is_active = Column(Boolean, default=True, nullable=False)
 
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
@@ -69,7 +48,7 @@ class Customer(Base):
 class Page(Base):
     __tablename__ = "pages"
 
-    id = Column(Integer, primary_key=True, index=True)
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
     customer_id = Column(UUID(as_uuid=True), ForeignKey("customers.id"), nullable=False, index=True)
 
     # Page identity (from Meta)
@@ -112,8 +91,8 @@ class Page(Base):
 class BusinessProfile(Base):
     __tablename__ = "business_profiles"
 
-    id = Column(Integer, primary_key=True, index=True)
-    page_id = Column(Integer, ForeignKey("pages.id"), nullable=False, unique=True, index=True)
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    page_id = Column(UUID(as_uuid=True), ForeignKey("pages.id"), nullable=False, unique=True, index=True)
 
     # Business identity
     business_name = Column(String, nullable=False)
@@ -166,13 +145,35 @@ class BusinessProfile(Base):
     page = relationship("Page", back_populates="business_profile")
 
 
+class Plan(Base):
+    """Reusable subscription plan template (admin-managed).
+    A subscription copies its price/duration/limits at creation for historical stability."""
+    __tablename__ = "plans"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    code = Column(String, unique=True, index=True, nullable=False,
+                  default=lambda: str(uuid.uuid4()))  # auto-generated UUID
+    display_name = Column(String, nullable=False)
+    price_cents = Column(Integer, nullable=False)  # integer cents (e.g. 500000 = 5,000.00 BDT)
+    currency = Column(String, default="BDT", nullable=False)
+    duration_days = Column(Integer, nullable=False)
+    is_active = Column(Boolean, default=True, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
 class LLMSubscription(Base):
     __tablename__ = "llm_subscriptions"
 
-    id = Column(Integer, primary_key=True, index=True)
-    page_id = Column(Integer, ForeignKey("pages.id"), nullable=False, index=True)
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    page_id = Column(UUID(as_uuid=True), ForeignKey("pages.id"), nullable=False, index=True)
 
-    # Subscription plan
+    # Optional FK to the Plan template it was created from.
+    # NOTE: Because Base.metadata.create_all() only creates missing tables,
+    # adding this column to an existing llm_subscriptions table requires a
+    # DROP TABLE llm_subscriptions CASCADE in dev (see CLAUDE.md).
+    plan_id = Column(UUID(as_uuid=True), ForeignKey("plans.id"), nullable=True, index=True)
+
+    # Subscription plan (denormalized snapshot at creation-time for history)
     plan_name = Column(String, nullable=False)  # starter_7d, pro_15d, premium_30d, enterprise_custom
     plan_duration_days = Column(Integer, nullable=False)
 
@@ -188,26 +189,42 @@ class LLMSubscription(Base):
 
     # Approval workflow
     requested_by_customer_id = Column(UUID(as_uuid=True), ForeignKey("customers.id"), nullable=True)
-    approved_by_admin_id = Column(Integer, ForeignKey("admins.id"), nullable=True)
+    approved_by_admin_id = Column(UUID(as_uuid=True), ForeignKey("admins.id"), nullable=True)
     approval_notes = Column(Text, nullable=True)
     approval_timestamp = Column(DateTime, nullable=True)
-
-    # Usage limits
-    monthly_message_limit = Column(Integer, default=0)  # 0 = unlimited
-    monthly_product_upload_limit = Column(Integer, default=0)
-    max_concurrent_conversations = Column(Integer, default=100)
 
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     page = relationship("Page", back_populates="llm_subscriptions")
+    plan = relationship("Plan")
+    payments = relationship("Payment", back_populates="subscription", cascade="all, delete-orphan")
+
+
+class Payment(Base):
+    """Manual cash-flow payment record — recorded by an admin against a subscription.
+    Multiple payments can add up to satisfy a plan's price."""
+    __tablename__ = "payments"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    subscription_id = Column(UUID(as_uuid=True), ForeignKey("llm_subscriptions.id"), nullable=False, index=True)
+    amount_cents = Column(Integer, nullable=False)
+    currency = Column(String, default="BDT", nullable=False)
+    method = Column(String, nullable=False)  # cash | bkash | nagad | bank_transfer | other
+    receipt_ref = Column(String, nullable=True)
+    note = Column(Text, nullable=True)
+    received_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    recorded_by_admin_id = Column(UUID(as_uuid=True), ForeignKey("admins.id"), nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    subscription = relationship("LLMSubscription", back_populates="payments")
 
 
 class LLMUsageLog(Base):
     __tablename__ = "llm_usage_logs"
 
-    id = Column(Integer, primary_key=True, index=True)
-    page_id = Column(Integer, ForeignKey("pages.id"), nullable=False, index=True)
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    page_id = Column(UUID(as_uuid=True), ForeignKey("pages.id"), nullable=False, index=True)
 
     # Usage metrics
     messages_processed = Column(Integer, default=1)
@@ -230,8 +247,8 @@ class LLMUsageLog(Base):
 class AdminAction(Base):
     __tablename__ = "admin_actions"
 
-    id = Column(Integer, primary_key=True, index=True)
-    admin_id = Column(Integer, ForeignKey("admins.id"), nullable=False, index=True)
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    admin_id = Column(UUID(as_uuid=True), ForeignKey("admins.id"), nullable=False, index=True)
     action_type = Column(String, nullable=False)  # activate_llm, deactivate_llm, approve_subscription, etc.
     target_type = Column(String, nullable=False)  # page, customer, subscription
     target_id = Column(String, nullable=False)
@@ -264,9 +281,6 @@ class Product(Base):
     # Optimistic locking for concurrent stock updates (replaces pessimistic locking)
     version = Column(Integer, default=0)                # incremented on each update
 
-    # Admin approval workflow: products default to pending_review until approved
-    status = Column(String, default="approved", index=True)  # pending_review|approved|rejected
-
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -275,7 +289,7 @@ class ProductSchema(Base):
     """One row per customer: the union of per-category field maps built up across uploads."""
     __tablename__ = "product_schemas"
 
-    id = Column(Integer, primary_key=True, index=True)
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
     customer_id = Column(UUID(as_uuid=True), ForeignKey("customers.id"), unique=True, index=True)
     schema = Column(JSONB, default=dict)                # { "category": {"fields": [...]}, ... }
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
@@ -289,7 +303,7 @@ class SeedPhrase(Base):
     business_info/off_topic/product_search always require real classification."""
     __tablename__ = "seed_phrases"
 
-    id = Column(Integer, primary_key=True, index=True)
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
     phrase = Column(Text, unique=True, index=True)       # canonical normalized (lowercase, stripped) phrase
     intent = Column(Text)                                # "greeting" | "identity_probe"
     reply = Column(Text)                                 # ready-made reply (generic opener for greeting)
@@ -303,7 +317,7 @@ class IntentCache(Base):
     app/intent.py)."""
     __tablename__ = "intent_cache"
 
-    id = Column(Integer, primary_key=True, index=True)
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
     query_text = Column(Text, unique=True, index=True)  # normalized text; also the dedup key —
                                                           # see classify_intent()'s IntegrityError handling
     query_embedding = Column(Vector(EMBEDDING_DIM))
@@ -320,7 +334,7 @@ class ConversationSession(Base):
     __tablename__ = "conversation_sessions"
     __table_args__ = (UniqueConstraint("psid", "page_id", name="uq_conversation_sessions_psid_page"),)
 
-    id = Column(Integer, primary_key=True, index=True)
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
     psid = Column(Text, index=True)
     page_id = Column(Text, index=True)
     customer_id = Column(UUID(as_uuid=True), ForeignKey("customers.id"))
@@ -348,7 +362,7 @@ class UnrecognizedQuery(Base):
     as IntentCache/SeedPhrase."""
     __tablename__ = "unrecognized_queries"
 
-    id = Column(Integer, primary_key=True, index=True)
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
     query_text = Column(Text, unique=True, index=True)
     hit_count = Column(Integer, default=1)
     last_seen_at = Column(DateTime, default=datetime.utcnow)
@@ -365,7 +379,7 @@ class CustomerProfile(Base):
         UniqueConstraint("business_customer_id", "psid", name="uq_customer_profiles_business_psid"),
     )
 
-    id = Column(Integer, primary_key=True, index=True)
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
     business_customer_id = Column(UUID(as_uuid=True), ForeignKey("customers.id"), index=True, nullable=False)
     psid = Column(Text, index=True, nullable=False)
     name = Column(Text, nullable=True)
@@ -383,8 +397,8 @@ class Cart(Base):
     __tablename__ = "carts"
     __table_args__ = (UniqueConstraint("customer_profile_id", name="uq_carts_customer_profile"),)
 
-    id = Column(Integer, primary_key=True, index=True)
-    customer_profile_id = Column(Integer, ForeignKey("customer_profiles.id"), index=True, nullable=False)
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    customer_profile_id = Column(UUID(as_uuid=True), ForeignKey("customer_profiles.id"), index=True, nullable=False)
     last_item_added_at = Column(DateTime, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)
 
@@ -393,8 +407,8 @@ class CartItem(Base):
     """One row per item in a cart — multiple items possible per cart."""
     __tablename__ = "cart_items"
 
-    id = Column(Integer, primary_key=True, index=True)
-    cart_id = Column(Integer, ForeignKey("carts.id"), index=True, nullable=False)
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    cart_id = Column(UUID(as_uuid=True), ForeignKey("carts.id"), index=True, nullable=False)
     product_id = Column(UUID(as_uuid=True), ForeignKey("products.id"), nullable=True)
     product_name = Column(Text, nullable=False)
     price = Column(Numeric, nullable=False)
@@ -408,8 +422,8 @@ class Order(Base):
     rows (one row per line item from the original Cart)."""
     __tablename__ = "orders"
 
-    id = Column(Integer, primary_key=True, index=True)
-    customer_profile_id = Column(Integer, ForeignKey("customer_profiles.id"), index=True, nullable=False)
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    customer_profile_id = Column(UUID(as_uuid=True), ForeignKey("customer_profiles.id"), index=True, nullable=False)
     total_price = Column(Numeric, nullable=False)    # sum of all OrderItem line totals + delivery_charge
     delivery_zone = Column(Text, nullable=True)      # "inside" | "outside"
     delivery_charge = Column(Numeric, nullable=True)
@@ -425,8 +439,8 @@ class OrderItem(Base):
     """One line item in an Order (snapshot of a CartItem at checkout time)."""
     __tablename__ = "order_items"
 
-    id = Column(Integer, primary_key=True, index=True)
-    order_id = Column(Integer, ForeignKey("orders.id"), index=True, nullable=False)
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    order_id = Column(UUID(as_uuid=True), ForeignKey("orders.id"), index=True, nullable=False)
     product_id = Column(UUID(as_uuid=True), ForeignKey("products.id"), nullable=True)
     product_name = Column(Text, nullable=False)      # snapshot
     price = Column(Numeric, nullable=False)          # snapshot
@@ -438,7 +452,7 @@ class OrderItem(Base):
 class UploadJob(Base):
     __tablename__ = "upload_jobs"
 
-    id = Column(Integer, primary_key=True, index=True)
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
     customer_id = Column(UUID(as_uuid=True), ForeignKey("customers.id"), index=True)
     status = Column(String, default="pending")          # pending/processing/done/failed
     total = Column(Integer, default=0)

@@ -53,7 +53,7 @@ class OrderManagementService(BaseService):
 
     def get_order(
         self,
-        order_id: int,
+        order_id: UUID,
         customer_id: UUID
     ) -> Optional[Dict[str, Any]]:
         """Get single order with ownership verification.
@@ -81,7 +81,7 @@ class OrderManagementService(BaseService):
 
     async def confirm_order(
         self,
-        order_id: int,
+        order_id: UUID,
         customer_id: UUID,
         should_deduct_stock: bool = True
     ) -> Dict[str, Any]:
@@ -150,7 +150,7 @@ class OrderManagementService(BaseService):
 
     def reject_order(
         self,
-        order_id: int,
+        order_id: UUID,
         customer_id: UUID,
         reason: str = "user_requested"
     ) -> Dict[str, Any]:
@@ -202,7 +202,7 @@ class OrderManagementService(BaseService):
 
     def delete_order(
         self,
-        order_id: int,
+        order_id: UUID,
         customer_id: UUID
     ) -> Dict[str, str]:
         """Permanently delete order (admin only).

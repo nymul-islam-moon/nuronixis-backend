@@ -92,14 +92,9 @@ def _get_cross_encoder_scores_hf_api(query: str, documents: List[str]) -> List[f
 
 
 def _base_query(db: Session, customer_id, category: Optional[str] = None):
-    """Base query filtered by customer, status (approved only), and optional category.
-
-    Only returns approved products (status='approved'). Pending or rejected products
-    are excluded from customer search results.
-    """
+    """Base query filtered by customer and optional category."""
     q = db.query(models.Product).filter(
         models.Product.customer_id == customer_id,
-        models.Product.status == "approved"  # Only approved products in customer search
     )
     if category:
         q = q.filter(func.lower(models.Product.category) == category.strip().lower())
@@ -179,6 +174,10 @@ async def _search_dense(
                 input=[expanded_text],
                 dimensions=EMBEDDING_DIM
             )
+            from app import convo_log
+            usage = getattr(response, "usage", None)
+            if usage is not None:
+                convo_log.record_llm(EMBEDDING_MODEL, getattr(usage, "prompt_tokens", 0), 0, kind="embedding")
             query_vector = response.data[0].embedding
 
             # Store in cache for future use
