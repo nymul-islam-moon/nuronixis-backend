@@ -58,6 +58,14 @@ NORMALIZATION RULES:
 
 ENRICHMENT RULES:
   - Generate semantic synonyms in both Bengali and English
+  - **CRITICAL — parent-type synonyms:** synonyms and keywords MUST include the generic
+    product-type words a customer would use, even when the product_name is brand- or
+    model-specific. Examples: "MacBook Air" → include "laptop", "ল্যাপটপ", "notebook";
+    "iPhone 15" → include "phone", "smartphone", "মোবাইল", "ফোন"; "Samsung QLED 55" →
+    include "tv", "television", "টিভি", "মনিটর"; "Ryzen 7800X3D" → include "processor",
+    "cpu", "প্রসেসর"; "RTX 4070" → include "graphics card", "gpu", "গ্রাফিক্স কার্ড";
+    "Bodysuits" (in Baby Shop) → include "dress", "clothing", "পোশাক". If a customer
+    types the generic word, semantic search must find this product.
   - Generate English translations for Bengali product names
   - Generate phonetic Banglish variants
   - Generate alternative spellings and common misspellings
