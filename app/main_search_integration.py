@@ -7,6 +7,7 @@ Replace the existing /api/orders/{order_id}/confirm endpoint with this implement
 Add a new /api/orders/{order_id}/confirm-batch endpoint for multi-item orders.
 """
 
+import uuid
 from fastapi import HTTPException, status, Depends
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
@@ -66,7 +67,7 @@ async def search_products_endpoint(
 
 @app.post("/api/orders/{order_id}/confirm", response_model=schemas.OrderResponse)
 async def confirm_order_with_inventory(
-    order_id: int,
+    order_id: uuid.UUID,
     customer: models.Customer = Depends(auth.get_current_customer),
     db: Session = Depends(get_db),
 ):
@@ -167,8 +168,8 @@ async def confirm_order_with_inventory(
         await send_text_message(
             profile.psid,
             reply,
-            page.META_PAGE_ID,
-            page.META_PAGE_ACCESS_TOKEN
+            page.meta_page_id,
+            page.meta_page_access_token
         )
         print(
             f"[ORDER_CONFIRM] Order {order_id} confirmed & customer notified "
@@ -191,7 +192,7 @@ async def confirm_order_with_inventory(
 
 @app.post("/api/orders/{order_id}/confirm-batch", response_model=schemas.OrderResponse)
 async def confirm_order_batch(
-    order_id: int,
+    order_id: uuid.UUID,
     customer: models.Customer = Depends(auth.get_current_customer),
     db: Session = Depends(get_db),
 ):
@@ -271,8 +272,8 @@ async def confirm_order_batch(
         await send_text_message(
             profile.psid,
             reply,
-            page.META_PAGE_ID,
-            page.META_PAGE_ACCESS_TOKEN
+            page.meta_page_id,
+            page.meta_page_access_token
         )
 
     return _serialize_order(order, profile)
@@ -344,7 +345,7 @@ def adjust_stock_manual(
 # HELPER: Existing functions (keep as-is)
 # ============================================================================
 
-def _get_owned_order(db: Session, order_id: int, customer_id):
+def _get_owned_order(db: Session, order_id: uuid.UUID, customer_id):
     """Return (Order, CustomerProfile) for an order owned by this business."""
     return (
         db.query(models.Order, models.CustomerProfile)

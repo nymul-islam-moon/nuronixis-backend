@@ -235,8 +235,12 @@ def _light_clean_query(text: str) -> str:
 
 
 def _embed(text: str) -> list[float]:
+    from app import convo_log
     client = _get_openai_client()
     response = client.embeddings.create(model=EMBEDDING_MODEL, input=[text], dimensions=EMBEDDING_DIM)
+    usage = getattr(response, "usage", None)
+    if usage is not None:
+        convo_log.record_llm(EMBEDDING_MODEL, getattr(usage, "prompt_tokens", 0), 0, kind="embedding")
     return response.data[0].embedding
 
 
@@ -367,6 +371,10 @@ async def classify_intent(db, text: str) -> dict:
             ],
             temperature=0.2,
         )
+        from app import convo_log
+        usage = getattr(response, "usage", None)
+        if usage is not None:
+            convo_log.record_llm(deployment, getattr(usage, "prompt_tokens", 0), getattr(usage, "completion_tokens", 0))
         parsed = json.loads(_strip_code_fences(response.choices[0].message.content))
         intent = parsed.get("intent")
         if intent not in VALID_INTENTS:
@@ -659,6 +667,10 @@ def generate_catalog_summary(db, customer_id):
             ],
             temperature=0.3,
         )
+        from app import convo_log
+        usage = getattr(response, "usage", None)
+        if usage is not None:
+            convo_log.record_llm(deployment, getattr(usage, "prompt_tokens", 0), getattr(usage, "completion_tokens", 0))
         parsed = json.loads(_strip_code_fences(response.choices[0].message.content))
         description_bn = parsed.get("bangla")
         description_en = parsed.get("english")
