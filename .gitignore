@@ -10,9 +10,8 @@ env/
 .env.local
 .env.*.local
 
-# But DO track .env (project convention — .env is source of truth for admin + platform Meta creds)
-# NOTE: In a public repo this should be flipped. Currently .env stays tracked per CLAUDE.md.
-!.env
+# Never commit .env — it holds admin creds, Meta app secret, and OpenAI keys.
+.env
 
 # Byte-compiled / optimized
 *.egg-info/
