@@ -24,6 +24,10 @@ Reading is fine (`cat`, `grep`, `os.getenv`). Everything else is forbidden — n
 - Group commits by section/concern, not by file or by chronology.
 - Never force-push. Never rewrite published history without explicit permission.
 
+## Docs and reports
+
+- Every `.html` file created inside this backend (including anything under `docs/`, `logs/`, or ad-hoc reports) **must use a dark theme by default** — dark background, light text, muted borders. No prefers-color-scheme toggle needed; just default-dark. This keeps generated reports consistent with how the user reviews them.
+
 ## Runtime data
 
 - `logs/messages.jsonl` — the conversation log — is gitignored. Never commit it; it grows unbounded and contains PSIDs and message content.
