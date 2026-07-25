@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 
 from app import ingest
 
-from app import auth, models, schemas
+from app import auth, models, schemas, truncation, cache
 from app.database import get_db
 from app.meta_utils import fetch_meta_page
 from app.intent import seed_static_phrases
@@ -563,4 +563,28 @@ def admin_upload_status(job_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN)
         "processed": job.processed,
         "inserted": job.processed,  # rows committed to DB (== processed; batches commit as they succeed)
         "error": job.error,
+    }
+
+
+# ==================== TRUNCATE ====================
+@router.post("/truncate")
+def admin_truncate(
+    admin: models.Admin = Depends(_ADMIN),
+    db: Session = Depends(get_db),
+):
+    """Wipe conversational and commerce data across ALL customers: products,
+    end-customer chats, carts, orders, upload jobs, intent cache, conversation
+    sessions. Preserves: admins, customers, pages + credentials, business
+    profile setup (address/hours/policy), plans, LLM subscriptions, payments,
+    audit log. Catalog summaries cleared so they regenerate on next upload."""
+    counts = truncation.wipe_all_data(db)
+    # Clear per-customer cache buckets across the board.
+    customer_ids = [row[0] for row in db.query(models.Customer.id).all()]
+    for cid in customer_ids:
+        cache.clear_customer_cache(str(cid))
+    return {
+        "status": "success",
+        "scope": "admin",
+        "customers_affected": len(customer_ids),
+        "deleted": counts,
     }
