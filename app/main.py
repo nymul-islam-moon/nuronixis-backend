@@ -23,20 +23,22 @@ from app.database import engine, get_db, Base, SessionLocal
 from app import models, auth, schemas, ingest, intent, hybrid_search, inventory, cache, rate_limiting
 from app import data_enrichment_merged
 from app.messenger import process_messaging_event, send_text_message
-from app.meta_utils import fetch_meta_page, subscribe_page_to_webhook
-from app.routers import admin
+from app.meta_utils import fetch_meta_page, subscribe_page_to_webhook, _meta_error_message
+from app.routers import admin, page
 
 load_dotenv()
 
-# pgvector's type needs the extension to exist before create_all() creates
-# tables with a vector(...) column. pg_trgm backs search.py's Layer-2 fuzzy
-# match (trigram similarity on product_name).
+# pgvector's type needs the extension to exist before create_all runs, since
+# some tables have vector(...) columns. pg_trgm backs search.py's Layer-2
+# fuzzy match (trigram similarity on product_name).
 with engine.connect() as conn:
     conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
     conn.execute(text("CREATE EXTENSION IF NOT EXISTS pg_trgm"))
     conn.commit()
 
-# Create tables
+# Schema management: no migration tool. Base.metadata.create_all() creates any
+# MISSING tables on startup — it will NOT alter existing ones. See CLAUDE.md for
+# the drop-and-recreate procedure when a column needs to change.
 Base.metadata.create_all(bind=engine)
 
 # Trigram GIN indexes for fuzzy match — need their tables to already exist, so
@@ -59,7 +61,7 @@ with engine.connect() as conn:
     conn.commit()
 
 REQUIRED_PRODUCT_COLUMNS = ["product_name", "category", "price", "stock", "description", "post_link"]
-NORMALIZE_BATCH_SIZE = 15
+NORMALIZE_BATCH_SIZE = 5
 
 # In-memory inbox of messages received via the webhook. NOT persisted — cleared
 # on restart. Newest appended last; capped to the most recent entries.
@@ -75,22 +77,30 @@ def sync_admin_from_env(db: Session):
     than by matching email."""
     admin_email = os.getenv("ADMIN_EMAIL")
     admin_password = os.getenv("ADMIN_PASSWORD")
+    admin_name = os.getenv("ADMIN_NAME")
 
     if not admin_email or not admin_password:
         print("[ADMIN SYNC] .env ADMIN_EMAIL/ADMIN_PASSWORD not set — skipping")
         return
 
+    # Single-operator system: exactly one admin row, seeded from .env.
     existing = db.query(models.Admin).first()
     if existing:
         existing.email = admin_email
         existing.password = auth.hash_password(admin_password)
+        if admin_name:
+            existing.full_name = admin_name
         db.commit()
-        print(f"[ADMIN SYNC] Admin updated from .env — email={admin_email}")
+        print(f"[ADMIN SYNC] Admin updated from .env — email={admin_email} name={admin_name!r}")
     else:
-        new_admin = models.Admin(email=admin_email, password=auth.hash_password(admin_password))
+        new_admin = models.Admin(
+            email=admin_email,
+            password=auth.hash_password(admin_password),
+            full_name=admin_name,
+        )
         db.add(new_admin)
         db.commit()
-        print(f"[ADMIN SYNC] Admin created from .env — email={admin_email}")
+        print(f"[ADMIN SYNC] Admin created from .env — email={admin_email} name={admin_name!r}")
 
 
 _admin_sync_db = SessionLocal()
@@ -107,6 +117,7 @@ app.add_exception_handler(RateLimitExceeded, rate_limiting.custom_rate_limit_exc
 
 # Include routers
 app.include_router(admin.router)  # /admin/* — admin endpoints
+app.include_router(page.router)   # /page/* — per-page operator endpoints
 
 # TODO: Include customer and public routers when migrated from main.py
 # app.include_router(customer_routes.router)
@@ -291,6 +302,8 @@ def customer_login(credentials: schemas.CustomerLogin, db: Session = Depends(get
     customer = db.query(models.Customer).filter(models.Customer.email == credentials.email).first()
     if not customer or not auth.verify_password(credentials.password, customer.password):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password.")
+    if not customer.is_active:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is deactivated. Contact admin.")
     # Clear customer's cache on login (fresh start)
     cache.clear_customer_cache(str(customer.id))
     access_token = auth.create_access_token({"email": customer.email, "type": "customer"})
@@ -306,11 +319,20 @@ def customer_dashboard(customer: models.Customer = Depends(auth.get_current_cust
             "email": customer.email,
             "name": customer.name,
             "phone": customer.phone,
-            "company_name": customer.company_name,
-            "business_type": customer.business_type,
         },
         "meta_status": "Successfully connected to Meta" if pages else "No Meta page connected",
-        "pages": [{"page_id": p.id, "page_name": p.page_name, "META_PAGE_ID": p.META_PAGE_ID, "connected": True} for p in pages],
+        "pages": [
+            {
+                "id": p.id,
+                "page_name": p.page_name,
+                "page_username": p.page_username,  # hand this to the page operator
+                "meta_page_id": p.meta_page_id,
+                "is_active": p.is_active,
+                "is_meta_connected": p.is_meta_connected,
+                "llm_enabled": p.llm_enabled,
+            }
+            for p in pages
+        ],
     }
 
 
@@ -336,116 +358,8 @@ def update_settings(
     return customer
 
 
-# --- Page/Contact Information (/api/page-info) ---
-@app.get("/api/page-info", response_model=schemas.PageInfoResponse)
-def get_page_info(customer: models.Customer = Depends(auth.get_current_customer)):
-    """Get page/contact details: owner name, phone, email, social media."""
-    return customer
-
-
-@app.put("/api/page-info", response_model=schemas.PageInfoResponse)
-def update_page_info(
-    data: schemas.PageInfoUpdate,
-    customer: models.Customer = Depends(auth.get_current_customer),
-    db: Session = Depends(get_db),
-):
-    """Update page/contact information (owner details, social media links, etc.)"""
-    for field, value in data.model_dump().items():
-        if value is not None:
-            setattr(customer, field, value)
-    db.commit()
-    db.refresh(customer)
-    return customer
-
-
-# --- Business/Storefront Information (/api/business-info) ---
-@app.get("/api/business-info", response_model=schemas.BusinessInfoResponse)
-def get_business_info(customer: models.Customer = Depends(auth.get_current_customer)):
-    """Get business/storefront info: hours, delivery, payment, address, policy, catalog summary."""
-    return customer
-
-
-@app.put("/api/business-info", response_model=schemas.BusinessInfoResponse)
-def update_business_info(
-    data: schemas.BusinessInfoUpdate,
-    customer: models.Customer = Depends(auth.get_current_customer),
-    db: Session = Depends(get_db),
-):
-    """Update business/storefront information (delivery, payment, hours, policy, etc.)"""
-    for field, value in data.model_dump().items():
-        if value is not None:
-            setattr(customer, field, value)
-    db.commit()
-    db.refresh(customer)
-    return customer
-
-
-# --- Analytics/Usage Statistics (/api/analytics) ---
-@app.get("/api/analytics", response_model=schemas.AnalyticsResponse)
-def get_analytics(customer: models.Customer = Depends(auth.get_current_customer)):
-    """Get usage analytics and statistics. [FUTURE IMPLEMENTATION]
-
-    Currently shows roadmap of what will be tracked in Phase 2.
-    """
-    return {
-        "status": "coming_soon",
-        "message": "Analytics dashboard coming in Phase 2",
-        "roadmap": {
-            "phase_1_completed": {
-                "business_info": "Full business info storage & LLM-based answering",
-                "system_control": "Master switch, weekly schedule, AI settings",
-                "contact_management": "Page details, owner info, social media"
-            },
-            "phase_2_analytics": {
-                "total_messages_received": "Count of all messages per timeframe",
-                "total_customers": "Unique customer profiles",
-                "messages_by_intent": {
-                    "business_info": "Questions about business info answered",
-                    "product_search": "Product search queries processed",
-                    "general_chat": "General greetings and small talk"
-                },
-                "response_metrics": {
-                    "avg_response_time_ms": "Average LLM response time",
-                    "cache_hit_rate": "Percentage of cached vs LLM responses",
-                    "uptime_percentage": "System availability"
-                },
-                "customer_insights": {
-                    "active_users_30d": "Customers active in last 30 days",
-                    "repeat_customers": "Customers with multiple interactions",
-                    "peak_hours": "When customers interact most"
-                },
-                "ai_performance": {
-                    "intent_classification_accuracy": "Percentage of correctly classified intents",
-                    "llm_cost_savings": "Money saved by using structured data vs LLM",
-                    "cache_savings": "API calls saved from caching"
-                }
-            },
-            "phase_3_optimization": {
-                "ai_tuning": "Fine-tune LLM prompts based on performance",
-                "automation_rules": "Auto-respond to common queries",
-                "customer_segmentation": "Different responses for different customer types",
-                "export_reports": "PDF/CSV analytics reports"
-            }
-        }
-    }
-
-
-# --- Customer messaging (in-memory, no DB) ---
-@app.get("/api/messages")
-def list_messages(customer: models.Customer = Depends(auth.get_current_customer), db: Session = Depends(get_db)):
-    # Show messages received on THIS customer's page(s), newest first.
-    my_page_ids = {p.META_PAGE_ID for p in db.query(models.Page).filter(models.Page.customer_id == customer.id).all()}
-    mine = [m for m in RECENT_MESSAGES if m["page_id"] in my_page_ids]
-    return {"count": len(mine), "messages": list(reversed(mine))}
-
-
-@app.post("/api/messages")
-def send_message(data: schemas.SendMessage, customer: models.Customer = Depends(auth.get_current_customer), db: Session = Depends(get_db)):
-    page = db.query(models.Page).filter(models.Page.customer_id == customer.id).first()
-    if not page:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No Facebook page is connected to your account.")
-    result = send_meta_message(page.META_PAGE_ID, page.META_PAGE_ACCESS_TOKEN, data.recipient_psid, data.text)
-    return {"status": "success", "sent_to": data.recipient_psid, "text": data.text, "meta_response": result}
+# Page-info, business-info, analytics, and messaging endpoints moved to /page/*
+# (see app/routers/page.py).
 
 
 # ================= ORDER MANAGEMENT (Block C — business owner) =================
@@ -502,7 +416,7 @@ def _serialize_order(order: models.Order, profile: models.CustomerProfile) -> di
     }
 
 
-def _get_owned_order(db: Session, order_id: int, customer_id):
+def _get_owned_order(db: Session, order_id: uuid.UUID, customer_id):
     """Return (Order, CustomerProfile) for an order owned by this business, or
     None if the order doesn't exist OR its profile belongs to a different
     business. The caller turns either case into a 404 so existence never leaks."""
@@ -524,374 +438,10 @@ def _resolve_page(db: Session, customer_id):
     return db.query(models.Page).filter(models.Page.customer_id == customer_id).first()
 
 
-@app.get("/api/orders", response_model=schemas.OrderListResponse)
-def list_orders(
-    status_filter: str | None = Query(None, alias="status"),
-    customer: models.Customer = Depends(auth.get_current_customer),
-    db: Session = Depends(get_db),
-):
-    """List this business's orders (optionally filtered by status), newest first.
-    Scoped to the logged-in business only — another business's orders never appear."""
-    q = (
-        db.query(models.Order, models.CustomerProfile)
-        .join(models.CustomerProfile, models.Order.customer_profile_id == models.CustomerProfile.id)
-        .filter(models.CustomerProfile.business_customer_id == customer.id)
-    )
-    if status_filter:
-        q = q.filter(models.Order.status == status_filter)
-    rows = q.order_by(models.Order.created_at.desc()).all()
-    orders = [_serialize_order(o, p) for o, p in rows]
-    return {"count": len(orders), "orders": orders}
+# Order list moved to /page/orders (see routers/page.py).
 
 
-@app.post("/api/orders/{order_id}/confirm", response_model=schemas.OrderResponse)
-async def confirm_order(
-    order_id: int,
-    customer: models.Customer = Depends(auth.get_current_customer),
-    db: Session = Depends(get_db),
-):
-    """Verify payment: pending -> confirmed, then notify the end-customer.
-
-    If is_stock_management_active=True, enforce transactional stock deduction
-    with row-level locking (SELECT ... FOR UPDATE). If stock insufficient,
-    abort and return out-of-stock error.
-    """
-    row = _get_owned_order(db, order_id, customer.id)
-    if not row:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Order not found")
-    order, profile = row
-
-    if order.status != "pending":
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Only pending orders can be confirmed, current status: {order.status}",
-        )
-
-    # Fetch merchant's stock management setting
-    merchant = db.query(models.Customer).filter(models.Customer.id == customer.id).first()
-    is_stock_management_active = merchant and merchant.is_stock_management_active
-
-    # If stock management is active, validate and deduct stock transactionally
-    if is_stock_management_active:
-        try:
-            # Begin explicit transaction with row-level locking
-            for order_item in order.items:
-                if order_item.product_id:
-                    # Row-level lock: SELECT ... FOR UPDATE
-                    locked_product = (
-                        db.query(models.Product)
-                        .filter(models.Product.id == order_item.product_id)
-                        .with_for_update()
-                        .first()
-                    )
-
-                    if not locked_product:
-                        db.rollback()
-                        raise HTTPException(
-                            status_code=status.HTTP_404_NOT_FOUND,
-                            detail=f"Product not found for order item"
-                        )
-
-                    # Check stock availability
-                    if locked_product.stock < order_item.quantity:
-                        db.rollback()
-                        raise HTTPException(
-                            status_code=status.HTTP_400_BAD_REQUEST,
-                            detail=f"Insufficient stock for {locked_product.product_name}. "
-                                   f"Available: {locked_product.stock}, Requested: {order_item.quantity}"
-                        )
-
-                    # Deduct stock
-                    locked_product.stock -= order_item.quantity
-                    db.add(locked_product)
-
-            # All items validated and stock deducted, proceed with order confirmation
-            order.status = "confirmed"
-            order.updated_at = datetime.utcnow()
-            db.commit()
-            print(f"[ORDER] Stock deduction confirmed for order_id={order.id} psid={profile.psid}", flush=True)
-
-        except HTTPException:
-            # Re-raise HTTP exceptions as-is
-            raise
-        except Exception as e:
-            db.rollback()
-            print(f"[ORDER ERROR] Stock deduction failed for order_id={order.id}: {e}", flush=True)
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Order confirmation failed: {str(e)}"
-            )
-    else:
-        # Stock management disabled: proceed without stock checks
-        order.status = "confirmed"
-        order.updated_at = datetime.utcnow()
-        db.commit()
-
-    db.refresh(order)
-
-    # Notify the customer (committed above, so a Send failure can't undo the confirm).
-    page = _resolve_page(db, customer.id)
-    if page:
-        reply = ORDER_CONFIRMED_REPLY.format(product_name=order.product_name)
-        await send_text_message(profile.psid, reply, page.META_PAGE_ID, page.META_PAGE_ACCESS_TOKEN)
-        print(f"[ORDER] Confirmed order_id={order.id} psid={profile.psid} — customer notified", flush=True)
-    else:
-        print(f"[ORDER] Confirmed order_id={order.id} psid={profile.psid} — no Page connected, customer NOT notified", flush=True)
-
-    return _serialize_order(order, profile)
-
-
-@app.post("/api/orders/{order_id}/spam", response_model=schemas.OrderResponse)
-async def spam_order(
-    order_id: int,
-    customer: models.Customer = Depends(auth.get_current_customer),
-    db: Session = Depends(get_db),
-):
-    """Reject as spam/unverified: pending -> rejected, dock trust_score by 1,
-    auto-mute at <= -3, and (unless muted) let the customer resubmit.
-
-    Resubmission (Approach B): the rejected order is kept as a permanent audit
-    record; a FRESH draft Order with the same product snapshot is created and the
-    session is flipped back to phase="checkout". _handle_checkout_flow only acts
-    on a *draft* (via _get_active_draft_order), so re-pointing at a brand-new
-    draft is the only reset that composes with Block B's existing logic — resetting
-    phase on the now-rejected order would leave _handle_checkout_flow with no draft
-    to attach the customer's next form reply to."""
-    row = _get_owned_order(db, order_id, customer.id)
-    if not row:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Order not found")
-    order, profile = row
-
-    if order.status != "pending":
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Only pending orders can be rejected, current status: {order.status}",
-        )
-
-    order.status = "rejected"
-    order.updated_at = datetime.utcnow()
-
-    current = Decimal(str(profile.trust_score if profile.trust_score is not None else 0))
-    profile.trust_score = current - Decimal("1")
-
-    # Auto-mute on crossing the threshold — log only the actual enabled->disabled
-    # transition (a further spam on an already-muted profile shouldn't re-log it).
-    was_enabled = bool(profile.bot_enabled)
-    if was_enabled and profile.trust_score <= TRUST_AUTO_DISABLE_THRESHOLD:
-        profile.bot_enabled = False
-        print(f"[TRUST] Auto-disabled bot for psid={profile.psid} — trust_score reached {profile.trust_score}", flush=True)
-
-    db.commit()
-    db.refresh(order)
-    db.refresh(profile)
-
-    # Only wire up resubmission + notify while the customer is still enabled. If
-    # they were just auto-muted (or were already muted), no fresh draft, no message.
-    if profile.bot_enabled:
-        fresh_draft = models.Order(
-            customer_profile_id=profile.id,
-            product_id=order.product_id,
-            product_name=order.product_name,   # same snapshot as the rejected order
-            price=order.price,
-            status="draft",
-        )
-        db.add(fresh_draft)
-
-        page = _resolve_page(db, customer.id)
-        if page:
-            session_row = (
-                db.query(models.ConversationSession)
-                .filter(
-                    models.ConversationSession.psid == profile.psid,
-                    models.ConversationSession.page_id == page.META_PAGE_ID,
-                )
-                .first()
-            )
-            if session_row:
-                session_row.phase = "checkout"
-                session_row.awaiting_cancel_confirmation = False
-        db.commit()
-
-        if page:
-            await send_text_message(profile.psid, ORDER_SPAM_REPLY, page.META_PAGE_ID, page.META_PAGE_ACCESS_TOKEN)
-
-    print(
-        f"[ORDER] Rejected (spam) order_id={order.id} psid={profile.psid} "
-        f"new_trust_score={profile.trust_score} bot_enabled={profile.bot_enabled}",
-        flush=True,
-    )
-    return _serialize_order(order, profile)
-
-
-@app.post("/api/orders/{order_id}/block", response_model=schemas.OrderResponse)
-def block_order(
-    order_id: int,
-    customer: models.Customer = Depends(auth.get_current_customer),
-    db: Session = Depends(get_db),
-):
-    """Manual override: immediately mute this customer (bot_enabled=False),
-    regardless of trust_score, and reject this order. No message is sent — a
-    blocked customer gets no further contact."""
-    row = _get_owned_order(db, order_id, customer.id)
-    if not row:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Order not found")
-    order, profile = row
-
-    profile.bot_enabled = False
-    order.status = "rejected"
-    order.updated_at = datetime.utcnow()
-    db.commit()
-    db.refresh(order)
-    db.refresh(profile)
-
-    print(f"[TRUST] Manually blocked psid={profile.psid} by business owner — bot_enabled=False", flush=True)
-    return _serialize_order(order, profile)
-
-
-@app.delete("/api/orders/{order_id}")
-def delete_order(
-    order_id: int,
-    customer: models.Customer = Depends(auth.get_current_customer),
-    db: Session = Depends(get_db),
-):
-    """Permanently delete an order row (data hygiene — removing test/duplicate/
-    spam-cluttered rows). Does NOT touch the CustomerProfile or its trust_score:
-    deleting a record is not a trust judgment (those come only from spam/block)."""
-    row = _get_owned_order(db, order_id, customer.id)
-    if not row:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Order not found")
-    order, _profile = row
-
-    db.delete(order)
-    db.commit()
-    print(f"[ORDER] Deleted order_id={order_id}", flush=True)
-    return {"deleted_order_id": order_id, "status": "deleted"}
-
-
-@app.get("/api/customer-profiles")
-def list_customer_profiles(
-    customer: models.Customer = Depends(auth.get_current_customer),
-    db: Session = Depends(get_db),
-):
-    """List every end-customer who has messaged this business (profiles are
-    created eagerly on first contact in Block B), with their trust standing and
-    order count — so the owner can see/manage all customers, not just those with
-    orders."""
-    profiles = (
-        db.query(models.CustomerProfile)
-        .filter(models.CustomerProfile.business_customer_id == customer.id)
-        .order_by(models.CustomerProfile.id)
-        .all()
-    )
-    result = []
-    for p in profiles:
-        order_count = db.query(models.Order).filter(models.Order.customer_profile_id == p.id).count()
-        result.append({
-            "id": p.id,
-            "psid": p.psid,
-            "name": p.name,
-            "phone": p.phone,
-            "trust_score": p.trust_score,
-            "bot_enabled": p.bot_enabled,
-            "order_count": order_count,
-        })
-    return {"count": len(result), "customer_profiles": result}
-
-
-@app.post("/api/customer-profiles/{profile_id}/reset")
-def reset_customer_profile(
-    profile_id: int,
-    customer: models.Customer = Depends(auth.get_current_customer),
-    db: Session = Depends(get_db),
-):
-    """Owner-only recovery for a muted/penalized customer — the only path back
-    from bot_enabled=False (there is no auto-recovery by design). Resets
-    trust_score to 0 and re-enables the bot."""
-    profile = (
-        db.query(models.CustomerProfile)
-        .filter(
-            models.CustomerProfile.id == profile_id,
-            models.CustomerProfile.business_customer_id == customer.id,
-        )
-        .first()
-    )
-    if not profile:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Customer profile not found")
-
-    profile.trust_score = 0
-    profile.bot_enabled = True
-    db.commit()
-    db.refresh(profile)
-
-    print(f"[TRUST] Manually reset psid={profile.psid} by business owner — trust_score=0, bot_enabled=True", flush=True)
-    return {
-        "id": profile.id,
-        "psid": profile.psid,
-        "trust_score": profile.trust_score,
-        "bot_enabled": profile.bot_enabled,
-    }
-
-
-@app.get("/api/cart/{profile_id}")
-def get_cart(
-    profile_id: int,
-    customer: models.Customer = Depends(auth.get_current_customer),
-    db: Session = Depends(get_db),
-):
-    """Get the active (non-expired) cart for a customer profile. Ownership check ensures
-    the profile belongs to the logged-in business."""
-    profile = (
-        db.query(models.CustomerProfile)
-        .filter(
-            models.CustomerProfile.id == profile_id,
-            models.CustomerProfile.business_customer_id == customer.id,
-        )
-        .first()
-    )
-    if not profile:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Customer profile not found")
-
-    cart = (
-        db.query(models.Cart)
-        .filter(models.Cart.customer_profile_id == profile_id)
-        .first()
-    )
-
-    if not cart:
-        return {"cart": None, "message": "No active cart"}
-
-    cutoff = datetime.utcnow() - timedelta(hours=12)
-    if cart.last_item_added_at < cutoff:
-        db.query(models.CartItem).filter(models.CartItem.cart_id == cart.id).delete()
-        db.delete(cart)
-        db.commit()
-        return {"cart": None, "message": "No active cart"}
-
-    items = db.query(models.CartItem).filter(models.CartItem.cart_id == cart.id).all()
-    item_list = [
-        {
-            "id": item.id,
-            "product_id": item.product_id,
-            "product_name": item.product_name,
-            "price": float(item.price),
-            "quantity": item.quantity,
-            "line_total": float(item.price * item.quantity),
-        }
-        for item in items
-    ]
-    grand_total = sum(float(item.price * item.quantity) for item in items)
-
-    return {
-        "cart": {
-            "id": cart.id,
-            "customer_profile_id": cart.customer_profile_id,
-            "items": item_list,
-            "item_count": len(item_list),
-            "grand_total": grand_total,
-            "last_item_added_at": cart.last_item_added_at,
-        },
-        "message": "Active cart",
-    }
+# All order/customer-profile/cart endpoints moved to /page/* (see routers/page.py).
 
 
 # ================= PRODUCT INGEST (customer only) =================
@@ -950,7 +500,7 @@ def _merge_product_schema(db: Session, customer_id, category_fields: dict):
     db.commit()
 
 
-def process_upload(job_id: int, customer_id, rows: list[dict], column_map: dict):
+def process_upload(job_id: uuid.UUID, customer_id, rows: list[dict], column_map: dict):
     """Background task: normalize (Azure gpt-4o) + embed (OpenAI) + store, in
     batches, then merge the per-category field schema. Runs in its own DB session."""
     db = SessionLocal()
@@ -962,6 +512,7 @@ def process_upload(job_id: int, customer_id, rows: list[dict], column_map: dict)
         category_fields = {}  # category -> ordered list of field names seen this upload
 
         for start in range(0, len(rows), NORMALIZE_BATCH_SIZE):
+            batch_index = (start // NORMALIZE_BATCH_SIZE) + 1
             batch = rows[start:start + NORMALIZE_BATCH_SIZE]
             prepared = []
             for row in batch:
@@ -983,9 +534,20 @@ def process_upload(job_id: int, customer_id, rows: list[dict], column_map: dict)
                     "attributes": attributes,
                 })
 
-            # STEP 1+2 (MERGED): Normalize + Enrich in single gpt-4o call
-            # Replaces two separate API calls (normalize_batch + enrich_batch) with one
-            merged = data_enrichment_merged.normalize_and_enrich_batch(prepared)
+            # STEP 1+2 (MERGED): Normalize + Enrich in single gpt-4o call.
+            # Any failure here is fatal for the job — no silent fallbacks (see
+            # data_enrichment_merged.normalize_and_enrich_batch). We add batch
+            # context so the admin sees exactly where it broke and which rows
+            # were already saved.
+            try:
+                merged = data_enrichment_merged.normalize_and_enrich_batch(prepared)
+            except Exception as be:
+                inserted_so_far = job.processed or 0
+                remaining_start = inserted_so_far + 1
+                raise RuntimeError(
+                    f"Batch {batch_index} failed (rows {start + 1}-{start + len(batch)} of {len(rows)}): {be}. "
+                    f"{inserted_so_far} product(s) already stored; fix the CSV and re-upload rows {remaining_start}-{len(rows)}."
+                ) from be
 
             # STEP 3: Create combined search text from original + enrichment
             search_texts = [ingest.create_combined_search_text(m) for m in merged]
@@ -1028,8 +590,6 @@ def process_upload(job_id: int, customer_id, rows: list[dict], column_map: dict)
                     # Model version tracking for audit trail and reproducibility
                     llm_model_used="gpt-4o",  # Merged normalize+enrich call uses gpt-4o
                     embedding_model_used="text-embedding-3-large",
-                    # New uploads default to pending_review (must be approved by admin)
-                    status="pending_review",
                     version=0,  # Optimistic locking version starts at 0
                 ))
 
@@ -1057,106 +617,14 @@ def process_upload(job_id: int, customer_id, rows: list[dict], column_map: dict)
         db.close()
 
 
-@app.post("/api/products/upload")
-async def upload_products(
-    file: UploadFile = File(...),
-    background_tasks: BackgroundTasks = None,
-    customer: models.Customer = Depends(auth.get_current_customer),
-    db: Session = Depends(get_db),
-):
-    raw = await file.read()
-    try:
-        df = pd.read_csv(io.BytesIO(raw))
-    except Exception as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Could not parse CSV file: {e}")
-
-    # Blank rows are dropped before anything else — not counted as errors, and row
-    # numbers in validation errors are 1-indexed from here on (row 1 = first product
-    # row after the header), matching what the seller sees in their spreadsheet.
-    df = df.dropna(how="all").reset_index(drop=True)
-
-    column_map = {c.strip().lower(): c for c in df.columns}
-    missing = [col for col in REQUIRED_PRODUCT_COLUMNS if col not in column_map]
-    if missing:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"CSV is missing required column(s): {', '.join(missing)}. "
-                   f"Required columns: {', '.join(REQUIRED_PRODUCT_COLUMNS)}.",
-        )
-
-    validation = ingest.validate_rows(df)
-    if not validation["valid"]:
-        # Full reject: no UploadJob, no LLM call, nothing touches the products table.
-        return JSONResponse(status_code=status.HTTP_400_BAD_REQUEST, content=validation)
-
-    total = len(df)
-    job = models.UploadJob(customer_id=customer.id, status="pending", total=total, processed=0)
-    db.add(job)
-    db.commit()
-    db.refresh(job)
-
-    required_column_map = {col: column_map[col] for col in REQUIRED_PRODUCT_COLUMNS}
-    if "discount_price" in column_map:
-        required_column_map["discount_price"] = column_map["discount_price"]
-    background_tasks.add_task(process_upload, job.id, customer.id, df.to_dict(orient="records"), required_column_map)
-
-    return {"job_id": job.id, "total_rows": total}
+# Product upload moved to admin router — see POST /admin/pages/{page_id}/products/upload
+# and GET /admin/upload-status/{job_id} in routers/admin.py.
 
 
-@app.get("/api/products/upload-status/{job_id}", response_model=schemas.UploadJobResponse)
-def upload_status(job_id: int, customer: models.Customer = Depends(auth.get_current_customer), db: Session = Depends(get_db)):
-    job = db.query(models.UploadJob).filter(
-        models.UploadJob.id == job_id, models.UploadJob.customer_id == customer.id
-    ).first()
-    if not job:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Upload job not found")
-    return job
+# Search endpoint moved to /page/search (see routers/page.py).
 
 
-@app.post("/api/search")
-@rate_limiting.limiter.limit(f"{rate_limiting.SEARCH_RATE_LIMIT_PER_CUSTOMER}/minute")
-@rate_limiting.limiter.limit(f"{rate_limiting.SEARCH_RATE_LIMIT_PER_IP}/minute")
-async def search_products(
-    request: Request,
-    query: str,
-    category: Optional[str] = None,
-    limit: int = 5,
-    customer: models.Customer = Depends(auth.get_current_customer),
-    db: Session = Depends(get_db),
-):
-    """Enterprise Hybrid Search with RRF, Cross-Encoder & Paid LLM Reranking.
-
-    Rate limited to prevent abuse:
-      - Per customer: {SEARCH_RATE_LIMIT_PER_CUSTOMER} requests/minute (configurable via SEARCH_RATE_LIMIT_PER_CUSTOMER)
-      - Per IP: {SEARCH_RATE_LIMIT_PER_IP} requests/minute (configurable via SEARCH_RATE_LIMIT_PER_IP)
-
-    Returns: Hybrid search results with relevance scores and match tiers.
-    """
-    if not query or not query.strip():
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Query cannot be empty"
-        )
-
-    result = await hybrid_search.search_products_hybrid(
-        db=db,
-        customer_id=customer.id,
-        query=query,
-        category=category,
-        limit=limit,
-        enable_paid_llm_reranking=True
-    )
-
-    return result
-
-
-@app.get("/api/inventory/snapshot")
-def get_inventory_snapshot(
-    customer: models.Customer = Depends(auth.get_current_customer),
-    db: Session = Depends(get_db),
-):
-    """Get current inventory snapshot for the customer's products."""
-    return inventory.get_inventory_snapshot(db, customer.id)
+# Inventory snapshot moved to /page/inventory/snapshot (see routers/page.py).
 
 
 @app.post("/api/inventory/adjust/{product_id}")
@@ -1174,209 +642,7 @@ def adjust_stock_manual(
     return {"success": True, "message": message}
 
 
-@app.get("/api/products", response_model=list[schemas.ProductResponse])
-def list_products(
-    skip: int = 0,
-    limit: int = 50,
-    customer: models.Customer = Depends(auth.get_current_customer),
-    db: Session = Depends(get_db),
-):
-    # Product.id is a UUID (v4, random) — it no longer reflects insertion order the
-    # way the old auto-increment int did, so ordering must switch to created_at.
-    # created_at alone isn't guaranteed unique (rows in the same upload batch can
-    # share a timestamp), so id is kept as a secondary sort key purely to make
-    # pagination deterministic/stable across pages, not for chronological meaning.
-    # Only return approved products (those not in pending_review or rejected status).
-    return (
-        db.query(models.Product)
-        .filter(
-            models.Product.customer_id == customer.id,
-            models.Product.status == "approved"  # Only approved products visible to customers
-        )
-        .order_by(models.Product.created_at, models.Product.id)
-        .offset(skip)
-        .limit(limit)
-        .all()
-    )
-
-
-@app.delete("/api/products/{product_id}")
-def delete_product(
-    product_id: uuid.UUID,
-    customer: models.Customer = Depends(auth.get_current_customer),
-    db: Session = Depends(get_db),
-):
-    product = (
-        db.query(models.Product)
-        .filter(models.Product.id == product_id, models.Product.customer_id == customer.id)
-        .first()
-    )
-    if not product:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
-
-    category = product.category
-    db.delete(product)
-
-    # If this was the last product in this category, drop the category from the
-    # customer's schema too — schema entries should only exist while at least one
-    # product backs them.
-    remaining = (
-        db.query(models.Product)
-        .filter(
-            models.Product.customer_id == customer.id,
-            models.Product.category == category,
-            models.Product.id != product_id,
-        )
-        .count()
-    )
-    category_removed = False
-    if remaining == 0:
-        schema_row = db.query(models.ProductSchema).filter(models.ProductSchema.customer_id == customer.id).first()
-        if schema_row and schema_row.schema and category in schema_row.schema:
-            schema_data = dict(schema_row.schema)
-            del schema_data[category]
-            schema_row.schema = schema_data
-            schema_row.updated_at = datetime.utcnow()
-            category_removed = True
-
-    db.commit()
-    return {
-        "status": "success",
-        "message": "Product deleted",
-        "deleted_product_id": product_id,
-        "category": category,
-        "category_removed": category_removed,
-    }
-
-
-@app.delete("/api/products")
-def delete_all_products(
-    customer: models.Customer = Depends(auth.get_current_customer),
-    db: Session = Depends(get_db),
-):
-    deleted = db.query(models.Product).filter(models.Product.customer_id == customer.id).delete()
-
-    # Clear (not delete) the ProductSchema row so GET /api/schema returns
-    # {"schema": {}} rather than 404 after a bulk delete.
-    schema_cleared = False
-    schema_row = db.query(models.ProductSchema).filter(models.ProductSchema.customer_id == customer.id).first()
-    if schema_row:
-        schema_row.schema = {}
-        schema_row.updated_at = datetime.utcnow()
-        schema_cleared = True
-
-    db.commit()
-    return {
-        "status": "success",
-        "message": f"Deleted {deleted} product(s)",
-        "deleted_count": deleted,
-        "schema_cleared": schema_cleared,
-    }
-
-
-@app.patch("/api/products/{product_id}/price-stock", response_model=schemas.ProductResponse)
-def update_product_price_stock(
-    product_id: uuid.UUID,
-    update: schemas.PriceStockUpdate,
-    customer: models.Customer = Depends(auth.get_current_customer),
-    db: Session = Depends(get_db),
-):
-    """[CUSTOMER] Lightweight price/stock-only update (no LLM, no embeddings).
-
-    ONLY updates price and/or stock columns directly in the database.
-    NEVER triggers normalize, enrich, or embedding generation.
-    NEVER modifies search_text, embedding, or enriched_metadata.
-    Uses optimistic locking for concurrent updates (version-based, automatic retry).
-
-    Input:
-      - price: optional number >= 0
-      - stock: optional integer >= 0
-
-    Returns: Updated product record (including new version)
-
-    Note: This endpoint uses optimistic locking with retry for stock updates.
-    If high contention occurs, returns 429 (Too Many Requests) suggesting retry.
-    """
-    if update.price is None and update.stock is None:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="At least one of 'price' or 'stock' must be provided"
-        )
-
-    max_retries = 3
-    for attempt in range(max_retries):
-        try:
-            # Step 1: Find product (customer-scoped, must be approved to update)
-            product = (
-                db.query(models.Product)
-                .filter(
-                    models.Product.id == product_id,
-                    models.Product.customer_id == customer.id,
-                    models.Product.status == "approved"  # Only approved products can be updated
-                )
-                .first()
-            )
-
-            if not product:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail="Product not found or not approved for editing"
-                )
-
-            current_version = product.version
-            new_price = update.price if update.price is not None else product.price
-            new_stock = update.stock if update.stock is not None else product.stock
-
-            # Step 2: Attempt optimistic update with version check
-            rows_updated = (
-                db.query(models.Product)
-                .filter(
-                    models.Product.id == product_id,
-                    models.Product.version == current_version
-                )
-                .update({
-                    models.Product.price: new_price,
-                    models.Product.stock: new_stock,
-                    models.Product.version: current_version + 1,
-                    models.Product.updated_at: datetime.utcnow()
-                })
-            )
-            db.commit()
-
-            # Step 3: Check if update succeeded
-            if rows_updated == 1:
-                # Fetch updated product to return
-                updated_product = (
-                    db.query(models.Product)
-                    .filter(models.Product.id == product_id)
-                    .first()
-                )
-                print(
-                    f"[PRICE_STOCK_UPDATE] Product {product_id}: "
-                    f"price={updated_product.price}, stock={updated_product.stock}, "
-                    f"version={updated_product.version}",
-                    flush=True
-                )
-                return updated_product
-
-            # Step 4: Conflict detected (rows_updated == 0), retry
-            db.rollback()
-            if attempt < max_retries - 1:
-                time.sleep((10 + random.randint(0, 40)) / 1000.0)  # 10-50ms backoff
-
-        except Exception as e:
-            db.rollback()
-            print(f"[PRICE_STOCK_UPDATE] Error: {e}", flush=True)
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Failed to update product: {str(e)}"
-            )
-
-    # All retries exhausted
-    raise HTTPException(
-        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-        detail="Product is under high contention. Please retry your update."
-    )
+# Product list/delete/patch endpoints moved to /page/products* (see routers/page.py).
 
 
 @app.get("/api/product-schema-template")
@@ -1413,35 +679,12 @@ def get_product_schema_template():
     }
 
 
-@app.get("/api/cache/stats")
-def get_my_cache_stats(customer: models.Customer = Depends(auth.get_current_customer)):
-    """[CUSTOMER] View your search cache statistics.
-
-    Shows hit rate, how many searches are cached, etc.
-    Higher hit_rate_percent = fewer API calls = faster & cheaper.
-    """
-    return cache.get_customer_cache_stats(str(customer.id))
+# Cache endpoints moved to /page/cache/* (see routers/page.py).
 
 
-@app.post("/api/cache/clear")
-def clear_my_cache(customer: models.Customer = Depends(auth.get_current_customer)):
-    """[CUSTOMER] Clear your search cache.
-
-    Use this to start fresh. Next searches will call API (slower, but fresh results).
-    """
-    cache.clear_customer_cache(str(customer.id))
-    return {"status": "cleared", "message": "Your cache has been cleared"}
+# Schema endpoint moved to /page/schema (see routers/page.py).
 
 
-@app.get("/api/schema", response_model=schemas.SchemaResponse)
-def get_schema(customer: models.Customer = Depends(auth.get_current_customer), db: Session = Depends(get_db)):
-    schema_row = db.query(models.ProductSchema).filter(models.ProductSchema.customer_id == customer.id).first()
-    if not schema_row:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No product schema yet — upload products first.")
-    return schema_row
-
-
-# ================= MESSENGER WEBHOOK (public — called by Meta) =================
 @app.get("/webhook")
 def webhook_verify(
     hub_mode: str = Query(None, alias="hub.mode"),
