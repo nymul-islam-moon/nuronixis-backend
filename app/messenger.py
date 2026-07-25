@@ -17,6 +17,52 @@ from app import models, search, intent, orders, convo_log
 GATED_REPLY_BN = "দুঃখিত, এই মুহূর্তে আমরা আপনার বার্তার উত্তর দিতে পারছি না। শীঘ্রই আবার চেষ্টা করুন।"
 
 
+# Category anchors — each group is one concept expressed across English, Bangla,
+# and Banglish. If any variant appears in the query, we look for a customer
+# category matching any variant from the SAME group. Stops "baby dress" from
+# bleeding into "Women's Floral Print Summer Maxi Dress".
+_CATEGORY_ANCHOR_GROUPS = [
+    ["baby", "infant", "শিশু", "বেবি"],
+    ["kid", "kids", "children", "child", "বাচ্চা"],
+    ["women", "woman", "ladies", "female", "মহিলা", "মেয়ে"],
+    ["men", "man", "male", "gents", "পুরুষ", "ছেলে"],
+    ["grocery", "food", "গ্রোসারি", "খাবার", "খাদ্য"],
+    ["beauty", "cosmetic", "skincare", "সৌন্দর্য"],
+    ["computer", "pc", "laptop", "কম্পিউটার", "ল্যাপটপ"],
+    ["clothing", "clothes", "dress", "shirt", "পোশাক", "কাপড়"],
+]
+
+
+def _detect_target_category(db, customer_id, query_text: str) -> str | None:
+    """If the query contains an anchor from a concept group AND exactly one of
+    the customer's categories matches any variant in the SAME group, return that
+    category name. Multiple/zero matches → None (don't guess)."""
+    if not query_text:
+        return None
+    q_low = query_text.lower()
+    hit_group: list[str] | None = None
+    for group in _CATEGORY_ANCHOR_GROUPS:
+        if any(v in q_low for v in group):
+            hit_group = group
+            break
+    if hit_group is None:
+        return None
+    rows = (
+        db.query(models.Product.category)
+        .filter(models.Product.customer_id == customer_id)
+        .distinct()
+        .all()
+    )
+    matches = set()
+    for (cat,) in rows:
+        cat_low = (cat or "").lower()
+        if any(v in cat_low for v in hit_group):
+            matches.add(cat)
+    if len(matches) == 1:
+        return next(iter(matches))
+    return None
+
+
 def _llm_gate_check(db, page: models.Page) -> tuple[bool, str]:
     """Return (ok, reason). Runs BEFORE any LLM/embedding call in the webhook
     to prevent spending tokens on messages we can't or shouldn't answer.
@@ -889,11 +935,14 @@ async def process_messaging_event(event: dict, page_id: str):
 
             else:  # product_search
                 search_query = intent_result["normalized_query"]
+                target_category = _detect_target_category(db, customer_id, text)
+                if target_category:
+                    print(f"[CATEGORY ANCHOR] query={text!r} -> filter category={target_category!r}", flush=True)
                 # Use pre-loaded search results if available (from Stage 1.5b), otherwise search again
                 if "search_results" in intent_result and intent_result["search_results"]:
                     result = {"results": intent_result["search_results"], "tier": "found"}
                 else:
-                    result = await search.search_products(db, customer_id, search_query, limit=3)
+                    result = await search.search_products(db, customer_id, search_query, category=target_category, limit=3)
 
                 if result["tier"] == "choose":
                     names = "\n".join(
