@@ -20,7 +20,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Query, status
 from sqlalchemy import func, case
 from sqlalchemy.orm import Session
 
-from app import auth, models, schemas, hybrid_search, inventory, cache, rate_limiting
+from app import auth, models, schemas, hybrid_search, inventory, cache, rate_limiting, truncation
 from app.database import get_db
 from app.messenger import send_text_message
 
@@ -696,6 +696,27 @@ def delete_product(
         "message": "Product deleted",
         "deleted_product_id": product_id,
         "category": category,
+    }
+
+
+# ==================== TRUNCATE ====================
+@router.post("/truncate")
+def page_truncate(
+    page: models.Page = Depends(auth.get_current_page),
+    db: Session = Depends(get_db),
+):
+    """Wipe every product, end-customer chat, cart, order, upload job, and
+    conversation session belonging to this page's customer. Keeps the page
+    itself, credentials, business setup (address/hours/policy), and billing.
+    Catalog summary is cleared so the next upload regenerates it fresh."""
+    counts = truncation.wipe_customer_data(db, page.customer_id)
+    cache.clear_customer_cache(str(page.customer_id))
+    return {
+        "status": "success",
+        "scope": "page",
+        "page_id": str(page.id),
+        "customer_id": str(page.customer_id),
+        "deleted": counts,
     }
 
 
