@@ -978,19 +978,55 @@ async def process_messaging_event(event: dict, page_id: str):
                     reply = _build_product_reply(p, header, lang)
                     intent.set_last_search_results(db, sender_psid, page_id, result["results"])
                 else:  # tier == "none"
-                    catalog_summary = _get_catalog_summary(db, customer_id, lang)
-                    if lang == "en":
-                        reply = (
-                            f"This exact item isn't available right now, but don't worry! 😊\n\n"
-                            f"{catalog_summary}\n\n"
-                            f"Looking for anything from this list? Let us know!"
+                    # If the query anchored to a category we have products in
+                    # (e.g. "gaming pc" → Computer Related), list a few top items
+                    # from that category instead of the generic catalog summary.
+                    # Turns "we don't have this" into a useful upsell — customer
+                    # asking for a pre-built gaming PC can see the components.
+                    category_items = []
+                    if target_category:
+                        category_items = (
+                            db.query(models.Product)
+                            .filter(
+                                models.Product.customer_id == customer_id,
+                                models.Product.category == target_category,
+                            )
+                            .order_by(models.Product.stock.desc(), models.Product.id)
+                            .limit(6)
+                            .all()
                         )
+
+                    if category_items:
+                        lines = "\n".join(
+                            f"- {p.product_name} (৳{format_currency(p.price)})" for p in category_items
+                        )
+                        if lang == "en":
+                            reply = (
+                                f"We don't have that exact item, but here's what we have in {target_category}:\n"
+                                f"{lines}\n\n"
+                                f"Would any of these help?"
+                            )
+                        else:
+                            reply = (
+                                f"ঠিক এই পণ্যটি আমাদের কাছে নেই, তবে {target_category} ক্যাটাগরিতে আমাদের কাছে আছে:\n"
+                                f"{lines}\n\n"
+                                f"এর মধ্যে কিছু আপনার কাজে আসবে?"
+                            )
+                        convo_log.set_path(f"intent:product_search:tier=none:cat_upsell={target_category}")
                     else:
-                        reply = (
-                            f"এই মুহূর্তে ঠিক এই পণ্যটি আমাদের কাছে নেই, তবে দুঃখিত হবেন না! 😊\n\n"
-                            f"{catalog_summary}\n\n"
-                            f"এর মধ্যে থেকে কিছু খুঁজছেন কি, বলুন সাহায্য করি!"
-                        )
+                        catalog_summary = _get_catalog_summary(db, customer_id, lang)
+                        if lang == "en":
+                            reply = (
+                                f"This exact item isn't available right now, but don't worry! 😊\n\n"
+                                f"{catalog_summary}\n\n"
+                                f"Looking for anything from this list? Let us know!"
+                            )
+                        else:
+                            reply = (
+                                f"এই মুহূর্তে ঠিক এই পণ্যটি আমাদের কাছে নেই, তবে দুঃখিত হবেন না! 😊\n\n"
+                                f"{catalog_summary}\n\n"
+                                f"এর মধ্যে থেকে কিছু খুঁজছেন কি, বলুন সাহায্য করি!"
+                            )
 
             print(f"[REPLY] to={sender_psid} query={text!r} intent={intent_result['intent']} reply={reply!r}", flush=True)
             await send_text_message(sender_psid, reply, page_id, access_token)
