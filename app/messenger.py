@@ -2,13 +2,58 @@ from decimal import Decimal
 from datetime import datetime, timedelta
 import json
 import os
+import uuid
 
 import httpx
 from sqlalchemy.exc import IntegrityError
 from openai import AzureOpenAI
 
 from app.database import SessionLocal
-from app import models, search, intent, orders
+from app import models, search, intent, orders, convo_log
+
+# Canned Bangla reply used when the LLM pre-flight gate blocks a page (page
+# inactive, customer inactive, subscription expired/suspended, no products
+# uploaded yet, etc.). Matches the tone of other in-app apology messages.
+GATED_REPLY_BN = "দুঃখিত, এই মুহূর্তে আমরা আপনার বার্তার উত্তর দিতে পারছি না। শীঘ্রই আবার চেষ্টা করুন।"
+
+
+def _llm_gate_check(db, page: models.Page) -> tuple[bool, str]:
+    """Return (ok, reason). Runs BEFORE any LLM/embedding call in the webhook
+    to prevent spending tokens on messages we can't or shouldn't answer.
+    Fail order (short-circuit on first fail): customer_inactive → page_inactive
+    → llm_disabled → llm_expired → subscription_<status> → no_products."""
+    customer = page.customer
+    if customer is None or not customer.is_active:
+        return False, "customer_inactive"
+    if not page.is_active:
+        return False, "page_inactive"
+    if not page.llm_enabled:
+        return False, "llm_disabled"
+    if page.llm_expires_at is not None and page.llm_expires_at < datetime.utcnow():
+        return False, "llm_expired"
+
+    sub = (
+        db.query(models.LLMSubscription)
+        .filter(models.LLMSubscription.page_id == page.id)
+        .order_by(models.LLMSubscription.created_at.desc())
+        .first()
+    )
+    if sub is None:
+        return False, "no_subscription"
+    if sub.status != "active":
+        return False, f"subscription_{sub.status}"
+    if sub.expires_at is not None and sub.expires_at < datetime.utcnow():
+        return False, "subscription_expired"
+
+    product_count = (
+        db.query(models.Product)
+        .filter(models.Product.customer_id == page.customer_id)
+        .count()
+    )
+    if product_count == 0:
+        return False, "no_products"
+
+    return True, "ok"
 
 async def _answer_business_info_query(page: models.Page, user_question: str, lang: str | None) -> str:
     """Answer a business_info query by passing full business settings to LLM.
@@ -66,7 +111,7 @@ Customer Question: {user_question}"""
             temperature=0.3,
         )
         reply = response.choices[0].message.content.strip()
-        print(f"[BUSINESS_INFO] LLM answered customer_id={customer.id} question={user_question[:50]!r}", flush=True)
+        print(f"[BUSINESS_INFO] LLM answered page_id={page.id} customer_id={page.customer_id} question={user_question[:50]!r}", flush=True)
         return reply
     except Exception as e:
         print(f"[BUSINESS_INFO] LLM call failed: {e}", flush=True)
@@ -91,15 +136,6 @@ CANCEL_EXPLICIT_KEYWORDS = {"cancel", "বাতিল"}
 ATTACHMENT_REDIRECT_REPLY_BN = "ছবি বা ফাইলের বদলে লিখে বলুন কী খুঁজছেন — যেমন পণ্যের নাম বা ধরন। এতে আমরা আরও দ্রুত সাহায্য করতে পারব! 😊"
 ATTACHMENT_REDIRECT_REPLY_EN = "Instead of a photo or file, please type what you're looking for — like a product name or category. We can help you faster that way! 😊"
 
-# Sample media for the "test image" / "test video" / "test file" commands.
-# Replace these with your own publicly reachable URLs (Meta's servers must be
-# able to fetch them directly, no auth/redirect gating). Meta's attachment
-# size limit is 25 MB — all three are well under that.
-SAMPLE_IMAGE_URL = "https://www.w3schools.com/w3images/lights.jpg"
-SAMPLE_VIDEO_URL = "https://sample-videos.com/video321/mp4/144/big_buck_bunny_144p_1mb.mp4"
-SAMPLE_FILE_URL = "https://www.africau.edu/images/default/sample.pdf"
-
-
 async def send_text_message(recipient_psid: str, message_text: str, page_id: str, access_token: str) -> dict:
     """Send a text message to a Messenger user via the Send API, using the
     page credentials resolved from the DB for the page that received the event."""
@@ -120,40 +156,11 @@ async def send_text_message(recipient_psid: str, message_text: str, page_id: str
     if resp.status_code == 200:
         body = resp.json()
         print(f"[SEND OK] to={recipient_psid} message_id={body.get('message_id')}", flush=True)
+        convo_log.record_outbound(message_text, kind="text")
         return body
 
     print(f"[SEND ERROR] to={recipient_psid} status={resp.status_code} body={resp.text}", flush=True)
-    return {"error": resp.text}
-
-
-async def send_attachment(recipient_psid: str, attachment_type: str, file_url: str, page_id: str, access_token: str) -> dict:
-    """Send an image/video/file/audio attachment via the Send API, using the
-    page credentials resolved from the DB for the page that received the event."""
-    url = f"https://graph.facebook.com/v25.0/{page_id}/messages"
-    payload = {
-        "recipient": {"id": recipient_psid},
-        "messaging_type": "RESPONSE",
-        "message": {
-            "attachment": {
-                "type": attachment_type,
-                "payload": {"url": file_url, "is_reusable": True},
-            }
-        },
-    }
-
-    try:
-        async with httpx.AsyncClient(timeout=15) as client:
-            resp = await client.post(url, params={"access_token": access_token}, json=payload)
-    except Exception as e:
-        print(f"[SEND ATTACHMENT] to={recipient_psid} type={attachment_type} exception={e}", flush=True)
-        return {"error": str(e)}
-
-    if resp.status_code == 200:
-        body = resp.json()
-        print(f"[SEND ATTACHMENT] to={recipient_psid} type={attachment_type} message_id={body.get('message_id')}", flush=True)
-        return body
-
-    print(f"[SEND ATTACHMENT] to={recipient_psid} type={attachment_type} status={resp.status_code} body={resp.text}", flush=True)
+    convo_log.record_outbound(message_text, kind="text", extra={"send_error": resp.text, "status": resp.status_code})
     return {"error": resp.text}
 
 
@@ -199,7 +206,7 @@ def _build_product_reply(p: dict, header: str, lang: str | None = None) -> str:
     return reply
 
 
-def _get_active_draft_order(db, profile_id: int):
+def _get_active_draft_order(db, profile_id: uuid.UUID):
     """Return the most recent 'draft' Order for a CustomerProfile, or None. There
     should normally be at most one draft at a time — sorting by created_at desc
     is defensive against weird retry cases where two drafts co-exist."""
@@ -483,12 +490,30 @@ async def process_messaging_event(event: dict, page_id: str):
 
     db = SessionLocal()
     try:
-        page = db.query(models.Page).filter(models.Page.META_PAGE_ID == page_id).first()
+        page = db.query(models.Page).filter(models.Page.meta_page_id == page_id).first()
         if not page:
             print(f"[WEBHOOK] Unregistered page_id={page_id} — no matching customer, message dropped", flush=True)
             return
         customer_id = page.customer_id
-        access_token = page.META_PAGE_ACCESS_TOKEN
+        access_token = page.meta_page_access_token
+
+        convo_log.start_event(
+            customer_id=customer_id,
+            page_id=page_id,
+            psid=sender_psid,
+            inbound_text=message.get("text"),
+            mid=message.get("mid"),
+        )
+
+        # LLM pre-flight gate: check customer/page/subscription/product-count
+        # before spending any LLM tokens. On fail, send a single canned Bangla
+        # apology and stop — no intent classify, no embedding, no product search.
+        gate_ok, gate_reason = _llm_gate_check(db, page)
+        if not gate_ok:
+            print(f"[GATE BLOCKED] page={page_id} psid={sender_psid} reason={gate_reason}", flush=True)
+            convo_log.set_path(f"gated:{gate_reason}")
+            await send_text_message(sender_psid, GATED_REPLY_BN, page_id, access_token)
+            return
 
         # Eager profile create + bot-enabled gate — Block B Part 2. Runs BEFORE
         # any other logic (attachment, test-bot commands, follow-up, intent
@@ -544,23 +569,95 @@ async def process_messaging_event(event: dict, page_id: str):
                 await send_text_message(sender_psid, reply, page_id, access_token)
             return
 
-        # CASE B — text, including test-bot commands and product search
+        # CASE B — text (product search, checkout, follow-ups, business info)
         if message.get("text"):
             text = message["text"]
-            command = text.strip().lower()
-            if command == "test image":
-                await send_attachment(sender_psid, "image", SAMPLE_IMAGE_URL, page_id, access_token)
-            elif command == "test video":
-                await send_attachment(sender_psid, "video", SAMPLE_VIDEO_URL, page_id, access_token)
-            elif command == "test file":
-                await send_attachment(sender_psid, "file", SAMPLE_FILE_URL, page_id, access_token)
-            elif command == "test emoji":
-                await send_text_message(sender_psid, "Here you go! \U0001F600\U0001F44D❤️\U0001F389\U0001F525", page_id, access_token)
-            else:
-                # --- Checkout-lock guard (Block B Parts 5+6) ---
-                # If the customer is mid-checkout with a draft order, form parsing
-                # and cancel handling take priority over every intent branch below.
-                session_row = (
+            # --- Checkout-lock guard (Block B Parts 5+6) ---
+            # If the customer is mid-checkout with a draft order, form parsing
+            # and cancel handling take priority over every intent branch below.
+            session_row = (
+                db.query(models.ConversationSession)
+                .filter(
+                    models.ConversationSession.psid == sender_psid,
+                    models.ConversationSession.page_id == page_id,
+                )
+                .first()
+            )
+            if session_row and session_row.phase == "checkout":
+                active_draft = _get_active_draft_order(db, profile.id)
+                if active_draft:
+                    handled = await _handle_checkout_flow(
+                        db, profile, session_row, active_draft, sender_psid,
+                        page_id, access_token, customer_id, text,
+                    )
+                    if handled:
+                        return
+
+            # Checked FIRST, before any intent classification — session-specific context
+            # (what was just shown to THIS customer), not a general language pattern.
+            followup_result = await intent.try_resolve_followup(db, sender_psid, page_id, text)
+            if followup_result:
+                session_info = intent.get_or_update_session(db, sender_psid, page_id, customer_id, "product_search")
+                lang = session_info.get("preferred_language")
+                p = followup_result["results"][0]
+                header = _t(lang, "হ্যাঁ! আমরা এটি পেয়েছি ✅", "Yes! We have this ✅")
+                reply = _build_product_reply(p, header, lang)
+                # Deliberately do NOT overwrite last_search_results here — it must keep
+                # holding the ORIGINAL multi-item list so a later "expensive" after "cheap"
+                # still resolves against all the original options, not just the one just shown.
+                print(f"[REPLY] to={sender_psid} query={text!r} intent=followup reply={reply!r}", flush=True)
+                await send_text_message(sender_psid, reply, page_id, access_token)
+                return
+
+            intent_result = await intent.classify_intent(db, text)
+            session_info = intent.get_or_update_session(
+                db, sender_psid, page_id, customer_id, intent_result["intent"]
+            )
+            # Locked in permanently by get_or_update_session on the first "switch_to_english"
+            # message; None means default Bangla. Every branch below picks its template off this.
+            lang = session_info.get("preferred_language")
+
+            if intent_result["intent"] == "greeting":
+                if session_info["is_new_session"]:
+                    catalog_summary = _get_catalog_summary(db, customer_id, lang)
+                    if lang == "en":
+                        reply = f"Hello! {catalog_summary}\n\nWhat are you looking for today?"
+                    else:
+                        opener = intent_result.get("cached_reply") or "স্বাগতম!"
+                        reply = f"{opener} {catalog_summary}\n\nআজ কী খুঁজছেন?"
+                else:
+                    reply = _t(lang, "হ্যাঁ বলুন, আর কিছু খুঁজছেন? 😊", "Yes, tell me — anything else you're looking for? 😊")
+
+            elif intent_result["intent"] == "switch_to_english":
+                # Always English — this IS the confirmation of the switch itself.
+                reply = intent_result.get("cached_reply") or "Sure! I'll continue in English from now."
+
+            elif intent_result["intent"] == "identity_probe":
+                if lang == "en":
+                    reply = "We're always here to help! 😊 What are you looking for today?"
+                else:
+                    reply = intent_result.get("cached_reply") or "আমরা সবসময় আপনার সেবায় আছি! 😊 আজ কী খুঁজছেন বলুন, সাহায্য করি!"
+
+            elif intent_result["intent"] == "business_info":
+                reply = await _answer_business_info_query(page, text, lang)
+
+            elif intent_result["intent"] == "off_topic":
+                if lang == "en":
+                    reply = "We're mainly here to help you find products! Looking for something?"
+                else:
+                    reply = intent_result.get("cached_reply") or "আমরা মূলত পণ্য বিক্রি নিয়ে সাহায্য করি! কিছু খুঁজছেন কি?"
+
+            elif intent_result["intent"] == "unrecognized":
+                catalog_summary = _get_catalog_summary(db, customer_id, lang)
+                if lang == "en":
+                    reply = f"I couldn't quite understand that. 😊\n\n{catalog_summary}\n\nLet us know what you're looking for!"
+                else:
+                    reply = f"আমি ঠিক বুঝতে পারলাম না। 😊\n\n{catalog_summary}\n\nকী খুঁজছেন বলুন!"
+
+            elif intent_result["intent"] == "order_intent":
+                # Resolve which product from session memory. session_row was set above the
+                # checkout-lock guard only when it existed — reload defensively.
+                session_row_now = (
                     db.query(models.ConversationSession)
                     .filter(
                         models.ConversationSession.psid == sender_psid,
@@ -568,352 +665,270 @@ async def process_messaging_event(event: dict, page_id: str):
                     )
                     .first()
                 )
-                if session_row and session_row.phase == "checkout":
-                    active_draft = _get_active_draft_order(db, profile.id)
-                    if active_draft:
-                        handled = await _handle_checkout_flow(
-                            db, profile, session_row, active_draft, sender_psid,
-                            page_id, access_token, customer_id, text,
-                        )
-                        if handled:
-                            return
+                quantity = intent_result.get("quantity", 1)
 
-                # Checked FIRST, before any intent classification — session-specific context
-                # (what was just shown to THIS customer), not a general language pattern.
-                followup_result = await intent.try_resolve_followup(db, sender_psid, page_id, text)
-                if followup_result:
-                    session_info = intent.get_or_update_session(db, sender_psid, page_id, customer_id, "product_search")
-                    lang = session_info.get("preferred_language")
-                    p = followup_result["results"][0]
-                    header = _t(lang, "হ্যাঁ! আমরা এটি পেয়েছি ✅", "Yes! We have this ✅")
-                    reply = _build_product_reply(p, header, lang)
-                    # Deliberately do NOT overwrite last_search_results here — it must keep
-                    # holding the ORIGINAL multi-item list so a later "expensive" after "cheap"
-                    # still resolves against all the original options, not just the one just shown.
-                    print(f"[REPLY] to={sender_psid} query={text!r} intent=followup reply={reply!r}", flush=True)
-                    await send_text_message(sender_psid, reply, page_id, access_token)
-                    return
+                # ---- PRODUCT MATCH FIX (Bug 2) ----
+                # Before using session memory, check if the message itself is a bare product name
+                print(f"[ORDER_INTENT] Checking direct match for: {text!r} customer={customer_id}", flush=True)
+                direct_match = await _check_direct_product_match(db, text, customer_id)
+                print(f"[ORDER_INTENT] Direct match result: {direct_match is not None}", flush=True)
+                chosen = None
 
-                intent_result = await intent.classify_intent(db, text)
-                session_info = intent.get_or_update_session(
-                    db, sender_psid, page_id, customer_id, intent_result["intent"]
-                )
-                # Locked in permanently by get_or_update_session on the first "switch_to_english"
-                # message; None means default Bangla. Every branch below picks its template off this.
-                lang = session_info.get("preferred_language")
-
-                if intent_result["intent"] == "greeting":
-                    if session_info["is_new_session"]:
-                        catalog_summary = _get_catalog_summary(db, customer_id, lang)
-                        if lang == "en":
-                            reply = f"Hello! {catalog_summary}\n\nWhat are you looking for today?"
-                        else:
-                            opener = intent_result.get("cached_reply") or "স্বাগতম!"
-                            reply = f"{opener} {catalog_summary}\n\nআজ কী খুঁজছেন?"
-                    else:
-                        reply = _t(lang, "হ্যাঁ বলুন, আর কিছু খুঁজছেন? 😊", "Yes, tell me — anything else you're looking for? 😊")
-
-                elif intent_result["intent"] == "switch_to_english":
-                    # Always English — this IS the confirmation of the switch itself.
-                    reply = intent_result.get("cached_reply") or "Sure! I'll continue in English from now."
-
-                elif intent_result["intent"] == "identity_probe":
-                    if lang == "en":
-                        reply = "We're always here to help! 😊 What are you looking for today?"
-                    else:
-                        reply = intent_result.get("cached_reply") or "আমরা সবসময় আপনার সেবায় আছি! 😊 আজ কী খুঁজছেন বলুন, সাহায্য করি!"
-
-                elif intent_result["intent"] == "business_info":
-                    reply = await _answer_business_info_query(page, text, lang)
-
-                elif intent_result["intent"] == "off_topic":
-                    if lang == "en":
-                        reply = "We're mainly here to help you find products! Looking for something?"
-                    else:
-                        reply = intent_result.get("cached_reply") or "আমরা মূলত পণ্য বিক্রি নিয়ে সাহায্য করি! কিছু খুঁজছেন কি?"
-
-                elif intent_result["intent"] == "unrecognized":
-                    catalog_summary = _get_catalog_summary(db, customer_id, lang)
-                    if lang == "en":
-                        reply = f"I couldn't quite understand that. 😊\n\n{catalog_summary}\n\nLet us know what you're looking for!"
-                    else:
-                        reply = f"আমি ঠিক বুঝতে পারলাম না। 😊\n\n{catalog_summary}\n\nকী খুঁজছেন বলুন!"
-
-                elif intent_result["intent"] == "order_intent":
-                    # Resolve which product from session memory. session_row was set above the
-                    # checkout-lock guard only when it existed — reload defensively.
-                    session_row_now = (
-                        db.query(models.ConversationSession)
-                        .filter(
-                            models.ConversationSession.psid == sender_psid,
-                            models.ConversationSession.page_id == page_id,
-                        )
-                        .first()
-                    )
-                    quantity = intent_result.get("quantity", 1)
-
-                    # ---- PRODUCT MATCH FIX (Bug 2) ----
-                    # Before using session memory, check if the message itself is a bare product name
-                    print(f"[ORDER_INTENT] Checking direct match for: {text!r} customer={customer_id}", flush=True)
-                    direct_match = await _check_direct_product_match(db, text, customer_id)
-                    print(f"[ORDER_INTENT] Direct match result: {direct_match is not None}", flush=True)
-                    chosen = None
-
-                    if direct_match:
-                        # Message directly matches a product (no purchase language) — use it instead of session memory
-                        chosen = direct_match
-                        print(f"[SEARCH] direct_product_match found: {chosen['product_name']!r}", flush=True)
-                    else:
-                        # No direct match — fall back to session memory as usual
-                        last_products = _session_last_products(session_row_now)
-                        if not last_products:
-                            reply = "কোন পণ্যটি cart-এ যোগ করতে চান, তার নাম বলুন।"
-                            print(f"[REPLY] to={sender_psid} query={text!r} intent=order_intent reply={reply!r}", flush=True)
-                            await send_text_message(sender_psid, reply, page_id, access_token)
-                            return
-                        if len(last_products) > 1:
-                            # Ambiguous — ask which one instead of guessing.
-                            names = "\n".join(
-                                f"- {p['product_name']} (৳{format_currency(p['price'])})" for p in last_products
-                            )
-                            reply = _t(
-                                lang,
-                                f"কোনটি cart-এ যোগ করতে চান?\n{names}",
-                                f"Which one would you like to add to cart?\n{names}",
-                            )
-                            print(f"[REPLY] to={sender_psid} query={text!r} intent=order_intent reply={reply!r}", flush=True)
-                            await send_text_message(sender_psid, reply, page_id, access_token)
-                            return
-
-                        chosen = last_products[0]
-
-
-                    price_snapshot = chosen.get("discount_price") if chosen.get("discount_price") is not None else chosen.get("price")
-
-                    cart = (
-                        db.query(models.Cart)
-                        .filter(models.Cart.customer_profile_id == profile.id)
-                        .first()
-                    )
-
-                    if cart is None:
-                        cart = models.Cart(
-                            customer_profile_id=profile.id,
-                            last_item_added_at=datetime.utcnow()
-                        )
-                        db.add(cart)
-                        db.commit()
-                        db.refresh(cart)
-                    else:
-                        cart.last_item_added_at = datetime.utcnow()
-                        db.commit()
-
-                    cart_item = models.CartItem(
-                        cart_id=cart.id,
-                        product_id=chosen.get("id"),
-                        product_name=chosen.get("product_name") or "",
-                        price=Decimal(str(price_snapshot)) if price_snapshot is not None else Decimal("0"),
-                        quantity=quantity,
-                    )
-                    db.add(cart_item)
-                    db.commit()
-
-                    all_items = db.query(models.CartItem).filter(models.CartItem.cart_id == cart.id).all()
-                    item_lines = "\n".join(
-                        f"- {i.product_name} x{i.quantity} (৳{format_currency(i.price)} each)" for i in all_items
-                    )
-                    total = sum(Decimal(str(i.price)) * i.quantity for i in all_items)
-
-                    reply = (
-                        f"✅ Cart-এ যোগ হয়েছে: {chosen.get('product_name')} x{quantity}\n\n"
-                        f"আপনার বর্তমান Cart:\n{item_lines}\n\n"
-                        f"মোট: ৳{format_currency(total)}\n\n"
-                        f"আরো কিছু নিবেন, নাকি checkout করবেন?"
-                    )
-
-                    print(f"[CART] Added item: cart_id={cart.id} product={chosen.get('product_name')!r} qty={quantity} psid={sender_psid}", flush=True)
-                    print(f"[REPLY] to={sender_psid} query={text!r} intent=order_intent reply={reply!r}", flush=True)
-                    await send_text_message(sender_psid, reply, page_id, access_token)
-                    return
-
-                elif intent_result["intent"] == "cart_modify":
-                    from app.orders import resolve_cart_item
-
-                    # Get the active cart (reuse same expired-check logic as GET /api/cart)
-                    cart = db.query(models.Cart).filter(models.Cart.customer_profile_id == profile.id).first()
-
-                    if cart is None or not cart.last_item_added_at:
-                        reply = "আপনার cart এখন খালি। কিছু খুঁজে যোগ করুন!"
-                    else:
-                        # Check if cart is expired (>12 hours)
-                        if datetime.utcnow() - cart.last_item_added_at.replace(tzinfo=None) > timedelta(hours=12):
-                            db.delete(cart)
-                            db.commit()
-                            reply = "আপনার cart এখন খালি। কিছু খুঁজে যোগ করুন!"
-                        else:
-                            # Try to match the product_reference against cart items
-                            matched_item = resolve_cart_item(db, cart.id, intent_result.get("product_reference", ""))
-
-                            if matched_item is None:
-                                # List current items for clarification
-                                all_items = db.query(models.CartItem).filter(models.CartItem.cart_id == cart.id).all()
-                                if not all_items:
-                                    reply = "আপনার cart এখন খালি। কিছু খুঁজে যোগ করুন!"
-                                else:
-                                    item_names = "\n".join(f"- {i.product_name}" for i in all_items)
-                                    reply = (
-                                        f"বুঝতে পারিনি কোন পণ্যটি বলছেন। আপনার cart-এ আছে:\n{item_names}\n\n"
-                                        f"কোনটা বলছেন?"
-                                    )
-                            elif intent_result.get("action") == "remove":
-                                db.delete(matched_item)
-
-                                # Check if cart is now empty
-                                remaining = db.query(models.CartItem).filter(models.CartItem.cart_id == cart.id).all()
-
-                                if not remaining:
-                                    # Remove the cart too
-                                    db.delete(cart)
-                                    db.commit()
-                                    reply = f"✅ {matched_item.product_name} cart থেকে সরানো হয়েছে। আপনার cart এখন খালি।"
-                                else:
-                                    # Update last_item_added_at
-                                    cart.last_item_added_at = datetime.utcnow()
-                                    db.commit()
-
-                                    item_lines = "\n".join(
-                                        f"- {i.product_name} x{i.quantity} (৳{format_currency(i.price)} each)" for i in remaining
-                                    )
-                                    total = sum(Decimal(str(i.price)) * i.quantity for i in remaining)
-                                    reply = (
-                                        f"✅ {matched_item.product_name} cart থেকে সরানো হয়েছে।\n\n"
-                                        f"বর্তমান Cart:\n{item_lines}\n\n"
-                                        f"মোট: ৳{format_currency(total)}\n\n"
-                                        f"আরো পরিবর্তন করবেন, নাকি checkout করবেন?"
-                                    )
-                                print(f"[CART] Removed item: cart_id={cart.id} product={matched_item.product_name!r} psid={sender_psid}", flush=True)
-                            elif intent_result.get("action") == "change_quantity":
-                                new_qty = intent_result.get("new_quantity")
-                                if not new_qty or new_qty < 1:
-                                    reply = "নতুন quantity বুঝতে পারিনি। কত পিস/কেজি চান বলুন।"
-                                else:
-                                    old_qty = matched_item.quantity
-                                    matched_item.quantity = new_qty
-                                    cart.last_item_added_at = datetime.utcnow()
-                                    db.commit()
-
-                                    all_items = db.query(models.CartItem).filter(models.CartItem.cart_id == cart.id).all()
-                                    item_lines = "\n".join(
-                                        f"- {i.product_name} x{i.quantity} (৳{format_currency(i.price)} each)" for i in all_items
-                                    )
-                                    total = sum(Decimal(str(i.price)) * i.quantity for i in all_items)
-                                    reply = (
-                                        f"✅ {matched_item.product_name} এখন x{new_qty}।\n\n"
-                                        f"বর্তমান Cart:\n{item_lines}\n\n"
-                                        f"মোট: ৳{format_currency(total)}\n\n"
-                                        f"আরো পরিবর্তন করবেন, নাকি checkout করবেন?"
-                                    )
-                                    print(f"[CART] Quantity changed: cart_id={cart.id} product={matched_item.product_name!r} old_qty={old_qty} new_qty={new_qty} psid={sender_psid}", flush=True)
-                            else:
-                                reply = "কী করতে চান তা বুঝতে পারিনি।"
-
-                    print(f"[REPLY] to={sender_psid} query={text!r} intent=cart_modify reply={reply!r}", flush=True)
-                    await send_text_message(sender_psid, reply, page_id, access_token)
-                    return
-
-                elif intent_result["intent"] == "checkout_intent":
-                    # Get active cart
-                    cart = db.query(models.Cart).filter(models.Cart.customer_profile_id == profile.id).first()
-
-                    if cart is None or not cart.last_item_added_at:
-                        reply = "আপনার cart খালি, আগে কিছু যোগ করুন।"
-                    elif datetime.utcnow() - cart.last_item_added_at.replace(tzinfo=None) > timedelta(hours=12):
-                        db.delete(cart)
-                        db.commit()
-                        reply = "আপনার cart খালি, আগে কিছু যোগ করুন।"
-                    else:
-                        # Check for existing pending order
-                        pending = db.query(models.Order).filter(
-                            models.Order.customer_profile_id == profile.id,
-                            models.Order.status.in_(["draft", "pending"])
-                        ).first()
-
-                        if pending:
-                            reply = "আপনার আগের অর্ডার এখনো confirm হয়নি, দয়া করে অপেক্ষা করুন।"
-                        else:
-                            # Show cart and ask confirm
-                            all_items = db.query(models.CartItem).filter(models.CartItem.cart_id == cart.id).all()
-                            item_lines = "\n".join(f"- {i.product_name} x{i.quantity} (৳{format_currency(i.price)} each)" for i in all_items)
-                            total = sum(Decimal(str(i.price)) * i.quantity for i in all_items)
-
-                            reply = (
-                                f"আপনার Cart:\n{item_lines}\n\n"
-                                f"মোট: ৳{format_currency(total)}\n\n"
-                                f"এই cart ১২ ঘণ্টা পর্যন্ত সংরক্ষিত থাকবে।\n\n"
-                                f"Confirm করবেন, নাকি বাতিল করবেন?"
-                            )
-
-                            # Set session to await confirmation
-                            session_row = db.query(models.ConversationSession).filter_by(
-                                psid=sender_psid, page_id=page_id
-                            ).first()
-                            if session_row:
-                                session_row.phase = "checkout_confirm"
-                                db.commit()
-
-                    print(f"[REPLY] to={sender_psid} query={text!r} intent=checkout_intent reply={reply!r}", flush=True)
-                    await send_text_message(sender_psid, reply, page_id, access_token)
-                    return
-
-                else:  # product_search
-                    search_query = intent_result["normalized_query"]
-                    # Use pre-loaded search results if available (from Stage 1.5b), otherwise search again
-                    if "search_results" in intent_result and intent_result["search_results"]:
-                        result = {"results": intent_result["search_results"], "tier": "found"}
-                    else:
-                        result = await search.search_products(db, customer_id, search_query, limit=3)
-
-                    if result["tier"] == "choose":
+                if direct_match:
+                    # Message directly matches a product (no purchase language) — use it instead of session memory
+                    chosen = direct_match
+                    print(f"[SEARCH] direct_product_match found: {chosen['product_name']!r}", flush=True)
+                else:
+                    # No direct match — fall back to session memory as usual
+                    last_products = _session_last_products(session_row_now)
+                    if not last_products:
+                        reply = "কোন পণ্যটি cart-এ যোগ করতে চান, তার নাম বলুন।"
+                        print(f"[REPLY] to={sender_psid} query={text!r} intent=order_intent reply={reply!r}", flush=True)
+                        await send_text_message(sender_psid, reply, page_id, access_token)
+                        return
+                    if len(last_products) > 1:
+                        # Ambiguous — ask which one instead of guessing.
                         names = "\n".join(
-                            f"- {p['product_name']} (৳{format_currency(p['price'])})" for p in result["results"]
+                            f"- {p['product_name']} (৳{format_currency(p['price'])})" for p in last_products
                         )
                         reply = _t(
                             lang,
-                            f"আমাদের কাছে এই ধরনের কয়েকটি আছে:\n{names}\n\nকোনটা চান, বা আপনার বাজেট বলুন?",
-                            f"We have a few options like this:\n{names}\n\nWhich one would you like, or tell us your budget?",
+                            f"কোনটি cart-এ যোগ করতে চান?\n{names}",
+                            f"Which one would you like to add to cart?\n{names}",
                         )
-                        intent.set_last_search_results(db, sender_psid, page_id, result["results"])
-                    elif result["tier"] == "found":
-                        p = result["results"][0]
-                        header = _t(lang, "হ্যাঁ! আমরা এটি পেয়েছি ✅", "Yes! We have this ✅")
-                        reply = _build_product_reply(p, header, lang)
-                        intent.set_last_search_results(db, sender_psid, page_id, result["results"])
-                    elif result["tier"] == "similar":
-                        p = result["results"][0]
-                        header = _t(
-                            lang,
-                            "আপনি যেটা খুঁজছেন সেটা এই মুহূর্তে নেই, কিন্তু এটা আপনার পছন্দ হতে পারে:",
-                            "That exact item isn't available right now, but you might like this:",
-                        )
-                        reply = _build_product_reply(p, header, lang)
-                        intent.set_last_search_results(db, sender_psid, page_id, result["results"])
-                    else:  # tier == "none"
-                        catalog_summary = _get_catalog_summary(db, customer_id, lang)
-                        if lang == "en":
-                            reply = (
-                                f"This exact item isn't available right now, but don't worry! 😊\n\n"
-                                f"{catalog_summary}\n\n"
-                                f"Looking for anything from this list? Let us know!"
-                            )
-                        else:
-                            reply = (
-                                f"এই মুহূর্তে ঠিক এই পণ্যটি আমাদের কাছে নেই, তবে দুঃখিত হবেন না! 😊\n\n"
-                                f"{catalog_summary}\n\n"
-                                f"এর মধ্যে থেকে কিছু খুঁজছেন কি, বলুন সাহায্য করি!"
-                            )
+                        print(f"[REPLY] to={sender_psid} query={text!r} intent=order_intent reply={reply!r}", flush=True)
+                        await send_text_message(sender_psid, reply, page_id, access_token)
+                        return
 
-                print(f"[REPLY] to={sender_psid} query={text!r} intent={intent_result['intent']} reply={reply!r}", flush=True)
+                    chosen = last_products[0]
+
+
+                price_snapshot = chosen.get("discount_price") if chosen.get("discount_price") is not None else chosen.get("price")
+
+                cart = (
+                    db.query(models.Cart)
+                    .filter(models.Cart.customer_profile_id == profile.id)
+                    .first()
+                )
+
+                if cart is None:
+                    cart = models.Cart(
+                        customer_profile_id=profile.id,
+                        last_item_added_at=datetime.utcnow()
+                    )
+                    db.add(cart)
+                    db.commit()
+                    db.refresh(cart)
+                else:
+                    cart.last_item_added_at = datetime.utcnow()
+                    db.commit()
+
+                cart_item = models.CartItem(
+                    cart_id=cart.id,
+                    product_id=chosen.get("id"),
+                    product_name=chosen.get("product_name") or "",
+                    price=Decimal(str(price_snapshot)) if price_snapshot is not None else Decimal("0"),
+                    quantity=quantity,
+                )
+                db.add(cart_item)
+                db.commit()
+
+                all_items = db.query(models.CartItem).filter(models.CartItem.cart_id == cart.id).all()
+                item_lines = "\n".join(
+                    f"- {i.product_name} x{i.quantity} (৳{format_currency(i.price)} each)" for i in all_items
+                )
+                total = sum(Decimal(str(i.price)) * i.quantity for i in all_items)
+
+                reply = (
+                    f"✅ Cart-এ যোগ হয়েছে: {chosen.get('product_name')} x{quantity}\n\n"
+                    f"আপনার বর্তমান Cart:\n{item_lines}\n\n"
+                    f"মোট: ৳{format_currency(total)}\n\n"
+                    f"আরো কিছু নিবেন, নাকি checkout করবেন?"
+                )
+
+                print(f"[CART] Added item: cart_id={cart.id} product={chosen.get('product_name')!r} qty={quantity} psid={sender_psid}", flush=True)
+                print(f"[REPLY] to={sender_psid} query={text!r} intent=order_intent reply={reply!r}", flush=True)
                 await send_text_message(sender_psid, reply, page_id, access_token)
+                return
+
+            elif intent_result["intent"] == "cart_modify":
+                from app.orders import resolve_cart_item
+
+                # Get the active cart (reuse same expired-check logic as GET /api/cart)
+                cart = db.query(models.Cart).filter(models.Cart.customer_profile_id == profile.id).first()
+
+                if cart is None or not cart.last_item_added_at:
+                    reply = "আপনার cart এখন খালি। কিছু খুঁজে যোগ করুন!"
+                else:
+                    # Check if cart is expired (>12 hours)
+                    if datetime.utcnow() - cart.last_item_added_at.replace(tzinfo=None) > timedelta(hours=12):
+                        db.delete(cart)
+                        db.commit()
+                        reply = "আপনার cart এখন খালি। কিছু খুঁজে যোগ করুন!"
+                    else:
+                        # Try to match the product_reference against cart items
+                        matched_item = resolve_cart_item(db, cart.id, intent_result.get("product_reference", ""))
+
+                        if matched_item is None:
+                            # List current items for clarification
+                            all_items = db.query(models.CartItem).filter(models.CartItem.cart_id == cart.id).all()
+                            if not all_items:
+                                reply = "আপনার cart এখন খালি। কিছু খুঁজে যোগ করুন!"
+                            else:
+                                item_names = "\n".join(f"- {i.product_name}" for i in all_items)
+                                reply = (
+                                    f"বুঝতে পারিনি কোন পণ্যটি বলছেন। আপনার cart-এ আছে:\n{item_names}\n\n"
+                                    f"কোনটা বলছেন?"
+                                )
+                        elif intent_result.get("action") == "remove":
+                            db.delete(matched_item)
+
+                            # Check if cart is now empty
+                            remaining = db.query(models.CartItem).filter(models.CartItem.cart_id == cart.id).all()
+
+                            if not remaining:
+                                # Remove the cart too
+                                db.delete(cart)
+                                db.commit()
+                                reply = f"✅ {matched_item.product_name} cart থেকে সরানো হয়েছে। আপনার cart এখন খালি।"
+                            else:
+                                # Update last_item_added_at
+                                cart.last_item_added_at = datetime.utcnow()
+                                db.commit()
+
+                                item_lines = "\n".join(
+                                    f"- {i.product_name} x{i.quantity} (৳{format_currency(i.price)} each)" for i in remaining
+                                )
+                                total = sum(Decimal(str(i.price)) * i.quantity for i in remaining)
+                                reply = (
+                                    f"✅ {matched_item.product_name} cart থেকে সরানো হয়েছে।\n\n"
+                                    f"বর্তমান Cart:\n{item_lines}\n\n"
+                                    f"মোট: ৳{format_currency(total)}\n\n"
+                                    f"আরো পরিবর্তন করবেন, নাকি checkout করবেন?"
+                                )
+                            print(f"[CART] Removed item: cart_id={cart.id} product={matched_item.product_name!r} psid={sender_psid}", flush=True)
+                        elif intent_result.get("action") == "change_quantity":
+                            new_qty = intent_result.get("new_quantity")
+                            if not new_qty or new_qty < 1:
+                                reply = "নতুন quantity বুঝতে পারিনি। কত পিস/কেজি চান বলুন।"
+                            else:
+                                old_qty = matched_item.quantity
+                                matched_item.quantity = new_qty
+                                cart.last_item_added_at = datetime.utcnow()
+                                db.commit()
+
+                                all_items = db.query(models.CartItem).filter(models.CartItem.cart_id == cart.id).all()
+                                item_lines = "\n".join(
+                                    f"- {i.product_name} x{i.quantity} (৳{format_currency(i.price)} each)" for i in all_items
+                                )
+                                total = sum(Decimal(str(i.price)) * i.quantity for i in all_items)
+                                reply = (
+                                    f"✅ {matched_item.product_name} এখন x{new_qty}।\n\n"
+                                    f"বর্তমান Cart:\n{item_lines}\n\n"
+                                    f"মোট: ৳{format_currency(total)}\n\n"
+                                    f"আরো পরিবর্তন করবেন, নাকি checkout করবেন?"
+                                )
+                                print(f"[CART] Quantity changed: cart_id={cart.id} product={matched_item.product_name!r} old_qty={old_qty} new_qty={new_qty} psid={sender_psid}", flush=True)
+                        else:
+                            reply = "কী করতে চান তা বুঝতে পারিনি।"
+
+                print(f"[REPLY] to={sender_psid} query={text!r} intent=cart_modify reply={reply!r}", flush=True)
+                await send_text_message(sender_psid, reply, page_id, access_token)
+                return
+
+            elif intent_result["intent"] == "checkout_intent":
+                # Get active cart
+                cart = db.query(models.Cart).filter(models.Cart.customer_profile_id == profile.id).first()
+
+                if cart is None or not cart.last_item_added_at:
+                    reply = "আপনার cart খালি, আগে কিছু যোগ করুন।"
+                elif datetime.utcnow() - cart.last_item_added_at.replace(tzinfo=None) > timedelta(hours=12):
+                    db.delete(cart)
+                    db.commit()
+                    reply = "আপনার cart খালি, আগে কিছু যোগ করুন।"
+                else:
+                    # Check for existing pending order
+                    pending = db.query(models.Order).filter(
+                        models.Order.customer_profile_id == profile.id,
+                        models.Order.status.in_(["draft", "pending"])
+                    ).first()
+
+                    if pending:
+                        reply = "আপনার আগের অর্ডার এখনো confirm হয়নি, দয়া করে অপেক্ষা করুন।"
+                    else:
+                        # Show cart and ask confirm
+                        all_items = db.query(models.CartItem).filter(models.CartItem.cart_id == cart.id).all()
+                        item_lines = "\n".join(f"- {i.product_name} x{i.quantity} (৳{format_currency(i.price)} each)" for i in all_items)
+                        total = sum(Decimal(str(i.price)) * i.quantity for i in all_items)
+
+                        reply = (
+                            f"আপনার Cart:\n{item_lines}\n\n"
+                            f"মোট: ৳{format_currency(total)}\n\n"
+                            f"এই cart ১২ ঘণ্টা পর্যন্ত সংরক্ষিত থাকবে।\n\n"
+                            f"Confirm করবেন, নাকি বাতিল করবেন?"
+                        )
+
+                        # Set session to await confirmation
+                        session_row = db.query(models.ConversationSession).filter_by(
+                            psid=sender_psid, page_id=page_id
+                        ).first()
+                        if session_row:
+                            session_row.phase = "checkout_confirm"
+                            db.commit()
+
+                print(f"[REPLY] to={sender_psid} query={text!r} intent=checkout_intent reply={reply!r}", flush=True)
+                await send_text_message(sender_psid, reply, page_id, access_token)
+                return
+
+            else:  # product_search
+                search_query = intent_result["normalized_query"]
+                # Use pre-loaded search results if available (from Stage 1.5b), otherwise search again
+                if "search_results" in intent_result and intent_result["search_results"]:
+                    result = {"results": intent_result["search_results"], "tier": "found"}
+                else:
+                    result = await search.search_products(db, customer_id, search_query, limit=3)
+
+                if result["tier"] == "choose":
+                    names = "\n".join(
+                        f"- {p['product_name']} (৳{format_currency(p['price'])})" for p in result["results"]
+                    )
+                    reply = _t(
+                        lang,
+                        f"আমাদের কাছে এই ধরনের কয়েকটি আছে:\n{names}\n\nকোনটা চান, বা আপনার বাজেট বলুন?",
+                        f"We have a few options like this:\n{names}\n\nWhich one would you like, or tell us your budget?",
+                    )
+                    intent.set_last_search_results(db, sender_psid, page_id, result["results"])
+                elif result["tier"] == "found":
+                    p = result["results"][0]
+                    header = _t(lang, "হ্যাঁ! আমরা এটি পেয়েছি ✅", "Yes! We have this ✅")
+                    reply = _build_product_reply(p, header, lang)
+                    intent.set_last_search_results(db, sender_psid, page_id, result["results"])
+                elif result["tier"] == "similar":
+                    p = result["results"][0]
+                    header = _t(
+                        lang,
+                        "আপনি যেটা খুঁজছেন সেটা এই মুহূর্তে নেই, কিন্তু এটা আপনার পছন্দ হতে পারে:",
+                        "That exact item isn't available right now, but you might like this:",
+                    )
+                    reply = _build_product_reply(p, header, lang)
+                    intent.set_last_search_results(db, sender_psid, page_id, result["results"])
+                else:  # tier == "none"
+                    catalog_summary = _get_catalog_summary(db, customer_id, lang)
+                    if lang == "en":
+                        reply = (
+                            f"This exact item isn't available right now, but don't worry! 😊\n\n"
+                            f"{catalog_summary}\n\n"
+                            f"Looking for anything from this list? Let us know!"
+                        )
+                    else:
+                        reply = (
+                            f"এই মুহূর্তে ঠিক এই পণ্যটি আমাদের কাছে নেই, তবে দুঃখিত হবেন না! 😊\n\n"
+                            f"{catalog_summary}\n\n"
+                            f"এর মধ্যে থেকে কিছু খুঁজছেন কি, বলুন সাহায্য করি!"
+                        )
+
+            print(f"[REPLY] to={sender_psid} query={text!r} intent={intent_result['intent']} reply={reply!r}", flush=True)
+            await send_text_message(sender_psid, reply, page_id, access_token)
             return
 
         # CASE C — postback (unchanged)
