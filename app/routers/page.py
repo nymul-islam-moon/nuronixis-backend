@@ -690,37 +690,12 @@ def delete_product(
 
     category = product.category
     db.delete(product)
-
-    remaining = (
-        db.query(models.Product)
-        .filter(
-            models.Product.customer_id == page.customer_id,
-            models.Product.category == category,
-            models.Product.id != product_id,
-        )
-        .count()
-    )
-    category_removed = False
-    if remaining == 0:
-        schema_row = (
-            db.query(models.ProductSchema)
-            .filter(models.ProductSchema.customer_id == page.customer_id)
-            .first()
-        )
-        if schema_row and schema_row.schema and category in schema_row.schema:
-            schema_data = dict(schema_row.schema)
-            del schema_data[category]
-            schema_row.schema = schema_data
-            schema_row.updated_at = datetime.utcnow()
-            category_removed = True
-
     db.commit()
     return {
         "status": "success",
         "message": "Product deleted",
         "deleted_product_id": product_id,
         "category": category,
-        "category_removed": category_removed,
     }
 
 
@@ -730,24 +705,11 @@ def delete_all_products(
     db: Session = Depends(get_db),
 ):
     deleted = db.query(models.Product).filter(models.Product.customer_id == page.customer_id).delete()
-
-    schema_cleared = False
-    schema_row = (
-        db.query(models.ProductSchema)
-        .filter(models.ProductSchema.customer_id == page.customer_id)
-        .first()
-    )
-    if schema_row:
-        schema_row.schema = {}
-        schema_row.updated_at = datetime.utcnow()
-        schema_cleared = True
-
     db.commit()
     return {
         "status": "success",
         "message": f"Deleted {deleted} product(s)",
         "deleted_count": deleted,
-        "schema_cleared": schema_cleared,
     }
 
 
@@ -777,28 +739,13 @@ async def search_products(
     return result
 
 
-# ==================== INVENTORY / SCHEMA / CACHE ====================
+# ==================== INVENTORY / CACHE ====================
 @router.get("/inventory/snapshot")
 def get_inventory_snapshot(
     page: models.Page = Depends(auth.get_current_page),
     db: Session = Depends(get_db),
 ):
     return inventory.get_inventory_snapshot(db, page.customer_id)
-
-
-@router.get("/schema", response_model=schemas.SchemaResponse)
-def get_schema(page: models.Page = Depends(auth.get_current_page), db: Session = Depends(get_db)):
-    schema_row = (
-        db.query(models.ProductSchema)
-        .filter(models.ProductSchema.customer_id == page.customer_id)
-        .first()
-    )
-    if not schema_row:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="No product schema yet — upload products first.",
-        )
-    return schema_row
 
 
 @router.get("/cache/stats")

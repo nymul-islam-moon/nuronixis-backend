@@ -195,10 +195,6 @@ class ProductUploadService(BaseService):
                 job.processed = min(job.processed + len(batch), job.total)
                 db.commit()
 
-            # Merge schema (unless admin test)
-            if not is_admin_test:
-                self._merge_product_schema(db, customer_id, category_fields)
-
             # Mark complete
             job = db.query(models.UploadJob).filter(models.UploadJob.id == job_id).first()
             job.status = "done"
@@ -323,16 +319,3 @@ class ProductUploadService(BaseService):
         db.commit()
         self.log_info(f"Stored {len(batch)} products")
 
-    def _merge_product_schema(
-        self,
-        db: Session,
-        customer_id: UUID,
-        category_fields: Dict[str, List[str]]
-    ) -> None:
-        """Merge new categories into customer's ProductSchema.
-
-        Note: Admin test products skip schema merge.
-        """
-        # Not fully implemented here; existing code handles this
-        # Placeholder for schema merging logic
-        pass

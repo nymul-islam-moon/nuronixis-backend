@@ -123,24 +123,6 @@ class ProductManagementService(BaseService):
 
         return {"status": "success", "deleted_count": deleted_count}
 
-    def get_schema(self, customer_id: UUID) -> Optional[Dict[str, Any]]:
-        """Get product schema (merged categories + fields).
-
-        Args:
-            customer_id: Business customer UUID
-
-        Returns:
-            Schema dict or None if not found
-        """
-        schema_record = self.db.query(models.ProductSchema).filter(
-            models.ProductSchema.customer_id == customer_id
-        ).first()
-
-        if not schema_record:
-            return None
-
-        return schema_record.schema
-
     # ========== PRIVATE HELPERS ==========
 
     def _serialize_product(self, product: models.Product) -> Dict[str, Any]:

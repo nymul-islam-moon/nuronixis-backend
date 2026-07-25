@@ -448,7 +448,6 @@ async def reset_all(admin: models.Admin = Depends(_ADMIN), db: Session = Depends
         (models.IntentCache, "intent_cache"),
         (models.UploadJob, "upload_jobs"),
         (models.Product, "products"),
-        (models.ProductSchema, "product_schemas"),
         (models.CustomerProfile, "customer_profiles"),
         (models.Page, "pages"),
         (models.Customer, "customers"),
