@@ -19,15 +19,8 @@ class CustomerLogin(BaseModel):
 class CustomerCreate(BaseModel):
     email: str
     password: str
-    company_name: str
-    primary_contact_name: Optional[str] = None
-    primary_contact_phone: Optional[str] = None
-    primary_contact_email: Optional[str] = None
-    company_address: Optional[str] = None
-    company_city: Optional[str] = None
-    company_country: Optional[str] = None
-    company_phone: Optional[str] = None
-    billing_email: Optional[str] = None
+    name: str
+    phone: Optional[str] = None
 
     @field_validator("email")
     @classmethod
@@ -44,11 +37,48 @@ class CustomerCreate(BaseModel):
             raise ValueError("must be at least 6 characters long")
         return v
 
-    @field_validator("company_name")
+    @field_validator("name")
     @classmethod
-    def _company_name(cls, v):
+    def _name(cls, v):
         if not v or not v.strip():
-            raise ValueError("company_name must not be empty")
+            raise ValueError("name must not be empty")
+        return v.strip()
+
+
+class CustomerUpdate(BaseModel):
+    """Admin-side partial update for a customer. Every field is optional —
+    only fields present in the request body get changed."""
+    email: Optional[str] = None
+    password: Optional[str] = None
+    name: Optional[str] = None
+    phone: Optional[str] = None
+
+    @field_validator("email")
+    @classmethod
+    def _email(cls, v):
+        if v is None:
+            return v
+        v = v.strip()
+        if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", v):
+            raise ValueError("must be a valid email address")
+        return v
+
+    @field_validator("password")
+    @classmethod
+    def _password(cls, v):
+        if v is None:
+            return v
+        if len(v) < 6:
+            raise ValueError("must be at least 6 characters long")
+        return v
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, v):
+        if v is None:
+            return v
+        if not v.strip():
+            raise ValueError("name must not be empty")
         return v.strip()
 
 
@@ -105,8 +135,8 @@ class BusinessProfileUpdate(BaseModel):
 
 
 class BusinessProfileResponse(BaseModel):
-    id: int
-    page_id: int
+    id: uuid.UUID
+    page_id: uuid.UUID
     business_name: str
     business_type: Optional[str] = None
     owner_name: Optional[str] = None
@@ -143,7 +173,7 @@ class BusinessProfileResponse(BaseModel):
 
 
 class LLMSubscriptionRequest(BaseModel):
-    page_id: int
+    page_id: uuid.UUID
     plan_name: str  # starter_7d, pro_15d, premium_30d, enterprise_custom
     plan_duration_days: int
     plan_price: float
@@ -151,8 +181,8 @@ class LLMSubscriptionRequest(BaseModel):
 
 
 class LLMSubscriptionResponse(BaseModel):
-    id: int
-    page_id: int
+    id: uuid.UUID
+    page_id: uuid.UUID
     plan_name: str
     plan_duration_days: int
     plan_price: float
@@ -161,12 +191,9 @@ class LLMSubscriptionResponse(BaseModel):
     activated_at: Optional[datetime] = None
     expires_at: Optional[datetime] = None
     requested_by_customer_id: Optional[uuid.UUID] = None
-    approved_by_admin_id: Optional[int] = None
+    approved_by_admin_id: Optional[uuid.UUID] = None
     approval_notes: Optional[str] = None
     approval_timestamp: Optional[datetime] = None
-    monthly_message_limit: int
-    monthly_product_upload_limit: int
-    max_concurrent_conversations: int
     created_at: datetime
     updated_at: datetime
 
@@ -174,7 +201,7 @@ class LLMSubscriptionResponse(BaseModel):
 
 
 class AdminSubscriptionApproval(BaseModel):
-    subscription_id: int
+    subscription_id: uuid.UUID
     approval_status: str  # approved or rejected
     approval_notes: Optional[str] = None
     activation_date: Optional[datetime] = None
@@ -259,7 +286,7 @@ class BusinessSettingsResponse(BaseModel):
 
 
 class UploadJobResponse(BaseModel):
-    id: int
+    id: uuid.UUID
     customer_id: uuid.UUID
     status: str
     total: int
@@ -289,8 +316,8 @@ class OrderResponse(BaseModel):
     (psid, name/phone/address, trust_score) so the business owner sees the whole
     picture — who ordered, their saved contact info, and their standing — in one
     row without a second lookup. Now includes all line items from the order."""
-    id: int
-    customer_profile_id: int
+    id: uuid.UUID
+    customer_profile_id: uuid.UUID
     customer_psid: str                                   # from the related CustomerProfile
     customer_name: Optional[str] = None                  # from CustomerProfile
     customer_phone: Optional[str] = None                 # from CustomerProfile

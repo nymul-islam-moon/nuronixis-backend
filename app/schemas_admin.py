@@ -3,6 +3,7 @@
 Uses Pydantic v2 style (`model_config = {"from_attributes": True}`) to match
 the existing `app/schemas.py` conventions.
 """
+import uuid
 from datetime import datetime
 from typing import Optional, List
 from pydantic import BaseModel, Field, field_validator
@@ -10,17 +11,13 @@ from pydantic import BaseModel, Field, field_validator
 
 # ---- Plans ----------------------------------------------------------------
 class PlanCreate(BaseModel):
-    code: str
     display_name: str
     price_cents: int = Field(ge=0)
     currency: str = "BDT"
     duration_days: int = Field(gt=0)
-    monthly_message_limit: Optional[int] = None
-    monthly_upload_limit: Optional[int] = None
-    max_concurrent_conversations: Optional[int] = None
     is_active: bool = True
 
-    @field_validator("code", "display_name", "currency")
+    @field_validator("display_name", "currency")
     @classmethod
     def _not_blank(cls, v):
         if not v or not v.strip():
@@ -33,22 +30,16 @@ class PlanUpdate(BaseModel):
     price_cents: Optional[int] = Field(default=None, ge=0)
     currency: Optional[str] = None
     duration_days: Optional[int] = Field(default=None, gt=0)
-    monthly_message_limit: Optional[int] = None
-    monthly_upload_limit: Optional[int] = None
-    max_concurrent_conversations: Optional[int] = None
     is_active: Optional[bool] = None
 
 
 class PlanOut(BaseModel):
-    id: int
+    id: uuid.UUID
     code: str
     display_name: str
     price_cents: int
     currency: str
     duration_days: int
-    monthly_message_limit: Optional[int] = None
-    monthly_upload_limit: Optional[int] = None
-    max_concurrent_conversations: Optional[int] = None
     is_active: bool
     created_at: datetime
 
@@ -57,8 +48,8 @@ class PlanOut(BaseModel):
 
 # ---- Subscriptions --------------------------------------------------------
 class SubscriptionCreate(BaseModel):
-    page_id: int
-    plan_id: int
+    page_id: uuid.UUID
+    plan_id: uuid.UUID
     notes: Optional[str] = None
 
 
@@ -71,9 +62,9 @@ class SubscriptionCancel(BaseModel):
 
 
 class SubscriptionOut(BaseModel):
-    id: int
-    page_id: int
-    plan_id: Optional[int] = None
+    id: uuid.UUID
+    page_id: uuid.UUID
+    plan_id: Optional[uuid.UUID] = None
     plan_name: str
     plan_duration_days: int
     plan_price: float
@@ -82,12 +73,9 @@ class SubscriptionOut(BaseModel):
     activated_at: Optional[datetime] = None
     expires_at: Optional[datetime] = None
     cancelled_at: Optional[datetime] = None
-    approved_by_admin_id: Optional[int] = None
+    approved_by_admin_id: Optional[uuid.UUID] = None
     approval_notes: Optional[str] = None
     approval_timestamp: Optional[datetime] = None
-    monthly_message_limit: int
-    monthly_product_upload_limit: int
-    max_concurrent_conversations: int
     created_at: datetime
     updated_at: datetime
 
@@ -113,15 +101,15 @@ class PaymentCreate(BaseModel):
 
 
 class PaymentOut(BaseModel):
-    id: int
-    subscription_id: int
+    id: uuid.UUID
+    subscription_id: uuid.UUID
     amount_cents: int
     currency: str
     method: str
     receipt_ref: Optional[str] = None
     note: Optional[str] = None
     received_at: datetime
-    recorded_by_admin_id: int
+    recorded_by_admin_id: uuid.UUID
     created_at: datetime
 
     model_config = {"from_attributes": True}
@@ -129,8 +117,8 @@ class PaymentOut(BaseModel):
 
 # ---- Audit ----------------------------------------------------------------
 class AdminActionOut(BaseModel):
-    id: int
-    admin_id: int
+    id: uuid.UUID
+    admin_id: uuid.UUID
     action_type: str
     target_type: str
     target_id: str
