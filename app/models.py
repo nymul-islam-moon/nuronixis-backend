@@ -258,6 +258,9 @@ class AdminAction(Base):
 
 class Product(Base):
     __tablename__ = "products"
+    __table_args__ = (
+        UniqueConstraint("customer_id", "product_name", name="uq_products_customer_product_name"),
+    )
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
     customer_id = Column(UUID(as_uuid=True), ForeignKey("customers.id"), index=True)
