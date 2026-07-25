@@ -1,4 +1,5 @@
 import os
+import uuid
 from datetime import datetime, timedelta
 import bcrypt
 from jose import JWTError, jwt
@@ -24,6 +25,13 @@ customer_scheme = HTTPBearer(
     auto_error=False,
     scheme_name="CustomerBearer",
     description="Customer JWT — get it from POST /api/login",
+)
+# Third scheme: per-page operator login (issued by POST /page/login).
+page_scheme = HTTPBearer(
+    bearerFormat="JWT",
+    scheme_name="PageBearer",
+    auto_error=True,
+    description="Page JWT — get it from POST /page/login",
 )
 
 
@@ -91,3 +99,23 @@ def get_current_customer(
     if not customer:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Customer not found")
     return customer
+
+
+def get_current_page(
+    token: HTTPAuthorizationCredentials = Depends(page_scheme),
+    db: Session = Depends(get_db),
+) -> models.Page:
+    payload = _payload_from_credentials(token, "page")
+    raw_page_id = payload.get("page_id")
+    if not raw_page_id:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
+    try:
+        page_uuid = uuid.UUID(str(raw_page_id))
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
+    page = db.query(models.Page).filter(models.Page.id == page_uuid).first()
+    if not page:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Page not found")
+    if not page.is_active:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Page is inactive")
+    return page
