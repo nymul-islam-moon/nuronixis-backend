@@ -23,6 +23,14 @@ def create(db: Session, customer: models.Customer) -> models.Customer:
     return customer
 
 
+def update(db: Session, customer: models.Customer, changes: dict) -> models.Customer:
+    for key, value in changes.items():
+        setattr(customer, key, value)
+    db.commit()
+    db.refresh(customer)
+    return customer
+
+
 def delete(db: Session, customer: models.Customer) -> None:
     db.delete(customer)
     db.commit()

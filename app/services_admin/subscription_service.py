@@ -21,7 +21,7 @@ from app.services_admin import audit_service
 
 
 # ---- Read helpers ---------------------------------------------------------
-def get_subscription(db: Session, sub_id: int) -> models.LLMSubscription:
+def get_subscription(db: Session, sub_id: uuid.UUID) -> models.LLMSubscription:
     s = subscription_repo.get_by_id(db, sub_id)
     if not s:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Subscription not found")
@@ -29,7 +29,7 @@ def get_subscription(db: Session, sub_id: int) -> models.LLMSubscription:
 
 
 def list_subscriptions(db: Session, status_filter: Optional[str] = None,
-                       page_id: Optional[int] = None, offset: int = 0, limit: int = 100
+                       page_id: Optional[uuid.UUID] = None, offset: int = 0, limit: int = 100
                        ) -> List[models.LLMSubscription]:
     return subscription_repo.list_all(db, status=status_filter, page_id=page_id,
                                       offset=offset, limit=limit)
@@ -59,7 +59,7 @@ def _paid_cents(db: Session, sub: models.LLMSubscription) -> int:
 
 
 # ---- Create ---------------------------------------------------------------
-def create_pending(db: Session, page_id: int, plan_id: int,
+def create_pending(db: Session, page_id: uuid.UUID, plan_id: uuid.UUID,
                    admin: models.Admin,
                    requested_by_customer_id: Optional[uuid.UUID] = None,
                    notes: Optional[str] = None) -> models.LLMSubscription:
@@ -81,9 +81,6 @@ def create_pending(db: Session, page_id: int, plan_id: int,
         status="pending_approval",
         requested_by_customer_id=requested_by_customer_id,
         approval_notes=notes,
-        monthly_message_limit=plan.monthly_message_limit or 0,
-        monthly_product_upload_limit=plan.monthly_upload_limit or 0,
-        max_concurrent_conversations=plan.max_concurrent_conversations or 100,
     )
     sub = subscription_repo.create(db, sub)
 
@@ -95,7 +92,7 @@ def create_pending(db: Session, page_id: int, plan_id: int,
 
 
 # ---- Payments -------------------------------------------------------------
-def record_payment(db: Session, subscription_id: int, data: PaymentCreate,
+def record_payment(db: Session, subscription_id: uuid.UUID, data: PaymentCreate,
                    admin: models.Admin) -> models.Payment:
     sub = get_subscription(db, subscription_id)
     payment = models.Payment(
@@ -132,7 +129,7 @@ def _required_cents(sub: models.LLMSubscription) -> int:
     return int(Decimal(sub.plan_price or 0) * Decimal(100))
 
 
-def activate(db: Session, subscription_id: int, admin: models.Admin,
+def activate(db: Session, subscription_id: uuid.UUID, admin: models.Admin,
              notes: Optional[str] = None) -> models.LLMSubscription:
     """Activate a subscription IFF sufficient cash payments have been recorded.
 
@@ -192,7 +189,7 @@ def activate(db: Session, subscription_id: int, admin: models.Admin,
 
 
 # ---- Cancel / Suspend -----------------------------------------------------
-def cancel(db: Session, subscription_id: int, admin: models.Admin,
+def cancel(db: Session, subscription_id: uuid.UUID, admin: models.Admin,
            reason: Optional[str] = None) -> models.LLMSubscription:
     sub = get_subscription(db, subscription_id)
     now = datetime.utcnow()
@@ -214,7 +211,7 @@ def cancel(db: Session, subscription_id: int, admin: models.Admin,
     return sub
 
 
-def suspend(db: Session, subscription_id: int, admin: models.Admin,
+def suspend(db: Session, subscription_id: uuid.UUID, admin: models.Admin,
             reason: Optional[str] = None) -> models.LLMSubscription:
     sub = get_subscription(db, subscription_id)
     sub = subscription_repo.update(db, sub, {

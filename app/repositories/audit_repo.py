@@ -1,3 +1,4 @@
+import uuid
 from typing import List, Optional, Tuple
 from sqlalchemy.orm import Session
 from app import models
@@ -11,7 +12,7 @@ def create(db: Session, action: models.AdminAction) -> models.AdminAction:
 
 
 def list(db: Session, target_type: Optional[str] = None, target_id: Optional[str] = None,
-         admin_id: Optional[int] = None, page: int = 1, size: int = 50) -> Tuple[int, List[models.AdminAction]]:
+         admin_id: Optional[uuid.UUID] = None, page: int = 1, size: int = 50) -> Tuple[int, List[models.AdminAction]]:
     q = db.query(models.AdminAction)
     if target_type:
         q = q.filter(models.AdminAction.target_type == target_type)

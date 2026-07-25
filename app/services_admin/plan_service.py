@@ -1,15 +1,17 @@
+import uuid
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 from app import models
 from app.repositories import plan_repo
 from app.schemas_admin import PlanCreate, PlanUpdate
+from app.services_admin import audit_service
 
 
 def list_plans(db: Session, only_active: bool = False):
     return plan_repo.list_active(db) if only_active else plan_repo.list_all(db)
 
 
-def get_plan(db: Session, plan_id: int) -> models.Plan:
+def get_plan(db: Session, plan_id: uuid.UUID) -> models.Plan:
     p = plan_repo.get_by_id(db, plan_id)
     if not p:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Plan not found")
@@ -17,20 +19,35 @@ def get_plan(db: Session, plan_id: int) -> models.Plan:
 
 
 def create_plan(db: Session, data: PlanCreate) -> models.Plan:
-    if plan_repo.get_by_code(db, data.code):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Plan code '{data.code}' already exists",
-        )
     plan = models.Plan(**data.model_dump())
     return plan_repo.create(db, plan)
 
 
-def update_plan(db: Session, plan_id: int, data: PlanUpdate) -> models.Plan:
+def update_plan(db: Session, plan_id: uuid.UUID, data: PlanUpdate) -> models.Plan:
     plan = get_plan(db, plan_id)
     return plan_repo.update(db, plan, data.model_dump(exclude_unset=True))
 
 
-def deactivate_plan(db: Session, plan_id: int) -> models.Plan:
+def deactivate_plan(db: Session, plan_id: uuid.UUID) -> models.Plan:
     plan = get_plan(db, plan_id)
     return plan_repo.deactivate(db, plan)
+
+
+def delete_plan(db: Session, plan_id: uuid.UUID, admin: models.Admin) -> None:
+    """Hard delete. Refuses if any subscription (any status) references the plan,
+    since subscriptions carry billing/audit history that must remain readable."""
+    plan = get_plan(db, plan_id)
+    ref_count = plan_repo.subscription_count(db, plan_id)
+    if ref_count > 0:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"Cannot hard-delete plan '{plan.code}': {ref_count} subscription(s) "
+                "still reference it. Use DELETE /admin/plans/{id} to deactivate instead."
+            ),
+        )
+    snapshot = {"code": plan.code, "display_name": plan.display_name, "price_cents": plan.price_cents}
+    plan_repo.delete(db, plan)
+    audit_service.record(
+        db, admin.id, "delete_plan_hard", "plan", str(plan_id), snapshot,
+    )

@@ -1,9 +1,10 @@
+import uuid
 from typing import List, Optional
 from sqlalchemy.orm import Session
 from app import models
 
 
-def get_by_id(db: Session, plan_id: int) -> Optional[models.Plan]:
+def get_by_id(db: Session, plan_id: uuid.UUID) -> Optional[models.Plan]:
     return db.query(models.Plan).filter(models.Plan.id == plan_id).first()
 
 
@@ -40,3 +41,12 @@ def deactivate(db: Session, plan: models.Plan) -> models.Plan:
     db.commit()
     db.refresh(plan)
     return plan
+
+
+def subscription_count(db: Session, plan_id: uuid.UUID) -> int:
+    return db.query(models.LLMSubscription).filter(models.LLMSubscription.plan_id == plan_id).count()
+
+
+def delete(db: Session, plan: models.Plan) -> None:
+    db.delete(plan)
+    db.commit()

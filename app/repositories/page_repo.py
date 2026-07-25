@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 from app import models
 
 
-def get_by_id(db: Session, page_id: int) -> Optional[models.Page]:
+def get_by_id(db: Session, page_id: uuid.UUID) -> Optional[models.Page]:
     return db.query(models.Page).filter(models.Page.id == page_id).first()
 
 
