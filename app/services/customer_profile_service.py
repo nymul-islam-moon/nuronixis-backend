@@ -80,7 +80,7 @@ class CustomerProfileService(BaseService):
 
     def reset_profile(
         self,
-        profile_id: int,
+        profile_id: UUID,
         customer_id: UUID
     ) -> Dict[str, Any]:
         """Reset profile to fresh state.
@@ -120,7 +120,7 @@ class CustomerProfileService(BaseService):
 
     def update_trust_score(
         self,
-        profile_id: int,
+        profile_id: UUID,
         delta: Decimal
     ) -> Decimal:
         """Update trust score by delta.
@@ -151,7 +151,7 @@ class CustomerProfileService(BaseService):
 
         return profile.trust_score
 
-    def mute_profile(self, profile_id: int) -> Dict[str, Any]:
+    def mute_profile(self, profile_id: UUID) -> Dict[str, Any]:
         """Mute profile (disable bot).
 
         Args:
@@ -174,7 +174,7 @@ class CustomerProfileService(BaseService):
 
         return self._serialize_profile(profile)
 
-    def unmute_profile(self, profile_id: int) -> Dict[str, Any]:
+    def unmute_profile(self, profile_id: UUID) -> Dict[str, Any]:
         """Unmute profile (enable bot).
 
         Args:
