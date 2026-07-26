@@ -13,6 +13,7 @@ import logging
 from typing import Optional
 from uuid import UUID
 from datetime import datetime
+from app.system_log import system_log  # SYSTEM_LOG
 
 import io
 import pandas as pd
@@ -54,8 +55,13 @@ sync_admin_from_env = auth_service.sync_admin_from_env
 # ==================== AUTH ====================
 @router.post("/login")
 def admin_login(credentials: schemas.AdminLogin, db: Session = Depends(get_db)):
-    admin = auth_service.admin_login(db, credentials.email, credentials.password)
+    try:
+        admin = auth_service.admin_login(db, credentials.email, credentials.password)
+    except Exception as exc:
+        system_log("admin_login", result="fail", email=credentials.email, error=str(exc))  # SYSTEM_LOG
+        raise
     token = auth.create_access_token({"email": admin.email, "type": "admin"})
+    system_log("admin_login", result="success", email=admin.email)  # SYSTEM_LOG
     return {"access_token": token, "token_type": "bearer"}
 
 
@@ -137,6 +143,7 @@ def get_customer(customer_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
 def register_customer(data: schemas.CustomerCreate, admin: models.Admin = Depends(_ADMIN),
                      db: Session = Depends(get_db)):
     c = customer_service.create_customer(db, data)
+    system_log("customer_created", customer_id=str(c.id), email=c.email, by_admin=admin.email)  # SYSTEM_LOG
     return {
         "status": "success",
         "message": "Customer created successfully. Now register pages with Meta credentials.",
@@ -186,7 +193,14 @@ def register_page(customer_id: uuid.UUID, data: schemas.PageCreate,
                   admin: models.Admin = Depends(_ADMIN),
                   db: Session = Depends(get_db)):
     """Registration is the Meta verification gate — refuses if Graph API rejects."""
-    return page_service.register_page(db, customer_id, data, admin)
+    try:
+        result = page_service.register_page(db, customer_id, data, admin)
+    except Exception as exc:
+        system_log("page_register", result="fail", customer_id=str(customer_id), error=str(exc))  # SYSTEM_LOG
+        raise
+    system_log("page_register", result="success", customer_id=str(customer_id),  # SYSTEM_LOG
+               page_username=data.page_username, meta_page_id=data.meta_page_id, by_admin=admin.email)
+    return result
 
 
 @router.get("/pages")
@@ -310,7 +324,10 @@ def list_plans(only_active: bool = False, admin: models.Admin = Depends(_ADMIN),
 @router.post("/plans", response_model=PlanOut)
 def create_plan(data: PlanCreate, admin: models.Admin = Depends(_ADMIN),
                 db: Session = Depends(get_db)):
-    return plan_service.create_plan(db, data)
+    plan = plan_service.create_plan(db, data)
+    system_log("plan_created", plan_id=str(plan.id), display_name=plan.display_name,  # SYSTEM_LOG
+               duration_days=plan.duration_days, price_cents=plan.price_cents, by_admin=admin.email)
+    return plan
 
 
 @router.patch("/plans/{plan_id}", response_model=PlanOut)
@@ -366,16 +383,26 @@ def get_subscription(sub_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
 @router.post("/subscriptions", response_model=SubscriptionOut)
 def create_subscription(data: SubscriptionCreate, admin: models.Admin = Depends(_ADMIN),
                         db: Session = Depends(get_db)):
-    return subscription_service.create_pending(
+    sub = subscription_service.create_pending(
         db, page_id=data.page_id, plan_id=data.plan_id, admin=admin, notes=data.notes,
     )
+    system_log("subscription_created", subscription_id=str(sub.id), page_id=str(data.page_id),  # SYSTEM_LOG
+               plan_id=str(data.plan_id), by_admin=admin.email)
+    return sub
 
 
 @router.post("/subscriptions/{sub_id}/activate", response_model=SubscriptionOut)
 def activate_subscription(sub_id: uuid.UUID, data: SubscriptionActivate,
                           admin: models.Admin = Depends(_ADMIN),
                           db: Session = Depends(get_db)):
-    return subscription_service.activate(db, sub_id, admin, notes=data.notes)
+    try:
+        sub = subscription_service.activate(db, sub_id, admin, notes=data.notes)
+    except Exception as exc:
+        system_log("llm_activation", result="fail", subscription_id=str(sub_id), error=str(exc))  # SYSTEM_LOG
+        raise
+    system_log("llm_activation", result="success", subscription_id=str(sub.id),  # SYSTEM_LOG
+               page_id=str(sub.page_id), expires_at=str(sub.expires_at), by_admin=admin.email)
+    return sub
 
 
 @router.post("/subscriptions/{sub_id}/cancel", response_model=SubscriptionOut)
@@ -397,7 +424,10 @@ def suspend_subscription(sub_id: uuid.UUID, data: SubscriptionCancel,
 def record_payment(sub_id: uuid.UUID, data: PaymentCreate,
                    admin: models.Admin = Depends(_ADMIN),
                    db: Session = Depends(get_db)):
-    return subscription_service.record_payment(db, sub_id, data, admin)
+    pay = subscription_service.record_payment(db, sub_id, data, admin)
+    system_log("payment_recorded", payment_id=str(pay.id), subscription_id=str(sub_id),  # SYSTEM_LOG
+               amount_cents=pay.amount_cents, method=pay.method, by_admin=admin.email)
+    return pay
 
 
 @router.get("/subscriptions/{sub_id}/payments", response_model=list[PaymentOut])

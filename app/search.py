@@ -1,10 +1,11 @@
-"""Product search for the Messenger auto-reply flow: a 4-layer cascade that only
-escalates to a more expensive layer when the cheaper one finds nothing.
+"""Product search: a 4-layer cascade that escalates to a more expensive layer only
+when the cheaper one finds nothing.
 
-    Layer 1  EXACT   — case-insensitive product_name equality (no LLM/embedding call)
-    Layer 2  FUZZY    — pg_trgm trigram similarity on product_name
-    Layer 2.5 FULLTEXT — PostgreSQL full-text search (keyword matching on search_text)
-    Layer 3  SEMANTIC — OpenAI embedding + pgvector cosine distance
+    Layer 1    EXACT    — case-insensitive product_name equality (no LLM/embedding)
+    Layer 2    FUZZY    — pg_trgm trigram similarity on product_name
+    Layer 2.5  FULLTEXT — PostgreSQL full-text search on search_text
+    Layer 3    SEMANTIC — OpenAI embedding + pgvector cosine distance
+                          (embedding cache checked first; HNSW ef_search widened)
 
 Entry point:
     search_products(db, customer_id, query, category=None, limit=5) -> dict
@@ -14,8 +15,10 @@ import os
 from openai import OpenAI
 from sqlalchemy import func, text
 
-from app import models, ingest
+from app import models, ingest, cache, convo_log
 from app.ingest import EMBEDDING_MODEL, EMBEDDING_DIM
+
+HNSW_EF_SEARCH = int(os.getenv("HNSW_EF_SEARCH", "100"))
 
 FUZZY_THRESHOLD = 0.35
 SEMANTIC_SIMILAR_THRESHOLD = 0.4
@@ -119,19 +122,27 @@ async def search_products(db, customer_id, query: str, category: str | None = No
         print(f'[SEARCH] fulltext search failed for query="{query}": {e}', flush=True)
         db.rollback()  # Reset transaction state so next queries can execute
 
-    # ---- Layer 3: VECTOR SEMANTIC (with query expansion) ----
-    # Pre-flight query expansion: extract keywords and add Bengali transliterations
+    # ---- Layer 3: VECTOR SEMANTIC (with query expansion + embedding cache) ----
     expansion = ingest.expand_query(query)
     expanded_text = expansion.get("expanded_text", query)
 
-    client = _get_openai_client()
-    response = client.embeddings.create(
-        model=EMBEDDING_MODEL,
-        input=[expanded_text],
-        dimensions=EMBEDDING_DIM
-    )
-    query_vector = response.data[0].embedding
+    query_vector = cache.get_cached_embedding(str(customer_id), expanded_text, category)
+    if query_vector is None:
+        client = _get_openai_client()
+        response = client.embeddings.create(
+            model=EMBEDDING_MODEL,
+            input=[expanded_text],
+            dimensions=EMBEDDING_DIM
+        )
+        usage = getattr(response, "usage", None)
+        if usage is not None:
+            convo_log.record_llm(EMBEDDING_MODEL, getattr(usage, "prompt_tokens", 0), 0, kind="embedding")
+        query_vector = response.data[0].embedding
+        cache.set_cached_embedding(str(customer_id), expanded_text, query_vector, category)
+    else:
+        print(f"[SEARCH] embedding cache HIT query={query[:50]}", flush=True)
 
+    db.execute(text(f"SET LOCAL hnsw.ef_search = {HNSW_EF_SEARCH}"))
     distance = models.Product.embedding.cosine_distance(query_vector)
     semantic_matches = (
         _base_query(db, customer_id, category)

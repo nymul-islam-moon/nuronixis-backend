@@ -20,11 +20,12 @@ from dotenv import load_dotenv
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 from app.database import engine, get_db, Base, SessionLocal
-from app import models, auth, schemas, ingest, intent, hybrid_search, inventory, cache, rate_limiting, truncation
+from app import models, auth, schemas, ingest, intent, inventory, cache, rate_limiting, truncation
 from app import data_enrichment_merged
 from app.messenger import process_messaging_event, send_text_message
 from app.meta_utils import fetch_meta_page, subscribe_page_to_webhook, _meta_error_message
 from app.routers import admin, page
+from app.system_log import SystemLogMiddleware, system_log  # SYSTEM_LOG
 
 load_dotenv()
 
@@ -110,6 +111,8 @@ finally:
     _admin_sync_db.close()
 
 app = FastAPI(title="CueBeeTest API")
+
+app.add_middleware(SystemLogMiddleware)  # SYSTEM_LOG
 
 # Add rate limiter
 app.state.limiter = rate_limiting.limiter
@@ -497,11 +500,17 @@ def _to_optional_decimal(value) -> Decimal | None:
 def process_upload(job_id: uuid.UUID, customer_id, rows: list[dict], column_map: dict):
     """Background task: normalize (Azure gpt-4o) + embed (OpenAI) + store, in
     batches, then merge the per-category field schema. Runs in its own DB session."""
+    _upload_started_at = time.perf_counter()  # SYSTEM_LOG
+    system_log("upload", stage="received", job_id=str(job_id), customer_id=str(customer_id),  # SYSTEM_LOG
+               rows=len(rows), columns_mapped=list(column_map.keys()))
     db = SessionLocal()
     try:
         job = db.query(models.UploadJob).filter(models.UploadJob.id == job_id).first()
         job.status = "processing"
         db.commit()
+        system_log("upload", stage="normalize_start", job_id=str(job_id),  # SYSTEM_LOG
+                   batches=(len(rows) + NORMALIZE_BATCH_SIZE - 1) // NORMALIZE_BATCH_SIZE,
+                   batch_size=NORMALIZE_BATCH_SIZE)
 
         for start in range(0, len(rows), NORMALIZE_BATCH_SIZE):
             batch_index = (start // NORMALIZE_BATCH_SIZE) + 1
@@ -604,9 +613,15 @@ def process_upload(job_id: uuid.UUID, customer_id, rows: list[dict], column_map:
             job.processed = min(job.processed + len(batch), job.total)
             db.commit()
 
+        system_log("upload", stage="embed_and_insert_done", job_id=str(job_id),  # SYSTEM_LOG
+                   processed=job.processed, total=job.total)
+        system_log("upload", stage="catalog_summary_start", job_id=str(job_id))  # SYSTEM_LOG
         intent.generate_catalog_summary(db, customer_id)
         job.status = "done"
         db.commit()
+        system_log("upload", stage="complete", job_id=str(job_id), result="success",  # SYSTEM_LOG
+                   processed=job.processed, total=job.total,
+                   total_ms=int((time.perf_counter() - _upload_started_at) * 1000))
     except Exception as e:
         db.rollback()
         job = db.query(models.UploadJob).filter(models.UploadJob.id == job_id).first()
@@ -615,6 +630,8 @@ def process_upload(job_id: uuid.UUID, customer_id, rows: list[dict], column_map:
             job.error = str(e)
             db.commit()
         print(f"[UPLOAD ERROR] job={job_id} {e}", flush=True)
+        system_log("upload", stage="complete", job_id=str(job_id), result="fail", error=str(e),  # SYSTEM_LOG
+                   total_ms=int((time.perf_counter() - _upload_started_at) * 1000))
     finally:
         db.close()
 

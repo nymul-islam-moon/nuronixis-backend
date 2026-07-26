@@ -106,70 +106,7 @@ class PageLogin(BaseModel):
     page_password: str
 
 
-class BusinessProfileUpdate(BaseModel):
-    business_name: Optional[str] = None
-    business_type: Optional[str] = None
-    owner_name: Optional[str] = None
-    owner_phone: Optional[str] = None
-    owner_email: Optional[str] = None
-    business_address: Optional[str] = None
-    business_phone: Optional[str] = None
-    business_email: Optional[str] = None
-    website_url: Optional[str] = None
-    social_media: Optional[dict] = None
-    business_hours: Optional[str] = None
-    business_hours_json: Optional[dict] = None
-    return_policy: Optional[str] = None
-    cancellation_policy: Optional[str] = None
-    warranty_policy: Optional[str] = None
-    additional_terms: Optional[str] = None
-    delivery_available: Optional[bool] = None
-    delivery_charge_inside: Optional[float] = None
-    delivery_charge_outside: Optional[float] = None
-    max_delivery_days: Optional[int] = None
-    free_delivery_threshold: Optional[float] = None
-    accepted_payment_methods: Optional[dict] = None
-    cod_enabled: Optional[bool] = None
-    payment_terms: Optional[str] = None
-    stock_management_enabled: Optional[bool] = None
-
-
-class BusinessProfileResponse(BaseModel):
-    id: uuid.UUID
-    page_id: uuid.UUID
-    business_name: str
-    business_type: Optional[str] = None
-    owner_name: Optional[str] = None
-    owner_phone: Optional[str] = None
-    owner_email: Optional[str] = None
-    business_address: Optional[str] = None
-    business_phone: Optional[str] = None
-    business_email: Optional[str] = None
-    website_url: Optional[str] = None
-    social_media: dict
-    business_hours: Optional[str] = None
-    business_hours_json: Optional[dict] = None
-    return_policy: Optional[str] = None
-    cancellation_policy: Optional[str] = None
-    warranty_policy: Optional[str] = None
-    additional_terms: Optional[str] = None
-    delivery_available: bool
-    delivery_charge_inside: Optional[float] = None
-    delivery_charge_outside: Optional[float] = None
-    max_delivery_days: Optional[int] = None
-    free_delivery_threshold: Optional[float] = None
-    accepted_payment_methods: dict
-    cod_enabled: bool
-    payment_terms: Optional[str] = None
-    stock_management_enabled: bool
-    catalog_summary_bn: Optional[str] = None
-    catalog_summary_en: Optional[str] = None
-    total_products_count: int
-    last_catalog_update: Optional[datetime] = None
-    created_at: datetime
-    updated_at: datetime
-
-    model_config = {"from_attributes": True}
+# BusinessProfile — flattened schemas moved below; see BusinessInfoUpdate/BusinessInfoResponse
 
 
 class LLMSubscriptionRequest(BaseModel):
@@ -257,32 +194,7 @@ class PriceStockUpdate(BaseModel):
         return v
 
 
-class BusinessSettingsUpdate(BaseModel):
-    business_address: Optional[str] = None
-    delivery_charge_inside: Optional[float] = None
-    delivery_charge_outside: Optional[float] = None
-    max_delivery_days: Optional[int] = None
-    accepted_payment_methods: Optional[dict] = None
-    cod: Optional[bool] = None
-    delivery_charge_required: Optional[bool] = None
-    business_hours: Optional[str] = None
-    return_policy: Optional[str] = None
-    is_stock_management_active: Optional[bool] = None
-
-
-class BusinessSettingsResponse(BaseModel):
-    business_address: Optional[str] = None
-    delivery_charge_inside: Optional[float] = None
-    delivery_charge_outside: Optional[float] = None
-    max_delivery_days: Optional[int] = None
-    accepted_payment_methods: Optional[dict] = None  # {"bkash": "01786287789", "nagad": "..."}
-    cod: Optional[bool] = False  # Cash on Delivery enabled
-    delivery_charge_required: Optional[bool] = False  # Require delivery charge payment upfront
-    business_hours: Optional[str] = None
-    return_policy: Optional[str] = None
-    is_stock_management_active: Optional[bool] = False
-
-    model_config = {"from_attributes": True}
+# BusinessSettings* removed — replaced by BusinessInfoUpdate/BusinessInfoResponse below.
 
 
 class UploadJobResponse(BaseModel):
@@ -370,53 +282,29 @@ class SettingsResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
-# --- /api/page-info — Page/Contact Details ---
-class PageInfoUpdate(BaseModel):
-    owner_name: Optional[str] = None
-    owner_phone: Optional[str] = None
-    business_phone: Optional[str] = None
-    business_email: Optional[str] = None
-    social_media: Optional[dict] = None  # {"instagram": "...", "tiktok": "...", "whatsapp": "..."}
-
-
-class PageInfoResponse(BaseModel):
-    page_name: Optional[str] = None
-    owner_name: Optional[str] = None
-    owner_phone: Optional[str] = None
-    business_phone: Optional[str] = None
-    business_email: Optional[str] = None
-    social_media: dict
-
-    model_config = {"from_attributes": True}
-
-
-# --- /api/business-info — Business/Storefront Info ---
+# --- /page/business-info — single source of truth for anything a customer asks ---
 class BusinessInfoUpdate(BaseModel):
+    """Operator-editable fields. Send only what you want to change.
+    accepted_payment_methods is a dict like {"bkash":"017...","nagad":"...","cod":true,"card":true}."""
     business_address: Optional[str] = None
     delivery_charge_inside: Optional[float] = None
     delivery_charge_outside: Optional[float] = None
     max_delivery_days: Optional[int] = None
-    accepted_payment_methods: Optional[dict] = None
-    cod: Optional[bool] = None
-    delivery_charge_required: Optional[bool] = None
-    business_hours: Optional[str] = None
     return_policy: Optional[str] = None
-    is_stock_management_active: Optional[bool] = None
+    accepted_payment_methods: Optional[dict] = None
 
 
 class BusinessInfoResponse(BaseModel):
+    """Everything the bot / dashboard needs to answer end-customer questions.
+    catalog_summary_bn/en are auto-generated per product upload — read-only."""
     business_address: Optional[str] = None
     delivery_charge_inside: Optional[float] = None
     delivery_charge_outside: Optional[float] = None
     max_delivery_days: Optional[int] = None
-    accepted_payment_methods: dict
-    cod: bool
-    delivery_charge_required: bool
-    business_hours: Optional[str] = None
     return_policy: Optional[str] = None
-    catalog_summary: Optional[str] = None
+    accepted_payment_methods: dict
+    catalog_summary_bn: Optional[str] = None
     catalog_summary_en: Optional[str] = None
-    is_stock_management_active: bool
 
     model_config = {"from_attributes": True}
 

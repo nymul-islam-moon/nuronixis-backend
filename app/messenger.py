@@ -113,18 +113,14 @@ async def _answer_business_info_query(page: models.Page, user_question: str, lan
         return "We haven't set up business information yet. Please contact us directly." if lang == "en" else "আমরা এখনও ব্যবসায়িক তথ্য সেট করিনি। সরাসরি যোগাযোগ করুন।"
 
     business_info = {
-        "business_name": bp.business_name,
         "business_address": bp.business_address,
-        "business_phone": bp.business_phone,
-        "business_email": bp.business_email,
         "delivery_charge_inside": float(bp.delivery_charge_inside) if bp.delivery_charge_inside else None,
         "delivery_charge_outside": float(bp.delivery_charge_outside) if bp.delivery_charge_outside else None,
         "max_delivery_days": bp.max_delivery_days,
-        "accepted_payment_methods": bp.accepted_payment_methods or {},
-        "cod_enabled": bp.cod_enabled,
-        "business_hours": bp.business_hours,
         "return_policy": bp.return_policy,
-        "stock_management_enabled": bp.stock_management_enabled,
+        "accepted_payment_methods": bp.accepted_payment_methods or {},
+        "catalog_summary_bn": bp.catalog_summary_bn,
+        "catalog_summary_en": bp.catalog_summary_en,
     }
 
     system_prompt = """You are a friendly shop assistant answering questions about a business.
@@ -276,7 +272,6 @@ def _load_business_settings(db, page_id: str) -> dict:
         "delivery_charge_outside": bp.delivery_charge_outside,
         "max_delivery_days": bp.max_delivery_days,
         "accepted_payment_methods": bp.accepted_payment_methods or {},
-        "cod_enabled": bp.cod_enabled,
     }
 
 
