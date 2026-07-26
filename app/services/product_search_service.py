@@ -1,12 +1,6 @@
-"""Product Search Service - Hybrid Search Engine Wrapper.
+"""Product Search Service — wrapper around search.py's 4-layer cascade.
 
-Encapsulates:
-- Parallel sparse (full-text) + dense (semantic) search
-- RRF fusion
-- Cross-encoder reranking
-- PAID LLM reranking (premium)
-
-Used by both customer and admin endpoints without duplication.
+Not currently wired to any live endpoint (no router imports this).
 """
 
 from sqlalchemy.orm import Session
@@ -14,15 +8,12 @@ from typing import Optional, List, Dict, Any
 from uuid import UUID
 import asyncio
 
-from app import hybrid_search
+from app import search
 from app.services.base_service import BaseService
 
 
 class ProductSearchService(BaseService):
-    """Hybrid search with RRF, cross-encoder, and optional PAID LLM reranking.
-
-    Wraps the existing hybrid_search module and exposes high-level search API.
-    """
+    """Wraps search.search_products (4-layer cascade with embedding cache)."""
 
     async def search_products_hybrid(
         self,
@@ -30,50 +21,14 @@ class ProductSearchService(BaseService):
         query: str,
         category: Optional[str] = None,
         limit: int = 5,
-        enable_paid_llm_reranking: bool = False
     ) -> Dict[str, Any]:
-        """Enterprise hybrid search: sparse + dense + RRF + cross-encoder + paid LLM.
-
-        This is the main entry point for search. Called by both customer and admin endpoints.
-
-        Args:
-            customer_id: Business customer UUID (customer.id or ADMIN_TEST_CUSTOMER_ID)
-            query: User search query (Bengali, English, or mixed)
-            category: Optional category filter
-            limit: Max results to return (default 5)
-            enable_paid_llm_reranking: Whether to use PAID OpenAI for final ranking
-
-        Returns:
-            {
-                "results": [
-                    {
-                        "id": "...",
-                        "product_name": "...",
-                        "category": "...",
-                        "price": 500.0,
-                        "stock": 50,
-                        "relevance_score": 0.92,
-                        "match_layer": "hybrid",
-                        "cross_encoder_score": 0.88 (if available),
-                        "paid_llm_score": 0.95 (if premium)
-                    },
-                    ...
-                ],
-                "tier": "found" | "choose" | "none",
-                "rrf_enabled": true,
-                "cross_encoder_enabled": true,
-                "paid_llm_enabled": true
-            }
-        """
+        """4-layer cascade search: exact → fuzzy → fulltext → semantic (with embedding cache)."""
         if not query or not query.strip():
             self.log_warning("Empty query received")
             return {
                 "results": [],
                 "tier": "none",
                 "message": "Query cannot be empty",
-                "rrf_enabled": True,
-                "cross_encoder_enabled": True,
-                "paid_llm_enabled": enable_paid_llm_reranking,
             }
 
         self.log_info(
@@ -87,14 +42,12 @@ class ProductSearchService(BaseService):
         )
 
         try:
-            # Delegate to existing hybrid_search module
-            result = await hybrid_search.search_products_hybrid(
+            result = await search.search_products(
                 db=self.db,
                 customer_id=customer_id,
                 query=query,
                 category=category,
                 limit=limit,
-                enable_paid_llm_reranking=enable_paid_llm_reranking
             )
 
             self.log_info(
@@ -115,9 +68,6 @@ class ProductSearchService(BaseService):
                 "results": [],
                 "tier": "none",
                 "message": "Search failed",
-                "rrf_enabled": True,
-                "cross_encoder_enabled": True,
-                "paid_llm_enabled": enable_paid_llm_reranking,
             }
 
     async def search_by_category(

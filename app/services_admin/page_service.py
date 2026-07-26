@@ -42,7 +42,7 @@ def register_page(db: Session, customer_id: uuid.UUID, data: schemas.PageCreate,
     )
     page = page_repo.create(db, page)
 
-    business_profile = models.BusinessProfile(page_id=page.id, business_name=page_name)
+    business_profile = models.BusinessProfile(page_id=page.id)
     db.add(business_profile)
     db.commit()
     db.refresh(business_profile)

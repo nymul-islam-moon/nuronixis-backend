@@ -1,9 +1,8 @@
-"""Product ingest pipeline: normalization (Azure) → enrichment (PAID OpenAI GPT-4o) → embeddings (OpenAI).
+"""Product ingest pipeline: normalization (Azure) → enrichment (merged gpt-4o call) → embeddings (OpenAI).
 
-Entry points used by main.py:
+Entry points:
     validate_rows(df)           -> dict               # row-level validation
     normalize_batch(rows)       -> list[dict]         # cleaned fields + search_text
-    enrich_batch(rows)          -> list[dict]         # PAID GPT-4o semantic enrichment
     create_combined_search_text -> str                # merge original + enrichment
     embed_texts(texts)          -> list[list[float]]  # 3072-dim vectors
 """
@@ -13,7 +12,6 @@ import re
 
 import pandas as pd
 from openai import AzureOpenAI, OpenAI
-from app import data_enrichment
 
 EMBEDDING_MODEL = "text-embedding-3-large"
 EMBEDDING_DIM = 3072
@@ -295,53 +293,6 @@ Return STRICT JSON only, no prose.""".format(query)
             "expanded_text": query
         }
 
-
-def enrich_batch(rows: list[dict]) -> list[dict]:
-    """Enrich normalized rows using PAID OpenAI GPT-4o (semantic enrichment).
-
-    This step takes normalized rows (with search_text already set) and calls the
-    PAID OpenAI enrichment pipeline to generate comprehensive semantic metadata:
-    - Synonyms in multiple languages
-    - Translations and transliterations
-    - Phonetic Banglish variants
-    - Keywords and use-cases
-    - Language detection
-
-    Args:
-        rows: List of normalized row dicts (from normalize_batch)
-
-    Returns:
-        List of rows with enriched_metadata populated (from PAID GPT-4o)
-    """
-    if not rows:
-        return []
-
-    # Build product-like dicts for enrichment (using normalized fields)
-    products_for_enrichment = []
-    for row in rows:
-        products_for_enrichment.append({
-            "product_name": row.get("product_name", ""),
-            "category": row.get("category", ""),
-            "description": row.get("description", ""),
-            "quantity": row.get("stock", 0),  # For context only
-            "price": row.get("price", 0),    # For context only
-            "discount_price": None,           # From CSV, if present
-        })
-
-    # Call PAID GPT-4o enrichment pipeline
-    enrichment_results = data_enrichment.enrich_product_batch(
-        products_for_enrichment,
-        batch_size=10
-    )
-
-    # Merge enrichment back into normalized rows
-    enriched_rows = []
-    for row, enrichment in zip(rows, enrichment_results):
-        enriched_row = dict(row)
-        enriched_row["enriched_metadata"] = enrichment
-        enriched_rows.append(enriched_row)
-
-    return enriched_rows
 
 
 def create_combined_search_text(row: dict) -> str:

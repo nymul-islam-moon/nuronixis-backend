@@ -692,15 +692,6 @@ def generate_catalog_summary(db, customer_id):
         bp = page.business_profile
         bp.catalog_summary_bn = description_bn
         bp.catalog_summary_en = description_en
-        bp.total_products_count = len(sample)
-        bp.last_catalog_update = datetime.utcnow()
-
-        if bp.business_type is None:
-            bp.business_type = business_type
-            print(f"[BUSINESS TYPE] Set for customer_id={customer_id}: {business_type}", flush=True)
-        else:
-            print(f"[BUSINESS TYPE] Already set for customer_id={customer_id} — skipping (locked after first upload)", flush=True)
-
         db.commit()
 
 
