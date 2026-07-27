@@ -45,43 +45,6 @@ class CustomerCreate(BaseModel):
         return v.strip()
 
 
-class CustomerUpdate(BaseModel):
-    """Admin-side partial update for a customer. Every field is optional —
-    only fields present in the request body get changed."""
-    email: Optional[str] = None
-    password: Optional[str] = None
-    name: Optional[str] = None
-    phone: Optional[str] = None
-
-    @field_validator("email")
-    @classmethod
-    def _email(cls, v):
-        if v is None:
-            return v
-        v = v.strip()
-        if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", v):
-            raise ValueError("must be a valid email address")
-        return v
-
-    @field_validator("password")
-    @classmethod
-    def _password(cls, v):
-        if v is None:
-            return v
-        if len(v) < 6:
-            raise ValueError("must be at least 6 characters long")
-        return v
-
-    @field_validator("name")
-    @classmethod
-    def _name(cls, v):
-        if v is None:
-            return v
-        if not v.strip():
-            raise ValueError("name must not be empty")
-        return v.strip()
-
-
 class PageCreate(BaseModel):
     page_username: str
     page_password: str
@@ -107,42 +70,6 @@ class PageLogin(BaseModel):
 
 
 # BusinessProfile — flattened schemas moved below; see BusinessInfoUpdate/BusinessInfoResponse
-
-
-class LLMSubscriptionRequest(BaseModel):
-    page_id: uuid.UUID
-    plan_name: str  # starter_7d, pro_15d, premium_30d, enterprise_custom
-    plan_duration_days: int
-    plan_price: float
-    currency: str = "BDT"
-
-
-class LLMSubscriptionResponse(BaseModel):
-    id: uuid.UUID
-    page_id: uuid.UUID
-    plan_name: str
-    plan_duration_days: int
-    plan_price: float
-    currency: str
-    status: str
-    activated_at: Optional[datetime] = None
-    expires_at: Optional[datetime] = None
-    requested_by_customer_id: Optional[uuid.UUID] = None
-    approved_by_admin_id: Optional[uuid.UUID] = None
-    approval_notes: Optional[str] = None
-    approval_timestamp: Optional[datetime] = None
-    created_at: datetime
-    updated_at: datetime
-
-    model_config = {"from_attributes": True}
-
-
-class AdminSubscriptionApproval(BaseModel):
-    subscription_id: uuid.UUID
-    approval_status: str  # approved or rejected
-    approval_notes: Optional[str] = None
-    activation_date: Optional[datetime] = None
-    expiry_date: datetime
 
 
 class SendMessage(BaseModel):
@@ -285,32 +212,28 @@ class SettingsResponse(BaseModel):
 # --- /page/business-info — single source of truth for anything a customer asks ---
 class BusinessInfoUpdate(BaseModel):
     """Operator-editable fields. Send only what you want to change.
-    accepted_payment_methods is a dict like {"bkash":"017...","nagad":"...","cod":true,"card":true}."""
+    accepted_payment_methods is a list like [{"method":"bkash","number":"017..."}].
+    delivery_area_overrides is a list like [{"area":"Dhaka","charge":60}]."""
     business_address: Optional[str] = None
-    delivery_charge_inside: Optional[float] = None
-    delivery_charge_outside: Optional[float] = None
+    delivery_charge_default: Optional[float] = None
+    delivery_area_overrides: Optional[list] = None
     max_delivery_days: Optional[int] = None
     return_policy: Optional[str] = None
-    accepted_payment_methods: Optional[dict] = None
+    cod_enabled: Optional[bool] = None
+    accepted_payment_methods: Optional[list] = None
 
 
 class BusinessInfoResponse(BaseModel):
     """Everything the bot / dashboard needs to answer end-customer questions.
     catalog_summary_bn/en are auto-generated per product upload — read-only."""
     business_address: Optional[str] = None
-    delivery_charge_inside: Optional[float] = None
-    delivery_charge_outside: Optional[float] = None
+    delivery_charge_default: Optional[float] = None
+    delivery_area_overrides: list = []
     max_delivery_days: Optional[int] = None
     return_policy: Optional[str] = None
-    accepted_payment_methods: dict
+    cod_enabled: bool = False
+    accepted_payment_methods: list = []
     catalog_summary_bn: Optional[str] = None
     catalog_summary_en: Optional[str] = None
 
     model_config = {"from_attributes": True}
-
-
-# --- /api/analytics — Usage Analytics (Future Implementation) ---
-class AnalyticsResponse(BaseModel):
-    status: str
-    message: str
-    roadmap: dict

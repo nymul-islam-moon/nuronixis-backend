@@ -1,4 +1,4 @@
-from fastapi import FastAPI, Depends, HTTPException, status, Request, Query, BackgroundTasks, UploadFile, File
+from fastapi import FastAPI, Depends, HTTPException, status, Request, Query, BackgroundTasks
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, PlainTextResponse
 from slowapi.errors import RateLimitExceeded
@@ -13,7 +13,6 @@ import asyncio
 import httpx
 import pandas as pd
 import time
-from decimal import Decimal
 from datetime import datetime, timedelta
 from dotenv import load_dotenv
 from sqlalchemy import text
@@ -22,7 +21,7 @@ from app.database import engine, get_db, Base, SessionLocal
 from app import models, auth, schemas, ingest, intent, inventory, cache, rate_limiting
 from app import data_enrichment_merged
 from app.messenger import process_messaging_event
-from app.meta_utils import fetch_meta_page, subscribe_page_to_webhook, _meta_error_message
+from app.meta_utils import _meta_error_message
 from app.routers import admin, page
 from app.system_log import SystemLogMiddleware, system_log  # SYSTEM_LOG
 
@@ -59,9 +58,6 @@ with engine.connect() as conn:
         "ON products USING gin(to_tsvector('english', search_text))"
     ))
     conn.commit()
-
-REQUIRED_PRODUCT_COLUMNS = ["product_name", "category", "price", "stock", "description", "post_link"]
-NORMALIZE_BATCH_SIZE = 5
 
 # In-memory inbox of messages received via the webhook. NOT persisted — cleared
 # on restart. Newest appended last; capped to the most recent entries.
@@ -337,244 +333,10 @@ def update_settings(
 # back the status change the owner just made. The order/profile write is always
 # committed BEFORE the send for exactly this reason.
 
-ORDER_CONFIRMED_REPLY = (
-    "আপনার পেমেন্ট নিশ্চিত হয়েছে! ✅\n"
-    "{product_name} - আপনার অর্ডার প্রসেস করা হচ্ছে। ধন্যবাদ আমাদের সাথে থাকার জন্য! 😊"
-)
-ORDER_SPAM_REPLY = (
-    "দুঃখিত, আপনার প্রদত্ত তথ্য যাচাই করা যায়নি। 😔 "
-    "দয়া করে সঠিক তথ্য দিয়ে আবার অর্ডার ফর্মটি পূরণ করুন।"
-)
-# trust_score at or below this after a spam penalty auto-mutes the customer —
-# same effect as a manual Block, per the original Block B/C design.
-TRUST_AUTO_DISABLE_THRESHOLD = Decimal("-3")
-
-
-def _serialize_order(order: models.Order, profile: models.CustomerProfile) -> dict:
-    """Flatten an (Order, CustomerProfile) pair into the OrderResponse shape."""
-    items = [
-        {
-            "product_name": oi.product_name,
-            "price": oi.price,
-            "quantity": oi.quantity,
-        }
-        for oi in order.items
-    ]
-    return {
-        "id": order.id,
-        "customer_profile_id": order.customer_profile_id,
-        "customer_psid": profile.psid,
-        "customer_name": profile.name,
-        "customer_phone": profile.phone,
-        "customer_address": profile.address,
-        "items": items,
-        "total_price": order.total_price,
-        "delivery_zone": order.delivery_zone,
-        "delivery_charge": order.delivery_charge,
-        "transaction_id": order.transaction_id,
-        "status": order.status,
-        "trust_score": profile.trust_score,
-        "created_at": order.created_at,
-        "updated_at": order.updated_at,
-    }
-
-
-def _get_owned_order(db: Session, order_id: uuid.UUID, customer_id):
-    """Return (Order, CustomerProfile) for an order owned by this business, or
-    None if the order doesn't exist OR its profile belongs to a different
-    business. The caller turns either case into a 404 so existence never leaks."""
-    return (
-        db.query(models.Order, models.CustomerProfile)
-        .join(models.CustomerProfile, models.Order.customer_profile_id == models.CustomerProfile.id)
-        .filter(
-            models.Order.id == order_id,
-            models.CustomerProfile.business_customer_id == customer_id,
-        )
-        .first()
-    )
-
-
-def _resolve_page(db: Session, customer_id):
-    """The business's Page row — holds the Meta creds needed to message the
-    end-customer. messenger.py resolves the same row by META_PAGE_ID; here we
-    start from the authenticated business, so we resolve by customer_id."""
-    return db.query(models.Page).filter(models.Page.customer_id == customer_id).first()
-
-
 # Order list moved to /page/orders (see routers/page.py).
 
 
 # All order/customer-profile/cart endpoints moved to /page/* (see routers/page.py).
-
-
-# ================= PRODUCT INGEST (customer only) =================
-def _to_native(value):
-    """Convert pandas/numpy scalars to plain JSON-serializable Python types."""
-    if pd.isna(value):
-        return None
-    if hasattr(value, "item"):
-        return value.item()
-    return value
-
-
-def _to_decimal(value) -> Decimal:
-    try:
-        return Decimal(ingest.convert_bangla_digits(value).strip())
-    except Exception:
-        return Decimal("0")
-
-
-def _to_int(value) -> int:
-    try:
-        return int(float(ingest.convert_bangla_digits(value).strip()))
-    except Exception:
-        return 0
-
-
-def _to_optional_decimal(value) -> Decimal | None:
-    if value is None:
-        return None
-    number = ingest.parse_number(value)
-    return Decimal(str(number)) if number is not None else None
-
-
-def process_upload(job_id: uuid.UUID, customer_id, rows: list[dict], column_map: dict):
-    """Background task: normalize (gpt-4o) + embed (OpenAI) + store, in
-    batches, then merge the per-category field schema. Runs in its own DB session."""
-    _upload_started_at = time.perf_counter()  # SYSTEM_LOG
-    system_log("upload", stage="received", job_id=str(job_id), customer_id=str(customer_id),  # SYSTEM_LOG
-               rows=len(rows), columns_mapped=list(column_map.keys()))
-    db = SessionLocal()
-    try:
-        job = db.query(models.UploadJob).filter(models.UploadJob.id == job_id).first()
-        job.status = "processing"
-        db.commit()
-        system_log("upload", stage="normalize_start", job_id=str(job_id),  # SYSTEM_LOG
-                   batches=(len(rows) + NORMALIZE_BATCH_SIZE - 1) // NORMALIZE_BATCH_SIZE,
-                   batch_size=NORMALIZE_BATCH_SIZE)
-
-        for start in range(0, len(rows), NORMALIZE_BATCH_SIZE):
-            batch_index = (start // NORMALIZE_BATCH_SIZE) + 1
-            batch = rows[start:start + NORMALIZE_BATCH_SIZE]
-            prepared = []
-            for row in batch:
-                attributes = {
-                    k: _to_native(v) for k, v in row.items()
-                    if k not in column_map.values() and pd.notna(v)
-                }
-                # Preserve original casing exactly as provided by client to safeguard
-                # against Unicode/UTF-8 corruption when handling mixed Bengali and ASCII.
-                # Database-level SQL operations and LLM instructions handle case-insensitive
-                # matching safely without lowercasing at Python level.
-                prepared.append({
-                    "product_name": _to_native(row.get(column_map["product_name"])),
-                    "category": _to_native(row.get(column_map["category"])),
-                    "price": _to_native(row.get(column_map["price"])),
-                    "stock": _to_native(row.get(column_map["stock"])),
-                    "description": _to_native(row.get(column_map["description"])),
-                    "post_link": _to_native(row.get(column_map["post_link"])),
-                    "attributes": attributes,
-                })
-
-            # STEP 1+2 (MERGED): Normalize + Enrich in single gpt-4o call.
-            # Any failure here is fatal for the job — no silent fallbacks (see
-            # data_enrichment_merged.normalize_and_enrich_batch). We add batch
-            # context so the admin sees exactly where it broke and which rows
-            # were already saved.
-            try:
-                merged = data_enrichment_merged.normalize_and_enrich_batch(prepared)
-            except Exception as be:
-                inserted_so_far = job.processed or 0
-                remaining_start = inserted_so_far + 1
-                raise RuntimeError(
-                    f"Batch {batch_index} failed (rows {start + 1}-{start + len(batch)} of {len(rows)}): {be}. "
-                    f"{inserted_so_far} product(s) already stored; fix the CSV and re-upload rows {remaining_start}-{len(rows)}."
-                ) from be
-
-            # STEP 3: Create combined search text from original + enrichment
-            search_texts = [ingest.create_combined_search_text(m) for m in merged]
-
-            # STEP 4: Generate embeddings for combined search text
-            embeddings = ingest.embed_texts(search_texts)
-
-            discount_col = column_map.get("discount_price")
-
-            for original_row, original, merged_row, vector in zip(batch, prepared, merged, embeddings):
-                # product_name/category/description/attributes are ALWAYS the seller's original
-                # values, verbatim — never the LLM's rewritten echo. gpt-4o's "typo fix only"
-                # instruction isn't reliable in practice (observed it silently altering Bangla
-                # word forms/spellings on ~9% of rows in testing), so the LLM's output for these
-                # fields is discarded entirely. The LLM is used ONLY to produce search_text (the
-                # bilingual, enriched string that gets embedded) and enriched_metadata (semantic
-                # synonyms, translations, Banglish variants) — that's the "normalization for
-                # information grab" step; it never touches the stored catalog values.
-                category_name = str(original["category"] or "").strip()
-                attributes = original["attributes"]
-                discount_price = _to_optional_decimal(_to_native(original_row.get(discount_col))) if discount_col else None
-                enriched_metadata = merged_row.get("enriched_metadata") or {}
-
-                pname = str(original["product_name"] or "").strip()
-                # UPSERT — the (customer_id, product_name) unique constraint means
-                # a re-upload of the same CSV updates the existing row (fresh
-                # enrichment + embedding + latest price/stock) instead of failing
-                # the whole job on the first duplicate.
-                existing = (
-                    db.query(models.Product)
-                    .filter(models.Product.customer_id == customer_id,
-                            models.Product.product_name == pname)
-                    .first()
-                )
-                # price/stock always come from OUR deterministic parse of the original CSV
-                # value, never the LLM's echoed number — an LLM can occasionally mangle
-                # numerals (esp. Bangla-digit ones) even when asked only to "clean" them.
-                fields = {
-                    "customer_id": customer_id,
-                    "product_name": pname,
-                    "category": category_name,
-                    "price": _to_decimal(original["price"]),
-                    "discount_price": discount_price,
-                    "stock": _to_int(original["stock"]),
-                    "description": str(original["description"] or "").strip(),
-                    "post_link": str(original["post_link"] or "").strip(),
-                    "attributes": attributes,
-                    "search_text": merged_row.get("search_text") or "",
-                    "embedding": vector,
-                    "enriched_metadata": enriched_metadata,
-                    "llm_model_used": "gpt-4o",
-                    "embedding_model_used": "text-embedding-3-large",
-                }
-                if existing:
-                    for k, v in fields.items():
-                        setattr(existing, k, v)
-                    existing.version = (existing.version or 0) + 1
-                else:
-                    fields["version"] = 0
-                    db.add(models.Product(**fields))
-
-            job.processed = min(job.processed + len(batch), job.total)
-            db.commit()
-
-        system_log("upload", stage="embed_and_insert_done", job_id=str(job_id),  # SYSTEM_LOG
-                   processed=job.processed, total=job.total)
-        system_log("upload", stage="catalog_summary_start", job_id=str(job_id))  # SYSTEM_LOG
-        intent.generate_catalog_summary(db, customer_id)
-        job.status = "done"
-        db.commit()
-        system_log("upload", stage="complete", job_id=str(job_id), result="success",  # SYSTEM_LOG
-                   processed=job.processed, total=job.total,
-                   total_ms=int((time.perf_counter() - _upload_started_at) * 1000))
-    except Exception as e:
-        db.rollback()
-        job = db.query(models.UploadJob).filter(models.UploadJob.id == job_id).first()
-        if job:
-            job.status = "failed"
-            job.error = str(e)
-            db.commit()
-        print(f"[UPLOAD ERROR] job={job_id} {e}", flush=True)
-        system_log("upload", stage="complete", job_id=str(job_id), result="fail", error=str(e),  # SYSTEM_LOG
-                   total_ms=int((time.perf_counter() - _upload_started_at) * 1000))
-    finally:
-        db.close()
 
 
 # Product upload moved to admin router — see POST /admin/pages/{page_id}/products/upload

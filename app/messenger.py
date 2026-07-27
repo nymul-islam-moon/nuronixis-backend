@@ -292,45 +292,6 @@ def _format_charge(value) -> str:
     return format_currency(value)
 
 
-def _build_checkout_form_reply(product_name: str, profile, biz: dict) -> tuple[str, bool]:
-    """Build the checkout form reply. Returns (reply_text, is_repeat_customer).
-    Pre-filled variant when the profile already has all three of name/phone/
-    address; the blank template variant otherwise."""
-    inside = _format_charge(biz.get("delivery_charge_inside"))
-    outside = _format_charge(biz.get("delivery_charge_outside"))
-    payment_method = biz.get("payment_method") or "—"
-    payment_number = biz.get("payment_number") or "—"
-
-    is_repeat = bool(profile.name and profile.phone and profile.address)
-    if is_repeat:
-        reply = (
-            "অর্ডার কনফার্মেশন 📝\n"
-            f"Product: {product_name}\n\n"
-            "আপনার সংরক্ষিত তথ্য:\n"
-            f"Name: {profile.name}\n"
-            f"Phone: {profile.phone}\n"
-            f"Address: {profile.address}\n\n"
-            f"Delivery charge: এলাকার ভিতরে ৳{inside} / বাইরে ৳{outside}\n"
-            f"Payment ({payment_method}): {payment_number}\n"
-            "Transaction ID: \n\n"
-            "তথ্য ঠিক থাকলে শুধু Transaction ID পাঠান। কোনো তথ্য বদলাতে চাইলে, "
-            "সেই লাইন পরিবর্তন করে সবগুলো তথ্য আবার একসাথে পাঠান।"
-        )
-    else:
-        reply = (
-            "অর্ডার কনফার্মেশন 📝\n"
-            f"Product: {product_name}\n\n"
-            "নিচের তথ্যগুলো পূরণ করে একসাথে পাঠান:\n"
-            "Name: \n"
-            "Phone: \n"
-            "Address: \n"
-            f"Delivery charge: এলাকার ভিতরে ৳{inside} / বাইরে ৳{outside}\n"
-            f"Payment ({payment_method}): {payment_number}\n"
-            "Transaction ID: "
-        )
-    return reply, is_repeat
-
-
 def _session_last_products(session_row):
     return session_row.last_search_results if session_row and session_row.last_search_results else []
 
