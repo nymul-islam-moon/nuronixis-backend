@@ -418,11 +418,10 @@ def admin_product_upload_template(admin: models.Admin = Depends(_ADMIN)):
     """Returns the CSV column contract for admin product uploads: which columns
     are required, which are optional, and how extras are handled. Use this to
     build/validate a CSV before calling POST /admin/pages/{page_id}/products/upload."""
-    from app.main import REQUIRED_PRODUCT_COLUMNS
     return {
         "status": "success",
         "description": "Required columns for admin product CSV upload",
-        "required_columns": list(REQUIRED_PRODUCT_COLUMNS),
+        "required_columns": list(ingest.REQUIRED_FIELDS),
         "optional_columns": ["discount_price"],
         "extra_columns": "Any additional columns will be stored in 'attributes' as-is",
         "example": {
@@ -448,8 +447,9 @@ async def admin_upload_products(
     """Admin uploads a product CSV for the given page. Same CSV validation and
     background-processing pipeline as before — only the scoping differs
     (products are scoped to a page's owning customer)."""
-    from app.main import REQUIRED_PRODUCT_COLUMNS, process_upload
-    page = db.query(models.Page).filter(models.Page.id == page_id).first()
+    from app.ingest import process_upload
+    from app.repositories import page_repo
+    page = page_repo.get_by_id(db, page_id)
     if not page:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
     customer_id = page.customer_id
@@ -463,12 +463,12 @@ async def admin_upload_products(
 
     df = df.dropna(how="all").reset_index(drop=True)
     column_map = {c.strip().lower(): c for c in df.columns}
-    missing = [col for col in REQUIRED_PRODUCT_COLUMNS if col not in column_map]
+    missing = [col for col in ingest.REQUIRED_FIELDS if col not in column_map]
     if missing:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"CSV is missing required column(s): {', '.join(missing)}. "
-                   f"Required columns: {', '.join(REQUIRED_PRODUCT_COLUMNS)}.",
+                   f"Required columns: {', '.join(ingest.REQUIRED_FIELDS)}.",
         )
 
     validation = ingest.validate_rows(df)
@@ -481,7 +481,7 @@ async def admin_upload_products(
     db.commit()
     db.refresh(job)
 
-    required_column_map = {col: column_map[col] for col in REQUIRED_PRODUCT_COLUMNS}
+    required_column_map = {col: column_map[col] for col in ingest.REQUIRED_FIELDS}
     if "discount_price" in column_map:
         required_column_map["discount_price"] = column_map["discount_price"]
     background_tasks.add_task(process_upload, job.id, customer_id,
@@ -494,7 +494,8 @@ async def admin_upload_products(
 def admin_upload_status(job_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
                         db: Session = Depends(get_db)):
     """Look up any upload job by ID (admin sees across all customers)."""
-    job = db.query(models.UploadJob).filter(models.UploadJob.id == job_id).first()
+    from app.repositories import upload_job_repo
+    job = upload_job_repo.get_by_id(db, job_id)
     if not job:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Upload job not found")
     return {

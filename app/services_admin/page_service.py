@@ -4,7 +4,7 @@ from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 from app import auth, models, schemas
 from app.meta_utils import fetch_meta_page, subscribe_page_to_webhook
-from app.repositories import customer_repo, page_repo, subscription_repo
+from app.repositories import customer_repo, page_repo, subscription_repo, business_profile_repo
 
 
 def register_page(db: Session, customer_id: uuid.UUID, data: schemas.PageCreate,
@@ -96,11 +96,7 @@ def delete_page(db: Session, page_id: uuid.UUID, admin: models.Admin) -> dict:
 
     subs_deleted = subscription_repo.delete_by_pages(db, [page_id])
 
-    bp_deleted = (
-        db.query(models.BusinessProfile)
-        .filter(models.BusinessProfile.page_id == page_id)
-        .delete(synchronize_session=False)
-    )
+    bp_deleted = business_profile_repo.delete_by_page_id(db, page_id)
     db.commit()
 
     page_name = page.page_name
