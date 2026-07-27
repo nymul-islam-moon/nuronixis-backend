@@ -485,15 +485,17 @@ def admin_upload_status(job_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN)
     job = upload_job_repo.get_by_id(db, job_id)
     if not job:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Upload job not found")
+    skipped_note = job.error if job.error and job.error.startswith("skipped:") else None
+    skipped = int(skipped_note.split(":")[1]) if skipped_note else (job.total - job.processed if job.status == "done" else None)
     return ok(
         {
             "id": job.id,
             "customer_id": job.customer_id,
             "status": job.status,
             "total": job.total,
-            "processed": job.processed,
             "inserted": job.processed,
-            "error": job.error,
+            "skipped": skipped,
+            "error": None if skipped_note else job.error,
         },
         "Upload job retrieved.",
     )
