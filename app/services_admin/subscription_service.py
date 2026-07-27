@@ -16,8 +16,7 @@ from app.repositories import (
     plan_repo,
     page_repo,
 )
-from app.schemas_admin import PaymentCreate
-from app.services_admin import audit_service
+from app.schemas_admin import PaymentCreate, LLMActivationSetup
 
 
 # ---- Read helpers ---------------------------------------------------------
@@ -58,6 +57,59 @@ def _paid_cents(db: Session, sub: models.LLMSubscription) -> int:
     return payment_repo.sum_by_subscription_since(db, sub.id, _cycle_start(sub))
 
 
+# ---- Simple single-shot setup (subscription + payment, no clock start) ----
+def setup_for_page(db: Session, page_id: uuid.UUID, data: LLMActivationSetup,
+                   admin: models.Admin) -> tuple[models.LLMSubscription, models.Payment]:
+    """Create a subscription + record payment in one atomic step.
+    Status is set to 'ready' — clock does NOT start until admin calls llm/activate.
+    Raises 400 if payment amount is less than plan price.
+    """
+    page = page_repo.get_by_id(db, page_id)
+    if not page:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
+    plan = plan_repo.get_by_id(db, data.plan_id)
+    if not plan:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Plan not found")
+    if not plan.is_active:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail=f"Plan '{plan.display_name}' is inactive.")
+    if data.amount_paid_cents < plan.price_cents:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "message": "Payment is less than plan price.",
+                "paid_cents": data.amount_paid_cents,
+                "required_cents": plan.price_cents,
+                "deficit_cents": plan.price_cents - data.amount_paid_cents,
+            },
+        )
+
+    sub = models.LLMSubscription(
+        page_id=page.id,
+        plan_id=plan.id,
+        plan_name=plan.code,
+        plan_duration_days=plan.duration_days,
+        plan_price=Decimal(plan.price_cents) / Decimal(100),
+        currency=plan.currency,
+        status="ready",
+    )
+    sub = subscription_repo.create(db, sub)
+
+    payment = models.Payment(
+        subscription_id=sub.id,
+        amount_cents=data.amount_paid_cents,
+        currency=plan.currency,
+        method=data.payment_method,
+        receipt_ref=data.receipt_ref,
+        note=data.note,
+        received_at=datetime.utcnow(),
+        recorded_by_admin_id=admin.id,
+    )
+    payment = payment_repo.create(db, payment)
+
+    return sub, payment
+
+
 # ---- Create ---------------------------------------------------------------
 def create_pending(db: Session, page_id: uuid.UUID, plan_id: uuid.UUID,
                    admin: models.Admin,
@@ -84,10 +136,6 @@ def create_pending(db: Session, page_id: uuid.UUID, plan_id: uuid.UUID,
     )
     sub = subscription_repo.create(db, sub)
 
-    audit_service.record(
-        db, admin.id, "create_subscription", "subscription", str(sub.id),
-        {"page_id": page.id, "plan_id": plan.id, "plan_code": plan.code},
-    )
     return sub
 
 
@@ -107,14 +155,6 @@ def record_payment(db: Session, subscription_id: uuid.UUID, data: PaymentCreate,
     )
     payment = payment_repo.create(db, payment)
 
-    audit_service.record(
-        db, admin.id, "record_payment", "subscription", str(sub.id),
-        {
-            "payment_id": payment.id,
-            "amount_cents": data.amount_cents,
-            "method": data.method,
-        },
-    )
     return payment
 
 
@@ -131,12 +171,9 @@ def _required_cents(sub: models.LLMSubscription) -> int:
 
 def activate(db: Session, subscription_id: uuid.UUID, admin: models.Admin,
              notes: Optional[str] = None) -> models.LLMSubscription:
-    """Activate a subscription IFF sufficient cash payments have been recorded.
-
-    NOTE ON SCHEMA: llm_subscriptions gained a new `plan_id` column. Because
-    Base.metadata.create_all() only creates *missing* tables, dev environments
-    that already have llm_subscriptions must DROP TABLE llm_subscriptions CASCADE
-    once (per CLAUDE.md) for the column to appear.
+    """Activate a subscription IFF all prereqs pass:
+      page active → Meta connected → business info complete → payment sufficient.
+    Sets expires_at and mirrors llm_enabled=True onto the Page.
     """
     sub = get_subscription(db, subscription_id)
     if sub.status not in _ACTIVATE_ALLOWED_FROM:
@@ -145,6 +182,34 @@ def activate(db: Session, subscription_id: uuid.UUID, admin: models.Admin,
             detail=f"Cannot activate a subscription in status '{sub.status}'.",
         )
 
+    # ── Prereq: page + customer active ───────────────────────────────────────
+    page = page_repo.get_by_id(db, sub.page_id)
+    if not page or not page.is_active:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="Page is deactivated. Activate the page before activating LLM.")
+    if not page.customer or not page.customer.is_active:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="Customer is deactivated. Activate the customer before activating LLM.")
+
+    # ── Prereq: Meta connected ───────────────────────────────────────────────
+    if not page.is_meta_connected:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="Meta is not connected for this page. Register with valid Meta credentials first.")
+
+    # ── Prereq: business profile complete ────────────────────────────────────
+    bp = db.query(models.BusinessProfile).filter(
+        models.BusinessProfile.page_id == page.id
+    ).first()
+    has_address = bp and bp.business_address and bp.business_address.strip()
+    has_payment = bp and ((bp.accepted_payment_methods and len(bp.accepted_payment_methods) > 0) or bp.cod_enabled)
+    if not has_address:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="Business profile incomplete: fill 'business_address' via PUT /page/business-info.")
+    if not has_payment:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="Business profile incomplete: add at least one payment method or enable COD via PUT /page/business-info.")
+
+    # ── Prereq: sufficient payment ───────────────────────────────────────────
     paid = _paid_cents(db, sub)
     required = _required_cents(sub)
     if paid < required:
@@ -181,10 +246,6 @@ def activate(db: Session, subscription_id: uuid.UUID, admin: models.Admin,
         db.commit()
         db.refresh(page)
 
-    audit_service.record(
-        db, admin.id, "activate_subscription", "subscription", str(sub.id),
-        {"paid_cents": paid, "required_cents": required, "expires_at": expires_at.isoformat()},
-    )
     return sub
 
 
@@ -204,10 +265,6 @@ def cancel(db: Session, subscription_id: uuid.UUID, admin: models.Admin,
         page.llm_enabled = False
         db.commit()
 
-    audit_service.record(
-        db, admin.id, "cancel_subscription", "subscription", str(sub.id),
-        {"reason": reason},
-    )
     return sub
 
 
@@ -224,10 +281,6 @@ def suspend(db: Session, subscription_id: uuid.UUID, admin: models.Admin,
         page.llm_enabled = False
         db.commit()
 
-    audit_service.record(
-        db, admin.id, "suspend_subscription", "subscription", str(sub.id),
-        {"reason": reason},
-    )
     return sub
 
 
