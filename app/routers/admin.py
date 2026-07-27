@@ -23,16 +23,14 @@ from sqlalchemy.orm import Session
 
 from app import ingest
 
-from app import auth, models, schemas, truncation, cache
+from app import auth, models, schemas
 from app.database import get_db
 from app.meta_utils import fetch_meta_page
-from app.intent import seed_static_phrases
 from app.schemas_admin import (
     PlanCreate, PlanUpdate, PlanOut,
     SubscriptionCreate, SubscriptionActivate, SubscriptionCancel, SubscriptionOut,
     PaymentCreate, PaymentOut,
     LLMActivationSetup,
-    AdminActionOut, AuditListResponse,
 )
 from app.services_admin import (
     auth_service,
@@ -41,16 +39,12 @@ from app.services_admin import (
     plan_service,
     subscription_service,
     payment_service,
-    audit_service,
 )
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
-
-# Re-export for main.py's existing startup call (`admin.sync_admin_from_env`).
-sync_admin_from_env = auth_service.sync_admin_from_env
 
 
 # ==================== AUTH ====================
@@ -482,68 +476,6 @@ def list_payments(sub_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
     return payment_service.list_for_subscription(db, sub_id)
 
 
-# ==================== AUDIT ====================
-@router.get("/audit-log", response_model=AuditListResponse)
-def list_audit(
-    target_type: Optional[str] = None,
-    target_id: Optional[str] = None,
-    admin_id: Optional[uuid.UUID] = None,
-    page: int = Query(1, ge=1),
-    size: int = Query(50, ge=1, le=500),
-    admin: models.Admin = Depends(_ADMIN),
-    db: Session = Depends(get_db),
-):
-    total, items = audit_service.list_actions(
-        db, target_type=target_type, target_id=target_id, admin_id=admin_id,
-        page=page, size=size,
-    )
-    return {
-        "total": total,
-        "page": page,
-        "size": size,
-        "items": [AdminActionOut.model_validate(a).model_dump() for a in items],
-    }
-
-
-# ==================== OPS ====================
-@router.get("/verify-meta")
-def verify_meta(admin: models.Admin = Depends(auth.get_current_admin)):
-    page_info = fetch_meta_page(os.getenv("META_PAGE_ACCESS_TOKEN"), os.getenv("META_PAGE_ID"))
-    return {"status": "success", "page_info": page_info}
-
-
-@router.post("/reset-all")
-async def reset_all(admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
-    """DANGER: Truncate all customer/product/order data. Keeps admin + reseeds phrases."""
-    wiped = {}
-    for model, name in [
-        (models.CartItem, "cart_items"),
-        (models.Cart, "carts"),
-        (models.Order, "orders"),
-        (models.ConversationSession, "conversation_sessions"),
-        (models.IntentCache, "intent_cache"),
-        (models.UploadJob, "upload_jobs"),
-        (models.Product, "products"),
-        (models.CustomerProfile, "customer_profiles"),
-        (models.Page, "pages"),
-        (models.Customer, "customers"),
-    ]:
-        count = db.query(model).delete()
-        db.commit()
-        wiped[name] = count
-
-    seed_static_phrases(db)
-    auth_service.sync_admin_from_env(db)
-
-    seed_count = db.query(models.SeedPhrase).count()
-    admin_count = db.query(models.Admin).count()
-
-    return {
-        "status": "reset complete",
-        "wiped": wiped,
-        "reseeded": {"seed_phrases": seed_count, "admins": admin_count},
-    }
-
 
 # ==================== PRODUCT UPLOAD (admin uploads on behalf of a customer) ====================
 @router.get("/products/upload-template")
@@ -640,26 +572,3 @@ def admin_upload_status(job_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN)
         "error": job.error,
     }
 
-
-# ==================== TRUNCATE ====================
-@router.post("/truncate")
-def admin_truncate(
-    admin: models.Admin = Depends(_ADMIN),
-    db: Session = Depends(get_db),
-):
-    """Wipe conversational and commerce data across ALL customers: products,
-    end-customer chats, carts, orders, upload jobs, intent cache, conversation
-    sessions. Preserves: admins, customers, pages + credentials, business
-    profile setup (address/hours/policy), plans, LLM subscriptions, payments,
-    audit log. Catalog summaries cleared so they regenerate on next upload."""
-    counts = truncation.wipe_all_data(db)
-    # Clear per-customer cache buckets across the board.
-    customer_ids = [row[0] for row in db.query(models.Customer.id).all()]
-    for cid in customer_ids:
-        cache.clear_customer_cache(str(cid))
-    return {
-        "status": "success",
-        "scope": "admin",
-        "customers_affected": len(customer_ids),
-        "deleted": counts,
-    }
