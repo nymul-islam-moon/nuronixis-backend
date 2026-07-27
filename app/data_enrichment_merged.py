@@ -241,39 +241,66 @@ def normalize_and_enrich_batch(rows: list[dict]) -> list[dict]:
 
     client = _get_openai_client()
 
-    # Call merged normalize + enrich (single API call).
-    # Any failure below propagates — process_upload will mark the job as
-    # failed instead of silently degrading products with fallback data.
-    response = client.chat.completions.create(
-        model=MERGED_MODEL,
-        messages=[
-            {"role": "system", "content": MERGED_NORMALIZE_ENRICH_SYSTEM_PROMPT},
-            {"role": "user", "content": json.dumps(rows, default=str)},
-        ],
-        temperature=0.2,
-        max_tokens=12000,
-    )
-
-    content = response.choices[0].message.content
-    try:
-        parsed = json.loads(_strip_code_fences(content))
-    except json.JSONDecodeError as e:
-        raise RuntimeError(
-            f"Enrichment LLM returned invalid JSON ({e}). "
-            f"Likely output truncated — reduce batch size or raise max_tokens."
-        ) from e
-
-    if not isinstance(parsed, list) or len(parsed) != len(rows):
-        raise RuntimeError(f"Enrichment LLM returned {len(parsed) if isinstance(parsed, list) else 'non-list'} rows, expected {len(rows)}")
-
-    for original_row, processed_row in zip(rows, parsed):
-        is_valid, error = _sanity_check_merged_enrichment(
-            processed_row,
-            original_row.get("product_name", ""),
-            original_row.get("category", ""),
+    def _call_llm(batch: list) -> list:
+        """Call the LLM for a batch and return parsed+validated results."""
+        response = client.chat.completions.create(
+            model=MERGED_MODEL,
+            messages=[
+                {"role": "system", "content": MERGED_NORMALIZE_ENRICH_SYSTEM_PROMPT},
+                {"role": "user", "content": json.dumps(batch, default=str)},
+            ],
+            temperature=0.2,
+            max_tokens=16000,
         )
-        if not is_valid:
-            raise RuntimeError(f"Enrichment sanity check failed for product '{original_row.get('product_name', '?')}': {error}")
+        content = response.choices[0].message.content
+        finish_reason = response.choices[0].finish_reason
+        if finish_reason == "length":
+            raise RuntimeError(
+                f"Enrichment LLM output truncated (finish_reason=length) for {len(batch)} row(s). "
+                f"Try reducing batch size or shortening product descriptions."
+            )
+        try:
+            parsed = json.loads(_strip_code_fences(content))
+        except json.JSONDecodeError as e:
+            raise RuntimeError(
+                f"Enrichment LLM returned invalid JSON ({e}). "
+                f"Likely output truncated — batch has {len(batch)} row(s)."
+            ) from e
+        if not isinstance(parsed, list) or len(parsed) != len(batch):
+            raise RuntimeError(
+                f"Enrichment LLM returned {len(parsed) if isinstance(parsed, list) else 'non-list'} rows, expected {len(batch)}"
+            )
+        for original_row, processed_row in zip(batch, parsed):
+            is_valid, error = _sanity_check_merged_enrichment(
+                processed_row,
+                original_row.get("product_name", ""),
+                original_row.get("category", ""),
+            )
+            if not is_valid:
+                raise RuntimeError(
+                    f"Enrichment sanity check failed for '{original_row.get('product_name', '?')}': {error}"
+                )
+        return parsed
 
-    print(f"[MERGED_ENRICH] Merged normalize+enrich batch: {len(rows)} products processed in 1 API call", flush=True)
-    return parsed
+    # Try the whole batch first; if it fails, fall back to one row at a time
+    # so a single problematic product doesn't block the rest of the batch.
+    try:
+        result = _call_llm(rows)
+        print(f"[MERGED_ENRICH] batch of {len(rows)} processed in 1 API call", flush=True)
+        return result
+    except RuntimeError as batch_err:
+        if len(rows) == 1:
+            raise  # already at single-row — nothing to fall back to
+        print(f"[MERGED_ENRICH] batch of {len(rows)} failed ({batch_err}), retrying row-by-row", flush=True)
+
+    results = []
+    for i, row in enumerate(rows):
+        try:
+            results.extend(_call_llm([row]))
+            print(f"[MERGED_ENRICH] row-by-row fallback: row {i + 1}/{len(rows)} ok", flush=True)
+        except RuntimeError as row_err:
+            raise RuntimeError(
+                f"Row-by-row fallback failed on row {i + 1} "
+                f"(product: '{row.get('product_name', '?')}'): {row_err}"
+            ) from row_err
+    return results
