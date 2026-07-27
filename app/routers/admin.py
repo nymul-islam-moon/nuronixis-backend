@@ -224,7 +224,9 @@ def create_page_subscription(page_id: uuid.UUID, data: SubscriptionCreate,
     system_log("subscription_created", page_id=str(page_id), subscription_id=str(sub.id),  # SYSTEM_LOG
                plan_id=str(sub.plan_id), paid_cents=sub.amount_paid_cents,
                method=sub.payment_method, starts_at=str(sub.starts_at), by_admin=admin.email)
-    return ok(SubscriptionOut.model_validate(sub), "Subscription created. LLM will activate at midnight.")
+    import os
+    msg = "Subscription active." if os.getenv("APP_ENV") == "development" else "Subscription created. LLM will activate at midnight."
+    return ok(SubscriptionOut.model_validate(sub), msg)
 
 
 @router.get("/pages/{page_id}/subscriptions")

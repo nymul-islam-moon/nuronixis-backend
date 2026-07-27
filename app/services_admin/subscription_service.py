@@ -5,6 +5,7 @@ Clock model: subscription starts at next midnight and counts down only on days
 when the page's LLM is enabled (pause mechanic — admin can toggle LLM off to
 pause the day count).
 """
+import os
 import uuid
 from datetime import datetime, timedelta
 from typing import List, Optional
@@ -62,12 +63,13 @@ def create_subscription(db: Session, page_id: uuid.UUID, data: SubscriptionCreat
             },
         )
 
+    is_dev = os.getenv("APP_ENV") == "development"
     sub = models.LLMSubscription(
         page_id=page.id,
         plan_id=plan.id,
         remaining_days=plan.duration_days,
-        starts_at=_next_midnight(),
-        status="queued",
+        starts_at=datetime.now() if is_dev else _next_midnight(),
+        status="active" if is_dev else "queued",
         amount_paid_cents=data.amount_paid_cents,
         payment_method=data.payment_method,
         payment_ref=data.payment_ref,
