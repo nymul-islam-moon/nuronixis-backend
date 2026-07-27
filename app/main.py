@@ -1,6 +1,7 @@
 from fastapi import FastAPI, Depends, HTTPException, status, Request, Query, BackgroundTasks
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, PlainTextResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from slowapi.errors import RateLimitExceeded
 from typing import Optional
 import os
@@ -19,6 +20,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 from app.database import engine, get_db, Base, SessionLocal
 from app import models, auth, schemas, ingest, intent, inventory, cache, rate_limiting
+from app.api_response import ApiErrorResponse, ErrorDetail, ok
 from app import data_enrichment_merged
 from app.messenger import process_messaging_event
 from app.meta_utils import _meta_error_message
@@ -195,17 +197,55 @@ async def _start_background_schedulers():
     asyncio.create_task(_subscription_expiry_loop())
 
 
+@app.exception_handler(StarletteHTTPException)
+async def http_exception_handler(request: Request, exc: StarletteHTTPException):
+    detail = exc.detail
+    if isinstance(detail, dict):
+        message = detail.get("message", str(detail))
+        errors = [
+            ErrorDetail(field=k, message=str(v))
+            for k, v in detail.items()
+            if k != "message"
+        ]
+    else:
+        message = str(detail)
+        errors = []
+    return JSONResponse(
+        status_code=exc.status_code,
+        content=ApiErrorResponse(success=False, message=message, errors=errors).model_dump(),
+    )
+
+
 @app.exception_handler(RequestValidationError)
-async def validation_exception_handler(request, exc):
-    problems = []
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    errors = []
     for err in exc.errors():
         loc = [str(x) for x in err.get("loc", []) if x != "body"]
         field = ".".join(loc) if loc else "request"
         msg = err.get("msg", "")
         if msg.startswith("Value error, "):
             msg = msg[len("Value error, "):]
-        problems.append(f"{field}: {msg}")
-    return JSONResponse(status_code=422, content={"detail": "; ".join(problems)})
+        errors.append(ErrorDetail(field=field, message=msg))
+    return JSONResponse(
+        status_code=422,
+        content=ApiErrorResponse(
+            success=False,
+            message="Validation failed.",
+            errors=errors,
+        ).model_dump(),
+    )
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception):
+    return JSONResponse(
+        status_code=500,
+        content=ApiErrorResponse(
+            success=False,
+            message="An unexpected error occurred.",
+            errors=[],
+        ).model_dump(),
+    )
 
 
 
@@ -247,7 +287,7 @@ def _valid_webhook_signature(raw: bytes, signature_header: str) -> bool:
 # HEALTH CHECK
 @app.get("/health")
 def health_check():
-    return {"status": "ok"}
+    return ok(None, "Service is healthy.")
 
 
 # ================= CACHE STATS (Admin) =================
@@ -261,36 +301,33 @@ def customer_login(credentials: schemas.CustomerLogin, db: Session = Depends(get
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password.")
     if not customer.is_active:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is deactivated. Contact admin.")
-    # Clear customer's cache on login (fresh start)
     cache.clear_customer_cache(str(customer.id))
     access_token = auth.create_access_token({"email": customer.email, "type": "customer"})
-    return {"access_token": access_token, "token_type": "bearer"}
+    return ok({"access_token": access_token, "token_type": "bearer"}, "Login successful.")
 
 
 @app.get("/api/dashboard")
 def customer_dashboard(customer: models.Customer = Depends(auth.get_current_customer), db: Session = Depends(get_db)):
     pages = db.query(models.Page).filter(models.Page.customer_id == customer.id).all()
-    return {
-        "customer": {
-            "id": customer.id,
-            "email": customer.email,
-            "name": customer.name,
-            "phone": customer.phone,
+    return ok(
+        {
+            "customer": {"id": customer.id, "email": customer.email, "name": customer.name, "phone": customer.phone},
+            "meta_status": "Successfully connected to Meta" if pages else "No Meta page connected",
+            "pages": [
+                {
+                    "id": p.id,
+                    "page_name": p.page_name,
+                    "page_username": p.page_username,
+                    "meta_page_id": p.meta_page_id,
+                    "is_active": p.is_active,
+                    "is_meta_connected": p.is_meta_connected,
+                    "llm_enabled": p.llm_enabled,
+                }
+                for p in pages
+            ],
         },
-        "meta_status": "Successfully connected to Meta" if pages else "No Meta page connected",
-        "pages": [
-            {
-                "id": p.id,
-                "page_name": p.page_name,
-                "page_username": p.page_username,  # hand this to the page operator
-                "meta_page_id": p.meta_page_id,
-                "is_active": p.is_active,
-                "is_meta_connected": p.is_meta_connected,
-                "llm_enabled": p.llm_enabled,
-            }
-            for p in pages
-        ],
-    }
+        "Dashboard retrieved.",
+    )
 
 
 # --- System/Service Control Settings (/api/settings) ---
@@ -363,7 +400,7 @@ def adjust_stock_manual(
     success, message = inventory.update_stock_manually(db, product_id, new_stock, reason)
     if not success:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=message)
-    return {"success": True, "message": message}
+    return ok(None, message)
 
 
 # Product list/delete/patch endpoints moved to /page/products* (see routers/page.py).
@@ -376,31 +413,23 @@ def get_product_schema_template():
     No authentication required — use this to see what columns are needed
     before uploading your product CSV file.
     """
-    return {
-        "status": "success",
-        "description": "Required columns for product CSV upload",
-        "required_columns": [
-            "product_name",
-            "category",
-            "price",
-            "stock",
-            "description"
-        ],
-        "optional_columns": [
-            "discount_price",
-            "post_link"
-        ],
-        "extra_columns": "Any additional columns will be stored in 'attributes' as-is",
-        "example": {
-            "product_name": "Samsung Galaxy A12",
-            "category": "Smartphones",
-            "price": "12000",
-            "stock": "50",
-            "discount_price": "10999",
-            "description": "6.5 inch display, 48MP camera, 5000mAh battery",
-            "post_link": "https://facebook.com/post/123456"
-        }
-    }
+    return ok(
+        {
+            "required_columns": ["product_name", "category", "price", "stock", "description"],
+            "optional_columns": ["discount_price", "post_link"],
+            "extra_columns": "Any additional columns will be stored in 'attributes' as-is",
+            "example": {
+                "product_name": "Samsung Galaxy A12",
+                "category": "Smartphones",
+                "price": "12000",
+                "stock": "50",
+                "discount_price": "10999",
+                "description": "6.5 inch display, 48MP camera, 5000mAh battery",
+                "post_link": "https://facebook.com/post/123456",
+            },
+        },
+        "Product schema template retrieved.",
+    )
 
 
 # Cache endpoints moved to /page/cache/* (see routers/page.py).

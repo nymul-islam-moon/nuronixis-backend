@@ -34,6 +34,7 @@ from app.services_admin import (
     plan_service,
     subscription_service,
 )
+from app.api_response import ApiResponse, ok, paginated
 
 logger = logging.getLogger(__name__)
 
@@ -51,16 +52,12 @@ def admin_login(credentials: schemas.AdminLogin, db: Session = Depends(get_db)):
         raise
     token = auth.create_access_token({"email": admin.email, "type": "admin"})
     system_log("admin_login", result="success", email=admin.email)  # SYSTEM_LOG
-    return {"access_token": token, "token_type": "bearer"}
+    return ok({"access_token": token, "token_type": "bearer"}, "Login successful.")
 
 
 @router.get("/me")
 def admin_me(admin: models.Admin = Depends(auth.get_current_admin)):
-    return {
-        "id": str(admin.id),
-        "email": admin.email,
-        "full_name": admin.full_name,
-    }
+    return ok({"id": str(admin.id), "email": admin.email, "full_name": admin.full_name}, "Admin profile retrieved.")
 
 
 # ==================== CUSTOMERS ====================
@@ -70,60 +67,61 @@ _ADMIN = auth.get_current_admin
 @router.get("/customers")
 def list_customers(admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
     customers = customer_service.list_customers(db)
-    return {
-        "count": len(customers),
-        "customers": [
-            {
-                "id": c.id,
-                "email": c.email,
-                "name": c.name,
-                "phone": c.phone,
-                "is_active": c.is_active,
-                "created_at": c.created_at,
-                "pages_count": len(c.pages),
-                "pages": [
-                    {
-                        "id": p.id,
-                        "page_name": p.page_name,
-                        "meta_page_id": p.meta_page_id,
-                        "is_meta_connected": p.is_meta_connected,
-                        "llm_enabled": p.llm_enabled,
-                        "is_active": p.is_active,
-                    }
-                    for p in c.pages
-                ],
-            }
-            for c in customers
-        ],
-    }
+    items = [
+        {
+            "id": c.id,
+            "email": c.email,
+            "name": c.name,
+            "phone": c.phone,
+            "is_active": c.is_active,
+            "created_at": c.created_at,
+            "pages_count": len(c.pages),
+            "pages": [
+                {
+                    "id": p.id,
+                    "page_name": p.page_name,
+                    "meta_page_id": p.meta_page_id,
+                    "is_meta_connected": p.is_meta_connected,
+                    "llm_enabled": p.llm_enabled,
+                    "is_active": p.is_active,
+                }
+                for p in c.pages
+            ],
+        }
+        for c in customers
+    ]
+    return paginated(items, len(items), 0, len(items), "Customers retrieved.")
 
 
 @router.get("/customers/{customer_id}")
 def get_customer(customer_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
                  db: Session = Depends(get_db)):
     c = customer_service.get_customer(db, customer_id)
-    return {
-        "id": c.id,
-        "email": c.email,
-        "name": c.name,
-        "phone": c.phone,
-        "is_active": c.is_active,
-        "created_at": c.created_at,
-        "pages_count": len(c.pages),
-        "pages": [
-            {
-                "id": p.id,
-                "page_name": p.page_name,
-                "page_username": p.page_username,
-                "meta_page_id": p.meta_page_id,
-                "is_meta_connected": p.is_meta_connected,
-                "llm_enabled": p.llm_enabled,
-                "is_active": p.is_active,
-                "created_at": p.created_at,
-            }
-            for p in c.pages
-        ],
-    }
+    return ok(
+        {
+            "id": c.id,
+            "email": c.email,
+            "name": c.name,
+            "phone": c.phone,
+            "is_active": c.is_active,
+            "created_at": c.created_at,
+            "pages_count": len(c.pages),
+            "pages": [
+                {
+                    "id": p.id,
+                    "page_name": p.page_name,
+                    "page_username": p.page_username,
+                    "meta_page_id": p.meta_page_id,
+                    "is_meta_connected": p.is_meta_connected,
+                    "llm_enabled": p.llm_enabled,
+                    "is_active": p.is_active,
+                    "created_at": p.created_at,
+                }
+                for p in c.pages
+            ],
+        },
+        "Customer retrieved.",
+    )
 
 
 @router.post("/customers")
@@ -131,47 +129,38 @@ def register_customer(data: schemas.CustomerCreate, admin: models.Admin = Depend
                      db: Session = Depends(get_db)):
     c = customer_service.create_customer(db, data)
     system_log("customer_created", customer_id=str(c.id), email=c.email, by_admin=admin.email)  # SYSTEM_LOG
-    return {
-        "status": "success",
-        "message": "Customer created successfully. Now register pages with Meta credentials.",
-        "customer_id": c.id,
-        "is_active": c.is_active,
-    }
+    return ok({"customer_id": c.id, "is_active": c.is_active},
+              "Customer created. Now register pages with Meta credentials.")
 
 
 @router.post("/customers/{customer_id}/activate")
 def activate_customer(customer_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
                       db: Session = Depends(get_db)):
     c = customer_service.set_active(db, customer_id, True, admin)
-    return {"status": "success", "customer_id": c.id, "is_active": c.is_active}
+    return ok({"customer_id": c.id, "is_active": c.is_active}, "Customer activated.")
 
 
 @router.post("/customers/{customer_id}/deactivate")
 def deactivate_customer(customer_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
                         db: Session = Depends(get_db)):
     c = customer_service.set_active(db, customer_id, False, admin)
-    return {"status": "success", "customer_id": c.id, "is_active": c.is_active}
+    return ok({"customer_id": c.id, "is_active": c.is_active}, "Customer deactivated.")
 
 
 @router.post("/customers/{customer_id}/reset-password")
 def reset_customer_password(customer_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
                             db: Session = Depends(get_db)):
-    """Auto-generates a new password, stores its hash, returns the plaintext
-    once. The customer must use this password on their next login."""
+    """Auto-generates a new password, stores its hash, returns the plaintext once."""
     c, new_password = customer_service.reset_password(db, customer_id, admin)
-    return {
-        "status": "success",
-        "customer_id": c.id,
-        "email": c.email,
-        "new_password": new_password,
-    }
+    return ok({"customer_id": c.id, "email": c.email, "new_password": new_password},
+              "Password reset. Share the new password with the customer once.")
 
 
 @router.delete("/customers/{customer_id}")
 def delete_customer(customer_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
                     db: Session = Depends(get_db)):
     customer_service.delete_customer(db, customer_id, admin)
-    return {"status": "success", "message": "Customer deleted"}
+    return ok(None, "Customer deleted.")
 
 
 # ==================== PAGES ====================
@@ -187,49 +176,45 @@ def register_page(customer_id: uuid.UUID, data: schemas.PageCreate,
         raise
     system_log("page_register", result="success", customer_id=str(customer_id),  # SYSTEM_LOG
                page_username=data.page_username, meta_page_id=data.meta_page_id, by_admin=admin.email)
-    return result
+    return ok(result, result.get("message", "Page registered."))
 
 
 @router.get("/pages")
 def list_pages(admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
     from app.repositories import page_repo
     pages = page_repo.list_all(db)
-    return {
-        "count": len(pages),
-        "pages": [
-            {
-                "id": p.id,
-                "customer_id": str(p.customer_id),
-                "page_name": p.page_name,
-                "page_username": p.page_username,
-                "meta_page_id": p.meta_page_id,
-                "is_meta_connected": p.is_meta_connected,
-                "llm_enabled": p.llm_enabled,
-                "is_active": p.is_active,
-                "created_at": p.created_at,
-            }
-            for p in pages
-        ],
-    }
+    items = [
+        {
+            "id": p.id,
+            "customer_id": str(p.customer_id),
+            "page_name": p.page_name,
+            "page_username": p.page_username,
+            "meta_page_id": p.meta_page_id,
+            "is_meta_connected": p.is_meta_connected,
+            "llm_enabled": p.llm_enabled,
+            "is_active": p.is_active,
+            "created_at": p.created_at,
+        }
+        for p in pages
+    ]
+    return paginated(items, len(items), 0, len(items), "Pages retrieved.")
 
 
 @router.post("/pages/{page_id}/activate")
 def activate_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
                   db: Session = Depends(get_db)):
     p = page_service.set_page_active(db, page_id, True, admin)
-    return {"status": "success", "page_id": p.id, "is_active": p.is_active,
-            "llm_enabled": p.llm_enabled}
+    return ok({"page_id": p.id, "is_active": p.is_active, "llm_enabled": p.llm_enabled}, "Page activated.")
 
 
 @router.post("/pages/{page_id}/deactivate")
 def deactivate_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
                     db: Session = Depends(get_db)):
     p = page_service.set_page_active(db, page_id, False, admin)
-    return {"status": "success", "page_id": p.id, "is_active": p.is_active,
-            "llm_enabled": p.llm_enabled}
+    return ok({"page_id": p.id, "is_active": p.is_active, "llm_enabled": p.llm_enabled}, "Page deactivated.")
 
 
-@router.post("/pages/{page_id}/subscriptions", response_model=SubscriptionOut)
+@router.post("/pages/{page_id}/subscriptions", response_model=ApiResponse[SubscriptionOut])
 def create_page_subscription(page_id: uuid.UUID, data: SubscriptionCreate,
                              admin: models.Admin = Depends(_ADMIN),
                              db: Session = Depends(get_db)):
@@ -239,7 +224,7 @@ def create_page_subscription(page_id: uuid.UUID, data: SubscriptionCreate,
     system_log("subscription_created", page_id=str(page_id), subscription_id=str(sub.id),  # SYSTEM_LOG
                plan_id=str(sub.plan_id), paid_cents=sub.amount_paid_cents,
                method=sub.payment_method, starts_at=str(sub.starts_at), by_admin=admin.email)
-    return sub
+    return ok(SubscriptionOut.model_validate(sub), "Subscription created. LLM will activate at midnight.")
 
 
 @router.get("/pages/{page_id}/subscriptions")
@@ -248,41 +233,38 @@ def list_page_subscriptions(page_id: uuid.UUID, admin: models.Admin = Depends(_A
     """List all subscriptions for a page, ordered by starts_at ascending (queue order)."""
     from app.repositories import subscription_repo as _sr
     items = _sr.list_by_page(db, page_id)
-    return {
-        "count": len(items),
-        "items": [SubscriptionOut.model_validate(s).model_dump() for s in items],
-    }
+    subs = [SubscriptionOut.model_validate(s).model_dump() for s in items]
+    return paginated(subs, len(subs), 0, len(subs), "Subscriptions retrieved.")
 
 
 @router.post("/pages/{page_id}/llm/on")
 def turn_llm_on(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
                 db: Session = Depends(get_db)):
-    """Turn LLM on for a page. Requires an active subscription with remaining days.
-    Use this to resume after a manual pause."""
+    """Turn LLM on for a page. Requires an active subscription with remaining days."""
     try:
         p = subscription_service.toggle_llm_on(db, page_id, admin)
     except Exception as exc:
         system_log("llm_on", result="fail", page_id=str(page_id), error=str(exc))  # SYSTEM_LOG
         raise
     system_log("llm_on", result="success", page_id=str(page_id), by_admin=admin.email)  # SYSTEM_LOG
-    return {"status": "success", "page_id": p.id, "llm_enabled": p.llm_enabled}
+    return ok({"page_id": p.id, "llm_enabled": p.llm_enabled}, "LLM enabled.")
 
 
 @router.post("/pages/{page_id}/llm/off")
 def turn_llm_off(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
                  db: Session = Depends(get_db)):
-    """Turn LLM off for a page. Day count pauses while off — remaining days are
-    not decremented by the midnight sweep when llm_enabled=False."""
+    """Turn LLM off. Day count pauses — remaining days will not decrement while off."""
     p = subscription_service.toggle_llm_off(db, page_id, admin)
     system_log("llm_off", page_id=str(page_id), by_admin=admin.email)  # SYSTEM_LOG
-    return {"status": "success", "page_id": p.id, "llm_enabled": p.llm_enabled,
-            "message": "LLM off. Day count paused — remaining days will not decrement."}
+    return ok({"page_id": p.id, "llm_enabled": p.llm_enabled},
+              "LLM disabled. Day count paused — remaining days will not decrement.")
 
 
 @router.delete("/pages/{page_id}")
 def delete_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
                 db: Session = Depends(get_db)):
-    return page_service.delete_page(db, page_id, admin)
+    result = page_service.delete_page(db, page_id, admin)
+    return ok(result.get("cascade"), result.get("message", "Page deleted."))
 
 
 @router.get("/pages/{page_id}/verify-meta")
@@ -297,21 +279,17 @@ def verify_page_meta(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
     try:
         page_info = fetch_meta_page(p.meta_page_access_token, p.meta_page_id)
-        return {
-            "status": "ok",
-            "page_id": p.id,
-            "meta_page_id": p.meta_page_id,
-            "stored_page_name": p.page_name,
-            "page_info": page_info,
-        }
+        return ok(
+            {"page_id": p.id, "meta_page_id": p.meta_page_id,
+             "stored_page_name": p.page_name, "page_info": page_info},
+            "Meta connection verified.",
+        )
     except HTTPException as e:
-        return {
-            "status": "failed",
-            "page_id": p.id,
-            "meta_page_id": p.meta_page_id,
-            "stored_page_name": p.page_name,
-            "error": e.detail,
-        }
+        return ok(
+            {"page_id": p.id, "meta_page_id": p.meta_page_id,
+             "stored_page_name": p.page_name, "error": e.detail},
+            "Meta connection check failed.",
+        )
 
 
 @router.get("/pages/{page_id}")
@@ -322,57 +300,62 @@ def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db: Sess
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
     from app.repositories import subscription_repo as _sr
     active_sub = _sr.active_for_page(db, p.id)
-    return {
-        "id": p.id,
-        "customer_id": str(p.customer_id),
-        "page_name": p.page_name,
-        "page_username": p.page_username,
-        "meta_page_id": p.meta_page_id,
-        "is_meta_connected": p.is_meta_connected,
-        "llm_enabled": p.llm_enabled,
-        "llm_remaining_days": active_sub.remaining_days if active_sub else None,
-        "is_active": p.is_active,
-        "created_at": p.created_at,
-    }
+    return ok(
+        {
+            "id": p.id,
+            "customer_id": str(p.customer_id),
+            "page_name": p.page_name,
+            "page_username": p.page_username,
+            "meta_page_id": p.meta_page_id,
+            "is_meta_connected": p.is_meta_connected,
+            "llm_enabled": p.llm_enabled,
+            "llm_remaining_days": active_sub.remaining_days if active_sub else None,
+            "is_active": p.is_active,
+            "created_at": p.created_at,
+        },
+        "Page retrieved.",
+    )
 
 
 # ==================== PLANS ====================
-@router.get("/plans", response_model=list[PlanOut])
+@router.get("/plans", response_model=ApiResponse)
 def list_plans(only_active: bool = False, admin: models.Admin = Depends(_ADMIN),
                db: Session = Depends(get_db)):
-    return plan_service.list_plans(db, only_active=only_active)
+    plans = plan_service.list_plans(db, only_active=only_active)
+    items = [PlanOut.model_validate(p).model_dump() for p in plans]
+    return paginated(items, len(items), 0, len(items), "Plans retrieved.")
 
 
-@router.post("/plans", response_model=PlanOut)
+@router.post("/plans", response_model=ApiResponse[PlanOut])
 def create_plan(data: PlanCreate, admin: models.Admin = Depends(_ADMIN),
                 db: Session = Depends(get_db)):
     plan = plan_service.create_plan(db, data)
     system_log("plan_created", plan_id=str(plan.id), display_name=plan.display_name,  # SYSTEM_LOG
                duration_days=plan.duration_days, price_cents=plan.price_cents, by_admin=admin.email)
-    return plan
+    return ok(PlanOut.model_validate(plan), "Plan created.")
 
 
-@router.patch("/plans/{plan_id}", response_model=PlanOut)
+@router.patch("/plans/{plan_id}", response_model=ApiResponse[PlanOut])
 def update_plan(plan_id: uuid.UUID, data: PlanUpdate, admin: models.Admin = Depends(_ADMIN),
                 db: Session = Depends(get_db)):
-    return plan_service.update_plan(db, plan_id, data)
+    plan = plan_service.update_plan(db, plan_id, data)
+    return ok(PlanOut.model_validate(plan), "Plan updated.")
 
 
-@router.delete("/plans/{plan_id}", response_model=PlanOut)
+@router.delete("/plans/{plan_id}", response_model=ApiResponse[PlanOut])
 def deactivate_plan(plan_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
                     db: Session = Depends(get_db)):
-    """Soft-delete: sets is_active=False (never DELETEs the row — plans are
-    referenced by subscriptions for history)."""
-    return plan_service.deactivate_plan(db, plan_id)
+    """Soft-delete: sets is_active=False (never DELETEs the row — subscriptions reference it for history)."""
+    plan = plan_service.deactivate_plan(db, plan_id)
+    return ok(PlanOut.model_validate(plan), "Plan deactivated.")
 
 
-@router.delete("/plans/{plan_id}/hard", status_code=204)
+@router.delete("/plans/{plan_id}/hard")
 def delete_plan_hard(plan_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
                      db: Session = Depends(get_db)):
-    """Hard-delete the plan row. Refuses (409) if any subscription references it —
-    deactivate first, and hard-delete only when the history is no longer needed."""
+    """Hard-delete. Refuses (409) if any subscription references the plan."""
     plan_service.delete_plan(db, plan_id, admin)
-    return None
+    return ok(None, "Plan permanently deleted.")
 
 
 # ==================== SUBSCRIPTIONS ====================
@@ -388,27 +371,24 @@ def list_subscriptions(
     items = subscription_service.list_subscriptions(
         db, status_filter=status, page_id=page_id, offset=offset, limit=limit,
     )
-    return {
-        "count": len(items),
-        "offset": offset,
-        "limit": limit,
-        "items": [SubscriptionOut.model_validate(s).model_dump() for s in items],
-    }
+    subs = [SubscriptionOut.model_validate(s).model_dump() for s in items]
+    return paginated(subs, len(subs), offset, limit, "Subscriptions retrieved.")
 
 
-@router.get("/subscriptions/{sub_id}", response_model=SubscriptionOut)
+@router.get("/subscriptions/{sub_id}", response_model=ApiResponse[SubscriptionOut])
 def get_subscription(sub_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
                      db: Session = Depends(get_db)):
-    return subscription_service.get_subscription(db, sub_id)
+    sub = subscription_service.get_subscription(db, sub_id)
+    return ok(SubscriptionOut.model_validate(sub), "Subscription retrieved.")
 
 
-@router.delete("/subscriptions/{sub_id}", response_model=SubscriptionOut)
+@router.delete("/subscriptions/{sub_id}", response_model=ApiResponse[SubscriptionOut])
 def cancel_subscription(sub_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
                         db: Session = Depends(get_db)):
     """Cancel a queued subscription. Returns 400 if not in queued status."""
     sub = subscription_service.cancel_subscription(db, sub_id, admin)
     system_log("subscription_cancelled", subscription_id=str(sub_id), by_admin=admin.email)  # SYSTEM_LOG
-    return sub
+    return ok(SubscriptionOut.model_validate(sub), "Subscription cancelled.")
 
 
 
@@ -418,22 +398,24 @@ def admin_product_upload_template(admin: models.Admin = Depends(_ADMIN)):
     """Returns the CSV column contract for admin product uploads: which columns
     are required, which are optional, and how extras are handled. Use this to
     build/validate a CSV before calling POST /admin/pages/{page_id}/products/upload."""
-    return {
-        "status": "success",
-        "description": "Required columns for admin product CSV upload",
-        "required_columns": list(ingest.REQUIRED_FIELDS),
-        "optional_columns": ["discount_price"],
-        "extra_columns": "Any additional columns will be stored in 'attributes' as-is",
-        "example": {
-            "product_name": "Samsung Galaxy A12",
-            "category": "Smartphones",
-            "price": "12000",
-            "stock": "50",
-            "description": "6.5 inch display, 48MP camera, 5000mAh battery",
-            "post_link": "https://facebook.com/post/123456",
-            "discount_price": "10999",
+    return ok(
+        {
+            "description": "Required columns for admin product CSV upload",
+            "required_columns": list(ingest.REQUIRED_FIELDS),
+            "optional_columns": ["discount_price"],
+            "extra_columns": "Any additional columns will be stored in 'attributes' as-is",
+            "example": {
+                "product_name": "Samsung Galaxy A12",
+                "category": "Smartphones",
+                "price": "12000",
+                "stock": "50",
+                "description": "6.5 inch display, 48MP camera, 5000mAh battery",
+                "post_link": "https://facebook.com/post/123456",
+                "discount_price": "10999",
+            },
         },
-    }
+        "Product upload template retrieved.",
+    )
 
 
 @router.post("/pages/{page_id}/products/upload")
@@ -487,7 +469,10 @@ async def admin_upload_products(
     background_tasks.add_task(process_upload, job.id, customer_id,
                               df.to_dict(orient="records"), required_column_map)
 
-    return {"job_id": job.id, "total_rows": total, "page_id": page.id, "customer_id": customer_id}
+    return ok(
+        {"job_id": job.id, "total_rows": total, "page_id": page.id, "customer_id": customer_id},
+        "Upload started. Track progress using the job ID.",
+    )
 
 
 @router.get("/upload-status/{job_id}")
@@ -498,13 +483,16 @@ def admin_upload_status(job_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN)
     job = upload_job_repo.get_by_id(db, job_id)
     if not job:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Upload job not found")
-    return {
-        "id": job.id,
-        "customer_id": job.customer_id,
-        "status": job.status,
-        "total": job.total,
-        "processed": job.processed,
-        "inserted": job.processed,  # rows committed to DB (== processed; batches commit as they succeed)
-        "error": job.error,
-    }
+    return ok(
+        {
+            "id": job.id,
+            "customer_id": job.customer_id,
+            "status": job.status,
+            "total": job.total,
+            "processed": job.processed,
+            "inserted": job.processed,
+            "error": job.error,
+        },
+        "Upload job retrieved.",
+    )
 
