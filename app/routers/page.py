@@ -57,11 +57,12 @@ def _get_or_create_business_profile(db: Session, page: models.Page) -> models.Bu
 def _business_info_payload(bp: models.BusinessProfile) -> dict:
     return {
         "business_address": bp.business_address,
-        "delivery_charge_inside": float(bp.delivery_charge_inside) if bp.delivery_charge_inside is not None else None,
-        "delivery_charge_outside": float(bp.delivery_charge_outside) if bp.delivery_charge_outside is not None else None,
+        "delivery_charge_default": float(bp.delivery_charge_default) if bp.delivery_charge_default is not None else None,
+        "delivery_area_overrides": bp.delivery_area_overrides or [],
         "max_delivery_days": bp.max_delivery_days,
         "return_policy": bp.return_policy,
-        "accepted_payment_methods": bp.accepted_payment_methods or {},
+        "cod_enabled": bp.cod_enabled,
+        "accepted_payment_methods": bp.accepted_payment_methods or [],
         "catalog_summary_bn": bp.catalog_summary_bn,
         "catalog_summary_en": bp.catalog_summary_en,
     }
@@ -251,7 +252,6 @@ async def confirm_order(
             order.status = "confirmed"
             order.updated_at = datetime.utcnow()
             db.commit()
-            print(f"[ORDER] Stock deduction confirmed for order_id={order.id} psid={profile.psid}", flush=True)
         except HTTPException:
             raise
         except Exception as e:
@@ -268,7 +268,6 @@ async def confirm_order(
 
     reply = ORDER_CONFIRMED_REPLY.format(product_name=order.product_name)
     await send_text_message(profile.psid, reply, page.meta_page_id, page.meta_page_access_token)
-    print(f"[ORDER] Confirmed order_id={order.id} psid={profile.psid} — customer notified", flush=True)
 
     return _serialize_order(order, profile)
 
@@ -299,7 +298,6 @@ async def spam_order(
     was_enabled = bool(profile.bot_enabled)
     if was_enabled and profile.trust_score <= TRUST_AUTO_DISABLE_THRESHOLD:
         profile.bot_enabled = False
-        print(f"[TRUST] Auto-disabled bot for psid={profile.psid} — trust_score reached {profile.trust_score}", flush=True)
 
     db.commit()
     db.refresh(order)
@@ -330,11 +328,6 @@ async def spam_order(
 
         await send_text_message(profile.psid, ORDER_SPAM_REPLY, page.meta_page_id, page.meta_page_access_token)
 
-    print(
-        f"[ORDER] Rejected (spam) order_id={order.id} psid={profile.psid} "
-        f"new_trust_score={profile.trust_score} bot_enabled={profile.bot_enabled}",
-        flush=True,
-    )
     return _serialize_order(order, profile)
 
 
@@ -356,7 +349,6 @@ def block_order(
     db.refresh(order)
     db.refresh(profile)
 
-    print(f"[TRUST] Manually blocked psid={profile.psid} by page operator — bot_enabled=False", flush=True)
     return _serialize_order(order, profile)
 
 
@@ -372,7 +364,6 @@ def delete_order(
     order, _profile = row
     db.delete(order)
     db.commit()
-    print(f"[ORDER] Deleted order_id={order_id}", flush=True)
     return {"deleted_order_id": order_id, "status": "deleted"}
 
 
@@ -425,7 +416,6 @@ def reset_customer_profile(
     db.commit()
     db.refresh(profile)
 
-    print(f"[TRUST] Manually reset psid={profile.psid} by page operator — trust_score=0, bot_enabled=True", flush=True)
     return {
         "id": profile.id,
         "psid": profile.psid,
@@ -608,12 +598,6 @@ def update_product_price_stock(
                     db.query(models.Product)
                     .filter(models.Product.id == product_id)
                     .first()
-                )
-                print(
-                    f"[PRICE_STOCK_UPDATE] Product {product_id}: "
-                    f"price={updated_product.price}, stock={updated_product.stock}, "
-                    f"version={updated_product.version}",
-                    flush=True,
                 )
                 return updated_product
 

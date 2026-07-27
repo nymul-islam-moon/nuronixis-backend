@@ -86,7 +86,6 @@ async def search_products(db, customer_id, query: str, category: str | None = No
     if exact_matches:
         scored = [(p, 1.0) for p in exact_matches]
         outcome = _resolve_tier(scored, "exact", "found", limit)
-        print(f'[SEARCH] customer={customer_id} query="{query}" layer=exact tier={outcome["tier"]} results={len(outcome["results"])}', flush=True)
         return outcome
 
     # ---- Layer 2: FUZZY (pg_trgm) ----
@@ -102,7 +101,6 @@ async def search_products(db, customer_id, query: str, category: str | None = No
     if fuzzy_matches:
         scored = [(p, float(sim)) for p, sim in fuzzy_matches]
         outcome = _resolve_tier(scored, "fuzzy", "found", limit)
-        print(f'[SEARCH] customer={customer_id} query="{query}" layer=fuzzy tier={outcome["tier"]} results={len(outcome["results"])}', flush=True)
         return outcome
 
     # ---- Layer 2.5: FULLTEXT SEARCH (keyword matching on search_text) ----
@@ -116,10 +114,8 @@ async def search_products(db, customer_id, query: str, category: str | None = No
         if fulltext_matches:
             scored = [(p, 0.75) for p in fulltext_matches]
             outcome = _resolve_tier(scored, "fulltext", "found", limit)
-            print(f'[SEARCH] customer={customer_id} query="{query}" layer=fulltext tier={outcome["tier"]} results={len(outcome["results"])}', flush=True)
             return outcome
     except Exception as e:
-        print(f'[SEARCH] fulltext search failed for query="{query}": {e}', flush=True)
         db.rollback()  # Reset transaction state so next queries can execute
 
     # ---- Layer 3: VECTOR SEMANTIC (with query expansion + embedding cache) ----
@@ -139,8 +135,6 @@ async def search_products(db, customer_id, query: str, category: str | None = No
             convo_log.record_llm(EMBEDDING_MODEL, getattr(usage, "prompt_tokens", 0), 0, kind="embedding")
         query_vector = response.data[0].embedding
         cache.set_cached_embedding(str(customer_id), expanded_text, query_vector, category)
-    else:
-        print(f"[SEARCH] embedding cache HIT query={query[:50]}", flush=True)
 
     db.execute(text(f"SET LOCAL hnsw.ef_search = {HNSW_EF_SEARCH}"))
     distance = models.Product.embedding.cosine_distance(query_vector)
@@ -160,10 +154,8 @@ async def search_products(db, customer_id, query: str, category: str | None = No
 
     if scored:
         outcome = _resolve_tier(scored, "semantic", "similar", limit)
-        print(f'[SEARCH] customer={customer_id} query="{query}" layer=semantic tier={outcome["tier"]} results={len(outcome["results"])}', flush=True)
         return outcome
 
-    print(f'[SEARCH] customer={customer_id} query="{query}" layer=semantic tier=none results=0', flush=True)
     return {
         "results": [],
         "match_layer": "semantic",

@@ -1,8 +1,8 @@
 """MERGED Normalize + Enrich Pipeline using OpenAI GPT-4o (PAID API).
 
 Combines two separate LLM calls into ONE:
-  - normalize_batch() (Azure gpt-4o) → typo fixes + basic search_text + basic enrichment
-  - enrich_batch() (OpenAI gpt-4o) → semantic enrichment (synonyms, translations, keywords)
+  - normalize_batch() (gpt-4o) → typo fixes + basic search_text + basic enrichment
+  - enrich_batch() (gpt-4o) → semantic enrichment (synonyms, translations, keywords)
 
 Into a SINGLE merged call:
   - One gpt-4o call returns normalize + enrich output together
@@ -111,11 +111,7 @@ NO explanations, NO prose, NO markdown fences."""
 
 
 def _get_openai_client() -> OpenAI:
-    """Get OpenAI client configured for paid enterprise tier."""
-    return OpenAI(
-        api_key=os.getenv("OPEN_AI_API_KEY"),
-        organization=os.getenv("OPENAI_ORGANIZATION_ID"),
-    )
+    return OpenAI(api_key=os.getenv("OPEN_AI_API_KEY"))
 
 
 def _strip_code_fences(text: str) -> str:

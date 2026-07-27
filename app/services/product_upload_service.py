@@ -2,7 +2,7 @@
 
 Handles:
 - CSV validation
-- Batch normalization (Azure GPT-4o)
+- Batch normalization (OpenAI GPT-4o)
 - Semantic enrichment (PAID OpenAI GPT-4o)
 - Embedding generation (OpenAI)
 - Database storage
@@ -166,7 +166,7 @@ class ProductUploadService(BaseService):
                 # Step 1: Prepare rows (extract from CSV)
                 prepared = [self._prepare_row(row, column_map) for row in batch]
 
-                # Step 2: Normalize with Azure GPT-4o (typo fixes, search_text)
+                # Step 2: Normalize with OpenAI GPT-4o (typo fixes, search_text)
                 normalized = ingest.normalize_batch(prepared)
 
                 # Step 3: Enrich with PAID OpenAI GPT-4o (synonyms, translations)

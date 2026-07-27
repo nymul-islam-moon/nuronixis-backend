@@ -13,7 +13,6 @@ import asyncio
 import httpx
 import pandas as pd
 import time
-import random
 from decimal import Decimal
 from datetime import datetime, timedelta
 from dotenv import load_dotenv
@@ -22,7 +21,7 @@ from sqlalchemy.orm import Session
 from app.database import engine, get_db, Base, SessionLocal
 from app import models, auth, schemas, ingest, intent, inventory, cache, rate_limiting, truncation
 from app import data_enrichment_merged
-from app.messenger import process_messaging_event, send_text_message
+from app.messenger import process_messaging_event
 from app.meta_utils import fetch_meta_page, subscribe_page_to_webhook, _meta_error_message
 from app.routers import admin, page
 from app.system_log import SystemLogMiddleware, system_log  # SYSTEM_LOG
@@ -122,9 +121,6 @@ app.add_exception_handler(RateLimitExceeded, rate_limiting.custom_rate_limit_exc
 app.include_router(admin.router)  # /admin/* — admin endpoints
 app.include_router(page.router)   # /page/* — per-page operator endpoints
 
-# TODO: Include customer and public routers when migrated from main.py
-# app.include_router(customer_routes.router)
-# app.include_router(public_routes.router)
 
 CACHE_CLEANUP_INTERVAL_SECONDS = 24 * 60 * 60
 CART_CLEANUP_INTERVAL_SECONDS = 60 * 60  # 1 hour — more frequent for 12h expiry
@@ -153,22 +149,53 @@ async def _cart_cleanup_loop():
         await asyncio.sleep(CART_CLEANUP_INTERVAL_SECONDS)
 
 
-@app.on_event("startup")
-async def _start_intent_cache_cleanup_scheduler():
-    asyncio.create_task(_intent_cache_cleanup_loop())
-    asyncio.create_task(_cart_cleanup_loop())
+
+def _seconds_until_midnight() -> float:
+    """Seconds until next local midnight. Uses APP_TIMEZONE env var (default Asia/Dhaka),
+    forwarded to the container as TZ so datetime.now() reflects the correct local time."""
+    from datetime import datetime as _dt
+    now = _dt.now()
+    tomorrow_midnight = (now + timedelta(days=1)).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+    return (tomorrow_midnight - now).total_seconds()
 
 
-@app.on_event("startup")
-def _expire_due_subscriptions_once():
-    """Sweep any subscriptions whose expires_at has already passed to 'expired'
-    and mirror onto Page.llm_enabled=False. Runs once at startup."""
+async def _subscription_expiry_loop():
+    """Run expire_due() once at startup (catch-up), then every night at UTC midnight.
+    Finds active subscriptions past their expires_at → status='expired', llm_enabled=False."""
     from app.services_admin import subscription_service as _subs
+
+    # Startup catch-up: catch anything that expired while the server was down
     _db = SessionLocal()
     try:
-        _subs.expire_due(_db)
+        n = _subs.expire_due(_db)
+        if n:
+            print(f"[SUBS SWEEP] startup catch-up expired {n} subscription(s).", flush=True)
     finally:
         _db.close()
+
+    # Nightly loop: sleep until next UTC midnight, then run every 24 h
+    while True:
+        wait = _seconds_until_midnight()
+        print(f"[SUBS SWEEP] next expiry check in {int(wait // 3600)}h {int((wait % 3600) // 60)}m (UTC midnight).", flush=True)
+        await asyncio.sleep(wait)
+        _db = SessionLocal()
+        try:
+            n = _subs.expire_due(_db)
+            print(f"[SUBS SWEEP] midnight sweep done — {n} subscription(s) expired.", flush=True)
+        except Exception as e:
+            print(f"[SUBS SWEEP] error during midnight sweep: {e}", flush=True)
+        finally:
+            _db.close()
+        await asyncio.sleep(60)  # small buffer so we don't re-fire in the same minute
+
+
+@app.on_event("startup")
+async def _start_background_schedulers():
+    asyncio.create_task(_intent_cache_cleanup_loop())
+    asyncio.create_task(_cart_cleanup_loop())
+    asyncio.create_task(_subscription_expiry_loop())
 
 
 @app.exception_handler(RequestValidationError)
@@ -186,76 +213,6 @@ async def validation_exception_handler(request, exc):
 
 
 
-def bootstrap_customer_from_env(db: Session):
-    """One-time startup seed: if the Customer table is completely empty, create
-    exactly ONE customer+page from .env's Meta credentials, verified against the
-    real Graph API via the same fetch_meta_page() used by POST /authorize/customers.
-    Never runs again once any customer exists; never crashes startup on missing or
-    invalid .env creds — this is a soft skip either way, not a hard requirement."""
-    if db.query(models.Customer).first() is not None:
-        print("[BOOTSTRAP] Customer(s) already exist — skipping .env bootstrap")
-        return
-
-    app_id = os.getenv("META_APP_ID")
-    app_secret = os.getenv("META_APP_SECRET")
-    page_access_token = os.getenv("META_PAGE_ACCESS_TOKEN")
-    webhook_verify_token = os.getenv("META_WEBHOOK_VERIFY_TOKEN")
-    page_id = os.getenv("META_PAGE_ID")  # optional, same as register_customer
-
-    if not all([app_id, app_secret, page_access_token, webhook_verify_token]):
-        print("[BOOTSTRAP] No customers in DB and .env Meta credentials incomplete "
-              "— skipping bootstrap, no customer created")
-        return
-
-    try:
-        page_info = fetch_meta_page(page_access_token, page_id)
-    except HTTPException as e:
-        print(f"[BOOTSTRAP] .env Meta credentials failed verification — no customer created: {e.detail}")
-        return
-
-    page_name = page_info.get("name")
-    meta_page_id = page_id or page_info.get("id")
-
-    customer = models.Customer(
-        email=os.getenv("CUSTOMER_EMAIL") or "bootstrap@cuebee.local",
-        password=auth.hash_password(os.getenv("CUSTOMER_PASSWORD") or uuid.uuid4().hex),
-        name=os.getenv("CUSTOMER_NAME") or "Bootstrap Admin Page",
-        phone=os.getenv("CUSTOMER_PHONE"),
-        company_name="Bootstrap Company",
-        business_type="General",
-    )
-    db.add(customer)
-    db.commit()
-    db.refresh(customer)
-
-    page = models.Page(
-        customer_id=customer.id,
-        page_name=page_name,
-        META_APP_ID=app_id,
-        META_APP_SECRET=app_secret,
-        META_PAGE_ID=meta_page_id,
-        META_PAGE_ACCESS_TOKEN=page_access_token,
-        META_WEBHOOK_VERIFY_TOKEN=webhook_verify_token,
-    )
-    db.add(page)
-    db.commit()
-    db.refresh(page)
-
-    # Best-effort, same as register_customer — doesn't affect bootstrap success.
-    subscribe_page_to_webhook(meta_page_id, page_access_token)
-
-    print(f"[BOOTSTRAP] Created customer from .env credentials — page_id={meta_page_id}")
-
-
-# Disabled per full selective reset — customer creation is now manual via
-# POST /authorize/customers. bootstrap_customer_from_env() definition is kept
-# in place (unused) in case this auto-bootstrap behavior is wanted again later.
-# _bootstrap_db = SessionLocal()
-# try:
-#     bootstrap_customer_from_env(_bootstrap_db)
-# finally:
-#     _bootstrap_db.close()
-print("[BOOTSTRAP] Disabled — customer creation is manual via POST /authorize/customers")
 
 _seed_db = SessionLocal()
 try:
@@ -498,7 +455,7 @@ def _to_optional_decimal(value) -> Decimal | None:
 
 
 def process_upload(job_id: uuid.UUID, customer_id, rows: list[dict], column_map: dict):
-    """Background task: normalize (Azure gpt-4o) + embed (OpenAI) + store, in
+    """Background task: normalize (gpt-4o) + embed (OpenAI) + store, in
     batches, then merge the per-category field schema. Runs in its own DB session."""
     _upload_started_at = time.perf_counter()  # SYSTEM_LOG
     system_log("upload", stage="received", job_id=str(job_id), customer_id=str(customer_id),  # SYSTEM_LOG
@@ -742,8 +699,6 @@ async def webhook_receive(request: Request, background_tasks: BackgroundTasks):
                         }
                         RECENT_MESSAGES.append(record)
                         del RECENT_MESSAGES[:-MAX_RECENT]
-                        # Live in docker logs:
-                        print(f"📩 Messenger | page={page_id} | from={sender} | text={text!r}", flush=True)
 
                     background_tasks.add_task(process_messaging_event, event, page_id)
     except Exception as e:

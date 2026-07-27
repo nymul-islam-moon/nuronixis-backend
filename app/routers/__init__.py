@@ -13,7 +13,5 @@ Three tiers of endpoints:
 """
 
 from .admin import router as admin_router
-from .customer_routes import router as customer_router
-from .public_routes import router as public_router
 
-__all__ = ["admin_router", "customer_router", "public_router"]
+__all__ = ["admin_router"]

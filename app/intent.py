@@ -10,7 +10,7 @@ before it misses.
     Stage 1.5 UNRECOGNIZED CACHE — exact match against UnrecognizedQuery (single-word garbage only)
     Stage 1.5b PRODUCT MATCH     — deterministic product-name match via search cascade (no LLM call);
                                    skips LLM if message matches a real product AND has no purchase language
-    Stage 2   LLM CLASSIFY      — Azure gpt-4o, result cached for next time (non-product only);
+    Stage 2   LLM CLASSIFY      — gpt-4o, result cached for next time (non-product only);
                                    single-word inputs get sentence-wrapped before this call only
 
 Entry points used by messenger.py:
@@ -28,7 +28,7 @@ import re
 import json
 from datetime import datetime, timedelta
 
-from openai import AzureOpenAI, OpenAI
+from openai import OpenAI
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 
@@ -211,14 +211,6 @@ Output STRICT JSON only, no prose, no markdown fences, with exactly these three 
 'Electronics', based on the sample products provided>"}"""
 
 
-def _get_azure_client() -> AzureOpenAI:
-    return AzureOpenAI(
-        api_key=os.getenv("AZURE_OPENAI_API_KEY"),
-        azure_endpoint=os.getenv("AZURE_OPENAI_ENDPOINT"),
-        api_version=os.getenv("AZURE_OPENAI_API_VERSION"),
-    )
-
-
 def _get_openai_client() -> OpenAI:
     return OpenAI(api_key=os.getenv("OPEN_AI_API_KEY"))
 
@@ -367,10 +359,9 @@ async def classify_intent(db, text: str) -> dict:
         print(f'[INTENT] single-word wrapped: "{normalized}" -> "{llm_input_text}"', flush=True)
 
     try:
-        client = _get_azure_client()
-        deployment = os.getenv("AZURE_OPENAI_DEPLOYMENT", "gpt-4o")
+        client = _get_openai_client()
         response = client.chat.completions.create(
-            model=deployment,
+            model="gpt-4o",
             messages=[
                 {"role": "system", "content": INTENT_SYSTEM_PROMPT},
                 {"role": "user", "content": llm_input_text},
@@ -380,7 +371,7 @@ async def classify_intent(db, text: str) -> dict:
         from app import convo_log
         usage = getattr(response, "usage", None)
         if usage is not None:
-            convo_log.record_llm(deployment, getattr(usage, "prompt_tokens", 0), getattr(usage, "completion_tokens", 0))
+            convo_log.record_llm("gpt-4o", getattr(usage, "prompt_tokens", 0), getattr(usage, "completion_tokens", 0))
         parsed = json.loads(_strip_code_fences(response.choices[0].message.content))
         intent = parsed.get("intent")
         if intent not in VALID_INTENTS:
@@ -648,7 +639,7 @@ def seed_static_phrases(db):
 
 
 def generate_catalog_summary(db, customer_id):
-    """One cheap Azure gpt-4o call per upload job: sample up to 20 products and
+    """One cheap gpt-4o call per upload job: sample up to 20 products and
     write a short description in BOTH Bangla and English (single call, single
     JSON response — not two calls), stored on BusinessProfile and reused for every
     business_info/greeting/none-tier reply until the next upload regenerates it."""
@@ -663,10 +654,9 @@ def generate_catalog_summary(db, customer_id):
 
     lines = [f"- {name} ({category})" for name, category in sample]
     try:
-        client = _get_azure_client()
-        deployment = os.getenv("AZURE_OPENAI_DEPLOYMENT", "gpt-4o")
+        client = _get_openai_client()
         response = client.chat.completions.create(
-            model=deployment,
+            model="gpt-4o",
             messages=[
                 {"role": "system", "content": BUSINESS_DESCRIPTION_SYSTEM_PROMPT},
                 {"role": "user", "content": "Sample products:\n" + "\n".join(lines)},
@@ -676,7 +666,7 @@ def generate_catalog_summary(db, customer_id):
         from app import convo_log
         usage = getattr(response, "usage", None)
         if usage is not None:
-            convo_log.record_llm(deployment, getattr(usage, "prompt_tokens", 0), getattr(usage, "completion_tokens", 0))
+            convo_log.record_llm("gpt-4o", getattr(usage, "prompt_tokens", 0), getattr(usage, "completion_tokens", 0))
         parsed = json.loads(_strip_code_fences(response.choices[0].message.content))
         description_bn = parsed.get("bangla")
         description_en = parsed.get("english")
