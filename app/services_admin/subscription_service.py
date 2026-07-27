@@ -75,7 +75,14 @@ def create_subscription(db: Session, page_id: uuid.UUID, data: SubscriptionCreat
         payment_ref=data.payment_ref,
         payment_note=data.payment_note,
     )
-    return subscription_repo.create(db, sub)
+    sub = subscription_repo.create(db, sub)
+
+    if is_dev:
+        page.llm_enabled = True
+        db.commit()
+        db.refresh(page)
+
+    return sub
 
 
 # ---- Cancel (queued only) -------------------------------------------------
