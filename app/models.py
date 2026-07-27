@@ -72,10 +72,8 @@ class Page(Base):
     is_meta_connected = Column(Boolean, default=False)
     meta_connection_verified_at = Column(DateTime, nullable=True)
 
-    # LLM status (key field for subscription model)
+    # LLM status — toggled by admin and by the midnight sweep
     llm_enabled = Column(Boolean, default=False, index=True)
-    llm_activated_at = Column(DateTime, nullable=True)
-    llm_expires_at = Column(DateTime, nullable=True, index=True)
 
     # Page active status
     is_active = Column(Boolean, default=True)
@@ -143,62 +141,33 @@ class Plan(Base):
 
 
 class LLMSubscription(Base):
+    """One subscription per purchase. Payment is recorded inline (cash-based manual flow).
+    Lifecycle: queued → active (at next midnight) → expired | cancelled.
+    When llm_enabled=False the midnight sweep skips decrementing remaining_days (pause mechanic).
+    Subscriptions queue sequentially: when the active one expires the next queued one auto-activates."""
     __tablename__ = "llm_subscriptions"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
     page_id = Column(UUID(as_uuid=True), ForeignKey("pages.id"), nullable=False, index=True)
+    plan_id = Column(UUID(as_uuid=True), ForeignKey("plans.id"), nullable=False, index=True)
 
-    # Optional FK to the Plan template it was created from.
-    # NOTE: Because Base.metadata.create_all() only creates missing tables,
-    # adding this column to an existing llm_subscriptions table requires a
-    # DROP TABLE llm_subscriptions CASCADE in dev (see CLAUDE.md).
-    plan_id = Column(UUID(as_uuid=True), ForeignKey("plans.id"), nullable=True, index=True)
+    remaining_days = Column(Integer, nullable=False)
+    starts_at = Column(DateTime, nullable=False, index=True)  # next midnight when queued
 
-    # Subscription plan (denormalized snapshot at creation-time for history)
-    plan_name = Column(String, nullable=False)  # starter_7d, pro_15d, premium_30d, enterprise_custom
-    plan_duration_days = Column(Integer, nullable=False)
+    # queued | active | expired | cancelled
+    status = Column(String, default="queued", index=True)
 
-    # Pricing
-    plan_price = Column(Numeric, nullable=False)
-    currency = Column(String, default="BDT")
-
-    # Subscription lifecycle
-    status = Column(String, default="pending_approval", index=True)  # pending_approval, active, expired, cancelled, suspended
-    activated_at = Column(DateTime, nullable=True)
-    expires_at = Column(DateTime, nullable=True, index=True)
-    cancelled_at = Column(DateTime, nullable=True)
-
-    # Approval workflow
-    requested_by_customer_id = Column(UUID(as_uuid=True), ForeignKey("customers.id"), nullable=True)
-    approved_by_admin_id = Column(UUID(as_uuid=True), ForeignKey("admins.id"), nullable=True)
-    approval_notes = Column(Text, nullable=True)
-    approval_timestamp = Column(DateTime, nullable=True)
+    # Inline payment record (single payment, cash-based)
+    amount_paid_cents = Column(Integer, nullable=True)
+    payment_method = Column(String, nullable=True)  # cash | bkash | nagad | bank_transfer | other
+    payment_ref = Column(String, nullable=True)
+    payment_note = Column(Text, nullable=True)
 
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     page = relationship("Page", back_populates="llm_subscriptions")
     plan = relationship("Plan")
-    payments = relationship("Payment", back_populates="subscription", cascade="all, delete-orphan")
-
-
-class Payment(Base):
-    """Manual cash-flow payment record — recorded by an admin against a subscription.
-    Multiple payments can add up to satisfy a plan's price."""
-    __tablename__ = "payments"
-
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
-    subscription_id = Column(UUID(as_uuid=True), ForeignKey("llm_subscriptions.id"), nullable=False, index=True)
-    amount_cents = Column(Integer, nullable=False)
-    currency = Column(String, default="BDT", nullable=False)
-    method = Column(String, nullable=False)  # cash | bkash | nagad | bank_transfer | other
-    receipt_ref = Column(String, nullable=True)
-    note = Column(Text, nullable=True)
-    received_at = Column(DateTime, nullable=False, default=datetime.utcnow)
-    recorded_by_admin_id = Column(UUID(as_uuid=True), ForeignKey("admins.id"), nullable=False)
-    created_at = Column(DateTime, default=datetime.utcnow)
-
-    subscription = relationship("LLMSubscription", back_populates="payments")
 
 
 class LLMUsageLog(Base):

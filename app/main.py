@@ -162,33 +162,34 @@ def _seconds_until_midnight() -> float:
 
 
 async def _subscription_expiry_loop():
-    """Run expire_due() once at startup (catch-up), then every night at UTC midnight.
-    Finds active subscriptions past their expires_at → status='expired', llm_enabled=False."""
+    """Nightly midnight sweep: decrement remaining_days on active subs (only when
+    llm_enabled=True), expire any that hit 0, activate the next queued sub if one
+    exists, then activate any queued subs whose starts_at has arrived."""
     from app.services_admin import subscription_service as _subs
 
-    # Startup catch-up: catch anything that expired while the server was down
+    # Startup catch-up: run a sweep in case the server was down at midnight
     _db = SessionLocal()
     try:
-        n = _subs.expire_due(_db)
-        if n:
-            print(f"[SUBS SWEEP] startup catch-up expired {n} subscription(s).", flush=True)
+        counts = _subs.midnight_sweep(_db)
+        if any(counts.values()):
+            print(f"[SUBS SWEEP] startup sweep — {counts}", flush=True)
     finally:
         _db.close()
 
-    # Nightly loop: sleep until next UTC midnight, then run every 24 h
+    # Nightly loop: sleep until next local midnight, then run every 24 h
     while True:
         wait = _seconds_until_midnight()
-        print(f"[SUBS SWEEP] next expiry check in {int(wait // 3600)}h {int((wait % 3600) // 60)}m (UTC midnight).", flush=True)
+        print(f"[SUBS SWEEP] next sweep in {int(wait // 3600)}h {int((wait % 3600) // 60)}m.", flush=True)
         await asyncio.sleep(wait)
         _db = SessionLocal()
         try:
-            n = _subs.expire_due(_db)
-            print(f"[SUBS SWEEP] midnight sweep done — {n} subscription(s) expired.", flush=True)
+            counts = _subs.midnight_sweep(_db)
+            print(f"[SUBS SWEEP] midnight sweep done — {counts}", flush=True)
         except Exception as e:
             print(f"[SUBS SWEEP] error during midnight sweep: {e}", flush=True)
         finally:
             _db.close()
-        await asyncio.sleep(60)  # small buffer so we don't re-fire in the same minute
+        await asyncio.sleep(60)  # small buffer to avoid re-firing in the same minute
 
 
 @app.on_event("startup")
