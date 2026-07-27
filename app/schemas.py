@@ -52,7 +52,6 @@ class PageCreate(BaseModel):
     meta_app_secret: str
     meta_page_access_token: str
     meta_webhook_verify_token: str
-    meta_page_id: Optional[str] = None
 
     @field_validator("page_username", "page_password",
                      "meta_app_id", "meta_app_secret",

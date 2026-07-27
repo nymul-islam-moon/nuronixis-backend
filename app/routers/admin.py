@@ -164,11 +164,55 @@ def delete_customer(customer_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN
 
 
 # ==================== PAGES ====================
-@router.post("/customers/{customer_id}/pages")
+@router.post(
+    "/customers/{customer_id}/pages",
+    summary="Register a Facebook page for a customer",
+    description="""
+Connect a Facebook page to the system. This endpoint makes a **live call to the Meta Graph API**
+to verify the credentials before saving anything — if Meta rejects the token the page is not created.
+
+On success it also subscribes the page to the `messages` webhook automatically.
+
+---
+
+### Field reference
+
+| Field | Required | Description |
+|---|---|---|
+| `page_username` | ✅ | Login username the page operator will use (e.g. `pageone`) |
+| `page_password` | ✅ | Login password for the page operator |
+| `meta_app_id` | ✅ | Your Meta Developer App ID (found in Meta for Developers → App Settings) |
+| `meta_app_secret` | ✅ | Your Meta App Secret (App Settings → Basic) |
+| `meta_page_access_token` | ✅ | Page Access Token from Meta (never the User token — must be a Page token) |
+| `meta_webhook_verify_token` | ✅ | Any secret string you set in the Meta webhook config to verify webhook calls |
+
+> **Note:** The Facebook Page ID is fetched automatically from Meta using the access token.
+> You do **not** need to provide it.
+
+---
+
+### Example request body
+```json
+{
+  "page_username": "pageone",
+  "page_password": "SecurePass@123",
+  "meta_app_id": "2125980824799903",
+  "meta_app_secret": "141495fe043894e05ed162ecab39cf35",
+  "meta_page_access_token": "EAAe...",
+  "meta_webhook_verify_token": "my_secret_verify_token"
+}
+```
+
+### Response includes
+- `page_id` — internal UUID of the created page
+- `meta_page_id` — Facebook Page ID fetched from Meta automatically
+- `webhook_subscribed` — whether the messages webhook was successfully subscribed
+- `webhook_note` — Meta's response message for the webhook step
+""",
+)
 def register_page(customer_id: uuid.UUID, data: schemas.PageCreate,
                   admin: models.Admin = Depends(_ADMIN),
                   db: Session = Depends(get_db)):
-    """Registration is the Meta verification gate — refuses if Graph API rejects."""
     try:
         result = page_service.register_page(db, customer_id, data, admin)
     except Exception as exc:
