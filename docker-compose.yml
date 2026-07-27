@@ -12,6 +12,7 @@ services:
       - ./media:/app/media
     environment:
       - PYTHONUNBUFFERED=1
+      - TZ=${APP_TIMEZONE:-Asia/Dhaka}
     env_file:
       - .env
     depends_on:

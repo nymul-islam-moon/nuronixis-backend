@@ -44,17 +44,10 @@ class Settings(BaseSettings):
     META_WEBHOOK_VERIFY_TOKEN: str | None = None
     NGROK_URL: str | None = None
 
-    # --- LLM (shared across all tenants — v2.1) ---
+    # --- LLM ---
     OPEN_AI_API_KEY: str | None = None
-    OPENAI_ORGANIZATION_ID: str | None = None
-    AZURE_OPENAI_API_KEY: str | None = None
-    AZURE_OPENAI_ENDPOINT: str | None = None
-    AZURE_OPENAI_API_VERSION: str | None = None
-    AZURE_OPENAI_DEPLOYMENT: str = "gpt-4o"
-    HF_INFERENCE_API_KEY: str | None = None
 
     # --- Search / tuning ---
-    ENABLE_PAID_LLM_RERANKING: bool = True
     HNSW_EF_SEARCH: int = 100
     QUERY_CACHE_MAX_SIZE: int = 1000
     QUERY_CACHE_TTL_SECONDS: int = 24 * 60 * 60
