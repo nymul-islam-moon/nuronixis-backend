@@ -239,6 +239,17 @@ def normalize_and_enrich_batch(rows: list[dict]) -> list[dict]:
     if not rows:
         return []
 
+    # Truncate description sent to the LLM to prevent token overflow.
+    # The full original description is saved to the DB from the CSV directly
+    # (ingest.py uses original["description"]), so no data is lost here.
+    MAX_DESC_CHARS = 800
+    rows = [
+        {**r, "description": (r["description"] or "")[:MAX_DESC_CHARS]}
+        if r.get("description") and len(r["description"]) > MAX_DESC_CHARS
+        else r
+        for r in rows
+    ]
+
     client = _get_openai_client()
 
     def _call_llm(batch: list) -> list:
