@@ -115,21 +115,21 @@ class PaymentOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
-# ---- Audit ----------------------------------------------------------------
-class AdminActionOut(BaseModel):
-    id: uuid.UUID
-    admin_id: uuid.UUID
-    action_type: str
-    target_type: str
-    target_id: str
-    action_details: Optional[dict] = None
-    created_at: datetime
+# ---- LLM Activation Setup (single-shot subscription + payment) ------------
+class LLMActivationSetup(BaseModel):
+    """Admin sets up billing for a page in one call: plan + payment recorded.
+    Clock does NOT start here — it starts when admin calls llm/activate."""
+    plan_id: uuid.UUID
+    amount_paid_cents: int = Field(gt=0)
+    payment_method: str  # cash | bkash | nagad | bank_transfer | card | other
+    receipt_ref: Optional[str] = None
+    note: Optional[str] = None
 
-    model_config = {"from_attributes": True}
+    @field_validator("payment_method")
+    @classmethod
+    def _method(cls, v):
+        allowed = {"cash", "bkash", "nagad", "bank_transfer", "card", "other"}
+        if v not in allowed:
+            raise ValueError(f"must be one of {sorted(allowed)}")
+        return v
 
-
-class AuditListResponse(BaseModel):
-    total: int
-    page: int
-    size: int
-    items: List[AdminActionOut]
