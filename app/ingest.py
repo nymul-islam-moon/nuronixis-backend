@@ -17,8 +17,7 @@ from decimal import Decimal
 import pandas as pd
 from openai import OpenAI
 from app.database import SessionLocal
-from app import models, intent
-from app import data_enrichment_merged
+from app import models
 from app.system_log import system_log
 
 EMBEDDING_MODEL = "text-embedding-3-large"
@@ -370,6 +369,8 @@ def _to_optional_decimal(value) -> Decimal | None:
 def process_upload(job_id: uuid.UUID, customer_id, rows: list[dict], column_map: dict):
     """Background task: normalize (gpt-4o) + embed (OpenAI) + store, in
     batches, then merge the per-category field schema. Runs in its own DB session."""
+    # Lazy imports to avoid circular dependency: ingest ← search ← intent ← ingest
+    from app import intent, data_enrichment_merged
     _upload_started_at = time.perf_counter()  # SYSTEM_LOG
     system_log("upload", stage="received", job_id=str(job_id), customer_id=str(customer_id),  # SYSTEM_LOG
                rows=len(rows), columns_mapped=list(column_map.keys()))
