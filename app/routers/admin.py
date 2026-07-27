@@ -31,6 +31,7 @@ from app.schemas_admin import (
     PlanCreate, PlanUpdate, PlanOut,
     SubscriptionCreate, SubscriptionActivate, SubscriptionCancel, SubscriptionOut,
     PaymentCreate, PaymentOut,
+    LLMActivationSetup,
     AdminActionOut, AuditListResponse,
 )
 from app.services_admin import (
@@ -243,19 +244,64 @@ def deactivate_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
             "llm_enabled": p.llm_enabled}
 
 
+@router.post("/pages/{page_id}/subscription/setup")
+def setup_page_subscription(page_id: uuid.UUID, data: LLMActivationSetup,
+                            admin: models.Admin = Depends(_ADMIN),
+                            db: Session = Depends(get_db)):
+    """Record payment and create a ready subscription for the page.
+    Clock does NOT start here — call llm/activate to start the timer."""
+    sub, payment = subscription_service.setup_for_page(db, page_id, data, admin)
+    system_log("subscription_setup", page_id=str(page_id), subscription_id=str(sub.id),  # SYSTEM_LOG
+               plan=sub.plan_name, paid_cents=payment.amount_cents,
+               method=payment.method, by_admin=admin.email)
+    return {
+        "status": "ready",
+        "message": "Subscription set up. Call POST /admin/pages/{id}/llm/activate to start the timer.",
+        "subscription_id": sub.id,
+        "plan": sub.plan_name,
+        "plan_duration_days": sub.plan_duration_days,
+        "paid_cents": payment.amount_cents,
+        "payment_method": payment.method,
+        "receipt_ref": payment.receipt_ref,
+    }
+
+
 @router.post("/pages/{page_id}/llm/activate")
 def activate_page_llm(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
                       db: Session = Depends(get_db)):
-    p = page_service.set_llm_enabled(db, page_id, True, admin)
-    return {"status": "success", "page_id": p.id, "llm_enabled": p.llm_enabled,
-            "llm_activated_at": p.llm_activated_at}
+    """Start or resume LLM for the page.
+    First activation: starts the clock (expires_at = now + plan days).
+    Re-activation within the paid window: turns bot back on, timer unchanged."""
+    try:
+        p = page_service.set_llm_enabled(db, page_id, True, admin)
+    except Exception as exc:
+        system_log("llm_activation", result="fail", page_id=str(page_id), error=str(exc))  # SYSTEM_LOG
+        raise
+    system_log("llm_activation", result="success", page_id=str(page_id),  # SYSTEM_LOG
+               llm_expires_at=str(p.llm_expires_at), by_admin=admin.email)
+    return {
+        "status": "success",
+        "page_id": p.id,
+        "llm_enabled": p.llm_enabled,
+        "llm_activated_at": p.llm_activated_at,
+        "llm_expires_at": p.llm_expires_at,
+    }
 
 
 @router.post("/pages/{page_id}/llm/deactivate")
 def deactivate_page_llm(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
                         db: Session = Depends(get_db)):
+    """Turn LLM off. Timer keeps running — re-activate before expires_at to resume."""
     p = page_service.set_llm_enabled(db, page_id, False, admin)
-    return {"status": "success", "page_id": p.id, "llm_enabled": p.llm_enabled}
+    system_log("llm_deactivation", page_id=str(page_id), llm_expires_at=str(p.llm_expires_at),  # SYSTEM_LOG
+               by_admin=admin.email)
+    return {
+        "status": "success",
+        "page_id": p.id,
+        "llm_enabled": p.llm_enabled,
+        "llm_expires_at": p.llm_expires_at,
+        "message": "LLM deactivated. Timer is still running toward expires_at.",
+    }
 
 
 @router.delete("/pages/{page_id}")
@@ -492,7 +538,6 @@ async def reset_all(admin: models.Admin = Depends(_ADMIN), db: Session = Depends
     seed_count = db.query(models.SeedPhrase).count()
     admin_count = db.query(models.Admin).count()
 
-    print(f"[DEV RESET] wiped={wiped} reseeded={{'seed_phrases': {seed_count}, 'admins': {admin_count}}}", flush=True)
     return {
         "status": "reset complete",
         "wiped": wiped,

@@ -1,4 +1,4 @@
-"""Product ingest pipeline: normalization (Azure) → enrichment (merged gpt-4o call) → embeddings (OpenAI).
+"""Product ingest pipeline: normalization → enrichment (merged gpt-4o call) → embeddings (OpenAI).
 
 Entry points:
     validate_rows(df)           -> dict               # row-level validation
@@ -11,7 +11,7 @@ import json
 import re
 
 import pandas as pd
-from openai import AzureOpenAI, OpenAI
+from openai import OpenAI
 
 EMBEDDING_MODEL = "text-embedding-3-large"
 EMBEDDING_DIM = 3072
@@ -163,14 +163,6 @@ def validate_rows(df: pd.DataFrame) -> dict:
     }
 
 
-def _get_azure_client() -> AzureOpenAI:
-    return AzureOpenAI(
-        api_key=os.getenv("AZURE_OPENAI_API_KEY"),
-        azure_endpoint=os.getenv("AZURE_OPENAI_ENDPOINT"),
-        api_version=os.getenv("AZURE_OPENAI_API_VERSION"),
-    )
-
-
 def _get_openai_client() -> OpenAI:
     return OpenAI(api_key=os.getenv("OPEN_AI_API_KEY"))
 
@@ -190,16 +182,15 @@ def _fallback_row(row: dict) -> dict:
 
 
 def normalize_batch(rows: list[dict]) -> list[dict]:
-    """Normalize ~15 rows in one Azure gpt-4o call. Falls back to a simple
+    """Normalize ~15 rows in one gpt-4o call. Falls back to a simple
     concatenated search_text per row on any API/parse failure."""
     if not rows:
         return []
 
     try:
-        client = _get_azure_client()
-        deployment = os.getenv("AZURE_OPENAI_DEPLOYMENT", "gpt-4o")
+        client = _get_openai_client()
         response = client.chat.completions.create(
-            model=deployment,
+            model="gpt-4o",
             messages=[
                 {"role": "system", "content": NORMALIZE_SYSTEM_PROMPT},
                 {"role": "user", "content": json.dumps(rows, default=str)},
@@ -244,10 +235,9 @@ def expand_query(query: str) -> dict:
         }
 
     try:
-        client = _get_azure_client()
-        deployment = os.getenv("AZURE_OPENAI_DEPLOYMENT", "gpt-4o")
+        client = _get_openai_client()
 
-        expand_prompt = """Extract the key searchable terms and generate Bengali transliterations for this product query.
+        expand_prompt ="""Extract the key searchable terms and generate Bengali transliterations for this product query.
 
 Return JSON with:
 - keywords: array of important English keywords
@@ -259,7 +249,7 @@ Input query: "{}"
 Return STRICT JSON only, no prose.""".format(query)
 
         response = client.chat.completions.create(
-            model=deployment,
+            model="gpt-4o",
             messages=[
                 {"role": "system", "content": "You are a search query expansion assistant for bilingual e-commerce."},
                 {"role": "user", "content": expand_prompt}
