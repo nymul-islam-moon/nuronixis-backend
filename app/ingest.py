@@ -379,13 +379,40 @@ def process_upload(job_id: uuid.UUID, customer_id, rows: list[dict], column_map:
         job = db.query(models.UploadJob).filter(models.UploadJob.id == job_id).first()
         job.status = "processing"
         db.commit()
+
+        # ONE DB call — fetch every product_name already stored for this customer.
+        # Build a set for O(1) lookups, then filter the entire row list before
+        # any LLM or embedding work happens.
+        existing_names = {
+            pname for (pname,) in
+            db.query(models.Product.product_name)
+            .filter(models.Product.customer_id == customer_id)
+            .all()
+        }
+        new_rows = [
+            r for r in rows
+            if str(r.get(column_map["product_name"]) or "").strip() not in existing_names
+        ]
+        skipped = len(rows) - len(new_rows)
+        system_log("upload", stage="skip_check", job_id=str(job_id),  # SYSTEM_LOG
+                   total=len(rows), new=len(new_rows), skipped=skipped)
+
+        if not new_rows:
+            job.status = "done"
+            job.error = f"skipped:{skipped}"
+            db.commit()
+            system_log("upload", stage="complete", job_id=str(job_id), result="success",  # SYSTEM_LOG
+                       processed=0, total=len(rows), skipped=skipped,
+                       total_ms=int((time.perf_counter() - _upload_started_at) * 1000))
+            return
+
         system_log("upload", stage="normalize_start", job_id=str(job_id),  # SYSTEM_LOG
-                   batches=(len(rows) + NORMALIZE_BATCH_SIZE - 1) // NORMALIZE_BATCH_SIZE,
+                   batches=(len(new_rows) + NORMALIZE_BATCH_SIZE - 1) // NORMALIZE_BATCH_SIZE,
                    batch_size=NORMALIZE_BATCH_SIZE)
 
-        for start in range(0, len(rows), NORMALIZE_BATCH_SIZE):
+        for start in range(0, len(new_rows), NORMALIZE_BATCH_SIZE):
             batch_index = (start // NORMALIZE_BATCH_SIZE) + 1
-            batch = rows[start:start + NORMALIZE_BATCH_SIZE]
+            batch = new_rows[start:start + NORMALIZE_BATCH_SIZE]
             prepared = []
             for row in batch:
                 attributes = {
@@ -417,8 +444,8 @@ def process_upload(job_id: uuid.UUID, customer_id, rows: list[dict], column_map:
                 inserted_so_far = job.processed or 0
                 remaining_start = inserted_so_far + 1
                 raise RuntimeError(
-                    f"Batch {batch_index} failed (rows {start + 1}-{start + len(batch)} of {len(rows)}): {be}. "
-                    f"{inserted_so_far} product(s) already stored; fix the CSV and re-upload rows {remaining_start}-{len(rows)}."
+                    f"Batch {batch_index} failed (rows {start + 1}-{start + len(batch)} of {len(new_rows)} new rows): {be}. "
+                    f"{inserted_so_far} product(s) already inserted; fix the CSV and re-upload the remaining new products."
                 ) from be
 
             # STEP 3: Create combined search text from original + enrichment
@@ -444,44 +471,27 @@ def process_upload(job_id: uuid.UUID, customer_id, rows: list[dict], column_map:
                 enriched_metadata = merged_row.get("enriched_metadata") or {}
 
                 pname = str(original["product_name"] or "").strip()
-                # UPSERT — the (customer_id, product_name) unique constraint means
-                # a re-upload of the same CSV updates the existing row (fresh
-                # enrichment + embedding + latest price/stock) instead of failing
-                # the whole job on the first duplicate.
-                existing = (
-                    db.query(models.Product)
-                    .filter(models.Product.customer_id == customer_id,
-                            models.Product.product_name == pname)
-                    .first()
-                )
-                # price/stock always come from OUR deterministic parse of the original CSV
-                # value, never the LLM's echoed number — an LLM can occasionally mangle
-                # numerals (esp. Bangla-digit ones) even when asked only to "clean" them.
-                fields = {
-                    "customer_id": customer_id,
-                    "product_name": pname,
-                    "category": category_name,
-                    "price": _to_decimal(original["price"]),
-                    "discount_price": discount_price,
-                    "stock": _to_int(original["stock"]),
-                    "description": str(original["description"] or "").strip(),
-                    "post_link": str(original["post_link"] or "").strip(),
-                    "attributes": attributes,
-                    "search_text": merged_row.get("search_text") or "",
-                    "embedding": vector,
-                    "enriched_metadata": enriched_metadata,
-                    "llm_model_used": "gpt-4o",
-                    "embedding_model_used": "text-embedding-3-large",
-                }
-                if existing:
-                    for k, v in fields.items():
-                        setattr(existing, k, v)
-                    existing.version = (existing.version or 0) + 1
-                else:
-                    fields["version"] = 0
-                    db.add(models.Product(**fields))
+                # INSERT only — existing products were filtered out before this loop.
+                # To update a product the customer must delete it first and re-upload.
+                db.add(models.Product(
+                    customer_id=customer_id,
+                    product_name=pname,
+                    category=category_name,
+                    price=_to_decimal(original["price"]),
+                    discount_price=discount_price,
+                    stock=_to_int(original["stock"]),
+                    description=str(original["description"] or "").strip(),
+                    post_link=str(original["post_link"] or "").strip(),
+                    attributes=attributes,
+                    search_text=merged_row.get("search_text") or "",
+                    embedding=vector,
+                    enriched_metadata=enriched_metadata,
+                    llm_model_used="gpt-4o",
+                    embedding_model_used="text-embedding-3-large",
+                    version=0,
+                ))
 
-            job.processed = min(job.processed + len(batch), job.total)
+            job.processed = min(job.processed + len(batch), len(new_rows))
             db.commit()
 
         system_log("upload", stage="embed_and_insert_done", job_id=str(job_id),  # SYSTEM_LOG
