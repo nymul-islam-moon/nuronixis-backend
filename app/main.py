@@ -19,7 +19,7 @@ from dotenv import load_dotenv
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 from app.database import engine, get_db, Base, SessionLocal
-from app import models, auth, schemas, ingest, intent, inventory, cache, rate_limiting, truncation
+from app import models, auth, schemas, ingest, intent, inventory, cache, rate_limiting
 from app import data_enrichment_merged
 from app.messenger import process_messaging_event
 from app.meta_utils import fetch_meta_page, subscribe_page_to_webhook, _meta_error_message
@@ -318,23 +318,6 @@ def update_settings(
     return customer
 
 
-@app.post("/api/customer/truncate")
-def customer_truncate(
-    customer: models.Customer = Depends(auth.get_current_customer),
-    db: Session = Depends(get_db),
-):
-    """Wipe every product, end-customer chat, cart, order, upload job, and
-    conversation session belonging to this customer (across all their pages).
-    Keeps the customer account, pages + credentials, business setup, and
-    billing history. Catalog summaries clear so next upload regenerates."""
-    counts = truncation.wipe_customer_data(db, customer.id)
-    cache.clear_customer_cache(str(customer.id))
-    return {
-        "status": "success",
-        "scope": "customer",
-        "customer_id": str(customer.id),
-        "deleted": counts,
-    }
 
 
 # Page-info, business-info, analytics, and messaging endpoints moved to /page/*

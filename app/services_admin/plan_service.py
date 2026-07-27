@@ -4,7 +4,6 @@ from sqlalchemy.orm import Session
 from app import models
 from app.repositories import plan_repo
 from app.schemas_admin import PlanCreate, PlanUpdate
-from app.services_admin import audit_service
 
 
 def list_plans(db: Session, only_active: bool = False):
@@ -46,8 +45,4 @@ def delete_plan(db: Session, plan_id: uuid.UUID, admin: models.Admin) -> None:
                 "still reference it. Use DELETE /admin/plans/{id} to deactivate instead."
             ),
         )
-    snapshot = {"code": plan.code, "display_name": plan.display_name, "price_cents": plan.price_cents}
     plan_repo.delete(db, plan)
-    audit_service.record(
-        db, admin.id, "delete_plan_hard", "plan", str(plan_id), snapshot,
-    )

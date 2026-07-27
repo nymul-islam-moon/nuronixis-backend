@@ -6,7 +6,6 @@ from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 from app import auth, models, schemas
 from app.repositories import customer_repo, page_repo, subscription_repo, payment_repo
-from app.services_admin import audit_service
 
 
 def _generate_password(length: int = 12) -> str:
@@ -69,12 +68,6 @@ def set_active(db: Session, customer_id: uuid.UUID, active: bool,
     db.commit()
     db.refresh(customer)
 
-    audit_service.record(
-        db, admin.id,
-        "activate_customer" if active else "deactivate_customer",
-        "customer", str(customer_id),
-        {"email": customer.email, "is_active": active, "cascade": cascade_info},
-    )
     return customer
 
 
@@ -84,10 +77,6 @@ def reset_password(db: Session, customer_id: uuid.UUID,
     customer = get_customer(db, customer_id)
     new_password = _generate_password()
     customer_repo.update(db, customer, {"password": auth.hash_password(new_password)})
-    audit_service.record(
-        db, admin.id, "reset_customer_password", "customer", str(customer_id),
-        {"email": customer.email},
-    )
     return customer, new_password
 
 
@@ -102,15 +91,3 @@ def delete_customer(db: Session, customer_id: uuid.UUID, admin: models.Admin) ->
     subs_deleted = subscription_repo.delete_by_pages(db, page_ids)
     pages_deleted = page_repo.delete_by_customer(db, customer_id)
     customer_repo.delete(db, customer)
-
-    audit_service.record(
-        db, admin.id, "delete_customer", "customer", str(customer_id),
-        {
-            "email": customer.email,
-            "cascade": {
-                "pages": pages_deleted,
-                "subscriptions": subs_deleted,
-                "payments": payments_deleted,
-            },
-        },
-    )

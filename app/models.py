@@ -225,17 +225,6 @@ class LLMUsageLog(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
-class AdminAction(Base):
-    __tablename__ = "admin_actions"
-
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
-    admin_id = Column(UUID(as_uuid=True), ForeignKey("admins.id"), nullable=False, index=True)
-    action_type = Column(String, nullable=False)  # activate_llm, deactivate_llm, approve_subscription, etc.
-    target_type = Column(String, nullable=False)  # page, customer, subscription
-    target_id = Column(String, nullable=False)
-    action_details = Column(JSONB, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow, index=True)
-
 
 class Product(Base):
     __tablename__ = "products"
