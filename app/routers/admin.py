@@ -7,12 +7,9 @@ endpoints below are the one legacy exception, kept per the build brief).
 Single-operator system: one admin (seeded from `.env`), no roles.
 Auth is via the AdminBearer JWT scheme in `app.auth`.
 """
-import os
 import uuid
 import logging
 from typing import Optional
-from uuid import UUID
-from datetime import datetime
 from app.system_log import system_log  # SYSTEM_LOG
 
 import io
@@ -28,9 +25,7 @@ from app.database import get_db
 from app.meta_utils import fetch_meta_page
 from app.schemas_admin import (
     PlanCreate, PlanUpdate, PlanOut,
-    SubscriptionCreate, SubscriptionActivate, SubscriptionCancel, SubscriptionOut,
-    PaymentCreate, PaymentOut,
-    LLMActivationSetup,
+    SubscriptionCreate, SubscriptionOut,
 )
 from app.services_admin import (
     auth_service,
@@ -38,7 +33,6 @@ from app.services_admin import (
     page_service,
     plan_service,
     subscription_service,
-    payment_service,
 )
 
 logger = logging.getLogger(__name__)
@@ -94,7 +88,6 @@ def list_customers(admin: models.Admin = Depends(_ADMIN), db: Session = Depends(
                         "meta_page_id": p.meta_page_id,
                         "is_meta_connected": p.is_meta_connected,
                         "llm_enabled": p.llm_enabled,
-                        "llm_expires_at": p.llm_expires_at,
                         "is_active": p.is_active,
                     }
                     for p in c.pages
@@ -125,7 +118,6 @@ def get_customer(customer_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
                 "meta_page_id": p.meta_page_id,
                 "is_meta_connected": p.is_meta_connected,
                 "llm_enabled": p.llm_enabled,
-                "llm_expires_at": p.llm_expires_at,
                 "is_active": p.is_active,
                 "created_at": p.created_at,
             }
@@ -213,7 +205,6 @@ def list_pages(admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_
                 "meta_page_id": p.meta_page_id,
                 "is_meta_connected": p.is_meta_connected,
                 "llm_enabled": p.llm_enabled,
-                "llm_expires_at": p.llm_expires_at,
                 "is_active": p.is_active,
                 "created_at": p.created_at,
             }
@@ -238,64 +229,54 @@ def deactivate_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
             "llm_enabled": p.llm_enabled}
 
 
-@router.post("/pages/{page_id}/subscription/setup")
-def setup_page_subscription(page_id: uuid.UUID, data: LLMActivationSetup,
-                            admin: models.Admin = Depends(_ADMIN),
+@router.post("/pages/{page_id}/subscriptions", response_model=SubscriptionOut)
+def create_page_subscription(page_id: uuid.UUID, data: SubscriptionCreate,
+                             admin: models.Admin = Depends(_ADMIN),
+                             db: Session = Depends(get_db)):
+    """Create a subscription for a page. Payment is recorded inline.
+    The subscription queues to start at next midnight; LLM activates automatically then."""
+    sub = subscription_service.create_subscription(db, page_id, data, admin)
+    system_log("subscription_created", page_id=str(page_id), subscription_id=str(sub.id),  # SYSTEM_LOG
+               plan_id=str(sub.plan_id), paid_cents=sub.amount_paid_cents,
+               method=sub.payment_method, starts_at=str(sub.starts_at), by_admin=admin.email)
+    return sub
+
+
+@router.get("/pages/{page_id}/subscriptions")
+def list_page_subscriptions(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
                             db: Session = Depends(get_db)):
-    """Record payment and create a ready subscription for the page.
-    Clock does NOT start here — call llm/activate to start the timer."""
-    sub, payment = subscription_service.setup_for_page(db, page_id, data, admin)
-    system_log("subscription_setup", page_id=str(page_id), subscription_id=str(sub.id),  # SYSTEM_LOG
-               plan=sub.plan_name, paid_cents=payment.amount_cents,
-               method=payment.method, by_admin=admin.email)
+    """List all subscriptions for a page, ordered by starts_at ascending (queue order)."""
+    from app.repositories import subscription_repo as _sr
+    items = _sr.list_by_page(db, page_id)
     return {
-        "status": "ready",
-        "message": "Subscription set up. Call POST /admin/pages/{id}/llm/activate to start the timer.",
-        "subscription_id": sub.id,
-        "plan": sub.plan_name,
-        "plan_duration_days": sub.plan_duration_days,
-        "paid_cents": payment.amount_cents,
-        "payment_method": payment.method,
-        "receipt_ref": payment.receipt_ref,
+        "count": len(items),
+        "items": [SubscriptionOut.model_validate(s).model_dump() for s in items],
     }
 
 
-@router.post("/pages/{page_id}/llm/activate")
-def activate_page_llm(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
-                      db: Session = Depends(get_db)):
-    """Start or resume LLM for the page.
-    First activation: starts the clock (expires_at = now + plan days).
-    Re-activation within the paid window: turns bot back on, timer unchanged."""
+@router.post("/pages/{page_id}/llm/on")
+def turn_llm_on(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
+                db: Session = Depends(get_db)):
+    """Turn LLM on for a page. Requires an active subscription with remaining days.
+    Use this to resume after a manual pause."""
     try:
-        p = page_service.set_llm_enabled(db, page_id, True, admin)
+        p = subscription_service.toggle_llm_on(db, page_id, admin)
     except Exception as exc:
-        system_log("llm_activation", result="fail", page_id=str(page_id), error=str(exc))  # SYSTEM_LOG
+        system_log("llm_on", result="fail", page_id=str(page_id), error=str(exc))  # SYSTEM_LOG
         raise
-    system_log("llm_activation", result="success", page_id=str(page_id),  # SYSTEM_LOG
-               llm_expires_at=str(p.llm_expires_at), by_admin=admin.email)
-    return {
-        "status": "success",
-        "page_id": p.id,
-        "llm_enabled": p.llm_enabled,
-        "llm_activated_at": p.llm_activated_at,
-        "llm_expires_at": p.llm_expires_at,
-    }
+    system_log("llm_on", result="success", page_id=str(page_id), by_admin=admin.email)  # SYSTEM_LOG
+    return {"status": "success", "page_id": p.id, "llm_enabled": p.llm_enabled}
 
 
-@router.post("/pages/{page_id}/llm/deactivate")
-def deactivate_page_llm(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
-                        db: Session = Depends(get_db)):
-    """Turn LLM off. Timer keeps running — re-activate before expires_at to resume."""
-    p = page_service.set_llm_enabled(db, page_id, False, admin)
-    system_log("llm_deactivation", page_id=str(page_id), llm_expires_at=str(p.llm_expires_at),  # SYSTEM_LOG
-               by_admin=admin.email)
-    return {
-        "status": "success",
-        "page_id": p.id,
-        "llm_enabled": p.llm_enabled,
-        "llm_expires_at": p.llm_expires_at,
-        "message": "LLM deactivated. Timer is still running toward expires_at.",
-    }
+@router.post("/pages/{page_id}/llm/off")
+def turn_llm_off(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
+                 db: Session = Depends(get_db)):
+    """Turn LLM off for a page. Day count pauses while off — remaining days are
+    not decremented by the midnight sweep when llm_enabled=False."""
+    p = subscription_service.toggle_llm_off(db, page_id, admin)
+    system_log("llm_off", page_id=str(page_id), by_admin=admin.email)  # SYSTEM_LOG
+    return {"status": "success", "page_id": p.id, "llm_enabled": p.llm_enabled,
+            "message": "LLM off. Day count paused — remaining days will not decrement."}
 
 
 @router.delete("/pages/{page_id}")
@@ -339,6 +320,8 @@ def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db: Sess
     p = page_repo.get_by_id(db, page_id)
     if not p:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
+    from app.repositories import subscription_repo as _sr
+    active_sub = _sr.active_for_page(db, p.id)
     return {
         "id": p.id,
         "customer_id": str(p.customer_id),
@@ -347,8 +330,7 @@ def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db: Sess
         "meta_page_id": p.meta_page_id,
         "is_meta_connected": p.is_meta_connected,
         "llm_enabled": p.llm_enabled,
-        "llm_activated_at": p.llm_activated_at,
-        "llm_expires_at": p.llm_expires_at,
+        "llm_remaining_days": active_sub.remaining_days if active_sub else None,
         "is_active": p.is_active,
         "created_at": p.created_at,
     }
@@ -420,60 +402,13 @@ def get_subscription(sub_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
     return subscription_service.get_subscription(db, sub_id)
 
 
-@router.post("/subscriptions", response_model=SubscriptionOut)
-def create_subscription(data: SubscriptionCreate, admin: models.Admin = Depends(_ADMIN),
+@router.delete("/subscriptions/{sub_id}", response_model=SubscriptionOut)
+def cancel_subscription(sub_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
                         db: Session = Depends(get_db)):
-    sub = subscription_service.create_pending(
-        db, page_id=data.page_id, plan_id=data.plan_id, admin=admin, notes=data.notes,
-    )
-    system_log("subscription_created", subscription_id=str(sub.id), page_id=str(data.page_id),  # SYSTEM_LOG
-               plan_id=str(data.plan_id), by_admin=admin.email)
+    """Cancel a queued subscription. Returns 400 if not in queued status."""
+    sub = subscription_service.cancel_subscription(db, sub_id, admin)
+    system_log("subscription_cancelled", subscription_id=str(sub_id), by_admin=admin.email)  # SYSTEM_LOG
     return sub
-
-
-@router.post("/subscriptions/{sub_id}/activate", response_model=SubscriptionOut)
-def activate_subscription(sub_id: uuid.UUID, data: SubscriptionActivate,
-                          admin: models.Admin = Depends(_ADMIN),
-                          db: Session = Depends(get_db)):
-    try:
-        sub = subscription_service.activate(db, sub_id, admin, notes=data.notes)
-    except Exception as exc:
-        system_log("llm_activation", result="fail", subscription_id=str(sub_id), error=str(exc))  # SYSTEM_LOG
-        raise
-    system_log("llm_activation", result="success", subscription_id=str(sub.id),  # SYSTEM_LOG
-               page_id=str(sub.page_id), expires_at=str(sub.expires_at), by_admin=admin.email)
-    return sub
-
-
-@router.post("/subscriptions/{sub_id}/cancel", response_model=SubscriptionOut)
-def cancel_subscription(sub_id: uuid.UUID, data: SubscriptionCancel,
-                        admin: models.Admin = Depends(_ADMIN),
-                        db: Session = Depends(get_db)):
-    return subscription_service.cancel(db, sub_id, admin, reason=data.reason)
-
-
-@router.post("/subscriptions/{sub_id}/suspend", response_model=SubscriptionOut)
-def suspend_subscription(sub_id: uuid.UUID, data: SubscriptionCancel,
-                         admin: models.Admin = Depends(_ADMIN),
-                         db: Session = Depends(get_db)):
-    return subscription_service.suspend(db, sub_id, admin, reason=data.reason)
-
-
-# ==================== PAYMENTS ====================
-@router.post("/subscriptions/{sub_id}/payments", response_model=PaymentOut)
-def record_payment(sub_id: uuid.UUID, data: PaymentCreate,
-                   admin: models.Admin = Depends(_ADMIN),
-                   db: Session = Depends(get_db)):
-    pay = subscription_service.record_payment(db, sub_id, data, admin)
-    system_log("payment_recorded", payment_id=str(pay.id), subscription_id=str(sub_id),  # SYSTEM_LOG
-               amount_cents=pay.amount_cents, method=pay.method, by_admin=admin.email)
-    return pay
-
-
-@router.get("/subscriptions/{sub_id}/payments", response_model=list[PaymentOut])
-def list_payments(sub_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
-                  db: Session = Depends(get_db)):
-    return payment_service.list_for_subscription(db, sub_id)
 
 
 

@@ -5,7 +5,7 @@ from typing import List
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 from app import auth, models, schemas
-from app.repositories import customer_repo, page_repo, subscription_repo, payment_repo
+from app.repositories import customer_repo, page_repo, subscription_repo
 
 
 def _generate_password(length: int = 12) -> str:
@@ -83,11 +83,7 @@ def reset_password(db: Session, customer_id: uuid.UUID,
 def delete_customer(db: Session, customer_id: uuid.UUID, admin: models.Admin) -> None:
     customer = get_customer(db, customer_id)
 
-    # Cascade: payments → subscriptions → pages → customer.
-    # Order matters — each parent must be gone before its child ref is dropped.
     page_ids = [p.id for p in page_repo.list_by_customer(db, customer_id)]
-    sub_ids = subscription_repo.ids_for_pages(db, page_ids)
-    payments_deleted = payment_repo.delete_by_subscriptions(db, sub_ids)
-    subs_deleted = subscription_repo.delete_by_pages(db, page_ids)
-    pages_deleted = page_repo.delete_by_customer(db, customer_id)
+    subscription_repo.delete_by_pages(db, page_ids)
+    page_repo.delete_by_customer(db, customer_id)
     customer_repo.delete(db, customer)

@@ -1,11 +1,7 @@
-"""Admin-side Pydantic schemas for plans, subscriptions, payments, audit.
-
-Uses Pydantic v2 style (`model_config = {"from_attributes": True}`) to match
-the existing `app/schemas.py` conventions.
-"""
+"""Admin-side Pydantic schemas for plans and subscriptions."""
 import uuid
 from datetime import datetime
-from typing import Optional, List
+from typing import Optional
 from pydantic import BaseModel, Field, field_validator
 
 
@@ -48,50 +44,15 @@ class PlanOut(BaseModel):
 
 # ---- Subscriptions --------------------------------------------------------
 class SubscriptionCreate(BaseModel):
-    page_id: uuid.UUID
+    """Admin creates a subscription for a page in one call: plan + payment recorded.
+    Subscription queues to start at next midnight; LLM activates automatically then."""
     plan_id: uuid.UUID
-    notes: Optional[str] = None
+    amount_paid_cents: int = Field(gt=0)
+    payment_method: str  # cash | bkash | nagad | bank_transfer | other
+    payment_ref: Optional[str] = None
+    payment_note: Optional[str] = None
 
-
-class SubscriptionActivate(BaseModel):
-    notes: Optional[str] = None
-
-
-class SubscriptionCancel(BaseModel):
-    reason: Optional[str] = None
-
-
-class SubscriptionOut(BaseModel):
-    id: uuid.UUID
-    page_id: uuid.UUID
-    plan_id: Optional[uuid.UUID] = None
-    plan_name: str
-    plan_duration_days: int
-    plan_price: float
-    currency: str
-    status: str
-    activated_at: Optional[datetime] = None
-    expires_at: Optional[datetime] = None
-    cancelled_at: Optional[datetime] = None
-    approved_by_admin_id: Optional[uuid.UUID] = None
-    approval_notes: Optional[str] = None
-    approval_timestamp: Optional[datetime] = None
-    created_at: datetime
-    updated_at: datetime
-
-    model_config = {"from_attributes": True}
-
-
-# ---- Payments -------------------------------------------------------------
-class PaymentCreate(BaseModel):
-    amount_cents: int = Field(gt=0)
-    currency: str = "BDT"
-    method: str  # cash | bkash | nagad | bank_transfer | other
-    receipt_ref: Optional[str] = None
-    note: Optional[str] = None
-    received_at: Optional[datetime] = None
-
-    @field_validator("method")
+    @field_validator("payment_method")
     @classmethod
     def _method(cls, v):
         allowed = {"cash", "bkash", "nagad", "bank_transfer", "other"}
@@ -100,36 +61,18 @@ class PaymentCreate(BaseModel):
         return v
 
 
-class PaymentOut(BaseModel):
+class SubscriptionOut(BaseModel):
     id: uuid.UUID
-    subscription_id: uuid.UUID
-    amount_cents: int
-    currency: str
-    method: str
-    receipt_ref: Optional[str] = None
-    note: Optional[str] = None
-    received_at: datetime
-    recorded_by_admin_id: uuid.UUID
+    page_id: uuid.UUID
+    plan_id: uuid.UUID
+    remaining_days: int
+    starts_at: datetime
+    status: str
+    amount_paid_cents: Optional[int] = None
+    payment_method: Optional[str] = None
+    payment_ref: Optional[str] = None
+    payment_note: Optional[str] = None
     created_at: datetime
+    updated_at: datetime
 
     model_config = {"from_attributes": True}
-
-
-# ---- LLM Activation Setup (single-shot subscription + payment) ------------
-class LLMActivationSetup(BaseModel):
-    """Admin sets up billing for a page in one call: plan + payment recorded.
-    Clock does NOT start here — it starts when admin calls llm/activate."""
-    plan_id: uuid.UUID
-    amount_paid_cents: int = Field(gt=0)
-    payment_method: str  # cash | bkash | nagad | bank_transfer | card | other
-    receipt_ref: Optional[str] = None
-    note: Optional[str] = None
-
-    @field_validator("payment_method")
-    @classmethod
-    def _method(cls, v):
-        allowed = {"cash", "bkash", "nagad", "bank_transfer", "card", "other"}
-        if v not in allowed:
-            raise ValueError(f"must be one of {sorted(allowed)}")
-        return v
-

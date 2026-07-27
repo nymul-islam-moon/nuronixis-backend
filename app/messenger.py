@@ -6,7 +6,7 @@ import uuid
 
 import httpx
 from sqlalchemy.exc import IntegrityError
-from openai import AzureOpenAI
+from openai import OpenAI
 
 from app.database import SessionLocal
 from app import models, search, intent, orders, convo_log
@@ -75,21 +75,18 @@ def _llm_gate_check(db, page: models.Page) -> tuple[bool, str]:
         return False, "page_inactive"
     if not page.llm_enabled:
         return False, "llm_disabled"
-    if page.llm_expires_at is not None and page.llm_expires_at < datetime.utcnow():
-        return False, "llm_expired"
 
     sub = (
         db.query(models.LLMSubscription)
-        .filter(models.LLMSubscription.page_id == page.id)
-        .order_by(models.LLMSubscription.created_at.desc())
+        .filter(
+            models.LLMSubscription.page_id == page.id,
+            models.LLMSubscription.status == "active",
+            models.LLMSubscription.remaining_days > 0,
+        )
         .first()
     )
     if sub is None:
-        return False, "no_subscription"
-    if sub.status != "active":
-        return False, f"subscription_{sub.status}"
-    if sub.expires_at is not None and sub.expires_at < datetime.utcnow():
-        return False, "subscription_expired"
+        return False, "no_active_subscription"
 
     product_count = (
         db.query(models.Product)
@@ -137,15 +134,10 @@ Reply in the same language the customer used (Bangla or English)."""
 Customer Question: {user_question}"""
 
     try:
-        client = AzureOpenAI(
-            api_key=os.getenv("AZURE_OPENAI_API_KEY"),
-            azure_endpoint=os.getenv("AZURE_OPENAI_ENDPOINT"),
-            api_version=os.getenv("AZURE_OPENAI_API_VERSION"),
-        )
-        deployment = os.getenv("AZURE_OPENAI_DEPLOYMENT", "gpt-4o")
+        client = OpenAI(api_key=os.getenv("OPEN_AI_API_KEY"))
 
         response = client.chat.completions.create(
-            model=deployment,
+            model="gpt-4o",
             messages=[
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_message},
