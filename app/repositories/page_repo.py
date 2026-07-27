@@ -33,5 +33,3 @@ def get_by_username(db: Session, page_username: str) -> Optional[models.Page]:
     return db.query(models.Page).filter(models.Page.page_username == page_username).first()
 
 
-def get_by_meta_page_id(db: Session, meta_page_id: str) -> Optional[models.Page]:
-    return db.query(models.Page).filter(models.Page.meta_page_id == meta_page_id).first()

@@ -8,10 +8,6 @@ def get_by_id(db: Session, plan_id: uuid.UUID) -> Optional[models.Plan]:
     return db.query(models.Plan).filter(models.Plan.id == plan_id).first()
 
 
-def get_by_code(db: Session, code: str) -> Optional[models.Plan]:
-    return db.query(models.Plan).filter(models.Plan.code == code).first()
-
-
 def list_active(db: Session) -> List[models.Plan]:
     return db.query(models.Plan).filter(models.Plan.is_active.is_(True)).order_by(models.Plan.id).all()
 
