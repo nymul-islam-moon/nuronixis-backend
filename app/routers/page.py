@@ -117,7 +117,77 @@ def get_business_info(page: models.Page = Depends(auth.get_current_page), db: Se
     return ok(_business_info_payload(bp), "Business info retrieved.")
 
 
-@router.put("/business-info", response_model=ApiResponse)
+@router.put(
+    "/business-info",
+    response_model=ApiResponse,
+    summary="Update business profile",
+    description="""
+Update the page's business profile. Send **only the fields you want to change** — omitted fields are left untouched.
+
+---
+
+### Field reference
+
+| Field | Type | Description |
+|---|---|---|
+| `business_address` | string | Physical address shown to customers |
+| `delivery_charge_default` | float | Default delivery fee (BDT) applied when no area override matches |
+| `delivery_area_overrides` | list | Per-area delivery charges — see format below |
+| `max_delivery_days` | int | Maximum delivery time in days |
+| `return_policy` | string | Free-text return/refund policy shown to customers |
+| `cod_enabled` | bool | Whether Cash on Delivery is accepted |
+| `accepted_payment_methods` | list | Mobile banking / card methods — see format below |
+
+---
+
+### `delivery_area_overrides` format
+```json
+[
+  {"area": "Dhaka", "charge": 60},
+  {"area": "Chittagong", "charge": 100},
+  {"area": "Outside Dhaka", "charge": 150}
+]
+```
+
+### `accepted_payment_methods` format
+```json
+[
+  {"method": "bkash", "number": "01XXXXXXXXX"},
+  {"method": "nagad", "number": "01XXXXXXXXX"},
+  {"method": "rocket", "number": "01XXXXXXXXX"}
+]
+```
+
+---
+
+### Minimal example (enable LLM — required fields)
+```json
+{
+  "business_address": "Dhaka, Bangladesh",
+  "cod_enabled": true
+}
+```
+
+### Full example
+```json
+{
+  "business_address": "Mirpur-10, Dhaka, Bangladesh",
+  "delivery_charge_default": 120,
+  "delivery_area_overrides": [
+    {"area": "Dhaka", "charge": 60},
+    {"area": "Outside Dhaka", "charge": 150}
+  ],
+  "max_delivery_days": 4,
+  "return_policy": "Defective items can be returned within 3 days of delivery.",
+  "cod_enabled": true,
+  "accepted_payment_methods": [
+    {"method": "bkash", "number": "01339315497"},
+    {"method": "nagad", "number": "01339315497"}
+  ]
+}
+```
+""",
+)
 def update_business_info(
     data: schemas.BusinessInfoUpdate,
     page: models.Page = Depends(auth.get_current_page),
