@@ -106,6 +106,18 @@ OUTPUT: JSON array with SAME ORDER and LENGTH as input:
     }
   }
 
+OUTPUT LENGTH LIMITS — strictly enforce these per row to control token usage:
+  - search_text: max 500 characters
+  - synonyms: max 8 items
+  - english_translations: max 5 items
+  - bengali_translations: max 8 items
+  - banglish_phonetic: max 6 items
+  - category_aliases: max 5 items
+  - keywords: max 10 items
+  - use_cases: max 5 items
+  - Each array item: max 40 characters
+Be concise. Quality over quantity — pick the most useful terms, not the most.
+
 Return STRICT JSON only: array of objects, same order as input.
 NO explanations, NO prose, NO markdown fences."""
 
@@ -221,39 +233,19 @@ def _fallback_merged_row(row: Dict[str, Any]) -> Dict[str, Any]:
     return fallback
 
 
-def normalize_and_enrich_batch(rows: list[dict]) -> list[dict]:
+def normalize_and_enrich_batch(rows: list[dict]) -> tuple[list[dict], dict]:
     """MERGED normalize + enrich in a single GPT-4o call.
 
-    Combines two separate LLM operations into one:
-      1. Normalize: Fix typos, generate search_text
-      2. Enrich: Generate synonyms, translations, keywords
-
-    Args:
-      rows: List of raw product dicts with keys:
-        product_name, category, price, stock, description, post_link, attributes
-
     Returns:
-      List of processed rows with search_text + enriched_metadata populated
-      (same order as input, same number of rows)
+      (results, usage) where usage = {"input_tokens": int, "output_tokens": int, "total_tokens": int}
     """
     if not rows:
-        return []
-
-    # Truncate description sent to the LLM to prevent token overflow.
-    # The full original description is saved to the DB from the CSV directly
-    # (ingest.py uses original["description"]), so no data is lost here.
-    MAX_DESC_CHARS = 800
-    rows = [
-        {**r, "description": (r["description"] or "")[:MAX_DESC_CHARS]}
-        if r.get("description") and len(r["description"]) > MAX_DESC_CHARS
-        else r
-        for r in rows
-    ]
+        return [], {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
 
     client = _get_openai_client()
+    accumulated_usage = {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
 
     def _call_llm(batch: list) -> list:
-        """Call the LLM for a batch and return parsed+validated results."""
         response = client.chat.completions.create(
             model=MERGED_MODEL,
             messages=[
@@ -263,19 +255,24 @@ def normalize_and_enrich_batch(rows: list[dict]) -> list[dict]:
             temperature=0.2,
             max_tokens=16000,
         )
-        content = response.choices[0].message.content
+        # Accumulate token usage across all calls (batch + any row-by-row fallback)
+        if response.usage:
+            accumulated_usage["input_tokens"] += response.usage.prompt_tokens
+            accumulated_usage["output_tokens"] += response.usage.completion_tokens
+            accumulated_usage["total_tokens"] += response.usage.total_tokens
+
         finish_reason = response.choices[0].finish_reason
         if finish_reason == "length":
             raise RuntimeError(
                 f"Enrichment LLM output truncated (finish_reason=length) for {len(batch)} row(s). "
-                f"Try reducing batch size or shortening product descriptions."
+                f"Output caps in the system prompt should prevent this — check prompt constraints."
             )
+        content = response.choices[0].message.content
         try:
             parsed = json.loads(_strip_code_fences(content))
         except json.JSONDecodeError as e:
             raise RuntimeError(
-                f"Enrichment LLM returned invalid JSON ({e}). "
-                f"Likely output truncated — batch has {len(batch)} row(s)."
+                f"Enrichment LLM returned invalid JSON ({e}) for {len(batch)} row(s)."
             ) from e
         if not isinstance(parsed, list) or len(parsed) != len(batch):
             raise RuntimeError(
@@ -293,15 +290,14 @@ def normalize_and_enrich_batch(rows: list[dict]) -> list[dict]:
                 )
         return parsed
 
-    # Try the whole batch first; if it fails, fall back to one row at a time
-    # so a single problematic product doesn't block the rest of the batch.
+    # Try the whole batch first; fall back to one row at a time if it fails
     try:
         result = _call_llm(rows)
         print(f"[MERGED_ENRICH] batch of {len(rows)} processed in 1 API call", flush=True)
-        return result
+        return result, accumulated_usage
     except RuntimeError as batch_err:
         if len(rows) == 1:
-            raise  # already at single-row — nothing to fall back to
+            raise
         print(f"[MERGED_ENRICH] batch of {len(rows)} failed ({batch_err}), retrying row-by-row", flush=True)
 
     results = []
@@ -314,4 +310,4 @@ def normalize_and_enrich_batch(rows: list[dict]) -> list[dict]:
                 f"Row-by-row fallback failed on row {i + 1} "
                 f"(product: '{row.get('product_name', '?')}'): {row_err}"
             ) from row_err
-    return results
+    return results, accumulated_usage

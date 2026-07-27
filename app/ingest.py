@@ -4,7 +4,7 @@ Entry points:
     validate_rows(df)           -> dict               # row-level validation
     normalize_batch(rows)       -> list[dict]         # cleaned fields + search_text
     create_combined_search_text -> str                # merge original + enrichment
-    embed_texts(texts)          -> list[list[float]]  # 3072-dim vectors
+    embed_texts(texts)          -> (list[list[float]], int)  # 3072-dim vectors + token count
     process_upload(...)                               # background task: normalize+embed+store
 """
 import os
@@ -216,10 +216,14 @@ def normalize_batch(rows: list[dict]) -> list[dict]:
         return [_fallback_row(row) for row in rows]
 
 
-def embed_texts(texts: list[str]) -> list[list[float]]:
-    """Embed a batch of texts with OpenAI text-embedding-3-large (3072-dim)."""
+def embed_texts(texts: list[str]) -> tuple[list[list[float]], int]:
+    """Embed a batch of texts with OpenAI text-embedding-3-large (3072-dim).
+
+    Returns:
+      (embeddings, total_tokens)
+    """
     if not texts:
-        return []
+        return [], 0
 
     client = _get_openai_client()
     response = client.embeddings.create(
@@ -227,7 +231,7 @@ def embed_texts(texts: list[str]) -> list[list[float]]:
         input=texts,
         dimensions=EMBEDDING_DIM,
     )
-    return [item.embedding for item in response.data]
+    return [item.embedding for item in response.data], response.usage.total_tokens
 
 
 def expand_query(query: str) -> dict:
@@ -439,7 +443,7 @@ def process_upload(job_id: uuid.UUID, customer_id, rows: list[dict], column_map:
             # context so the admin sees exactly where it broke and which rows
             # were already saved.
             try:
-                merged = data_enrichment_merged.normalize_and_enrich_batch(prepared)
+                merged, enrich_usage = data_enrichment_merged.normalize_and_enrich_batch(prepared)
             except Exception as be:
                 inserted_so_far = job.processed or 0
                 remaining_start = inserted_so_far + 1
@@ -448,11 +452,20 @@ def process_upload(job_id: uuid.UUID, customer_id, rows: list[dict], column_map:
                     f"{inserted_so_far} product(s) already inserted; fix the CSV and re-upload the remaining new products."
                 ) from be
 
+            system_log("llm_cost", stage="enrichment", job_id=str(job_id),  # SYSTEM_LOG
+                       batch=batch_index, rows=len(prepared),
+                       input_tokens=enrich_usage["input_tokens"],
+                       output_tokens=enrich_usage["output_tokens"],
+                       total_tokens=enrich_usage["total_tokens"])
+
             # STEP 3: Create combined search text from original + enrichment
             search_texts = [create_combined_search_text(m) for m in merged]
 
             # STEP 4: Generate embeddings for combined search text
-            embeddings = embed_texts(search_texts)
+            embeddings, embed_tokens = embed_texts(search_texts)
+            system_log("embed_cost", stage="embedding", job_id=str(job_id),  # SYSTEM_LOG
+                       batch=batch_index, rows=len(search_texts),
+                       total_tokens=embed_tokens)
 
             discount_col = column_map.get("discount_price")
 
