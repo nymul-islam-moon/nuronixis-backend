@@ -341,6 +341,8 @@ def update_settings(
 
 # Product upload moved to admin router — see POST /admin/pages/{page_id}/products/upload
 # and GET /admin/upload-status/{job_id} in routers/admin.py.
+# process_upload and helpers (_to_native, _to_decimal, _to_int, _to_optional_decimal)
+# moved to app/ingest.py.
 
 
 # Search endpoint moved to /page/search (see routers/page.py).

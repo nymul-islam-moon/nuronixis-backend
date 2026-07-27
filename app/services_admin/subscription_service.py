@@ -11,7 +11,7 @@ from typing import List, Optional
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 from app import models
-from app.repositories import subscription_repo, page_repo, plan_repo
+from app.repositories import subscription_repo, page_repo, plan_repo, business_profile_repo
 from app.schemas_admin import SubscriptionCreate
 
 
@@ -121,9 +121,7 @@ def toggle_llm_on(db: Session, page_id: uuid.UUID,
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
                             detail="Meta is not connected. Register the page with valid Meta credentials first.")
 
-    bp = db.query(models.BusinessProfile).filter(
-        models.BusinessProfile.page_id == page_id
-    ).first()
+    bp = business_profile_repo.get_by_page_id(db, page_id)
     ok, missing = _business_profile_complete(bp)
     if not ok:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
