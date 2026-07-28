@@ -22,9 +22,9 @@ def register_page(db: Session, customer_id: uuid.UUID, data: schemas.PageCreate,
             detail="Page username already exists",
         )
 
-    page_info = fetch_meta_page(data.meta_page_access_token, data.meta_page_id)
+    page_info = fetch_meta_page(data.meta_page_access_token)
     page_name = page_info.get("name")
-    meta_page_id = data.meta_page_id or page_info.get("id")
+    meta_page_id = page_info.get("id")
 
     page = models.Page(
         customer_id=customer.id,
