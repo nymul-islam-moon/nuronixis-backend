@@ -45,6 +45,31 @@ class CustomerCreate(BaseModel):
         return v.strip()
 
 
+class CustomerUpdate(BaseModel):
+    name: Optional[str] = None
+    email: Optional[str] = None
+    phone: Optional[str] = None
+
+    @field_validator("email")
+    @classmethod
+    def _email(cls, v):
+        if v is None:
+            return v
+        v = v.strip()
+        if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", v):
+            raise ValueError("must be a valid email address")
+        return v
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, v):
+        if v is None:
+            return v
+        if not v.strip():
+            raise ValueError("name must not be empty")
+        return v.strip()
+
+
 class PageCreate(BaseModel):
     page_username: str
     page_password: str

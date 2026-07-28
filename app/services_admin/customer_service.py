@@ -21,6 +21,18 @@ def get_stats(db: Session) -> dict:
     return customer_repo.count_stats(db)
 
 
+def update_customer(db: Session, customer_id: uuid.UUID, data: schemas.CustomerUpdate) -> models.Customer:
+    customer = get_customer(db, customer_id)
+    changes = {k: v for k, v in data.model_dump().items() if v is not None}
+    if "email" in changes and changes["email"] != customer.email:
+        if customer_repo.get_by_email(db, changes["email"]):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="A customer with this email already exists.",
+            )
+    return customer_repo.update(db, customer, changes)
+
+
 def get_customer(db: Session, customer_id: uuid.UUID) -> models.Customer:
     c = customer_repo.get_by_id(db, customer_id)
     if not c:
