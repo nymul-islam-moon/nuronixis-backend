@@ -1,5 +1,6 @@
 from fastapi import FastAPI, Depends, HTTPException, status, Request, Query, BackgroundTasks
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from slowapi.errors import RateLimitExceeded
@@ -107,7 +108,17 @@ try:
 finally:
     _admin_sync_db.close()
 
-app = FastAPI(title="CueBeeTest API")
+app = FastAPI(title="CueBeeTest API", docs_url=None, redoc_url=None, openapi_url=None)
+
+# CORS — allow the admin frontend (and any origin listed in CORS_ORIGINS env var)
+_cors_origins = [o.strip() for o in os.getenv("CORS_ORIGINS", "http://localhost:3001").split(",") if o.strip()]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_cors_origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 app.add_middleware(SystemLogMiddleware)  # SYSTEM_LOG
 
