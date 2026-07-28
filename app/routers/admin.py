@@ -163,6 +163,14 @@ def reset_customer_password(customer_id: uuid.UUID, admin: models.Admin = Depend
               "Password reset. Share the new password with the customer once.")
 
 
+@router.patch("/customers/{customer_id}")
+def update_customer(customer_id: uuid.UUID, data: schemas.CustomerUpdate,
+                    admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
+    c = customer_service.update_customer(db, customer_id, data)
+    system_log("customer_updated", customer_id=str(customer_id), by_admin=admin.email)  # SYSTEM_LOG
+    return ok({"customer_id": c.id, "name": c.name, "email": c.email, "phone": c.phone}, "Customer updated.")
+
+
 @router.delete("/customers/{customer_id}")
 def delete_customer(customer_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
                     db: Session = Depends(get_db)):
