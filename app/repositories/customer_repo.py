@@ -1,5 +1,6 @@
 import uuid
 from typing import List, Optional
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from app import models
 
@@ -14,6 +15,12 @@ def get_by_email(db: Session, email: str) -> Optional[models.Customer]:
 
 def list_all(db: Session) -> List[models.Customer]:
     return db.query(models.Customer).order_by(models.Customer.created_at.desc()).all()
+
+
+def count_stats(db: Session) -> dict:
+    total  = db.query(func.count(models.Customer.id)).scalar()
+    active = db.query(func.count(models.Customer.id)).filter(models.Customer.is_active == True).scalar()
+    return {"total": total, "active": active, "inactive": total - active}
 
 
 def create(db: Session, customer: models.Customer) -> models.Customer:

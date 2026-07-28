@@ -17,6 +17,10 @@ def list_customers(db: Session) -> List[models.Customer]:
     return customer_repo.list_all(db)
 
 
+def get_stats(db: Session) -> dict:
+    return customer_repo.count_stats(db)
+
+
 def get_customer(db: Session, customer_id: uuid.UUID) -> models.Customer:
     c = customer_repo.get_by_id(db, customer_id)
     if not c:

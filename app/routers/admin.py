@@ -65,7 +65,14 @@ _ADMIN = auth.get_current_admin
 
 
 @router.get("/customers")
-def list_customers(admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
+def list_customers(
+    counts_only: bool = Query(False, description="Return only total/active/inactive counts instead of full list."),
+    admin: models.Admin = Depends(_ADMIN),
+    db: Session = Depends(get_db),
+):
+    if counts_only:
+        return ok(customer_service.get_stats(db), "Customer counts retrieved.")
+
     customers = customer_service.list_customers(db)
     items = [
         {
