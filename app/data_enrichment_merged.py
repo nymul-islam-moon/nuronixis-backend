@@ -190,20 +190,33 @@ def _sanity_check_merged_enrichment(
         if len(em[field]) > 50:
             return False, f"enriched_metadata['{field}'] has too many items ({len(em[field])} > 50)"
 
-    # Overlap check: At least one synonym/translation should relate to product_name
+    # Overlap check: generated enrichment must relate to the original product.
+    # Two-pass so Banglish names (e.g. "Sesher Kobita" → "The Last Poem") are
+    # not false-positived: the LLM correctly translates them to English but the
+    # translated terms no longer share words with the original Banglish name.
     reference_words = set(str(product_name).lower().split()) | set(str(category).lower().split())
     all_generated = (
         em.get("synonyms", []) +
         em.get("english_translations", []) +
-        em.get("keywords", [])
+        em.get("keywords", []) +
+        em.get("banglish_phonetic", [])   # LLM puts the original Banglish form here
     )
 
     has_overlap = False
+    # Pass 1: word-set intersection across all generated terms
     for term in all_generated:
         term_words = set(str(term).lower().split())
         if term_words & reference_words:
             has_overlap = True
             break
+
+    # Pass 2: check search_text — the LLM always includes the original product
+    # name or its transliteration in search_text, so this catches Banglish names
+    # whose English translations share no words with the original.
+    if not has_overlap:
+        search_text_words = set(str(row.get("search_text", "")).lower().split())
+        if search_text_words & reference_words:
+            has_overlap = True
 
     if not has_overlap and len(all_generated) > 0:
         return False, (
