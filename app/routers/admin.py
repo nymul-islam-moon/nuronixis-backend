@@ -219,7 +219,7 @@ def register_page(customer_id: uuid.UUID, data: schemas.PageCreate,
         system_log("page_register", result="fail", customer_id=str(customer_id), error=str(exc))  # SYSTEM_LOG
         raise
     system_log("page_register", result="success", customer_id=str(customer_id),  # SYSTEM_LOG
-               page_username=data.page_username, meta_page_id=data.meta_page_id, by_admin=admin.email)
+               page_username=data.page_username, meta_page_id=result.get("meta_page_id"), by_admin=admin.email)
     return ok(result, result.get("message", "Page registered."))
 
 
