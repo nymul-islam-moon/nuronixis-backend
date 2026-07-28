@@ -108,7 +108,7 @@ try:
 finally:
     _admin_sync_db.close()
 
-app = FastAPI(title="CueBeeTest API", openapi_url=None)
+app = FastAPI(title="CueBeeTest API")
 
 # CORS — allow the admin frontend (and any origin listed in CORS_ORIGINS env var)
 _cors_origins = [o.strip() for o in os.getenv("CORS_ORIGINS", "http://localhost:3001").split(",") if o.strip()]
