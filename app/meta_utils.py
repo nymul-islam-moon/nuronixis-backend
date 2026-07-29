@@ -42,6 +42,44 @@ def fetch_meta_page(access_token: str, page_id: str = None) -> dict:
     return resp.json()
 
 
+def debug_token(access_token: str, app_id: str, app_secret: str) -> dict:
+    """Call Meta's debug_token API and return a normalised token info dict.
+
+    Returns:
+        type        — "PAGE" or "USER"
+        is_valid    — bool
+        is_permanent — True if expires_at == 0 (never expires)
+        expires_at  — raw Unix timestamp from Meta (0 = never)
+        scopes      — list of granted permissions
+        error       — present only on failure
+    """
+    app_token = f"{app_id}|{app_secret}"
+    url = "https://graph.facebook.com/debug_token"
+    params = {"input_token": access_token, "access_token": app_token}
+    try:
+        with httpx.Client(timeout=15) as client:
+            resp = client.get(url, params=params)
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Could not reach Meta to debug token. ({e})"
+        )
+    body = resp.json()
+    if resp.status_code != 200 or "data" not in body:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Meta token debug failed. ({_meta_error_message(resp)})"
+        )
+    d = body["data"]
+    return {
+        "type": d.get("type", "UNKNOWN"),
+        "is_valid": d.get("is_valid", False),
+        "is_permanent": d.get("expires_at", 1) == 0,
+        "expires_at": d.get("expires_at", None),
+        "scopes": d.get("scopes", []),
+    }
+
+
 def subscribe_page_to_webhook(page_id: str, access_token: str):
     """Best-effort: subscribe the page to the app's 'messages' webhook field.
 

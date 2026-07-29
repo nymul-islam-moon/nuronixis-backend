@@ -22,7 +22,7 @@ from app import ingest
 
 from app import auth, models, schemas
 from app.database import get_db
-from app.meta_utils import fetch_meta_page
+from app.meta_utils import fetch_meta_page, debug_token as meta_debug_token
 from app.schemas_admin import (
     PlanCreate, PlanUpdate, PlanOut,
     SubscriptionCreate, SubscriptionOut,
@@ -352,6 +352,22 @@ def verify_page_meta(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
              "stored_page_name": p.page_name, "error": e.detail},
             "Meta connection check failed.",
         )
+
+
+@router.get("/pages/{page_id}/token-info")
+def page_token_info(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
+                    db: Session = Depends(get_db)):
+    """Read-only: inspect the stored Meta access token via Meta's debug_token API.
+    Returns token type, validity, and whether it is permanent (never-expiring)."""
+    from app.repositories import page_repo
+    p = page_repo.get_by_id(db, page_id)
+    if not p:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
+    if not p.is_meta_connected or not p.meta_page_access_token:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="Meta not connected yet.")
+    info = meta_debug_token(p.meta_page_access_token, p.meta_app_id, p.meta_app_secret)
+    return ok(info, "Token info retrieved.")
 
 
 @router.get("/pages/{page_id}")
