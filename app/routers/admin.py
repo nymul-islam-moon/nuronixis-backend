@@ -26,6 +26,7 @@ from app.meta_utils import fetch_meta_page
 from app.schemas_admin import (
     PlanCreate, PlanUpdate, PlanOut,
     SubscriptionCreate, SubscriptionOut,
+    SubscriptionDaysAdjust, SubscriptionPaymentUpdate,
 )
 from app.services_admin import (
     auth_service,
@@ -464,6 +465,29 @@ def cancel_subscription(sub_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN)
     system_log("subscription_cancelled", subscription_id=str(sub_id), by_admin=admin.email)  # SYSTEM_LOG
     return ok(SubscriptionOut.model_validate(sub), "Subscription cancelled.")
 
+
+@router.patch("/subscriptions/{sub_id}/days", response_model=ApiResponse[SubscriptionOut])
+def adjust_subscription_days(sub_id: uuid.UUID, data: SubscriptionDaysAdjust,
+                              admin: models.Admin = Depends(_ADMIN),
+                              db: Session = Depends(get_db)):
+    """Add or deduct days from an active or queued subscription.
+    Send adjustment_days > 0 to add days, < 0 to deduct. Result must be >= 1."""
+    sub = subscription_service.adjust_days(db, sub_id, data, admin)
+    system_log("subscription_days_adjusted", subscription_id=str(sub_id),  # SYSTEM_LOG
+               adjustment=data.adjustment_days, remaining=sub.remaining_days, by_admin=admin.email)
+    return ok(SubscriptionOut.model_validate(sub), f"Remaining days updated to {sub.remaining_days}.")
+
+
+@router.patch("/subscriptions/{sub_id}/payment", response_model=ApiResponse[SubscriptionOut])
+def update_subscription_payment(sub_id: uuid.UUID, data: SubscriptionPaymentUpdate,
+                                 admin: models.Admin = Depends(_ADMIN),
+                                 db: Session = Depends(get_db)):
+    """Correct payment method, reference, or note after creation.
+    Only fields included in the request body are updated."""
+    sub = subscription_service.update_payment(db, sub_id, data, admin)
+    system_log("subscription_payment_updated", subscription_id=str(sub_id),  # SYSTEM_LOG
+               fields=list(data.model_dump(exclude_unset=True).keys()), by_admin=admin.email)
+    return ok(SubscriptionOut.model_validate(sub), "Payment details updated.")
 
 
 # ==================== PRODUCT UPLOAD (admin uploads on behalf of a customer) ====================

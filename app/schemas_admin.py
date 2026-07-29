@@ -61,6 +61,30 @@ class SubscriptionCreate(BaseModel):
         return v
 
 
+class SubscriptionDaysAdjust(BaseModel):
+    """Add or deduct days from a subscription (active or queued only).
+    Positive adjustment_days adds days; negative deducts. Result must be >= 1."""
+    adjustment_days: int = Field(..., ne=0)
+    note: Optional[str] = None
+
+
+class SubscriptionPaymentUpdate(BaseModel):
+    """Correct payment details after creation. Only provided fields are updated."""
+    payment_method: Optional[str] = None
+    payment_ref: Optional[str] = None
+    payment_note: Optional[str] = None
+
+    @field_validator("payment_method")
+    @classmethod
+    def _method(cls, v):
+        if v is None:
+            return v
+        allowed = {"cash", "bkash", "nagad", "bank_transfer", "other"}
+        if v not in allowed:
+            raise ValueError(f"must be one of {sorted(allowed)}")
+        return v
+
+
 class SubscriptionOut(BaseModel):
     id: uuid.UUID
     page_id: uuid.UUID
