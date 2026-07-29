@@ -67,37 +67,18 @@ _ADMIN = auth.get_current_admin
 @router.get("/customers")
 def list_customers(
     counts_only: bool = Query(False, description="Return only total/active/inactive counts instead of full list."),
+    search: Optional[str] = Query(None, description="Filter by name, email or phone (case-insensitive)."),
+    offset: int = Query(0, ge=0),
+    limit: int = Query(20, ge=1, le=100),
     admin: models.Admin = Depends(_ADMIN),
     db: Session = Depends(get_db),
 ):
     if counts_only:
         return ok(customer_service.get_stats(db), "Customer counts retrieved.")
 
-    customers = customer_service.list_customers(db)
-    items = [
-        {
-            "id": c.id,
-            "email": c.email,
-            "name": c.name,
-            "phone": c.phone,
-            "is_active": c.is_active,
-            "created_at": c.created_at,
-            "pages_count": len(c.pages),
-            "pages": [
-                {
-                    "id": p.id,
-                    "page_name": p.page_name,
-                    "meta_page_id": p.meta_page_id,
-                    "is_meta_connected": p.is_meta_connected,
-                    "llm_enabled": p.llm_enabled,
-                    "is_active": p.is_active,
-                }
-                for p in c.pages
-            ],
-        }
-        for c in customers
-    ]
-    return paginated(items, len(items), 0, len(items), "Customers retrieved.")
+    customers, total = customer_service.list_customers_paginated(db, offset, limit, search)
+    items = [_customer_dict(c) for c in customers]
+    return paginated(items, total, offset, limit, "Customers retrieved.")
 
 
 @router.get("/customers/{customer_id}")

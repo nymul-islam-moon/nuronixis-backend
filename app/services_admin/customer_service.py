@@ -1,7 +1,7 @@
 import secrets
 import string
 import uuid
-from typing import List
+from typing import List, Optional, Tuple
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 from app import auth, models, schemas
@@ -33,6 +33,14 @@ def _generate_password(length: int = 16) -> str:
 
 def list_customers(db: Session) -> List[models.Customer]:
     return customer_repo.list_all(db)
+
+
+def list_customers_paginated(
+    db: Session, offset: int, limit: int, search: Optional[str] = None
+) -> Tuple[List[models.Customer], int]:
+    items = customer_repo.list_paginated(db, offset, limit, search)
+    total = customer_repo.count_filtered(db, search)
+    return items, total
 
 
 def get_stats(db: Session) -> dict:
