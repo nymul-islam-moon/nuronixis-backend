@@ -383,11 +383,17 @@ def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db: Sess
 
 # ==================== PLANS ====================
 @router.get("/plans", response_model=ApiResponse)
-def list_plans(only_active: bool = False, admin: models.Admin = Depends(_ADMIN),
-               db: Session = Depends(get_db)):
-    plans = plan_service.list_plans(db, only_active=only_active)
+def list_plans(
+    only_active: bool = Query(False),
+    search: Optional[str] = Query(None, description="Filter by plan name (case-insensitive)."),
+    offset: int = Query(0, ge=0),
+    limit: int = Query(20, ge=1, le=100),
+    admin: models.Admin = Depends(_ADMIN),
+    db: Session = Depends(get_db),
+):
+    plans, total = plan_service.list_plans_paginated(db, offset, limit, search, only_active)
     items = [PlanOut.model_validate(p).model_dump() for p in plans]
-    return paginated(items, len(items), 0, len(items), "Plans retrieved.")
+    return paginated(items, total, offset, limit, "Plans retrieved.")
 
 
 @router.post("/plans", response_model=ApiResponse[PlanOut])
