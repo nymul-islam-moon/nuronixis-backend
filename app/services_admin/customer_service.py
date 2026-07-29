@@ -8,9 +8,27 @@ from app import auth, models, schemas
 from app.repositories import customer_repo, page_repo, subscription_repo
 
 
-def _generate_password(length: int = 12) -> str:
-    alphabet = string.ascii_letters + string.digits
-    return "".join(secrets.choice(alphabet) for _ in range(length))
+def _generate_password(length: int = 16) -> str:
+    upper = string.ascii_uppercase
+    lower = string.ascii_lowercase
+    digits = string.digits
+    special = "!@#$%^&*()-_=+[]{}|;:,.<>?"
+    # Guarantee at least one of each category
+    mandatory = [
+        secrets.choice(upper),
+        secrets.choice(upper),
+        secrets.choice(lower),
+        secrets.choice(lower),
+        secrets.choice(digits),
+        secrets.choice(digits),
+        secrets.choice(special),
+        secrets.choice(special),
+    ]
+    alphabet = upper + lower + digits + special
+    rest = [secrets.choice(alphabet) for _ in range(length - len(mandatory))]
+    pool = mandatory + rest
+    secrets.SystemRandom().shuffle(pool)
+    return "".join(pool)
 
 
 def list_customers(db: Session) -> List[models.Customer]:
