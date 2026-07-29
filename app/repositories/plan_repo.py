@@ -1,5 +1,6 @@
 import uuid
-from typing import List, Optional
+from typing import List, Optional, Tuple
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from app import models
 
@@ -9,11 +10,38 @@ def get_by_id(db: Session, plan_id: uuid.UUID) -> Optional[models.Plan]:
 
 
 def list_active(db: Session) -> List[models.Plan]:
-    return db.query(models.Plan).filter(models.Plan.is_active.is_(True)).order_by(models.Plan.id).all()
+    return db.query(models.Plan).filter(models.Plan.is_active.is_(True)).order_by(models.Plan.created_at.desc()).all()
 
 
 def list_all(db: Session) -> List[models.Plan]:
-    return db.query(models.Plan).order_by(models.Plan.id).all()
+    return db.query(models.Plan).order_by(models.Plan.created_at.desc()).all()
+
+
+def _search_query(db: Session, search: Optional[str], only_active: bool = False):
+    q = db.query(models.Plan)
+    if only_active:
+        q = q.filter(models.Plan.is_active.is_(True))
+    if search:
+        pattern = f"%{search.strip()}%"
+        q = q.filter(models.Plan.display_name.ilike(pattern))
+    return q
+
+
+def list_paginated(db: Session, offset: int, limit: int,
+                   search: Optional[str] = None,
+                   only_active: bool = False) -> List[models.Plan]:
+    return (
+        _search_query(db, search, only_active)
+        .order_by(models.Plan.created_at.desc())
+        .offset(offset)
+        .limit(limit)
+        .all()
+    )
+
+
+def count_filtered(db: Session, search: Optional[str] = None,
+                   only_active: bool = False) -> int:
+    return _search_query(db, search, only_active).with_entities(func.count(models.Plan.id)).scalar()
 
 
 def create(db: Session, plan: models.Plan) -> models.Plan:

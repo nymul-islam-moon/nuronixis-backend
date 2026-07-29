@@ -1,4 +1,5 @@
 import uuid
+from typing import List, Optional, Tuple
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 from app import models
@@ -8,6 +9,15 @@ from app.schemas_admin import PlanCreate, PlanUpdate
 
 def list_plans(db: Session, only_active: bool = False):
     return plan_repo.list_active(db) if only_active else plan_repo.list_all(db)
+
+
+def list_plans_paginated(
+    db: Session, offset: int, limit: int,
+    search: Optional[str] = None, only_active: bool = False
+) -> Tuple[List[models.Plan], int]:
+    items = plan_repo.list_paginated(db, offset, limit, search, only_active)
+    total = plan_repo.count_filtered(db, search, only_active)
+    return items, total
 
 
 def get_plan(db: Session, plan_id: uuid.UUID) -> models.Plan:
