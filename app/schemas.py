@@ -71,8 +71,8 @@ class CustomerUpdate(BaseModel):
 
 
 class PageCreate(BaseModel):
-    """Page registration — no Meta credentials required. Meta is connected separately via PATCH /admin/pages/{id}/meta."""
-    business_name: str
+    """Page registration — no Meta credentials required. Meta is connected separately via PATCH /admin/pages/{id}/meta.
+    business_name and page_name are auto-populated from Meta on connection."""
     page_username: str
     page_password: str
     # Optional business profile fields — seeded into BusinessProfile at registration
@@ -84,7 +84,7 @@ class PageCreate(BaseModel):
     cod_enabled: Optional[bool] = None
     accepted_payment_methods: Optional[list] = None
 
-    @field_validator("business_name", "page_username", "page_password")
+    @field_validator("page_username", "page_password")
     @classmethod
     def _not_blank(cls, v):
         if not v or not v.strip():
