@@ -17,6 +17,33 @@ def list_all(db: Session) -> List[models.Customer]:
     return db.query(models.Customer).order_by(models.Customer.created_at.desc()).all()
 
 
+def _search_query(db: Session, search: Optional[str]):
+    q = db.query(models.Customer)
+    if search:
+        pattern = f"%{search.strip()}%"
+        q = q.filter(
+            models.Customer.name.ilike(pattern) |
+            models.Customer.email.ilike(pattern) |
+            models.Customer.phone.ilike(pattern)
+        )
+    return q
+
+
+def list_paginated(db: Session, offset: int, limit: int,
+                   search: Optional[str] = None) -> List[models.Customer]:
+    return (
+        _search_query(db, search)
+        .order_by(models.Customer.created_at.desc())
+        .offset(offset)
+        .limit(limit)
+        .all()
+    )
+
+
+def count_filtered(db: Session, search: Optional[str] = None) -> int:
+    return _search_query(db, search).with_entities(func.count(models.Customer.id)).scalar()
+
+
 def count_stats(db: Session) -> dict:
     total  = db.query(func.count(models.Customer.id)).scalar()
     active = db.query(func.count(models.Customer.id)).filter(models.Customer.is_active == True).scalar()
