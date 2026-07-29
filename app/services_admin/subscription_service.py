@@ -13,7 +13,7 @@ from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 from app import models
 from app.repositories import subscription_repo, page_repo, plan_repo, business_profile_repo
-from app.schemas_admin import SubscriptionCreate
+from app.schemas_admin import SubscriptionCreate, SubscriptionDaysAdjust, SubscriptionPaymentUpdate
 
 
 def _next_midnight() -> datetime:
@@ -96,6 +96,37 @@ def cancel_subscription(db: Session, sub_id: uuid.UUID,
             detail=f"Only queued subscriptions can be cancelled. Current status: '{sub.status}'.",
         )
     return subscription_repo.update(db, sub, {"status": "cancelled"})
+
+
+# ---- Adjust days ----------------------------------------------------------
+def adjust_days(db: Session, sub_id: uuid.UUID, data: SubscriptionDaysAdjust,
+                admin: models.Admin) -> models.LLMSubscription:
+    """Add or deduct days from an active or queued subscription.
+    Expired and cancelled subscriptions cannot be adjusted."""
+    sub = get_subscription(db, sub_id)
+    if sub.status not in ("active", "queued"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Can only adjust active or queued subscriptions. Current status: '{sub.status}'.",
+        )
+    new_days = sub.remaining_days + data.adjustment_days
+    if new_days < 1:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Adjustment would leave {new_days} remaining days. Result must be at least 1.",
+        )
+    return subscription_repo.update(db, sub, {"remaining_days": new_days})
+
+
+# ---- Update payment -------------------------------------------------------
+def update_payment(db: Session, sub_id: uuid.UUID, data: SubscriptionPaymentUpdate,
+                   admin: models.Admin) -> models.LLMSubscription:
+    """Correct payment method / ref / note after creation. Only provided fields change."""
+    sub = get_subscription(db, sub_id)
+    changes = data.model_dump(exclude_unset=True)
+    if not changes:
+        return sub
+    return subscription_repo.update(db, sub, changes)
 
 
 # ---- LLM toggle -----------------------------------------------------------
