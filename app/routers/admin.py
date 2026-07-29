@@ -362,10 +362,12 @@ def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db: Sess
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
     from app.repositories import subscription_repo as _sr
     active_sub = _sr.active_for_page(db, p.id)
+    products_count = db.query(models.Product).filter(models.Product.customer_id == p.customer_id).count()
     return ok(
         {
             "id": p.id,
             "customer_id": str(p.customer_id),
+            "customer_is_active": p.customer.is_active if p.customer else False,
             "page_name": p.page_name,
             "page_username": p.page_username,
             "meta_page_id": p.meta_page_id,
@@ -373,6 +375,7 @@ def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db: Sess
             "llm_enabled": p.llm_enabled,
             "llm_remaining_days": active_sub.remaining_days if active_sub else None,
             "is_active": p.is_active,
+            "products_count": products_count,
             "created_at": p.created_at,
         },
         "Page retrieved.",
