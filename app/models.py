@@ -51,8 +51,9 @@ class Page(Base):
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
     customer_id = Column(UUID(as_uuid=True), ForeignKey("customers.id"), nullable=False, index=True)
 
-    # Page identity (from Meta)
-    page_name = Column(String, nullable=False)
+    # Page identity — business_name provided at registration; page_name updated from Meta on connect
+    business_name = Column(String, nullable=False)
+    page_name = Column(String, nullable=True)
     page_url = Column(String, nullable=True)
     page_description = Column(Text, nullable=True)
 
@@ -61,12 +62,12 @@ class Page(Base):
     page_password_hash = Column(String, nullable=False)
     page_login_token = Column(String, nullable=True)
 
-    # Meta API credentials (backend-only, never shown to LLM)
-    meta_app_id = Column(String, nullable=False)
-    meta_app_secret = Column(String, nullable=False)
-    meta_page_id = Column(String, nullable=False, index=True)
-    meta_page_access_token = Column(Text, nullable=False)
-    meta_webhook_verify_token = Column(String, nullable=False)
+    # Meta API credentials (backend-only, never shown to LLM) — null until admin connects Meta
+    meta_app_id = Column(String, nullable=True)
+    meta_app_secret = Column(String, nullable=True)
+    meta_page_id = Column(String, nullable=True, index=True)
+    meta_page_access_token = Column(Text, nullable=True)
+    meta_webhook_verify_token = Column(String, nullable=True)
 
     # Meta connection status
     is_meta_connected = Column(Boolean, default=False)
