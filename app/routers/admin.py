@@ -244,6 +244,7 @@ def list_pages(admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_
         {
             "id": p.id,
             "customer_id": str(p.customer_id),
+            "customer_name": p.customer.name if p.customer else None,
             "business_name": p.business_name,
             "page_name": p.page_name,
             "page_username": p.page_username,
