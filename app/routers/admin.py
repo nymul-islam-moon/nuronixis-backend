@@ -406,6 +406,13 @@ def create_plan(data: PlanCreate, admin: models.Admin = Depends(_ADMIN),
     return ok(PlanOut.model_validate(plan), "Plan created.")
 
 
+@router.get("/plans/{plan_id}", response_model=ApiResponse[PlanOut])
+def get_plan(plan_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
+             db: Session = Depends(get_db)):
+    plan = plan_service.get_plan(db, plan_id)
+    return ok(PlanOut.model_validate(plan), "Plan retrieved.")
+
+
 @router.patch("/plans/{plan_id}", response_model=ApiResponse[PlanOut])
 def update_plan(plan_id: uuid.UUID, data: PlanUpdate, admin: models.Admin = Depends(_ADMIN),
                 db: Session = Depends(get_db)):
