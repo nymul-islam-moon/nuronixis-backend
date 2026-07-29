@@ -97,7 +97,6 @@ def get_customer(customer_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
             "pages": [
                 {
                     "id": p.id,
-                    "business_name": p.business_name,
                     "page_name": p.page_name,
                     "page_username": p.page_username,
                     "meta_page_id": p.meta_page_id,
@@ -125,8 +124,8 @@ def _customer_dict(c) -> dict:
         "pages": [
             {
                 "id": p.id,
-                "business_name": p.business_name,
                 "page_name": p.page_name,
+                "page_username": p.page_username,
                 "meta_page_id": p.meta_page_id,
                 "is_meta_connected": p.is_meta_connected,
                 "llm_enabled": p.llm_enabled,
@@ -195,7 +194,6 @@ Register a Facebook page for a customer. Creates the Page and seeds its Business
 
 | Field | Required | Description |
 |---|---|---|
-| `business_name` | ✅ | Display name for the shop/page |
 | `page_username` | ✅ | Login username the page operator will use |
 | `page_password` | ✅ | Login password for the page operator |
 | `business_address` | — | Physical address shown to customers |
@@ -245,7 +243,6 @@ def list_pages(admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_
             "id": p.id,
             "customer_id": str(p.customer_id),
             "customer_name": p.customer.name if p.customer else None,
-            "business_name": p.business_name,
             "page_name": p.page_name,
             "page_username": p.page_username,
             "meta_page_id": p.meta_page_id,
@@ -368,7 +365,6 @@ def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db: Sess
         {
             "id": p.id,
             "customer_id": str(p.customer_id),
-            "business_name": p.business_name,
             "page_name": p.page_name,
             "page_username": p.page_username,
             "meta_page_id": p.meta_page_id,
