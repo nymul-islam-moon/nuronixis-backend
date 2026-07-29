@@ -97,6 +97,7 @@ def get_customer(customer_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
             "pages": [
                 {
                     "id": p.id,
+                    "business_name": p.business_name,
                     "page_name": p.page_name,
                     "page_username": p.page_username,
                     "meta_page_id": p.meta_page_id,
@@ -124,6 +125,7 @@ def _customer_dict(c) -> dict:
         "pages": [
             {
                 "id": p.id,
+                "business_name": p.business_name,
                 "page_name": p.page_name,
                 "meta_page_id": p.meta_page_id,
                 "is_meta_connected": p.is_meta_connected,
@@ -184,48 +186,25 @@ def delete_customer(customer_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN
 # ==================== PAGES ====================
 @router.post(
     "/customers/{customer_id}/pages",
-    summary="Register a Facebook page for a customer",
+    summary="Register a page for a customer",
     description="""
-Connect a Facebook page to the system. This endpoint makes a **live call to the Meta Graph API**
-to verify the credentials before saving anything — if Meta rejects the token the page is not created.
-
-On success it also subscribes the page to the `messages` webhook automatically.
-
----
+Register a Facebook page for a customer. Creates the Page and seeds its BusinessProfile.
+**No Meta credentials are required here** — connect Meta separately via `POST /admin/pages/{page_id}/meta`.
 
 ### Field reference
 
 | Field | Required | Description |
 |---|---|---|
-| `page_username` | ✅ | Login username the page operator will use (e.g. `pageone`) |
+| `business_name` | ✅ | Display name for the shop/page |
+| `page_username` | ✅ | Login username the page operator will use |
 | `page_password` | ✅ | Login password for the page operator |
-| `meta_app_id` | ✅ | Your Meta Developer App ID (found in Meta for Developers → App Settings) |
-| `meta_app_secret` | ✅ | Your Meta App Secret (App Settings → Basic) |
-| `meta_page_access_token` | ✅ | Page Access Token from Meta (never the User token — must be a Page token) |
-| `meta_webhook_verify_token` | ✅ | Any secret string you set in the Meta webhook config to verify webhook calls |
-
-> **Note:** The Facebook Page ID is fetched automatically from Meta using the access token.
-> You do **not** need to provide it.
-
----
-
-### Example request body
-```json
-{
-  "page_username": "pageone",
-  "page_password": "SecurePass@123",
-  "meta_app_id": "2125980824799903",
-  "meta_app_secret": "141495fe043894e05ed162ecab39cf35",
-  "meta_page_access_token": "EAAe...",
-  "meta_webhook_verify_token": "my_secret_verify_token"
-}
-```
-
-### Response includes
-- `page_id` — internal UUID of the created page
-- `meta_page_id` — Facebook Page ID fetched from Meta automatically
-- `webhook_subscribed` — whether the messages webhook was successfully subscribed
-- `webhook_note` — Meta's response message for the webhook step
+| `business_address` | — | Physical address shown to customers |
+| `delivery_charge_default` | — | Default delivery fee (BDT) |
+| `delivery_area_overrides` | — | Per-area delivery charges `[{"area":"Dhaka","charge":60}]` |
+| `max_delivery_days` | — | Max delivery time in days |
+| `return_policy` | — | Free-text return/refund policy |
+| `cod_enabled` | — | Whether Cash on Delivery is accepted |
+| `accepted_payment_methods` | — | `[{"method":"bkash","number":"017..."}]` |
 """,
 )
 def register_page(customer_id: uuid.UUID, data: schemas.PageCreate,
@@ -237,8 +216,24 @@ def register_page(customer_id: uuid.UUID, data: schemas.PageCreate,
         system_log("page_register", result="fail", customer_id=str(customer_id), error=str(exc))  # SYSTEM_LOG
         raise
     system_log("page_register", result="success", customer_id=str(customer_id),  # SYSTEM_LOG
-               page_username=data.page_username, meta_page_id=result.get("meta_page_id"), by_admin=admin.email)
+               page_username=data.page_username, business_name=data.business_name, by_admin=admin.email)
     return ok(result, result.get("message", "Page registered."))
+
+
+@router.post("/pages/{page_id}/meta", summary="Connect Meta credentials to a page")
+def connect_page_meta(page_id: uuid.UUID, data: schemas.PageMetaConnect,
+                      admin: models.Admin = Depends(_ADMIN),
+                      db: Session = Depends(get_db)):
+    """Verify Meta credentials via Graph API, fetch the real Facebook page name + ID,
+    subscribe the page to the messages webhook, and mark is_meta_connected=True."""
+    try:
+        result = page_service.connect_meta(db, page_id, data, admin)
+    except Exception as exc:
+        system_log("page_meta_connect", result="fail", page_id=str(page_id), error=str(exc))  # SYSTEM_LOG
+        raise
+    system_log("page_meta_connect", result="success", page_id=str(page_id),  # SYSTEM_LOG
+               meta_page_id=result.get("meta_page_id"), by_admin=admin.email)
+    return ok(result, result.get("message", "Meta connected."))
 
 
 @router.get("/pages")
@@ -249,6 +244,7 @@ def list_pages(admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_
         {
             "id": p.id,
             "customer_id": str(p.customer_id),
+            "business_name": p.business_name,
             "page_name": p.page_name,
             "page_username": p.page_username,
             "meta_page_id": p.meta_page_id,
@@ -341,6 +337,9 @@ def verify_page_meta(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
     p = page_repo.get_by_id(db, page_id)
     if not p:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
+    if not p.is_meta_connected or not p.meta_page_access_token:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="Meta not connected yet. Use POST /admin/pages/{id}/meta first.")
     try:
         page_info = fetch_meta_page(p.meta_page_access_token, p.meta_page_id)
         return ok(
@@ -368,6 +367,7 @@ def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db: Sess
         {
             "id": p.id,
             "customer_id": str(p.customer_id),
+            "business_name": p.business_name,
             "page_name": p.page_name,
             "page_username": p.page_username,
             "meta_page_id": p.meta_page_id,

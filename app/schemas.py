@@ -71,16 +71,35 @@ class CustomerUpdate(BaseModel):
 
 
 class PageCreate(BaseModel):
+    """Page registration — no Meta credentials required. Meta is connected separately via PATCH /admin/pages/{id}/meta."""
+    business_name: str
     page_username: str
     page_password: str
+    # Optional business profile fields — seeded into BusinessProfile at registration
+    business_address: Optional[str] = None
+    delivery_charge_default: Optional[float] = None
+    delivery_area_overrides: Optional[list] = None
+    max_delivery_days: Optional[int] = None
+    return_policy: Optional[str] = None
+    cod_enabled: Optional[bool] = None
+    accepted_payment_methods: Optional[list] = None
+
+    @field_validator("business_name", "page_username", "page_password")
+    @classmethod
+    def _not_blank(cls, v):
+        if not v or not v.strip():
+            raise ValueError("field must not be empty")
+        return v.strip()
+
+
+class PageMetaConnect(BaseModel):
+    """Payload for POST /admin/pages/{id}/meta — connects Meta credentials and verifies via Graph API."""
     meta_app_id: str
     meta_app_secret: str
     meta_page_access_token: str
     meta_webhook_verify_token: str
 
-    @field_validator("page_username", "page_password",
-                     "meta_app_id", "meta_app_secret",
-                     "meta_page_access_token", "meta_webhook_verify_token")
+    @field_validator("meta_app_id", "meta_app_secret", "meta_page_access_token", "meta_webhook_verify_token")
     @classmethod
     def _not_blank(cls, v):
         if not v or not v.strip():
