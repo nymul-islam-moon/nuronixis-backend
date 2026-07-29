@@ -131,27 +131,49 @@ def get_customer(customer_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
     )
 
 
+def _customer_dict(c) -> dict:
+    return {
+        "id": c.id,
+        "email": c.email,
+        "name": c.name,
+        "phone": c.phone,
+        "is_active": c.is_active,
+        "created_at": c.created_at,
+        "pages_count": len(c.pages),
+        "pages": [
+            {
+                "id": p.id,
+                "page_name": p.page_name,
+                "meta_page_id": p.meta_page_id,
+                "is_meta_connected": p.is_meta_connected,
+                "llm_enabled": p.llm_enabled,
+                "is_active": p.is_active,
+            }
+            for p in c.pages
+        ],
+    }
+
+
 @router.post("/customers")
 def register_customer(data: schemas.CustomerCreate, admin: models.Admin = Depends(_ADMIN),
                      db: Session = Depends(get_db)):
     c = customer_service.create_customer(db, data)
     system_log("customer_created", customer_id=str(c.id), email=c.email, by_admin=admin.email)  # SYSTEM_LOG
-    return ok({"customer_id": c.id, "is_active": c.is_active},
-              "Customer created. Now register pages with Meta credentials.")
+    return ok(_customer_dict(c), "Customer created. Now register pages with Meta credentials.")
 
 
 @router.post("/customers/{customer_id}/activate")
 def activate_customer(customer_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
                       db: Session = Depends(get_db)):
     c = customer_service.set_active(db, customer_id, True, admin)
-    return ok({"customer_id": c.id, "is_active": c.is_active}, "Customer activated.")
+    return ok(_customer_dict(c), "Customer activated.")
 
 
 @router.post("/customers/{customer_id}/deactivate")
 def deactivate_customer(customer_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
                         db: Session = Depends(get_db)):
     c = customer_service.set_active(db, customer_id, False, admin)
-    return ok({"customer_id": c.id, "is_active": c.is_active}, "Customer deactivated.")
+    return ok(_customer_dict(c), "Customer deactivated.")
 
 
 @router.post("/customers/{customer_id}/reset-password")
@@ -159,7 +181,7 @@ def reset_customer_password(customer_id: uuid.UUID, admin: models.Admin = Depend
                             db: Session = Depends(get_db)):
     """Auto-generates a new password, stores its hash, returns the plaintext once."""
     c, new_password = customer_service.reset_password(db, customer_id, admin)
-    return ok({"customer_id": c.id, "email": c.email, "new_password": new_password},
+    return ok({"customer": _customer_dict(c), "new_password": new_password},
               "Password reset. Share the new password with the customer once.")
 
 
@@ -168,7 +190,7 @@ def update_customer(customer_id: uuid.UUID, data: schemas.CustomerUpdate,
                     admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
     c = customer_service.update_customer(db, customer_id, data)
     system_log("customer_updated", customer_id=str(customer_id), by_admin=admin.email)  # SYSTEM_LOG
-    return ok({"customer_id": c.id, "name": c.name, "email": c.email, "phone": c.phone}, "Customer updated.")
+    return ok(_customer_dict(c), "Customer updated.")
 
 
 @router.delete("/customers/{customer_id}")
