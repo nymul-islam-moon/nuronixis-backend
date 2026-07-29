@@ -23,8 +23,6 @@ def register_page(db: Session, customer_id: uuid.UUID, data: schemas.PageCreate,
 
     page = models.Page(
         customer_id=customer.id,
-        business_name=data.business_name,
-        page_name=data.business_name,  # display name until Meta is connected
         page_username=data.page_username,
         page_password_hash=auth.hash_password(data.page_password),
         is_meta_connected=False,
@@ -49,9 +47,8 @@ def register_page(db: Session, customer_id: uuid.UUID, data: schemas.PageCreate,
 
     return {
         "status": "success",
-        "message": f"Page '{data.business_name}' registered. Connect Meta credentials when ready.",
+        "message": f"Page '{data.page_username}' registered. Connect Meta credentials when ready.",
         "page_id": page.id,
-        "business_name": page.business_name,
         "page_username": page.page_username,
         "is_meta_connected": False,
     }
@@ -76,6 +73,7 @@ def connect_meta(db: Session, page_id: uuid.UUID, data: schemas.PageMetaConnect,
         "meta_page_id": meta_page_id,
         "meta_page_access_token": data.meta_page_access_token,
         "meta_webhook_verify_token": data.meta_webhook_verify_token,
+        "business_name": meta_page_name,
         "page_name": meta_page_name,
         "is_meta_connected": True,
         "meta_connection_verified_at": datetime.utcnow(),

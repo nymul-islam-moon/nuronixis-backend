@@ -51,8 +51,8 @@ class Page(Base):
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
     customer_id = Column(UUID(as_uuid=True), ForeignKey("customers.id"), nullable=False, index=True)
 
-    # Page identity — business_name provided at registration; page_name updated from Meta on connect
-    business_name = Column(String, nullable=False)
+    # Page identity — page_name and business_name are both set from Meta on connect; null before that
+    business_name = Column(String, nullable=True)
     page_name = Column(String, nullable=True)
     page_url = Column(String, nullable=True)
     page_description = Column(Text, nullable=True)
