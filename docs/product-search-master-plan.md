@@ -28,7 +28,7 @@
 - ✅ Semantic + FTS + hybrid retrieval, LLM listwise rerank, business ranking rule
 - ✅ **Three-SKU pricing catalogs** — `server_access_tiers`, `product_packs`, `message_packs` with admin CRUD backend + frontend pages (see section 11)
 - ✅ **Page accounts + purchases** — one account row per page, admin records SKU purchases which update balances atomically; audit log in `purchases` (see section 12)
-- ✅ **Enforcement rules R1-R6 + R9 live** — server access required (R1), product-slot check on upload (R2), message-balance hard cutoff (R3), purchase prerequisites (R4/R5), message-pack stacking (R6), cost_logs page_id FK (R9)
+- ✅ **Enforcement rules R1-R6 + R9 live** — server access required (R1), product-slot check on upload (R2), message-balance hard cutoff (R3), message-pack needs active server only (R4, relaxed 2026-08-02 so merchants can pre-buy everything), product-pack needs active server (R5), message-pack stacking (R6), cost_logs page_id FK (R9)
 - ✅ **Cost logging** — `cost_logs` table + `app/cost_logger.py` helper; every inbound Messenger message logs the 0.051 BDT anchor cost (per master plan section 10); admin sees per-page cost log + summary
 - ✅ **Admin "Page Accounts" page** — dropdown selects any FB page, shows account state, cost summary, purchase history, cost log, Record Purchase modal
 - ✅ **Page-owner endpoints** — `GET /page/me/account` and `GET /page/me/costs` (backend done; frontend consumption pending)
@@ -1174,13 +1174,16 @@ No soft degradation, no partial service. Bot is either on or off. This is what m
 
 Successful message processing decrements: `messages_remaining -= 1`.
 
-#### R4 — Message-pack purchase requires active products
+#### R4 — Message-pack purchase — no product prerequisite (relaxed 2026-08-02)
+Previously required at least one product uploaded before a merchant could buy messages. Dropped so merchants can pre-buy the whole bundle (server + product pack + message pack) in one sitting during onboarding — the natural e-commerce checkout flow.
+
+The message balance simply sits on the account until the merchant uploads products. The messenger webhook's product-count gate keeps the bot silent (and therefore not decrementing the balance) until the catalog has at least one row.
+
 ```
-IF request.sku_type = 'message_pack' AND
-   (product_slots_used == 0 OR catalog_status != 'active')
-   REJECT with: "You need at least one product uploaded before buying messages.
-                 Buy a product pack first."
+IF request.sku_type = 'message_pack' AND server_status != 'active'
+   REJECT with: "Renew server access before buying a message pack (rule R5)."
 ```
+The only remaining prerequisite for a message-pack purchase is R5 (active server access).
 
 #### R5 — Product-pack purchase requires current server access
 ```
@@ -1292,7 +1295,7 @@ Just pay Growth's monthly price at next server renewal (or prorated diff mid-cyc
 - [x] Enforcement rule **R1** (server access must be current) — `_llm_gate_check` in messenger blocks webhook if `server_status != "active"`.
 - [x] Enforcement rule **R2** (product slot check) — upload endpoint rejects if insufficient slots; counter incremented at upload commit; deletes never refund.
 - [x] Enforcement rule **R3** (message balance hard cutoff) — webhook decrements `messages_remaining` per inbound message; gate blocks when balance = 0; sets `messages_depleted_at`.
-- [x] Enforcement rules **R4 & R5** (purchase prerequisites) — purchase_service refuses `message_pack` unless products exist AND server active; refuses `product_pack` unless server active.
+- [x] Enforcement rules **R4 & R5** (purchase prerequisites) — R4 relaxed 2026-08-02: message_pack now only requires active server access (was: also required at least one product uploaded). R5 unchanged: product_pack refuses unless server active. This lets merchants pre-buy the full bundle in one checkout.
 - [x] Enforcement rule **R6** (message packs stack) — purchase_service simply adds pack.messages to running balance; multiple stack.
 - [ ] Enforcement rule **R7** (catalog lifecycle daily cron: messages_depleted → 90-day → hard-delete) — state machine transitions coded; daily cron not yet wired.
 - [ ] Enforcement rule **R8** (server grace-period daily cron: 30-day → hard-delete + void packs) — refresh_status computes grace/lapsed on read; daily cron not yet wired.
@@ -1374,7 +1377,7 @@ Just pay Growth's monthly price at next server renewal (or prorated diff mid-cyc
 5. **Pricing = three separate SKUs** (section 11): monthly **Server Access** (Basic 650 / Growth 1,000 / Pro 1,750 BDT — mandatory recurring), **Product Packs** (150/250/1000/1500 BDT for 50/100/500/1000 slots — one-time), and **Message Packs** (850–22,000 BDT for 5K–200K messages — one-time, stackable, never self-expire). Bangladesh anchor: every merchant profile costs less than hiring a moderator.
 6. **Message balance is a HARD cutoff at 0** — no soft ceiling, no hidden throttling. Bot either has credits or it doesn't. This is what makes "pay for what you use" honest.
 7. **100K-merchant target math (NET after overhead + taxes, not just gross):** ~14 crore BDT/month net profit at realistic 60/30/10 mix (~168 crore BDT/year). Break-even at ~20 customers, comfortable founder income at ~100, real team at ~1,000. Full breakdown with fixed-overhead assumptions, variable overhead, and 27.5% BD corporate tax deduction in section 11.7. Gross vs net side-by-side in 11.7.1, mix sensitivity in 11.7.2.
-8. **Every page has one `page_accounts` row** — tracks server tier + paid_until + product slots used/purchased + running message balance. Every SKU purchase writes a `purchases` audit row. Ten enforcement rules (R1–R10, section 12.3) cover: server access required (R1), product slot check on upload (R2), message balance hard cutoff (R3), no message pack without products (R4), no product pack without server access (R5), message packs stack (R6), 90-day catalog auto-delete when messages depleted (R7), 30-day server grace then wipe (R8), every cost row tagged with page_id (R9), SKU catalogs are admin-only (R10).
+8. **Every page has one `page_accounts` row** — tracks server tier + paid_until + product slots used/purchased + running message balance. Every SKU purchase writes a `purchases` audit row. Ten enforcement rules (R1–R10, section 12.3) cover: server access required (R1), product slot check on upload (R2), message balance hard cutoff (R3), message pack only needs active server, no product prerequisite (R4, relaxed 2026-08-02), no product pack without server access (R5), message packs stack (R6), 90-day catalog auto-delete when messages depleted (R7), 30-day server grace then wipe (R8), every cost row tagged with page_id (R9), SKU catalogs are admin-only (R10).
 9. **Business ranking rule (S4.5):** after the reranker gives us 10 candidates, we return the top 5 by relevance sorted by **price descending** — maximises merchant margin per sale without ever showing an irrelevant product. Adds < 1 ms, 0 BDT.
 10. **Infra starts as one EC2 box** (FastAPI + Postgres + Redis co-located), graduates to RDS at ~100 merchants, ElastiCache at ~1,000. **No S3** — uploaded files go straight to Postgres and are discarded. Merchants who cancel just re-upload; expired accounts (90+ days unpaid) are hard-deleted, not archived.
 11. **Two-stage architecture:** local dev runs entirely in Docker Compose (`pgvector/pgvector:pg16` + `redis:7-alpine` + our FastAPI image) — no AWS account needed to build or test end-to-end. Production is the same Dockerfile with different env vars pointing at AWS-managed services. See section 2A vs 2C.
