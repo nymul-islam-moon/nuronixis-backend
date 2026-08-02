@@ -17,6 +17,44 @@
 
 ---
 
+## Current Status Snapshot — 2026-08-02
+
+**What is fully working today (end-to-end, testable):**
+
+- ✅ Docker Compose local dev stack (`pgvector/pgvector:pg16` + FastAPI + nginx + admin frontend)
+- ✅ Admin auth (JWT, seeded from `.env` on every boot)
+- ✅ Customers CRUD + Pages CRUD + Meta connection flow + product upload
+- ✅ Meta webhook end-to-end (inbound message → intent → search → reply)
+- ✅ Semantic + FTS + hybrid retrieval, LLM listwise rerank, business ranking rule
+- ✅ **Three-SKU pricing catalogs** — `server_access_tiers`, `product_packs`, `message_packs` with admin CRUD backend + frontend pages (see section 11)
+- ✅ **Page accounts + purchases** — one account row per page, admin records SKU purchases which update balances atomically; audit log in `purchases` (see section 12)
+- ✅ **Enforcement rules R1-R6 + R9 live** — server access required (R1), product-slot check on upload (R2), message-balance hard cutoff (R3), purchase prerequisites (R4/R5), message-pack stacking (R6), cost_logs page_id FK (R9)
+- ✅ **Cost logging** — `cost_logs` table + `app/cost_logger.py` helper; every inbound Messenger message logs the 0.051 BDT anchor cost (per master plan section 10); admin sees per-page cost log + summary
+- ✅ **Admin "Page Accounts" page** — dropdown selects any FB page, shows account state, cost summary, purchase history, cost log, Record Purchase modal
+- ✅ **Page-owner endpoints** — `GET /page/me/account` and `GET /page/me/costs` (backend done; frontend consumption pending)
+
+**Pending in Phase 1** (see section 13 for the full checklist):
+
+- ⏳ **R7 daily cron** — 90-day catalog auto-delete when messages depleted (state transitions coded; scheduling not wired)
+- ⏳ **R8 daily cron** — 30-day server grace then wipe + void packs (same — coded, not scheduled)
+- ⏳ **Page-owner "My Account" frontend** — merchant login area showing their own balances (endpoints ready)
+- ⏳ **Six upload gates (G1–G6)** and tiktoken pre-flight — upload path currently has R2 but not G1-G6
+- ⏳ **`failed_products` table** + admin review/retry UI
+- ⏳ **Fine-grained per-LLM-call cost logging** — currently one aggregate row per webhook message; adding per-operation rows (intent, embed, rerank, format) is a follow-up
+- ⏳ **File-based structured logs** (`logs/costs/YYYY-MM-DD.jsonl`, per-customer files)
+- ⏳ **Merchant admin Customers tab** with page dropdown
+- ⏳ **Ship to production (AWS EC2 single-box)**
+
+**⚠️ Pricing is provisional.** Current SKU prices (section 11) are v1.0 for testing. Will be re-tuned after real-world AWS deployment reveals actual per-message OpenAI cost, infrastructure share, and merchant behavior. Server infrastructure cost is not yet added to `cost_logs`; it will roll up as a monthly line once we're on AWS.
+
+**Manual steps required after every fresh install** (`docker compose down -v` + `up`):
+1. Admin logs in (credentials from `.env`)
+2. Populate the three SKU catalogs using the reference values in section 11.8 (3 tiers + 4 product packs + 5 message packs = 12 rows total)
+3. Create customers + pages via existing admin flows
+4. Open Page Accounts, select a page, Record Purchase → server access → product pack → upload products → message pack → bot goes live
+
+---
+
 ## 1. Executive Summary
 
 ```
