@@ -31,13 +31,14 @@
 - ✅ **Enforcement rules R1-R6 + R9 live** — server access required (R1), product-slot check on upload (R2), message-balance hard cutoff (R3), message-pack needs active server only (R4, relaxed 2026-08-02 so merchants can pre-buy everything), product-pack needs active server (R5), message-pack stacking (R6), cost_logs page_id FK (R9)
 - ✅ **Cost logging** — `cost_logs` table + `app/cost_logger.py` helper; every inbound Messenger message logs the 0.051 BDT anchor cost (per master plan section 10); admin sees per-page cost log + summary
 - ✅ **Admin "Page Accounts" page** — dropdown selects any FB page, shows account state, cost summary, purchase history, cost log, Record Purchase modal
-- ✅ **Page-owner endpoints** — `GET /page/me/account` and `GET /page/me/costs` (backend done; frontend consumption pending)
+- ✅ **Page-owner endpoints** — `GET /page/me/account` and `GET /page/me/costs`
+- ✅ **Page-owner "My Account" dashboard (frontend)** — dedicated `/page/login` + `/page/dashboard` routes with their own `page_token` auth guard. Shows server-status pill, product slots remaining, messages remaining (with red banner at 0, amber warning ≤ 500), tier + catalog + total-cost cards, recent purchases table, recent activity costs table. Separate stripped layout — page owners never see admin nav.
 
 **Pending in Phase 1** (see section 13 for the full checklist):
 
 - ⏳ **R7 daily cron** — 90-day catalog auto-delete when messages depleted (state transitions coded; scheduling not wired)
 - ⏳ **R8 daily cron** — 30-day server grace then wipe + void packs (same — coded, not scheduled)
-- ⏳ **Page-owner "My Account" frontend** — merchant login area showing their own balances (endpoints ready)
+<!-- Page-owner "My Account" frontend — DONE 2026-08-02 (moved to the "fully working" list above) -->
 - ⏳ **Six upload gates (G1–G6)** and tiktoken pre-flight — upload path currently has R2 but not G1-G6
 - ⏳ **`failed_products` table** + admin review/retry UI
 - ⏳ **Fine-grained per-LLM-call cost logging** — currently one aggregate row per webhook message; adding per-operation rows (intent, embed, rerank, format) is a follow-up
@@ -1300,7 +1301,8 @@ Just pay Growth's monthly price at next server renewal (or prorated diff mid-cyc
 - [ ] Enforcement rule **R7** (catalog lifecycle daily cron: messages_depleted → 90-day → hard-delete) — state machine transitions coded; daily cron not yet wired.
 - [ ] Enforcement rule **R8** (server grace-period daily cron: 30-day → hard-delete + void packs) — refresh_status computes grace/lapsed on read; daily cron not yet wired.
 - [x] Enforcement rule **R9** (cost_logs FK to pages, page_id required in practice; nullable at DB layer to allow pre-account bootstrap costs).
-- [x] **Page-owner dashboard endpoints** — `GET /page/me/account` returns server tier, product slots used/remaining, messages_remaining, catalog status, recent purchases, cost summary; `GET /page/me/costs` returns per-page cost log. Frontend consumption pending as a follow-up.
+- [x] **Page-owner dashboard endpoints** — `GET /page/me/account` returns server tier, product slots used/remaining, messages_remaining, catalog status, recent purchases, cost summary; `GET /page/me/costs` returns per-page cost log.
+- [x] **Page-owner "My Account" frontend** — `/page/login` (username + password against `POST /page/login`) + `/page/dashboard` protected by a separate `page_token` guard. Shows status pills, big-number metrics for slots + messages, danger/warning banners at low balances, tier + catalog + all-time cost cards, recent purchases and cost-log tables. Own stripped layout with no admin sidebar — merchant only ever sees their own page. Merged 2026-08-02.
 
 **Upload pipeline**
 - [ ] All six upload gates (G1–G6), with R2 wired into the row-validation step
