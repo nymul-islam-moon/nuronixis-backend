@@ -69,15 +69,15 @@ def record_purchase(db: Session, page_id: uuid.UUID, data: PurchaseCreate) -> mo
             acc.catalog_status = "active"
 
     elif data.sku_type == "message_pack":
-        # R5 (server) + R4 (must have products)
+        # R5 only (server active). R4 was previously "must have products
+        # uploaded first" — dropped so merchants can buy all three SKUs
+        # upfront (server + product pack + message pack) before touching
+        # a single upload. The message balance simply sits until the
+        # merchant is ready to use it; the messenger webhook's product-
+        # count gate keeps the bot silent in the meantime.
         if acc.server_status != "active":
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
                                 detail="Server access must be active before buying a message pack (rule R5).")
-        if acc.product_slots_used == 0:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="At least one product must be uploaded before buying messages (rule R4).",
-            )
         pack = message_pack_repo.get_by_id(db, data.sku_ref_id)
         if not pack or not pack.is_active:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
