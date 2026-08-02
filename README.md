@@ -204,15 +204,45 @@ See `.env` file:
 - **Containers:** 3 (backend, nginx, postgres)
 - **Network:** cuebee-network (all services connected)
 
-## Stop Services
+## Common Docker Commands
+
+Run from `backend/` unless otherwise noted.
+
+### Start / rebuild
 
 ```bash
-docker compose down
+# first run or after pulling code (no image rebuild)
+docker compose up -d
+
+# after changing Python code, Dockerfile, or requirements.txt — forces rebuild
+docker compose up --build -d
 ```
 
-## View Logs
+### Stop
 
 ```bash
+# stop containers, keep volumes (database preserved)
+docker compose down
+
+# stop containers AND delete all volumes — WIPES the database
+# use when you want a fresh Postgres + reseed from .env
+docker compose -f /Projects/Python/CueBeeTest/backend/docker-compose.yml down -v
+```
+
+The absolute-path form of the wipe command is safe to run from any working directory.
+
+### View logs
+
+```bash
+# follow one container by its container_name from docker-compose.yml
+docker logs -f cuebee-backend        # FastAPI app
+docker logs -f cuebee-nginx          # reverse proxy
+docker logs -f cuebee-postgres       # database
+
+# equivalent via docker compose (must be run from backend/)
 docker compose logs -f backend
 docker compose logs -f postgres
+docker compose logs -f nginx
 ```
+
+Container names are declared in `docker-compose.yml` (`cuebee-backend`, `cuebee-nginx`, `cuebee-postgres`).
