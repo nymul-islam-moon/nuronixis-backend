@@ -1244,19 +1244,22 @@ Just pay Growth's monthly price at next server renewal (or prorated diff mid-cyc
 - [x] **`message_packs` table + admin CRUD + admin UI** (`/admin/message-packs`)
 - [x] **Frontend admin pages for the three SKU catalogs** with a shared `CatalogPage` component + thin per-SKU wrappers; sidebar links added
 - [x] **Old `plans` + `llm_subscriptions` tables dropped, all subscription code deleted from backend** (routes, service, repo, schemas); legacy frontend subscription import points now throw a "moved to page-accounts" stub
-- [ ] **`page_accounts` table** (one row per page — tracks server_tier, server_paid_until, product_slots_purchased/used, messages_remaining, catalog_status)
-- [ ] **`purchases` audit table** — append-only log of every SKU purchase
-- [ ] **Admin: page-onboarding wizard** that creates page + page_account + records first server-access + product-pack + message-pack purchases in one flow
-- [ ] **Admin: per-page "buy for merchant" endpoints** to record additional pack purchases
-- [ ] Enforcement rule **R1** (server access must be current) — middleware/AccountGuard
-- [ ] Enforcement rule **R2** (product slot check) — UploadService
-- [ ] Enforcement rule **R3** (message balance hard cutoff) — MessageDispatcher (webhook)
-- [ ] Enforcement rules **R4 & R5** (purchase prerequisites) — PurchaseService
-- [ ] Enforcement rule **R6** (message packs stack) — PurchaseService
-- [ ] Enforcement rule **R7** (catalog lifecycle daily cron: messages_depleted → 90-day → hard-delete)
-- [ ] Enforcement rule **R8** (server grace-period daily cron: 30-day → hard-delete + void packs)
-- [ ] Enforcement rule **R9** (cost_logs NOT NULL page_id FK)
-- [ ] **Page-owner dashboard** — "My Account" page showing server tier + paid_until, product_slots_used/purchased, messages_remaining, purchase history, top-up buttons
+- [x] **`page_accounts` table** — one row per page tracking server_tier, server_paid_until, server_status, product_slots_purchased/used, messages_remaining, messages_depleted_at, catalog_status. Auto-created on first access.
+- [x] **`purchases` audit table** — immutable append-only log of every SKU purchase with snapshot of what was granted (slots / messages / server days).
+- [x] **`cost_logs` table** — replaces the old `llm_usage_logs`. Per-operation cost row (LLM/embedding/webhook message) with page_id, operation, model, tokens_in/out, cost_usd, cost_bdt, endpoint, extra JSONB. Server infra cost NOT logged yet — rolls up as a monthly line once on AWS.
+- [x] **`app/cost_logger.py`** helper with `log_cost()` API used by every hot path; auto-derives BDT↔USD from `USD_TO_BDT_RATE` env var; anchor per-message cost = 0.051 BDT (master plan section 10).
+- [x] **Admin: per-page purchase endpoint** `POST /admin/pages/{id}/purchases` records any of the three SKU types and updates page_account counters atomically.
+- [x] **Admin endpoints for account, purchases, costs** — `GET /admin/pages/{id}/account`, `.../purchases`, `.../costs`, `.../costs/summary`.
+- [x] **Admin frontend Page Accounts page** — sidebar link, page dropdown, live account state cards, cost summary, purchases table, cost-log table, Record Purchase modal driven by the three catalog SKUs.
+- [x] Enforcement rule **R1** (server access must be current) — `_llm_gate_check` in messenger blocks webhook if `server_status != "active"`.
+- [x] Enforcement rule **R2** (product slot check) — upload endpoint rejects if insufficient slots; counter incremented at upload commit; deletes never refund.
+- [x] Enforcement rule **R3** (message balance hard cutoff) — webhook decrements `messages_remaining` per inbound message; gate blocks when balance = 0; sets `messages_depleted_at`.
+- [x] Enforcement rules **R4 & R5** (purchase prerequisites) — purchase_service refuses `message_pack` unless products exist AND server active; refuses `product_pack` unless server active.
+- [x] Enforcement rule **R6** (message packs stack) — purchase_service simply adds pack.messages to running balance; multiple stack.
+- [ ] Enforcement rule **R7** (catalog lifecycle daily cron: messages_depleted → 90-day → hard-delete) — state machine transitions coded; daily cron not yet wired.
+- [ ] Enforcement rule **R8** (server grace-period daily cron: 30-day → hard-delete + void packs) — refresh_status computes grace/lapsed on read; daily cron not yet wired.
+- [x] Enforcement rule **R9** (cost_logs FK to pages, page_id required in practice; nullable at DB layer to allow pre-account bootstrap costs).
+- [x] **Page-owner dashboard endpoints** — `GET /page/me/account` returns server tier, product slots used/remaining, messages_remaining, catalog status, recent purchases, cost summary; `GET /page/me/costs` returns per-page cost log. Frontend consumption pending as a follow-up.
 
 **Upload pipeline**
 - [ ] All six upload gates (G1–G6), with R2 wired into the row-validation step
