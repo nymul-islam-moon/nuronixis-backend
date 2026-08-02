@@ -83,7 +83,6 @@ class Page(Base):
 
     customer = relationship("Customer", back_populates="pages")
     business_profile = relationship("BusinessProfile", back_populates="page", uselist=False)
-    llm_subscriptions = relationship("LLMSubscription", back_populates="page")
 
 
 class BusinessProfile(Base):
@@ -124,56 +123,53 @@ class BusinessProfile(Base):
     page = relationship("Page", back_populates="business_profile")
 
 
-class Plan(Base):
-    """Reusable subscription plan template (admin-managed).
-    A subscription copies its price/duration/limits at creation for historical stability.
-    Tiers + caps mirror master-plan section 11.1 (Starter / Growth / Business)
-    with two flavors each (Balanced / High-Message) — see section 11.2."""
-    __tablename__ = "plans"
+class ServerAccessTier(Base):
+    """SKU 1 — recurring monthly server access. Admin-managed catalog.
+    Determines the merchant's catalog ceiling. See master plan section 11.1."""
+    __tablename__ = "server_access_tiers"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
-    code = Column(String, unique=True, index=True, nullable=False)
+    code = Column(String, unique=True, index=True, nullable=False)  # basic | growth | pro
     display_name = Column(String, nullable=False)
-    tier = Column(String, nullable=False, index=True)  # starter | growth | business
-    price_cents = Column(Integer, nullable=False)  # integer cents (e.g. 399900 = 3,999.00 BDT)
-    currency = Column(String, default="BDT", nullable=False)
-    duration_days = Column(Integer, nullable=False)
-    product_cap = Column(Integer, nullable=False)  # max products the merchant can upload
-    message_cap = Column(Integer, nullable=False)  # soft ceiling of customer messages per cycle
-    description = Column(Text, nullable=True)      # human-readable summary shown to merchants
-    features = Column(JSONB, default=list, nullable=False)  # list[str] of capability bullets
+    catalog_max = Column(Integer, nullable=False)   # max products the account can ever hold
+    price_cents = Column(Integer, nullable=False)   # monthly price in BDT cents
+    duration_days = Column(Integer, nullable=False, default=30)
+    description = Column(Text, nullable=True)
     is_active = Column(Boolean, default=True, nullable=False)
-    created_at = Column(DateTime, default=datetime.utcnow)
-
-
-class LLMSubscription(Base):
-    """One subscription per purchase. Payment is recorded inline (cash-based manual flow).
-    Lifecycle: queued → active (at next midnight) → expired | cancelled.
-    When llm_enabled=False the midnight sweep skips decrementing remaining_days (pause mechanic).
-    Subscriptions queue sequentially: when the active one expires the next queued one auto-activates."""
-    __tablename__ = "llm_subscriptions"
-
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
-    page_id = Column(UUID(as_uuid=True), ForeignKey("pages.id"), nullable=False, index=True)
-    plan_id = Column(UUID(as_uuid=True), ForeignKey("plans.id"), nullable=False, index=True)
-
-    remaining_days = Column(Integer, nullable=False)
-    starts_at = Column(DateTime, nullable=False, index=True)  # next midnight when queued
-
-    # queued | active | expired | cancelled
-    status = Column(String, default="queued", index=True)
-
-    # Inline payment record (single payment, cash-based)
-    amount_paid_cents = Column(Integer, nullable=True)
-    payment_method = Column(String, nullable=True)  # cash | bkash | nagad | bank_transfer | other
-    payment_ref = Column(String, nullable=True)
-    payment_note = Column(Text, nullable=True)
-
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
-    page = relationship("Page", back_populates="llm_subscriptions")
-    plan = relationship("Plan")
+
+class ProductPack(Base):
+    """SKU 2 — one-time top-up. Buy N product upload slots.
+    Slots are insert-only — deletes never return quota. See master plan section 11.2."""
+    __tablename__ = "product_packs"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    code = Column(String, unique=True, index=True, nullable=False)   # e.g. products_100
+    display_name = Column(String, nullable=False)
+    product_slots = Column(Integer, nullable=False)
+    price_cents = Column(Integer, nullable=False)
+    description = Column(Text, nullable=True)
+    is_active = Column(Boolean, default=True, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class MessagePack(Base):
+    """SKU 3 — one-time top-up. Buy N messenger messages.
+    Stackable, never self-expire. See master plan section 11.3."""
+    __tablename__ = "message_packs"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    code = Column(String, unique=True, index=True, nullable=False)   # e.g. messages_20k
+    display_name = Column(String, nullable=False)
+    messages = Column(Integer, nullable=False)
+    price_cents = Column(Integer, nullable=False)
+    description = Column(Text, nullable=True)
+    is_active = Column(Boolean, default=True, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
 class LLMUsageLog(Base):

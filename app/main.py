@@ -25,7 +25,7 @@ from app.api_response import ApiErrorResponse, ErrorDetail, ok
 from app import data_enrichment_merged
 from app.messenger import process_messaging_event
 from app.meta_utils import _meta_error_message
-from app.routers import admin, page
+from app.routers import admin, page, admin_server_tier, admin_product_pack, admin_message_pack
 from app.system_log import SystemLogMiddleware, system_log  # SYSTEM_LOG
 
 load_dotenv()
@@ -127,8 +127,11 @@ app.state.limiter = rate_limiting.limiter
 app.add_exception_handler(RateLimitExceeded, rate_limiting.custom_rate_limit_exceeded_handler)
 
 # Include routers
-app.include_router(admin.router)  # /admin/* — admin endpoints
-app.include_router(page.router)   # /page/* — per-page operator endpoints
+app.include_router(admin.router)              # /admin/* — admin endpoints
+app.include_router(admin_server_tier.router)  # /admin/server-access-tiers/*
+app.include_router(admin_product_pack.router) # /admin/product-packs/*
+app.include_router(admin_message_pack.router) # /admin/message-packs/*
+app.include_router(page.router)               # /page/* — per-page operator endpoints
 
 
 CACHE_CLEANUP_INTERVAL_SECONDS = 24 * 60 * 60
@@ -170,42 +173,12 @@ def _seconds_until_midnight() -> float:
     return (tomorrow_midnight - now).total_seconds()
 
 
-async def _subscription_expiry_loop():
-    """Nightly midnight sweep: decrement remaining_days on active subs (only when
-    llm_enabled=True), expire any that hit 0, activate the next queued sub if one
-    exists, then activate any queued subs whose starts_at has arrived."""
-    from app.services_admin import subscription_service as _subs
-
-    # Startup catch-up: run a sweep in case the server was down at midnight
-    _db = SessionLocal()
-    try:
-        counts = _subs.midnight_sweep(_db)
-        if any(counts.values()):
-            print(f"[SUBS SWEEP] startup sweep — {counts}", flush=True)
-    finally:
-        _db.close()
-
-    # Nightly loop: sleep until next local midnight, then run every 24 h
-    while True:
-        wait = _seconds_until_midnight()
-        print(f"[SUBS SWEEP] next sweep in {int(wait // 3600)}h {int((wait % 3600) // 60)}m.", flush=True)
-        await asyncio.sleep(wait)
-        _db = SessionLocal()
-        try:
-            counts = _subs.midnight_sweep(_db)
-            print(f"[SUBS SWEEP] midnight sweep done — {counts}", flush=True)
-        except Exception as e:
-            print(f"[SUBS SWEEP] error during midnight sweep: {e}", flush=True)
-        finally:
-            _db.close()
-        await asyncio.sleep(60)  # small buffer to avoid re-firing in the same minute
-
-
 @app.on_event("startup")
 async def _start_background_schedulers():
     asyncio.create_task(_intent_cache_cleanup_loop())
     asyncio.create_task(_cart_cleanup_loop())
-    asyncio.create_task(_subscription_expiry_loop())
+    # Message-balance / catalog-lifecycle daily cron will be added when
+    # page_accounts + purchases tables land — see master plan section 12.3 R7/R8.
 
 
 @app.exception_handler(StarletteHTTPException)

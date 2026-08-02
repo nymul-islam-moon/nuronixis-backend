@@ -5,7 +5,7 @@ from typing import List, Optional, Tuple
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 from app import auth, models, schemas
-from app.repositories import customer_repo, page_repo, subscription_repo
+from app.repositories import customer_repo, page_repo
 
 
 def _generate_password(length: int = 16) -> str:
@@ -125,7 +125,5 @@ def reset_password(db: Session, customer_id: uuid.UUID,
 def delete_customer(db: Session, customer_id: uuid.UUID, admin: models.Admin) -> None:
     customer = get_customer(db, customer_id)
 
-    page_ids = [p.id for p in page_repo.list_by_customer(db, customer_id)]
-    subscription_repo.delete_by_pages(db, page_ids)
     page_repo.delete_by_customer(db, customer_id)
     customer_repo.delete(db, customer)

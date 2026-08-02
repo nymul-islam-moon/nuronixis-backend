@@ -870,6 +870,8 @@ monthly_cost ≈ (0.051 × messages_used) + amortized_enrichment + infra
 
 **All profit numbers in this section are shown BOTH as gross AND net.** Gross = revenue minus direct COGS (messaging, enrichment, per-merchant infra). Net = gross minus fixed overhead (salaries, office, tools), variable overhead (payment fees, marketing, refund reserve) and 27.5% BD corporate tax. See sections 11.6 and 11.7 for the deductions and per-scale numbers.
 
+> **⚠️ Pricing is provisional.** All prices below are the current working spec but will be re-tuned after real-world testing (different server configs, actual per-message OpenAI cost, live merchant usage patterns, competing offers). Treat this as v1.0 — expect a v2 adjustment before public launch.
+
 > **📋 Fresh-install checklist:** all three SKU catalogs are **not auto-seeded**. After every clean `docker compose down -v` + `up`, log into the admin panel and manually create rows for the three server-access tiers (section 11.1), the four product packs (section 11.2), and the five message packs (section 11.3), using the exact values in the tables below. This doc is the authoritative spec.
 
 ### 11.1 SKU 1 — Server Access (recurring monthly, mandatory)
@@ -1236,10 +1238,12 @@ Just pay Growth's monthly price at next server renewal (or prorated diff mid-cyc
 ### Phase 1 — Full Pipeline End-to-End (Weeks 1–3, all runs locally in Docker)
 
 **Pricing infrastructure (three-SKU model — supersedes the old bundled `plans` table)**
-- [x] ~~`plans` catalog table + admin CRUD~~ — **superseded**: initial single-`plans` build (merged 2026-08-02) is being replaced by the three-SKU model below. The existing plans-page UI patterns (list/create/edit/delete modals) will be repurposed for each new catalog table.
-- [ ] **`server_access_tiers` table + admin CRUD + admin UI** (list/create/edit/deactivate/delete)
-- [ ] **`product_packs` table + admin CRUD + admin UI**
-- [ ] **`message_packs` table + admin CRUD + admin UI**
+- [x] ~~`plans` catalog table + admin CRUD~~ — **superseded**: initial single-`plans` build (merged 2026-08-02) has been dropped and replaced by the three-SKU model.
+- [x] **`server_access_tiers` table + admin CRUD + admin UI** (list/create/edit/delete via `/admin/server-access-tiers` — merged 2026-08-02)
+- [x] **`product_packs` table + admin CRUD + admin UI** (`/admin/product-packs`)
+- [x] **`message_packs` table + admin CRUD + admin UI** (`/admin/message-packs`)
+- [x] **Frontend admin pages for the three SKU catalogs** with a shared `CatalogPage` component + thin per-SKU wrappers; sidebar links added
+- [x] **Old `plans` + `llm_subscriptions` tables dropped, all subscription code deleted from backend** (routes, service, repo, schemas); legacy frontend subscription import points now throw a "moved to page-accounts" stub
 - [ ] **`page_accounts` table** (one row per page — tracks server_tier, server_paid_until, product_slots_purchased/used, messages_remaining, catalog_status)
 - [ ] **`purchases` audit table** — append-only log of every SKU purchase
 - [ ] **Admin: page-onboarding wizard** that creates page + page_account + records first server-access + product-pack + message-pack purchases in one flow

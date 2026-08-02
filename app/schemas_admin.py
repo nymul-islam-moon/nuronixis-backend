@@ -1,138 +1,128 @@
-"""Admin-side Pydantic schemas for plans and subscriptions."""
+"""Admin-side Pydantic schemas for the three SKU catalogs:
+server access tiers, product packs, message packs.
+
+See master plan section 11 for pricing spec.
+"""
 import uuid
 from datetime import datetime
-from typing import List, Optional
+from typing import Optional
 from pydantic import BaseModel, Field, field_validator
 
 
-ALLOWED_TIERS = {"starter", "growth", "business"}
+def _clean(v: str) -> str:
+    if not v or not v.strip():
+        raise ValueError("must not be empty")
+    return v.strip()
 
 
-# ---- Plans ----------------------------------------------------------------
-class PlanCreate(BaseModel):
+# ── SKU 1 — Server Access Tiers ────────────────────────────────────────────
+
+class ServerTierCreate(BaseModel):
     code: str
     display_name: str
-    tier: str
+    catalog_max: int = Field(gt=0)
     price_cents: int = Field(ge=0)
-    currency: str = "BDT"
-    duration_days: int = Field(gt=0)
-    product_cap: int = Field(gt=0)
-    message_cap: int = Field(gt=0)
+    duration_days: int = Field(gt=0, default=30)
     description: Optional[str] = None
-    features: List[str] = Field(default_factory=list)
     is_active: bool = True
 
-    @field_validator("code", "display_name", "currency")
+    @field_validator("code", "display_name")
     @classmethod
-    def _not_blank(cls, v):
-        if not v or not v.strip():
-            raise ValueError("must not be empty")
-        return v.strip()
-
-    @field_validator("tier")
-    @classmethod
-    def _tier(cls, v):
-        v = (v or "").strip().lower()
-        if v not in ALLOWED_TIERS:
-            raise ValueError(f"tier must be one of {sorted(ALLOWED_TIERS)}")
-        return v
+    def _v(cls, v): return _clean(v)
 
 
-class PlanUpdate(BaseModel):
+class ServerTierUpdate(BaseModel):
     display_name: Optional[str] = None
-    tier: Optional[str] = None
+    catalog_max: Optional[int] = Field(default=None, gt=0)
     price_cents: Optional[int] = Field(default=None, ge=0)
-    currency: Optional[str] = None
     duration_days: Optional[int] = Field(default=None, gt=0)
-    product_cap: Optional[int] = Field(default=None, gt=0)
-    message_cap: Optional[int] = Field(default=None, gt=0)
     description: Optional[str] = None
-    features: Optional[List[str]] = None
     is_active: Optional[bool] = None
 
-    @field_validator("tier")
-    @classmethod
-    def _tier(cls, v):
-        if v is None:
-            return v
-        v = v.strip().lower()
-        if v not in ALLOWED_TIERS:
-            raise ValueError(f"tier must be one of {sorted(ALLOWED_TIERS)}")
-        return v
 
-
-class PlanOut(BaseModel):
+class ServerTierOut(BaseModel):
     id: uuid.UUID
     code: str
     display_name: str
-    tier: str
+    catalog_max: int
     price_cents: int
-    currency: str
     duration_days: int
-    product_cap: int
-    message_cap: int
     description: Optional[str] = None
-    features: List[str] = Field(default_factory=list)
     is_active: bool
     created_at: datetime
+    updated_at: datetime
 
     model_config = {"from_attributes": True}
 
 
-# ---- Subscriptions --------------------------------------------------------
-class SubscriptionCreate(BaseModel):
-    """Admin creates a subscription for a page in one call: plan + payment recorded.
-    Subscription queues to start at next midnight; LLM activates automatically then."""
-    plan_id: uuid.UUID
-    amount_paid_cents: int = Field(gt=0)
-    payment_method: str  # cash | bkash | nagad | bank_transfer | other
-    payment_ref: Optional[str] = None
-    payment_note: Optional[str] = None
+# ── SKU 2 — Product Packs ──────────────────────────────────────────────────
 
-    @field_validator("payment_method")
+class ProductPackCreate(BaseModel):
+    code: str
+    display_name: str
+    product_slots: int = Field(gt=0)
+    price_cents: int = Field(ge=0)
+    description: Optional[str] = None
+    is_active: bool = True
+
+    @field_validator("code", "display_name")
     @classmethod
-    def _method(cls, v):
-        allowed = {"cash", "bkash", "nagad", "bank_transfer", "other"}
-        if v not in allowed:
-            raise ValueError(f"must be one of {sorted(allowed)}")
-        return v
+    def _v(cls, v): return _clean(v)
 
 
-class SubscriptionDaysAdjust(BaseModel):
-    """Add or deduct days from a subscription (active or queued only).
-    Positive adjustment_days adds days; negative deducts. Result must be >= 1."""
-    adjustment_days: int = Field(..., ne=0)
-    note: Optional[str] = None
+class ProductPackUpdate(BaseModel):
+    display_name: Optional[str] = None
+    product_slots: Optional[int] = Field(default=None, gt=0)
+    price_cents: Optional[int] = Field(default=None, ge=0)
+    description: Optional[str] = None
+    is_active: Optional[bool] = None
 
 
-class SubscriptionPaymentUpdate(BaseModel):
-    """Correct payment details after creation. Only provided fields are updated."""
-    payment_method: Optional[str] = None
-    payment_ref: Optional[str] = None
-    payment_note: Optional[str] = None
-
-    @field_validator("payment_method")
-    @classmethod
-    def _method(cls, v):
-        if v is None:
-            return v
-        allowed = {"cash", "bkash", "nagad", "bank_transfer", "other"}
-        if v not in allowed:
-            raise ValueError(f"must be one of {sorted(allowed)}")
-        return v
-
-
-class SubscriptionOut(BaseModel):
+class ProductPackOut(BaseModel):
     id: uuid.UUID
-    page_id: uuid.UUID
-    plan_id: uuid.UUID
-    remaining_days: int
-    starts_at: datetime
-    status: str
-    amount_paid_cents: Optional[int] = None
-    payment_method: Optional[str] = None
-    payment_ref: Optional[str] = None
-    payment_note: Optional[str] = None
+    code: str
+    display_name: str
+    product_slots: int
+    price_cents: int
+    description: Optional[str] = None
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+# ── SKU 3 — Message Packs ──────────────────────────────────────────────────
+
+class MessagePackCreate(BaseModel):
+    code: str
+    display_name: str
+    messages: int = Field(gt=0)
+    price_cents: int = Field(ge=0)
+    description: Optional[str] = None
+    is_active: bool = True
+
+    @field_validator("code", "display_name")
+    @classmethod
+    def _v(cls, v): return _clean(v)
+
+
+class MessagePackUpdate(BaseModel):
+    display_name: Optional[str] = None
+    messages: Optional[int] = Field(default=None, gt=0)
+    price_cents: Optional[int] = Field(default=None, ge=0)
+    description: Optional[str] = None
+    is_active: Optional[bool] = None
+
+
+class MessagePackOut(BaseModel):
+    id: uuid.UUID
+    code: str
+    display_name: str
+    messages: int
+    price_cents: int
+    description: Optional[str] = None
+    is_active: bool
     created_at: datetime
     updated_at: datetime
 
