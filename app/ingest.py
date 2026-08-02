@@ -370,11 +370,37 @@ def _to_optional_decimal(value) -> Decimal | None:
     return Decimal(str(number)) if number is not None else None
 
 
-def process_upload(job_id: uuid.UUID, customer_id, rows: list[dict], column_map: dict):
+def _record_failed(db, page_id, upload_job_id, prepared_row, original_row, stage, reason, model=None):
+    """Insert one row into failed_products so admin can review / delete later.
+    Never raises — logging failures should not kill the pipeline."""
+    try:
+        from app.repositories import failed_product_repo
+        failed_product_repo.create(db, models.FailedProduct(
+            page_id=page_id,
+            upload_job_id=upload_job_id,
+            product_name=str(prepared_row.get("product_name") or "").strip() or None,
+            category=str(prepared_row.get("category") or "").strip() or None,
+            raw_row={k: _to_native(v) for k, v in (original_row or {}).items()},
+            stage=stage,
+            reason=(reason or "")[:2000],
+            llm_model_attempted=model,
+        ))
+    except Exception as exc:
+        print(f"[FAILED_PRODUCT] could not record failure ({stage}): {exc}", flush=True)
+
+
+def process_upload(job_id: uuid.UUID, customer_id, rows: list[dict], column_map: dict,
+                   page_id=None):
     """Background task: normalize (gpt-4o) + embed (OpenAI) + store, in
-    batches, then merge the per-category field schema. Runs in its own DB session."""
+    batches, then merge the per-category field schema. Runs in its own DB session.
+
+    Per-row failure isolation (master plan G5/G6): if a batch enrichment call
+    fails, we shrink to size 1 and retry each row; any row that still fails is
+    routed to `failed_products` and the pipeline continues. Same for embeddings.
+    """
     # Lazy imports to avoid circular dependency: ingest ← search ← intent ← ingest
     from app import intent, data_enrichment_merged
+    from app.cost_logger import log_cost
     _upload_started_at = time.perf_counter()  # SYSTEM_LOG
     system_log("upload", stage="received", job_id=str(job_id), customer_id=str(customer_id),  # SYSTEM_LOG
                rows=len(rows), columns_mapped=list(column_map.keys()))
@@ -382,6 +408,8 @@ def process_upload(job_id: uuid.UUID, customer_id, rows: list[dict], column_map:
     try:
         job = db.query(models.UploadJob).filter(models.UploadJob.id == job_id).first()
         job.status = "processing"
+        if page_id is not None:
+            job.page_id = page_id
         db.commit()
 
         # ONE DB call — fetch every product_name already stored for this customer.
@@ -425,8 +453,6 @@ def process_upload(job_id: uuid.UUID, customer_id, rows: list[dict], column_map:
                 }
                 # Preserve original casing exactly as provided by client to safeguard
                 # against Unicode/UTF-8 corruption when handling mixed Bengali and ASCII.
-                # Database-level SQL operations and LLM instructions handle case-insensitive
-                # matching safely without lowercasing at Python level.
                 prepared.append({
                     "product_name": _to_native(row.get(column_map["product_name"])),
                     "category": _to_native(row.get(column_map["category"])),
@@ -437,39 +463,89 @@ def process_upload(job_id: uuid.UUID, customer_id, rows: list[dict], column_map:
                     "attributes": attributes,
                 })
 
-            # STEP 1+2 (MERGED): Normalize + Enrich in single gpt-4o call.
-            # Any failure here is fatal for the job — no silent fallbacks (see
-            # data_enrichment_merged.normalize_and_enrich_batch). We add batch
-            # context so the admin sees exactly where it broke and which rows
-            # were already saved.
+            # STEP 1+2 (MERGED): Normalize + Enrich in a single gpt-4o call.
+            # Failure isolation (G5): if the batch call fails, we shrink to size 1
+            # and try each row individually. Any row that still fails is routed
+            # to failed_products so the pipeline continues.
+            merged = None
+            enrich_usage = {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
             try:
                 merged, enrich_usage = data_enrichment_merged.normalize_and_enrich_batch(prepared)
-            except Exception as be:
-                inserted_so_far = job.processed or 0
-                remaining_start = inserted_so_far + 1
-                raise RuntimeError(
-                    f"Batch {batch_index} failed (rows {start + 1}-{start + len(batch)} of {len(new_rows)} new rows): {be}. "
-                    f"{inserted_so_far} product(s) already inserted; fix the CSV and re-upload the remaining new products."
-                ) from be
+            except Exception as batch_exc:
+                system_log("upload", stage="enrichment_batch_failed_shrinking", job_id=str(job_id),
+                           batch=batch_index, error=str(batch_exc))
+                merged = []
+                for pr, orig in zip(prepared, batch):
+                    try:
+                        one_merged, one_usage = data_enrichment_merged.normalize_and_enrich_batch([pr])
+                        merged.append(one_merged[0])
+                        for k in enrich_usage:
+                            enrich_usage[k] += one_usage.get(k, 0)
+                    except Exception as row_exc:
+                        _record_failed(db, page_id, job_id, pr, orig,
+                                       stage="enrichment", reason=str(row_exc), model="gpt-4o")
+                        job.failed = (job.failed or 0) + 1
+                        merged.append(None)
+                db.commit()
 
-            system_log("llm_cost", stage="enrichment", job_id=str(job_id),  # SYSTEM_LOG
+            # Log the enrichment cost for whatever tokens were actually spent.
+            # gpt-4o pricing (Aug 2026 anchor): $2.50/M input, $10/M output.
+            if enrich_usage.get("total_tokens"):
+                enrich_usd = (
+                    enrich_usage["input_tokens"] * 2.50 / 1_000_000
+                    + enrich_usage["output_tokens"] * 10.00 / 1_000_000
+                )
+                log_cost(db, page_id=page_id, operation="enrichment",
+                         model="gpt-4o", cost_usd=enrich_usd,
+                         tokens_input=enrich_usage["input_tokens"],
+                         tokens_output=enrich_usage["output_tokens"],
+                         endpoint="/upload/enrich",
+                         extra={"job_id": str(job_id), "batch": batch_index})
+            system_log("llm_cost", stage="enrichment", job_id=str(job_id),
                        batch=batch_index, rows=len(prepared),
                        input_tokens=enrich_usage["input_tokens"],
                        output_tokens=enrich_usage["output_tokens"],
                        total_tokens=enrich_usage["total_tokens"])
 
-            # STEP 3: Create combined search text from original + enrichment
-            search_texts = [create_combined_search_text(m) for m in merged]
+            # STEP 3+4: only rows that survived enrichment go to embedding.
+            surviving_indices = [i for i, m in enumerate(merged) if m is not None]
+            if not surviving_indices:
+                continue
 
-            # STEP 4: Generate embeddings for combined search text
-            embeddings, embed_tokens = embed_texts(search_texts)
-            system_log("embed_cost", stage="embedding", job_id=str(job_id),  # SYSTEM_LOG
+            search_texts = [create_combined_search_text(merged[i]) for i in surviving_indices]
+            try:
+                embeddings, embed_tokens = embed_texts(search_texts)
+            except Exception as embed_exc:
+                # Whole embedding batch failed — route surviving rows to failed_products.
+                for i in surviving_indices:
+                    _record_failed(db, page_id, job_id, prepared[i], batch[i],
+                                   stage="embedding", reason=str(embed_exc),
+                                   model=EMBEDDING_MODEL)
+                    job.failed = (job.failed or 0) + 1
+                db.commit()
+                continue
+
+            # text-embedding-3-large: $0.13/M tokens.
+            if embed_tokens:
+                embed_usd = embed_tokens * 0.13 / 1_000_000
+                log_cost(db, page_id=page_id, operation="product_embed",
+                         model=EMBEDDING_MODEL, cost_usd=embed_usd,
+                         tokens_input=embed_tokens,
+                         endpoint="/upload/embed",
+                         extra={"job_id": str(job_id), "batch": batch_index, "rows": len(search_texts)})
+            system_log("embed_cost", stage="embedding", job_id=str(job_id),
                        batch=batch_index, rows=len(search_texts),
                        total_tokens=embed_tokens)
 
             discount_col = column_map.get("discount_price")
 
-            for original_row, original, merged_row, vector in zip(batch, prepared, merged, embeddings):
+            # Storage gate (G6): commit each row individually so a bad row
+            # doesn't roll back the whole batch's successes.
+            for embed_pos, i in enumerate(surviving_indices):
+                original_row = batch[i]
+                original = prepared[i]
+                merged_row = merged[i]
+                vector = embeddings[embed_pos]
                 # product_name/category/description/attributes are ALWAYS the seller's original
                 # values, verbatim — never the LLM's rewritten echo. gpt-4o's "typo fix only"
                 # instruction isn't reliable in practice (observed it silently altering Bangla
@@ -486,26 +562,36 @@ def process_upload(job_id: uuid.UUID, customer_id, rows: list[dict], column_map:
                 pname = str(original["product_name"] or "").strip()
                 # INSERT only — existing products were filtered out before this loop.
                 # To update a product the customer must delete it first and re-upload.
-                db.add(models.Product(
-                    customer_id=customer_id,
-                    product_name=pname,
-                    category=category_name,
-                    price=_to_decimal(original["price"]),
-                    discount_price=discount_price,
-                    stock=_to_int(original["stock"]),
-                    description=str(original["description"] or "").strip(),
-                    post_link=str(original["post_link"] or "").strip(),
-                    attributes=attributes,
-                    search_text=merged_row.get("search_text") or "",
-                    embedding=vector,
-                    enriched_metadata=enriched_metadata,
-                    llm_model_used="gpt-4o",
-                    embedding_model_used="text-embedding-3-large",
-                    version=0,
-                ))
-
-            job.processed = min(job.processed + len(batch), len(new_rows))
-            db.commit()
+                # Per-row storage gate (G6): if a single row fails (e.g. unique
+                # constraint violation, malformed price), route it to
+                # failed_products so peers in the same batch still get committed.
+                try:
+                    db.add(models.Product(
+                        customer_id=customer_id,
+                        product_name=pname,
+                        category=category_name,
+                        price=_to_decimal(original["price"]),
+                        discount_price=discount_price,
+                        stock=_to_int(original["stock"]),
+                        description=str(original["description"] or "").strip(),
+                        post_link=str(original["post_link"] or "").strip(),
+                        attributes=attributes,
+                        search_text=merged_row.get("search_text") or "",
+                        embedding=vector,
+                        enriched_metadata=enriched_metadata,
+                        llm_model_used="gpt-4o",
+                        embedding_model_used="text-embedding-3-large",
+                        version=0,
+                    ))
+                    db.commit()
+                    job.processed = (job.processed or 0) + 1
+                    db.commit()
+                except Exception as store_exc:
+                    db.rollback()
+                    _record_failed(db, page_id, job_id, original, original_row,
+                                   stage="storage", reason=str(store_exc))
+                    job.failed = (job.failed or 0) + 1
+                    db.commit()
 
         system_log("upload", stage="embed_and_insert_done", job_id=str(job_id),  # SYSTEM_LOG
                    processed=job.processed, total=job.total)

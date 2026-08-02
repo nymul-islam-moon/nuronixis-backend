@@ -431,7 +431,8 @@ async def admin_upload_products(
         acc.catalog_status = "active"
     db.commit()
 
-    job = models.UploadJob(customer_id=customer_id, status="pending", total=total, processed=0)
+    job = models.UploadJob(customer_id=customer_id, page_id=page_id,
+                           status="pending", total=total, processed=0, failed=0)
     db.add(job)
     db.commit()
     db.refresh(job)
@@ -440,7 +441,8 @@ async def admin_upload_products(
     if "discount_price" in column_map:
         required_column_map["discount_price"] = column_map["discount_price"]
     background_tasks.add_task(process_upload, job.id, customer_id,
-                              df.to_dict(orient="records"), required_column_map)
+                              df.to_dict(orient="records"), required_column_map,
+                              page_id)
 
     return ok(
         {"job_id": job.id, "total_rows": total, "page_id": page.id, "customer_id": customer_id},

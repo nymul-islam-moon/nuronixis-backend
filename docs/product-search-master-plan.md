@@ -39,9 +39,10 @@
 - ⏳ **R7 daily cron** — 90-day catalog auto-delete when messages depleted (state transitions coded; scheduling not wired)
 - ⏳ **R8 daily cron** — 30-day server grace then wipe + void packs (same — coded, not scheduled)
 <!-- Page-owner "My Account" frontend — DONE 2026-08-02 (moved to the "fully working" list above) -->
-- ⏳ **Six upload gates (G1–G6)** and tiktoken pre-flight — upload path currently has R2 but not G1-G6
-- ⏳ **`failed_products` table** + admin review/retry UI
-- ⏳ **Fine-grained per-LLM-call cost logging** — currently one aggregate row per webhook message; adding per-operation rows (intent, embed, rerank, format) is a follow-up
+- ⏳ **Six upload gates (G1–G6)**: G1 file parse + G2 column check + G3 row validation live in admin upload endpoint; **G5 per-row enrichment isolation + G6 per-row storage gate now shipped** (2026-08-02) — bad rows are routed to `failed_products` instead of poisoning the batch. G4 pre-flight cost estimate + tiktoken batch shrinking still pending.
+- ✅ **`failed_products` table + admin review UI** — every row that fails at validation / enrichment / embedding / storage lands here with the raw CSV row preserved. Admin sees them per-page in Page Accounts, can delete individually or clear all. Retry-with-inline-edit is a follow-up.
+- ✅ **Fine-grained cost logging on uploads** — enrichment (gpt-4o) and embedding (text-embedding-3-large) now write `cost_logs` rows with token counts + BDT/USD costs. Anchor cost per webhook message still writes one aggregate row.
+- ⏳ **Fine-grained per-webhook LLM-call cost logging** — upload path now writes per-operation rows (enrichment, product_embed). Webhook path still writes one aggregate row per message; splitting into per-call rows (intent classify, query embed, rerank, response format) is the remaining piece.
 - ⏳ **File-based structured logs** (`logs/costs/YYYY-MM-DD.jsonl`, per-customer files)
 - ⏳ **Merchant admin Customers tab** with page dropdown
 - ⏳ **Ship to production (AWS EC2 single-box)**

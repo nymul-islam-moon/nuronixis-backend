@@ -206,3 +206,18 @@ class CostLogOut(BaseModel):
     created_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+class FailedProductOut(BaseModel):
+    id: uuid.UUID
+    page_id: uuid.UUID
+    upload_job_id: Optional[uuid.UUID] = None
+    product_name: Optional[str] = None
+    category: Optional[str] = None
+    raw_row: dict = Field(default_factory=dict)
+    stage: str
+    reason: str
+    llm_model_attempted: Optional[str] = None
+    created_at: datetime
+
+    model_config = {"from_attributes": True}

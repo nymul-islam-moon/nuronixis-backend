@@ -447,8 +447,32 @@ class UploadJob(Base):
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
     customer_id = Column(UUID(as_uuid=True), ForeignKey("customers.id"), index=True)
+    page_id = Column(UUID(as_uuid=True), ForeignKey("pages.id"), nullable=True, index=True)
     status = Column(String, default="pending")          # pending/processing/done/failed
     total = Column(Integer, default=0)
     processed = Column(Integer, default=0)
+    failed = Column(Integer, default=0)                 # rows sent to failed_products
     error = Column(Text, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class FailedProduct(Base):
+    """One row per product upload that could not be committed to the catalog.
+    Failures land here instead of poisoning the whole batch — the merchant sees
+    them in the admin panel, can edit/delete/retry. See master plan section 3.6."""
+    __tablename__ = "failed_products"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    page_id = Column(UUID(as_uuid=True), ForeignKey("pages.id", ondelete="CASCADE"),
+                     nullable=False, index=True)
+    upload_job_id = Column(UUID(as_uuid=True), ForeignKey("upload_jobs.id"), nullable=True, index=True)
+
+    product_name = Column(Text, nullable=True)
+    category = Column(Text, nullable=True)
+    raw_row = Column(JSONB, default=dict)    # the merchant's original CSV row, verbatim
+
+    stage = Column(String, nullable=False, index=True)    # validation | enrichment | embedding | storage
+    reason = Column(Text, nullable=False)                  # human-readable explanation
+    llm_model_attempted = Column(String, nullable=True)
+
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
