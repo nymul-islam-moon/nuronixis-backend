@@ -19,41 +19,77 @@
 
 ## Current Status Snapshot — 2026-08-02
 
-**What is fully working today (end-to-end, testable):**
+Grouped by area for a scannable read. Section 13 has the fully granular Phase 1 checklist.
 
-- ✅ Docker Compose local dev stack (`pgvector/pgvector:pg16` + FastAPI + nginx + admin frontend)
-- ✅ Admin auth (JWT, seeded from `.env` on every boot)
-- ✅ Customers CRUD + Pages CRUD + Meta connection flow + product upload
-- ✅ Meta webhook end-to-end (inbound message → intent → search → reply)
-- ✅ Semantic + FTS + hybrid retrieval, LLM listwise rerank, business ranking rule
-- ✅ **Three-SKU pricing catalogs** — `server_access_tiers`, `product_packs`, `message_packs` with admin CRUD backend + frontend pages (see section 11)
-- ✅ **Page accounts + purchases** — one account row per page, admin records SKU purchases which update balances atomically; audit log in `purchases` (see section 12)
-- ✅ **Enforcement rules R1-R6 + R9 live** — server access required (R1), product-slot check on upload (R2), message-balance hard cutoff (R3), message-pack needs active server only (R4, relaxed 2026-08-02 so merchants can pre-buy everything), product-pack needs active server (R5), message-pack stacking (R6), cost_logs page_id FK (R9)
-- ✅ **Cost logging** — `cost_logs` table + `app/cost_logger.py` helper; every inbound Messenger message logs the 0.051 BDT anchor cost (per master plan section 10); admin sees per-page cost log + summary
-- ✅ **Admin "Page Accounts" page** — dropdown selects any FB page, shows account state, cost summary, purchase history, cost log, Record Purchase modal
-- ✅ **Page-owner endpoints** — `GET /page/me/account` and `GET /page/me/costs`
-- ✅ **Page-owner "My Account" dashboard (frontend)** — dedicated `/page/login` + `/page/dashboard` routes with their own `page_token` auth guard. Shows server-status pill, product slots remaining, messages remaining (with red banner at 0, amber warning ≤ 500), tier + catalog + total-cost cards, recent purchases table, recent activity costs table. Separate stripped layout — page owners never see admin nav.
+### ✅ Working today (end-to-end, testable)
 
-**Pending in Phase 1** (see section 13 for the full checklist):
+**Infrastructure + core**
+- Docker Compose local dev stack (`pgvector/pgvector:pg16` + FastAPI + nginx + admin frontend)
+- Admin auth (JWT, seeded from `.env` on every boot)
+- Customers CRUD + Pages CRUD + Meta connection flow
 
-- ⏳ **R7 daily cron** — 90-day catalog auto-delete when messages depleted (state transitions coded; scheduling not wired)
-- ⏳ **R8 daily cron** — 30-day server grace then wipe + void packs (same — coded, not scheduled)
-<!-- Page-owner "My Account" frontend — DONE 2026-08-02 (moved to the "fully working" list above) -->
-- ✅ **Six upload gates (G1–G6)** — G1 file parse + G2 column check + G3 row validation + G4 **tiktoken pre-flight** (per-row token count + dynamic batch sizing 1 or 2 + cost estimate row logged to `cost_logs` BEFORE any LLM call + oversized rows routed to `failed_products` with zero spend) + G5 per-row enrichment isolation with size-1 retry + G6 per-row storage gate all live. Embedding pre-flight also caps at 8191 tokens; oversized search_texts go to `failed_products` without spending on the embed call.
-- ✅ **`failed_products` table + admin review UI** — every row that fails at validation / enrichment / embedding / storage lands here with the raw CSV row preserved. Admin sees them per-page in Page Accounts, can delete individually or clear all. Retry-with-inline-edit is a follow-up.
-- ✅ **Fine-grained cost logging on uploads** — enrichment (gpt-4o) and embedding (text-embedding-3-large) now write `cost_logs` rows with token counts + BDT/USD costs. Anchor cost per webhook message still writes one aggregate row.
-- ⏳ **Fine-grained per-webhook LLM-call cost logging** — upload path now writes per-operation rows (enrichment, product_embed). Webhook path still writes one aggregate row per message; splitting into per-call rows (intent classify, query embed, rerank, response format) is the remaining piece.
-- ⏳ **File-based structured logs** (`logs/costs/YYYY-MM-DD.jsonl`, per-customer files)
-- ⏳ **Merchant admin Customers tab** with page dropdown
-- ⏳ **Ship to production (AWS EC2 single-box)**
+**Messenger bot (search + reply)**
+- Meta webhook end-to-end (inbound message → intent classify → search → reply)
+- Semantic + FTS + hybrid retrieval with RRF fusion
+- LLM listwise rerank + business ranking rule (S4.5)
 
-**⚠️ Pricing is provisional.** Current SKU prices (section 11) are v1.0 for testing. Will be re-tuned after real-world AWS deployment reveals actual per-message OpenAI cost, infrastructure share, and merchant behavior. Server infrastructure cost is not yet added to `cost_logs`; it will roll up as a monthly line once we're on AWS.
+**Three-SKU pricing catalogs** (section 11)
+- `server_access_tiers`, `product_packs`, `message_packs` — full admin CRUD (backend endpoints + frontend pages, each with their own sidebar entry)
+- Reference values for the 3 tiers + 4 product packs + 5 message packs live in section 11.8
 
-**Manual steps required after every fresh install** (`docker compose down -v` + `up`):
+**Page accounts + purchases** (section 12)
+- `page_accounts` row per FB page tracks server tier + paid_until + product slots used/purchased + running message balance + catalog state
+- `purchases` immutable audit log with a snapshot of what each purchase granted
+- Admin "Page Accounts" page: dropdown → account state cards → cost summary → recent purchases → cost log → Failed Products panel → **Record Purchase** modal driven by the three catalogs
+- Page-owner **My Account** dashboard at `/page/login` + `/page/dashboard`: separate auth token, no admin nav, shows server status pill, product slots remaining, messages remaining (red banner at 0, amber warning ≤ 500), tier + catalog + all-time cost cards, recent purchases, recent activity costs
+
+**Enforcement rules** (section 12.3)
+- **R1** server access must be active — webhook + upload guards
+- **R2** product slot check at upload commit — insert-only counter, deletes never refund
+- **R3** message balance hard cutoff at 0 — webhook decrements per message, sets `messages_depleted_at`
+- **R4** message pack requires active server only (product prerequisite dropped 2026-08-02 so merchants can pre-buy the whole bundle)
+- **R5** product pack requires active server
+- **R6** message packs stack (no expiry per pack)
+- **R9** cost_logs FK to pages
+
+**Product upload — all six gates (G1-G6)** (section 3)
+- G1 file parse, G2 column check, G3 row validation
+- **G4 tiktoken pre-flight** — per-row token count, dynamic batch sizing (2 → shrink to 1), cost estimate row written to `cost_logs` BEFORE any LLM call, oversized rows routed to `failed_products` with **zero LLM spend**
+- G5 per-row enrichment isolation — batch call failure shrinks to size 1; single-row failures go to `failed_products`
+- G6 per-row storage gate — each Product insert commits individually; DB failures go to `failed_products`
+- **Embedding pre-flight**: search_texts over the 8191-token embed cap are routed to `failed_products` without an embed call
+- `failed_products` table with the raw CSV row preserved + reason + stage; admin review UI in the Page Accounts page (per-row Delete + Clear All)
+
+**Observability**
+- `cost_logs` per-operation row for every LLM/embedding call — enrichment (gpt-4o), product_embed (text-embedding-3-large), enrichment_estimate + embedding_estimate rows logged BEFORE spending so admin sees the projected cost even if the call fails
+- Aggregate per-webhook-message cost row (0.051 BDT anchor from section 10)
+- Admin per-page cost log + summary (BDT + USD + op count); page owner sees the same for their own page
+
+### ⏳ Pending in Phase 1
+
+- **R7 daily cron** — 90-day catalog auto-delete when messages depleted (state transitions coded; daily scheduler not yet wired into the asyncio loop in `main.py`)
+- **R8 daily cron** — 30-day server grace then wipe + void packs (same — logic exists in `refresh_status`; cron not wired)
+- **Fine-grained per-webhook LLM cost rows** — upload path already splits (enrichment, product_embed, estimates); webhook path still writes one aggregate 0.051 BDT row per message. Need per-call rows for intent classify, query embed, rerank, response format.
+- **File-based structured logs** — `logs/costs/YYYY-MM-DD.jsonl` (daily rotate) + `logs/pages/{page_id}/customers/{psid}.jsonl` (per-customer, size-rotated). Nothing written yet; DB is currently the only surface.
+- **Merchant admin Customers tab** with the required page dropdown (section 3.7). Auto-population on inbound message not yet implemented.
+- **Failed Products retry-with-inline-edit** — currently admin can Delete or Clear All; a "fix the row and re-submit" flow is a follow-up.
+- **Ship to production** (AWS EC2 single-box, section 2C)
+
+### ⚠️ Reminders
+
+- **Pricing is provisional.** SKU prices in section 11 are v1.0 for testing. Will be re-tuned after real-world AWS deployment reveals actual per-message OpenAI cost, infra share, and merchant behavior.
+- **Server infrastructure cost is not yet in `cost_logs`.** Only per-call LLM/embed costs are logged today. Infra will roll up as a monthly line once we're on AWS.
+- **Every schema change requires a DB reset.** Per the memory rule and project convention: no ALTER TABLE — drop the affected tables CASCADE and restart so `create_all` rebuilds them.
+
+### 🛠️ Manual steps after every fresh install (`docker compose down -v` + `up`)
+
 1. Admin logs in (credentials from `.env`)
-2. Populate the three SKU catalogs using the reference values in section 11.8 (3 tiers + 4 product packs + 5 message packs = 12 rows total)
-3. Create customers + pages via existing admin flows
-4. Open Page Accounts, select a page, Record Purchase → server access → product pack → upload products → message pack → bot goes live
+2. Populate the three SKU catalogs using the reference values in section 11.8 (3 tiers + 4 product packs + 5 message packs = **12 rows total**)
+3. Create customer + register page via the existing admin flows
+4. Open **Page Accounts**, select the page, **Record Purchase** → server access → product pack → message pack (any order works after 2026-08-02)
+5. Upload the merchant's CSV via the existing Pages page → Upload Products modal
+6. Test as merchant: sign in at `/page/login` with the page username/password → dashboard shows live balances
+7. Test as customer: send a Messenger message to the connected FB page → bot responds → `messages_remaining` decrements → new `cost_logs` row appears in admin
 
 ---
 
