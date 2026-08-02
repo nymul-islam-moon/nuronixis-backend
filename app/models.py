@@ -126,16 +126,22 @@ class BusinessProfile(Base):
 
 class Plan(Base):
     """Reusable subscription plan template (admin-managed).
-    A subscription copies its price/duration/limits at creation for historical stability."""
+    A subscription copies its price/duration/limits at creation for historical stability.
+    Tiers + caps mirror master-plan section 11.1 (Starter / Growth / Business)
+    with two flavors each (Balanced / High-Message) — see section 11.2."""
     __tablename__ = "plans"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
-    code = Column(String, unique=True, index=True, nullable=False,
-                  default=lambda: str(uuid.uuid4()))  # auto-generated UUID
+    code = Column(String, unique=True, index=True, nullable=False)
     display_name = Column(String, nullable=False)
-    price_cents = Column(Integer, nullable=False)  # integer cents (e.g. 500000 = 5,000.00 BDT)
+    tier = Column(String, nullable=False, index=True)  # starter | growth | business
+    price_cents = Column(Integer, nullable=False)  # integer cents (e.g. 399900 = 3,999.00 BDT)
     currency = Column(String, default="BDT", nullable=False)
     duration_days = Column(Integer, nullable=False)
+    product_cap = Column(Integer, nullable=False)  # max products the merchant can upload
+    message_cap = Column(Integer, nullable=False)  # soft ceiling of customer messages per cycle
+    description = Column(Text, nullable=True)      # human-readable summary shown to merchants
+    features = Column(JSONB, default=list, nullable=False)  # list[str] of capability bullets
     is_active = Column(Boolean, default=True, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)
 

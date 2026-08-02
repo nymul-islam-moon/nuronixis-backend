@@ -108,6 +108,19 @@ try:
 finally:
     _admin_sync_db.close()
 
+# Seed the six default pricing plans (Starter/Growth/Business × Balanced/High-Message)
+# from master-plan section 11. Idempotent — inserts only missing codes.
+from app.services_admin import plan_service as _plan_service
+_plan_seed_db = SessionLocal()
+try:
+    _n = _plan_service.seed_default_plans(_plan_seed_db)
+    if _n:
+        print(f"[PLAN SEED] inserted {_n} default plan(s)")
+    else:
+        print("[PLAN SEED] all default plans already present")
+finally:
+    _plan_seed_db.close()
+
 app = FastAPI(title="CueBeeTest API")
 
 # CORS — allow the admin frontend (and any origin listed in CORS_ORIGINS env var)
