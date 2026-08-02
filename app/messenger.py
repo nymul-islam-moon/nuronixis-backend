@@ -66,8 +66,9 @@ def _detect_target_category(db, customer_id, query_text: str) -> str | None:
 def _llm_gate_check(db, page: models.Page) -> tuple[bool, str]:
     """Return (ok, reason). Runs BEFORE any LLM/embedding call in the webhook
     to prevent spending tokens on messages we can't or shouldn't answer.
-    Fail order (short-circuit on first fail): customer_inactive → page_inactive
-    → llm_disabled → llm_expired → subscription_<status> → no_products."""
+    Fail order: customer_inactive → page_inactive → llm_disabled → no_products.
+    Message-balance / server-access gate lives in page_accounts (R1/R3) — added
+    when that table lands per master plan section 12."""
     customer = page.customer
     if customer is None or not customer.is_active:
         return False, "customer_inactive"
@@ -75,18 +76,6 @@ def _llm_gate_check(db, page: models.Page) -> tuple[bool, str]:
         return False, "page_inactive"
     if not page.llm_enabled:
         return False, "llm_disabled"
-
-    sub = (
-        db.query(models.LLMSubscription)
-        .filter(
-            models.LLMSubscription.page_id == page.id,
-            models.LLMSubscription.status == "active",
-            models.LLMSubscription.remaining_days > 0,
-        )
-        .first()
-    )
-    if sub is None:
-        return False, "no_active_subscription"
 
     product_count = (
         db.query(models.Product)

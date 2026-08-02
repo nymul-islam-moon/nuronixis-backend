@@ -4,7 +4,7 @@ from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 from app import auth, models, schemas
 from app.meta_utils import fetch_meta_page, subscribe_page_to_webhook
-from app.repositories import customer_repo, page_repo, subscription_repo, business_profile_repo
+from app.repositories import customer_repo, page_repo, business_profile_repo
 
 
 def register_page(db: Session, customer_id: uuid.UUID, data: schemas.PageCreate,
@@ -121,12 +121,10 @@ def set_page_active(db: Session, page_id: uuid.UUID, active: bool,
 
 
 def delete_page(db: Session, page_id: uuid.UUID, admin: models.Admin) -> dict:
-    """Delete a page and cascade its children (subscriptions → business_profile → page)."""
+    """Delete a page and cascade its children (business_profile → page)."""
     page = page_repo.get_by_id(db, page_id)
     if not page:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
-
-    subs_deleted = subscription_repo.delete_by_pages(db, [page_id])
 
     bp_deleted = business_profile_repo.delete_by_page_id(db, page_id)
     db.commit()
@@ -139,7 +137,6 @@ def delete_page(db: Session, page_id: uuid.UUID, admin: models.Admin) -> dict:
         "status": "success",
         "message": f"Page '{page_name}' deleted",
         "cascade": {
-            "subscriptions": subs_deleted,
             "business_profile": bp_deleted,
         },
     }

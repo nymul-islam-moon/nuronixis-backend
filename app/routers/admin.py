@@ -23,17 +23,10 @@ from app import ingest
 from app import auth, models, schemas
 from app.database import get_db
 from app.meta_utils import fetch_meta_page, debug_token as meta_debug_token
-from app.schemas_admin import (
-    PlanCreate, PlanUpdate, PlanOut,
-    SubscriptionCreate, SubscriptionOut,
-    SubscriptionDaysAdjust, SubscriptionPaymentUpdate,
-)
 from app.services_admin import (
     auth_service,
     customer_service,
     page_service,
-    plan_service,
-    subscription_service,
 )
 from app.api_response import ApiResponse, ok, paginated
 
@@ -271,54 +264,6 @@ def deactivate_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
     return ok({"page_id": p.id, "is_active": p.is_active, "llm_enabled": p.llm_enabled}, "Page deactivated.")
 
 
-@router.post("/pages/{page_id}/subscriptions", response_model=ApiResponse[SubscriptionOut])
-def create_page_subscription(page_id: uuid.UUID, data: SubscriptionCreate,
-                             admin: models.Admin = Depends(_ADMIN),
-                             db: Session = Depends(get_db)):
-    """Create a subscription for a page. Payment is recorded inline.
-    The subscription queues to start at next midnight; LLM activates automatically then."""
-    sub = subscription_service.create_subscription(db, page_id, data, admin)
-    system_log("subscription_created", page_id=str(page_id), subscription_id=str(sub.id),  # SYSTEM_LOG
-               plan_id=str(sub.plan_id), paid_cents=sub.amount_paid_cents,
-               method=sub.payment_method, starts_at=str(sub.starts_at), by_admin=admin.email)
-    import os
-    msg = "Subscription active." if os.getenv("APP_ENV") == "development" else "Subscription created. LLM will activate at midnight."
-    return ok(SubscriptionOut.model_validate(sub), msg)
-
-
-@router.get("/pages/{page_id}/subscriptions")
-def list_page_subscriptions(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
-                            db: Session = Depends(get_db)):
-    """List all subscriptions for a page, ordered by starts_at ascending (queue order)."""
-    from app.repositories import subscription_repo as _sr
-    items = _sr.list_by_page(db, page_id)
-    subs = [SubscriptionOut.model_validate(s).model_dump() for s in items]
-    return paginated(subs, len(subs), 0, len(subs), "Subscriptions retrieved.")
-
-
-@router.post("/pages/{page_id}/llm/on")
-def turn_llm_on(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
-                db: Session = Depends(get_db)):
-    """Turn LLM on for a page. Requires an active subscription with remaining days."""
-    try:
-        p = subscription_service.toggle_llm_on(db, page_id, admin)
-    except Exception as exc:
-        system_log("llm_on", result="fail", page_id=str(page_id), error=str(exc))  # SYSTEM_LOG
-        raise
-    system_log("llm_on", result="success", page_id=str(page_id), by_admin=admin.email)  # SYSTEM_LOG
-    return ok({"page_id": p.id, "llm_enabled": p.llm_enabled}, "LLM enabled.")
-
-
-@router.post("/pages/{page_id}/llm/off")
-def turn_llm_off(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
-                 db: Session = Depends(get_db)):
-    """Turn LLM off. Day count pauses — remaining days will not decrement while off."""
-    p = subscription_service.toggle_llm_off(db, page_id, admin)
-    system_log("llm_off", page_id=str(page_id), by_admin=admin.email)  # SYSTEM_LOG
-    return ok({"page_id": p.id, "llm_enabled": p.llm_enabled},
-              "LLM disabled. Day count paused — remaining days will not decrement.")
-
-
 @router.delete("/pages/{page_id}")
 def delete_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
                 db: Session = Depends(get_db)):
@@ -376,8 +321,6 @@ def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db: Sess
     p = page_repo.get_by_id(db, page_id)
     if not p:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
-    from app.repositories import subscription_repo as _sr
-    active_sub = _sr.active_for_page(db, p.id)
     products_count = db.query(models.Product).filter(models.Product.customer_id == p.customer_id).count()
     return ok(
         {
@@ -389,124 +332,12 @@ def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db: Sess
             "meta_page_id": p.meta_page_id,
             "is_meta_connected": p.is_meta_connected,
             "llm_enabled": p.llm_enabled,
-            "llm_remaining_days": active_sub.remaining_days if active_sub else None,
             "is_active": p.is_active,
             "products_count": products_count,
             "created_at": p.created_at,
         },
         "Page retrieved.",
     )
-
-
-# ==================== PLANS ====================
-@router.get("/plans", response_model=ApiResponse)
-def list_plans(
-    only_active: bool = Query(False),
-    search: Optional[str] = Query(None, description="Filter by plan name (case-insensitive)."),
-    offset: int = Query(0, ge=0),
-    limit: int = Query(20, ge=1, le=100),
-    admin: models.Admin = Depends(_ADMIN),
-    db: Session = Depends(get_db),
-):
-    plans, total = plan_service.list_plans_paginated(db, offset, limit, search, only_active)
-    items = [PlanOut.model_validate(p).model_dump() for p in plans]
-    return paginated(items, total, offset, limit, "Plans retrieved.")
-
-
-@router.post("/plans", response_model=ApiResponse[PlanOut])
-def create_plan(data: PlanCreate, admin: models.Admin = Depends(_ADMIN),
-                db: Session = Depends(get_db)):
-    plan = plan_service.create_plan(db, data)
-    system_log("plan_created", plan_id=str(plan.id), display_name=plan.display_name,  # SYSTEM_LOG
-               duration_days=plan.duration_days, price_cents=plan.price_cents, by_admin=admin.email)
-    return ok(PlanOut.model_validate(plan), "Plan created.")
-
-
-@router.get("/plans/{plan_id}", response_model=ApiResponse[PlanOut])
-def get_plan(plan_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
-             db: Session = Depends(get_db)):
-    plan = plan_service.get_plan(db, plan_id)
-    return ok(PlanOut.model_validate(plan), "Plan retrieved.")
-
-
-@router.patch("/plans/{plan_id}", response_model=ApiResponse[PlanOut])
-def update_plan(plan_id: uuid.UUID, data: PlanUpdate, admin: models.Admin = Depends(_ADMIN),
-                db: Session = Depends(get_db)):
-    plan = plan_service.update_plan(db, plan_id, data)
-    return ok(PlanOut.model_validate(plan), "Plan updated.")
-
-
-@router.delete("/plans/{plan_id}", response_model=ApiResponse[PlanOut])
-def deactivate_plan(plan_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
-                    db: Session = Depends(get_db)):
-    """Soft-delete: sets is_active=False (never DELETEs the row — subscriptions reference it for history)."""
-    plan = plan_service.deactivate_plan(db, plan_id)
-    return ok(PlanOut.model_validate(plan), "Plan deactivated.")
-
-
-@router.delete("/plans/{plan_id}/hard")
-def delete_plan_hard(plan_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
-                     db: Session = Depends(get_db)):
-    """Hard-delete. Refuses (409) if any subscription references the plan."""
-    plan_service.delete_plan(db, plan_id, admin)
-    return ok(None, "Plan permanently deleted.")
-
-
-# ==================== SUBSCRIPTIONS ====================
-@router.get("/subscriptions")
-def list_subscriptions(
-    status: Optional[str] = None,
-    page_id: Optional[uuid.UUID] = None,
-    offset: int = Query(0, ge=0),
-    limit: int = Query(50, ge=1, le=500),
-    admin: models.Admin = Depends(_ADMIN),
-    db: Session = Depends(get_db),
-):
-    items = subscription_service.list_subscriptions(
-        db, status_filter=status, page_id=page_id, offset=offset, limit=limit,
-    )
-    subs = [SubscriptionOut.model_validate(s).model_dump() for s in items]
-    return paginated(subs, len(subs), offset, limit, "Subscriptions retrieved.")
-
-
-@router.get("/subscriptions/{sub_id}", response_model=ApiResponse[SubscriptionOut])
-def get_subscription(sub_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
-                     db: Session = Depends(get_db)):
-    sub = subscription_service.get_subscription(db, sub_id)
-    return ok(SubscriptionOut.model_validate(sub), "Subscription retrieved.")
-
-
-@router.delete("/subscriptions/{sub_id}", response_model=ApiResponse[SubscriptionOut])
-def cancel_subscription(sub_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
-                        db: Session = Depends(get_db)):
-    """Cancel a queued subscription. Returns 400 if not in queued status."""
-    sub = subscription_service.cancel_subscription(db, sub_id, admin)
-    system_log("subscription_cancelled", subscription_id=str(sub_id), by_admin=admin.email)  # SYSTEM_LOG
-    return ok(SubscriptionOut.model_validate(sub), "Subscription cancelled.")
-
-
-@router.patch("/subscriptions/{sub_id}/days", response_model=ApiResponse[SubscriptionOut])
-def adjust_subscription_days(sub_id: uuid.UUID, data: SubscriptionDaysAdjust,
-                              admin: models.Admin = Depends(_ADMIN),
-                              db: Session = Depends(get_db)):
-    """Add or deduct days from an active or queued subscription.
-    Send adjustment_days > 0 to add days, < 0 to deduct. Result must be >= 1."""
-    sub = subscription_service.adjust_days(db, sub_id, data, admin)
-    system_log("subscription_days_adjusted", subscription_id=str(sub_id),  # SYSTEM_LOG
-               adjustment=data.adjustment_days, remaining=sub.remaining_days, by_admin=admin.email)
-    return ok(SubscriptionOut.model_validate(sub), f"Remaining days updated to {sub.remaining_days}.")
-
-
-@router.patch("/subscriptions/{sub_id}/payment", response_model=ApiResponse[SubscriptionOut])
-def update_subscription_payment(sub_id: uuid.UUID, data: SubscriptionPaymentUpdate,
-                                 admin: models.Admin = Depends(_ADMIN),
-                                 db: Session = Depends(get_db)):
-    """Correct payment method, reference, or note after creation.
-    Only fields included in the request body are updated."""
-    sub = subscription_service.update_payment(db, sub_id, data, admin)
-    system_log("subscription_payment_updated", subscription_id=str(sub_id),  # SYSTEM_LOG
-               fields=list(data.model_dump(exclude_unset=True).keys()), by_admin=admin.email)
-    return ok(SubscriptionOut.model_validate(sub), "Payment details updated.")
 
 
 # ==================== PRODUCT UPLOAD (admin uploads on behalf of a customer) ====================
