@@ -87,7 +87,7 @@ APP_ENV=local
 - Full 6-gate upload pipeline (real OpenAI enrichment, real embeddings)
 - pgvector FTS + vector search + RRF + LLM rerank
 - `cost_logs` accumulation
-- `plan_bindings` enforcement (R1–R10)
+- `page_accounts` + `purchases` enforcement (R1–R10)
 - Recommender ("similar to X", session basket)
 - Meta webhook — via `ngrok` or `cloudflared` tunnel pointing at `localhost:8000/webhook`
 
@@ -359,7 +359,7 @@ CREATE TABLE failed_products (
     id                BIGSERIAL PRIMARY KEY,
     merchant_id       BIGINT NOT NULL REFERENCES merchants(id) ON DELETE CASCADE,
     page_id           TEXT NOT NULL,
-    plan_binding_id   BIGINT NOT NULL REFERENCES plan_bindings(id),
+    page_account_id   BIGINT NOT NULL REFERENCES page_accounts(id),
     upload_batch_id   UUID NOT NULL,                -- correlates all failures from one upload
 
     raw_row           JSONB NOT NULL,               -- the original CSV row exactly as parsed
@@ -402,7 +402,7 @@ CREATE TABLE customers (
     id                BIGSERIAL PRIMARY KEY,
     merchant_id       BIGINT NOT NULL REFERENCES merchants(id) ON DELETE CASCADE,
     page_id           TEXT NOT NULL,
-    plan_binding_id   BIGINT NOT NULL REFERENCES plan_bindings(id),
+    page_account_id   BIGINT NOT NULL REFERENCES page_accounts(id),
 
     -- from Meta
     psid              TEXT NOT NULL,        -- Page-Scoped ID (Meta's per-page user id)
@@ -435,7 +435,7 @@ CREATE INDEX customers_merchant      ON customers (merchant_id);
 
 **Upsert on every inbound message:**
 ```sql
-INSERT INTO customers (merchant_id, page_id, plan_binding_id, psid, first_name, ...)
+INSERT INTO customers (merchant_id, page_id, page_account_id, psid, first_name, ...)
 VALUES (...)
 ON CONFLICT (page_id, psid) DO UPDATE
 SET last_seen_at = NOW(),
@@ -452,7 +452,7 @@ SET last_seen_at = NOW(),
 4. Click a customer row → opens the full conversation history (reads from the per-customer log file — section 3.8).
 5. Merchant can add/edit tags and private notes on any customer.
 
-**Retention:** customer rows are kept as long as the page is active. When a plan_binding hits the 90-day hard-delete point (Rule R6), customers for that page are hard-deleted too.
+**Retention:** customer rows are kept as long as the page is active. When a page_account hits the 90-day catalog-delete point (Rule R7) or the 30-day server-lapse point (Rule R8), customers for that page are hard-deleted too.
 
 ### 3.8 File-based Structured Logging (`logs/` directory)
 
@@ -493,7 +493,7 @@ grep -h "red saree" logs/pages/1234/customers/*.jsonl | jq .
   "ts": "2026-08-02T14:00:00.412Z",
   "merchant_id": 1,
   "page_id": "1234567890",
-  "plan_binding_id": 42,
+  "page_account_id": 42,
   "operation": "rerank",
   "reason": "product_search reranking",
   "trigger_id": "msg_abc123",
@@ -771,7 +771,7 @@ CREATE TABLE cost_logs (
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     merchant_id     BIGINT NOT NULL REFERENCES merchants(id),
     page_id         TEXT NOT NULL,               -- FB page ID (multi-page merchants)
-    plan_binding_id BIGINT NOT NULL REFERENCES plan_bindings(id),
+    page_account_id BIGINT NOT NULL REFERENCES page_accounts(id),
 
     endpoint        TEXT NOT NULL,       -- "/upload/enrich", "/webhook/message"
     operation       TEXT NOT NULL,       -- enrichment | intent_classify | query_embed
@@ -797,7 +797,7 @@ CREATE TABLE cost_logs (
 
 CREATE INDEX ON cost_logs (merchant_id, created_at DESC);
 CREATE INDEX ON cost_logs (page_id, created_at DESC);
-CREATE INDEX ON cost_logs (plan_binding_id, created_at DESC);
+CREATE INDEX ON cost_logs (page_account_id, created_at DESC);
 CREATE INDEX ON cost_logs (operation, created_at DESC);
 ```
 
@@ -807,7 +807,7 @@ CREATE INDEX ON cost_logs (operation, created_at DESC);
 - Cost per operation (pie: enrichment, intent, rerank, format, embed)
 - Daily cost trend line
 - Top 10 costliest pages → fair-use throttle candidates
-- Profit margin per plan_binding (revenue − logged cost − infra share)
+- Profit margin per page_account (revenue − logged cost − infra share)
 - **Customers tab (section 3.7)** — page dropdown required, then list of customers for that page with last-seen, message-count, last-message preview, tags. Click a row to view the full JSONL conversation history from `logs/pages/{page_id}/customers/{psid}.jsonl`.
 
 ---
@@ -852,256 +852,332 @@ These three lines let us cost out any tier in seconds:
 monthly_cost ≈ (0.051 × messages_used) + amortized_enrichment + infra
 ```
 
----
-
-## 11. Pricing Tiers (rebuilt around your "3K minimum profit, acquire volume" model)
-
-**Strategy:** every tier has two flavors — **Balanced** (default) or **High-Message** (fewer products, more chat headroom). Merchants self-select without our involvement. Upgrading between tiers doesn't require a re-upload.
-
-> **📋 Fresh-install checklist:** the six plans below are **not auto-seeded**. After every clean `docker compose down -v` + `up`, log into the admin panel and manually create all six rows using the exact values in tables §11.1 + §11.2. This doc is the source of truth for those numbers.
-
-### 11.1 Fixed tiers  📋 **MANUAL ENTRY** — enter these 6 plans via the admin UI (`/plans → Add Plan`) after every fresh install. This table is the authoritative spec; no auto-seeder exists.
-
-| Tier | Products | Messages/mo (fair-use) | Price BDT | Est. cost BDT | **Profit BDT** |
-|------|----------|-----------------------|-----------|---------------|----------------|
-| **Starter** | 100 | 20,000 | **3,999** | ~950 | **~3,050** |
-| **Growth** | 500 | 50,000 | **7,999** | ~1,900 | **~6,100** |
-| **Business** | 1,000 | 120,000 | **14,999** | ~4,300 | **~10,700** |
-
-Cost breakdown (Starter example, 20K msgs):
-- Messaging: 20,000 × 0.051 = 1,020 BDT
-- Enrichment amortized: 0.8 BDT
-- Infra: 150 BDT
-- **Total ~1,170 BDT** → 3,999 − 1,170 = **~2,830 BDT profit**, rounded to ~3,050 with mild message under-usage in reality
-
-Cost breakdown (Growth example, 50K msgs):
-- Messaging: 50,000 × 0.051 = 2,550 BDT
-- Enrichment amortized: 4 BDT
-- Infra: 150 BDT
-- **Total ~2,700 BDT** → 7,999 − 2,700 = **~5,300 BDT profit** on heaviest merchant; average merchant closer to **~6,100 BDT**
-
-Cost breakdown (Business example, 120K msgs):
-- Messaging: 120,000 × 0.051 = 6,120 BDT
-- Enrichment amortized: 9 BDT
-- Infra: 200 BDT (bigger merchants may push infra share)
-- **Total ~6,330 BDT** → 14,999 − 6,330 = **~8,670 BDT profit** on heaviest merchant; average merchant closer to **~10,700 BDT**
-
-### 11.2 Flex-swap within a tier (same price)  📋 **MANUAL ENTRY** — enter both flavors of every tier as separate plan rows sharing tier + price.
-
-Merchants who don't need many products but chat a lot get a better deal — increases retention.
-
-| Tier | Balanced flavor | High-Message flavor |
-|------|-----------------|---------------------|
-| **Starter (3,999 BDT)** | 100 products / 20,000 msgs | **50 products / 30,000 msgs** |
-| **Growth (7,999 BDT)** | 500 products / 50,000 msgs | **250 products / 75,000 msgs** |
-| **Business (14,999 BDT)** | 1,000 products / 120,000 msgs | **500 products / 180,000 msgs** |
-
-Both flavors of a tier cost us roughly the same (fewer products means lower amortized enrichment; higher message ceiling means higher messaging cost — they cancel out to within ~200 BDT).
-
-### 11.3 What "fair-use ceiling" means
-
-- The message limit is a **soft ceiling**, not a hard cutoff
-- At 90% usage → merchant sees a friendly banner: *"You're using this month heavily — consider upgrading for smoother growth."*
-- At 100% → we continue serving, but bot response formatting drops to Layer-1 template only (skips the LLM micro-rephrase from section 9). Recovers 30–40% of cost on overflow traffic.
-- At 150% → same, plus we send a hard upgrade prompt to the admin panel
-
-This is what makes "unlimited" honest — we never cut a merchant off, but we also don't let one viral page eat our margin.
-
-### 11.4 Sanity check — 100K merchant vision
-
-At 100K merchants on average distribution (60% Starter, 30% Growth, 10% Business):
-- Monthly revenue: 60K × 3,999 + 30K × 7,999 + 10K × 14,999 = **~630 M BDT/month**
-- Monthly cost: 60K × 1,170 + 30K × 2,700 + 10K × 6,330 = **~213 M BDT/month**
-- **Monthly profit: ~417 M BDT/month**
-
-Even if the mix is worse (80/15/5): monthly profit ≈ **~320 M BDT**. The model works.
+> **Model note (2026-08-02):** the anchor per-message cost above is stable, but the pricing model on top of it has been restructured into three separate SKUs (server access, product pack, message pack). See section 11 for the current price sheet.
 
 ---
 
-## 12. Page-to-Plan Binding & Enforcement Rules
+## 11. Pricing Model — Three-SKU (server access + product packs + message packs)
 
-**Core principle:** every connected Facebook page **must** have exactly one active plan binding. No plan = no bot. This is the only way the pricing math holds and the only way we can compute per-page P&L.
+**Strategy:** merchants pay for exactly what they use, in three separately-priced buckets. This replaces the old bundled-tier model (Starter/Growth/Business at fixed monthly prices covering everything).
 
-### 12.1 The `plan_bindings` table
+- **SKU 1 — Server Access** (recurring monthly): keeps the merchant's account and catalog alive. Mandatory. Three tiers by catalog ceiling.
+- **SKU 2 — Product Pack** (one-time top-up): buy N product upload slots. Insert-only counter — deleting a product does not refund a slot.
+- **SKU 3 — Message Pack** (one-time top-up, stackable, no self-expiry): buy N messenger messages. Multiple packs stack. Never expire on their own.
+
+**Bangladesh market anchor:** part-time Facebook moderator = 8,000–15,000 BDT/month, senior social-media manager = 20,000–40,000. Every merchant profile below costs less than hiring a person.
+
+**No time-expiry on message packs.** Merchant only re-buys when balance actually runs out.
+
+> **📋 Fresh-install checklist:** all three SKU catalogs are **not auto-seeded**. After every clean `docker compose down -v` + `up`, log into the admin panel and manually create rows for the three server-access tiers (section 11.1), the four product packs (section 11.2), and the five message packs (section 11.3), using the exact values in the tables below. This doc is the authoritative spec.
+
+### 11.1 SKU 1 — Server Access (recurring monthly, mandatory)
+
+Target margin ~60%. Determines the maximum number of products the account can ever hold.
+
+| Tier | Catalog max | Monthly price | Our cost | Profit | Margin |
+|------|-------------|---------------|----------|--------|--------|
+| **Basic** | 200 products | **650 BDT** | 250 | 400 | 62% |
+| **Growth** | 700 products | **1,000 BDT** | 400 | 600 | 60% |
+| **Pro** | 2,000 products | **1,750 BDT** | 700 | 1,050 | 60% |
+
+Merchant pitch: *"Basic access is 650 BDT/month — less than a day's shop revenue — for your AI bot to run 24/7 with backups, updates, and support."*
+
+### 11.2 SKU 2 — Product Pack (one-time top-up)
+
+Bulk discount rewards larger uploads. Prices kept intentionally low — merchants must not feel gouged on the "one-time enrichment cost".
+
+| Pack | Price | Per product |
+|------|-------|-------------|
+| 50 slots | **150 BDT** | 3.00 BDT |
+| 100 slots | **250 BDT** | 2.50 BDT |
+| 500 slots | **1,000 BDT** | 2.00 BDT |
+| 1,000 slots | **1,500 BDT** | 1.50 BDT |
+
+Merchant pitch: *"1,000 products AI-enriched forever for 1,500 BDT. Product photography alone would cost 20,000+ BDT."*
+
+Rules:
+- Cannot exceed the server tier's catalog ceiling
+- Slots do not decrement on delete (token spend is sunk)
+- Slots die with the catalog (see lifecycle in section 12)
+
+### 11.3 SKU 3 — Message Pack (one-time, stackable, no self-expiry)
+
+Higher margins here — merchants happily pay per-use because value is delivered per message. Every pack clears 54%+ margin. Multiple packs stack (buy 20K, use 5K, buy 20K more → balance = 35K).
+
+| Pack | Price | Per msg | Our cost | Profit | Margin |
+|------|-------|---------|----------|--------|--------|
+| 5K messages | **850 BDT** | 0.170 | 255 | 595 | 70% |
+| 20K messages | **2,900 BDT** | 0.145 | 1,020 | 1,880 | 65% |
+| 50K messages | **7,000 BDT** | 0.140 | 2,550 | 4,450 | 64% |
+| 100K messages | **12,500 BDT** | 0.125 | 5,100 | 7,400 | 59% |
+| 200K messages | **22,000 BDT** | 0.110 | 10,200 | 11,800 | 54% |
+
+Merchant pitch: *"20K messages = about 4,000 customer conversations for 2,900 BDT — 0.73 BDT per conversation. Cheaper than a single SMS."*
+
+**Hard cutoff at balance = 0.** Bot stops responding — no soft-throttle, no hidden degradation. This is what makes the "you pay for what you get" model honest.
+
+### 11.4 What a merchant actually pays vs. hiring a person
+
+Bangladesh anchor: part-time FB moderator = 8,000–15,000 BDT/month.
+
+| Merchant profile | Server tier | Products | Msgs/month | Setup month 1 | Monthly ongoing | Vs. hiring |
+|------------------|-------------|----------|------------|---------------|-----------------|-----------|
+| **Light** | Basic | 100 | 5K | 650 + 250 + 850 = **1,750 BDT** | **1,500 BDT** | 81% cheaper |
+| **Mid** | Growth | 250 | 20K | 1,000 + 750 + 2,900 = **4,650 BDT** | **3,900 BDT** | 74% cheaper |
+| **Heavy** | Pro | 1,000 | 100K | 1,750 + 1,500 + 12,500 = **15,750 BDT** | **14,250 BDT** | 53% cheaper vs. 2 hires |
+
+### 11.5 Our profit per merchant per month (steady state, after month 1)
+
+Product pack profit amortized (roughly +20 / +50 / +125 BDT/month for light/mid/heavy).
+
+| Merchant profile | Their monthly spend | Our cost | **Our profit** |
+|------------------|---------------------|----------|----------------|
+| **Light** | 1,500 BDT | ~505 | **~995 BDT** |
+| **Mid** | 3,900 BDT | ~1,420 | **~2,480 BDT** |
+| **Heavy** | 14,250 BDT | ~5,800 | **~8,450 BDT** |
+
+### 11.6 Profit projection at scale (60% light / 30% mid / 10% heavy mix)
+
+Weighted-average profit per merchant per month ≈ **2,186 BDT**.
+
+| Customer count | Monthly profit | Yearly profit |
+|----------------|----------------|---------------|
+| 1 customer | ~2,186 BDT | ~26,000 BDT |
+| 20 customers | ~43,720 BDT | ~5.25 lakh |
+| 100 customers | ~2.19 lakh | ~26.2 lakh |
+| 1,000 customers | ~21.9 lakh | ~2.62 crore |
+| 100,000 customers | ~30.2 crore (~302 M BDT) | ~36.24 crore per month × 12 = 36.24 crore |
+
+**Best case** (all heavy at 1,000 customers): 8,450 × 1,000 = ~84.5 lakh/month
+**Worst case** (all light at 1,000 customers): 995 × 1,000 = ~9.95 lakh/month
+
+**Break-even for a small team:** ~20 mixed customers covers a solo founder; ~100 customers funds a support hire.
+
+### 11.7 100K merchant sanity check
+
+At 100K merchants with the 60/30/10 mix:
+
+| | Revenue/mo | Cost/mo | **Profit/mo** |
+|---|---|---|---|
+| 60,000 light | 132 M BDT | 30 M | 102 M |
+| 30,000 mid | 156 M | 43 M | 113 M |
+| 10,000 heavy | 145 M | 58 M | 87 M |
+| **Total** | **~433 M BDT/mo** | **~131 M** | **~302 M BDT/mo** |
+
+Overall gross margin ~49%. Comparable to the old bundled model's projection but every taka is earned from actual usage, not phantom bundled capacity.
+
+### 11.8 Manual entry data sheet — paste these into the admin panel after every fresh install
+
+Every row below is exactly what to enter in the admin UI. `price_cents` = BDT × 100.
+
+#### Server Access Tiers (3 rows)
+
+| code | display_name | catalog_max | price_cents | duration_days | is_active |
+|------|--------------|-------------|-------------|---------------|-----------|
+| `basic` | Basic | 200 | 65000 | 30 | true |
+| `growth` | Growth | 700 | 100000 | 30 | true |
+| `pro` | Pro | 2000 | 175000 | 30 | true |
+
+#### Product Packs (4 rows)
+
+| code | display_name | product_slots | price_cents | is_active |
+|------|--------------|---------------|-------------|-----------|
+| `products_50` | 50 Product Slots | 50 | 15000 | true |
+| `products_100` | 100 Product Slots | 100 | 25000 | true |
+| `products_500` | 500 Product Slots | 500 | 100000 | true |
+| `products_1000` | 1,000 Product Slots | 1000 | 150000 | true |
+
+#### Message Packs (5 rows)
+
+| code | display_name | messages | price_cents | is_active |
+|------|--------------|----------|-------------|-----------|
+| `messages_5k` | 5,000 Messages | 5000 | 85000 | true |
+| `messages_20k` | 20,000 Messages | 20000 | 290000 | true |
+| `messages_50k` | 50,000 Messages | 50000 | 700000 | true |
+| `messages_100k` | 100,000 Messages | 100000 | 1250000 | true |
+| `messages_200k` | 200,000 Messages | 200000 | 2200000 | true |
+
+**Total rows to enter after a fresh install: 12** (3 server tiers + 4 product packs + 5 message packs).
+
+---
+
+## 12. Page Account, Purchase Flow & Enforcement Rules
+
+**Core principle:** every Facebook page has exactly one `page_accounts` row. It tracks the active server-access tier, the paid-through date, the purchased-vs-used product-slot counter (insert-only), and the running message balance (sum of all stacked message packs). Every SKU purchase writes a `purchases` audit row and updates the page account. No page account row = no bot.
+
+### 12.1 The `page_accounts` table
+
+One row per page. Created at page-connect. All counters live here.
 
 ```sql
-CREATE TABLE plan_bindings (
-    id                    BIGSERIAL PRIMARY KEY,
-    merchant_id           BIGINT NOT NULL REFERENCES merchants(id) ON DELETE CASCADE,
-    page_id               TEXT NOT NULL,           -- FB page ID
-    plan_code             TEXT NOT NULL,           -- 'starter' | 'growth' | 'business'
-    flavor                TEXT NOT NULL,           -- 'balanced' | 'high_message'
+CREATE TABLE page_accounts (
+    id                          BIGSERIAL PRIMARY KEY,
+    page_id                     UUID NOT NULL UNIQUE REFERENCES pages(id) ON DELETE CASCADE,
 
-    product_ceiling       INT NOT NULL,            -- from tier config
-    message_ceiling_base  INT NOT NULL,            -- from tier config
-    bonus_messages        INT NOT NULL DEFAULT 0,  -- flex bonus (see R3)
+    -- Server access (SKU 1) — recurring monthly
+    server_tier_id              UUID REFERENCES server_access_tiers(id),
+    server_paid_until           TIMESTAMPTZ,        -- next payment deadline
+    server_status               TEXT NOT NULL,      -- active | grace | lapsed
 
-    price_bdt             INT NOT NULL,            -- what merchant paid this cycle
-    starts_at             TIMESTAMPTZ NOT NULL,
-    ends_at               TIMESTAMPTZ NOT NULL,    -- monthly renewal boundary
-    status                TEXT NOT NULL,           -- active | grace | expired | cancelled
+    -- Products (SKU 2) — insert-only counter
+    product_slots_purchased     INT NOT NULL DEFAULT 0,   -- lifetime slots bought
+    product_slots_used          INT NOT NULL DEFAULT 0,   -- lifetime inserts (never decrements)
 
-    -- current-cycle usage
-    products_uploaded     INT NOT NULL DEFAULT 0,
-    messages_used         INT NOT NULL DEFAULT 0,
-    overflow_mode         BOOLEAN NOT NULL DEFAULT false,  -- true once messages_used >= ceiling
+    -- Messages (SKU 3) — stacked balance
+    messages_remaining          INT NOT NULL DEFAULT 0,   -- sum of all packs minus used
+    messages_depleted_at        TIMESTAMPTZ,              -- when balance first hit 0 (nullable)
 
-    -- next-cycle scheduled change
-    next_plan_code        TEXT,
-    next_flavor           TEXT,
+    -- Catalog lifecycle
+    catalog_status              TEXT NOT NULL,     -- active | messages_depleted | access_lapsed | deleted
 
-    created_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at            TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    created_at                  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at                  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- one page can only have one active binding at a time
-CREATE UNIQUE INDEX plan_bindings_active_page
-    ON plan_bindings (page_id)
-    WHERE status IN ('active', 'grace');
-
-CREATE INDEX ON plan_bindings (merchant_id);
-CREATE INDEX ON plan_bindings (ends_at) WHERE status = 'active';
+CREATE INDEX ON page_accounts (server_paid_until) WHERE server_status = 'active';
+CREATE INDEX ON page_accounts (messages_depleted_at) WHERE catalog_status = 'messages_depleted';
 ```
 
-### 12.2 The ten enforcement rules
+### 12.2 The `purchases` table
 
-Every rule is a hard gate in code — not a suggestion. Each rule cites the touch point where it fires.
+Audit log of every SKU purchase — server access renewals, product packs, message packs. Immutable append-only.
 
-#### R1 — Product upload hard cap (fires at upload confirmation, Gate G4)
+```sql
+CREATE TABLE purchases (
+    id                     BIGSERIAL PRIMARY KEY,
+    page_id                UUID NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
+    sku_type               TEXT NOT NULL,         -- server_access | product_pack | message_pack
+    sku_ref_id             UUID NOT NULL,         -- FK into the matching catalog table
+    amount_paid_cents      INT NOT NULL,
+    payment_method         TEXT NOT NULL,         -- cash | bkash | nagad | bank_transfer | other
+    payment_ref            TEXT,
+    payment_note           TEXT,
+    -- Snapshot of what was granted (for audit even if catalog row changes later)
+    granted_product_slots  INT DEFAULT 0,
+    granted_messages       INT DEFAULT 0,
+    granted_server_days    INT DEFAULT 0,
+    created_at             TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX ON purchases (page_id, created_at DESC);
 ```
-IF products_uploaded + rows_in_this_upload > product_ceiling
-   REJECT upload with: "Your Starter plan allows 100 products.
-                        This upload would take you to 200.
-                        Upload fewer rows, or upgrade to Growth."
+
+### 12.3 Enforcement rules (all hard gates in code)
+
+#### R1 — Server access must be current for anything to happen
+Every inbound webhook message, every product upload, every SKU purchase attempt first checks:
 ```
-**No partial upload ever.** Merchant either splits the file or upgrades. This is the "buy Starter → try to upload 200 → immediately stopped" behavior you asked for.
-
-#### R2 — Message ceiling with graceful degradation (fires per incoming message)
-| Usage | Behavior |
-|-------|----------|
-| < 90% | Full service (all 3 response-variation layers) |
-| 90–99% | Full service + admin banner: "Consider upgrading" |
-| 100–149% | `overflow_mode = true`. Drop to Layer-1 template only, skip LLM micro-rephrase. Saves 30–40% cost. Still fully serving. |
-| 150–199% | Same as above + hard upgrade prompt in admin |
-| ≥ 200% | Bot goes read-only. Page auto-reply: "This page's subscription is at its cycle limit. Please contact the owner." |
-
-Every message check re-reads the current `messages_used` counter — no race conditions past the boundary.
-
-#### R3 — Flex bonus for unused product ceiling (fires ONCE at first-upload confirmation)
+IF page_accounts.server_status != 'active'
+   REJECT with: "Your server access has lapsed. Please renew to continue."
 ```
-unused_ratio  = 1 − (products_uploaded / product_ceiling)
-bonus_messages = round(unused_ratio × 0.5 × message_ceiling_base)
+
+#### R2 — Product upload slot check (fires at every product insert)
 ```
-Examples on Starter (100 products / 20,000 msgs base):
-
-| Products uploaded | Unused ratio | Bonus msgs | Effective ceiling |
-|-------------------|--------------|------------|-------------------|
-| 100 | 0% | 0 | 20,000 |
-| 75 | 25% | 2,500 | 22,500 |
-| 50 | 50% | 5,000 | 25,000 |
-| 20 | 80% | 8,000 | 28,000 |
-| 0 | 100% | 10,000 | 30,000 |
-
-Merchant sees: *"You uploaded 50 products out of 100 — enjoy 5,000 bonus messages this cycle."*
-
-Bonus is **recalculated at each cycle boundary** (does not stack) and **does not carry over unused**.
-
-#### R4 — One page, one active plan (fires at plan purchase / page connect)
-- Same `page_id` cannot appear twice with `status IN ('active', 'grace')` — enforced by the unique index above
-- A plan cannot be shared across pages — each page buys its own
-- Merchant with 3 pages = 3 separate `plan_bindings` rows = 3 separate P&L lines
-
-#### R5 — Plan transitions (fires when merchant clicks Upgrade / Downgrade)
-
-**Upgrades → effective IMMEDIATELY.**
-- Merchant pays prorated diff for remaining cycle days
-- New ceilings apply the second payment clears
-- Products persist (no re-upload)
-- Messages_used counter is preserved (they already used those, we honor them against the new higher ceiling)
-
-**Downgrades → effective NEXT CYCLE.**
-- Merchant paid for current tier — we honor to end of cycle
-- Store the requested change in `next_plan_code` / `next_flavor`
-- At cycle boundary the renewal cron flips the fields and resets counters
-
-**Products always survive transitions.** Same catalog, different ceilings.
-
-#### R6 — Grace, expiry, archival (fires by renewal cron, daily)
-| Days past renewal without payment | Action |
-|-----------------------------------|--------|
-| 0 – 7 | `status = grace`. Normal service. Yellow banner in admin. |
-| 7 – 14 | Chat responses append: "Our service is expiring soon, please renew." |
-| 14 – 30 | `status = expired`. Bot read-only. Page auto-reply: "This page needs its subscription renewed by the owner." Products & embeddings kept intact. |
-| 30 – 90 | Same as expired. Merchant can reactivate with one click, no re-upload. |
-| ≥ 90 | Products + embeddings **hard-deleted** from Postgres. Reactivation requires a fresh upload. No S3 archive — storage cost isn't worth it for a merchant who has not paid for 3 months. |
-
-#### R7 — Downgrade with excess products (fires at downgrade request)
+IF product_slots_used + rows_in_this_upload > product_slots_purchased
+   REJECT upload with: "You have N slots remaining. This upload needs M.
+                        Buy a product pack, or upload fewer rows."
 ```
-IF requested_plan.product_ceiling < products_uploaded
-   BLOCK downgrade with:
-   "You have 700 products but Starter only allows 100.
-    Delete 600 products first, or downgrade to Growth (500 ceiling)
-    as an intermediate step."
+Insert-only counter — deleting products does NOT return slots (LLM enrichment + embedding tokens were spent at upload time; we do not refund sunk cost).
+
+Also enforce: `product_slots_purchased ≤ server_tier.catalog_max` (Basic tier can't accumulate 3,000 slots).
+
+#### R3 — Message balance hard cutoff (fires per incoming webhook message)
 ```
-No silent product deletion, ever.
+IF messages_remaining <= 0
+   AUTO-REPLY: "This shop's messaging balance has run out.
+                Please contact the owner to top up."
+   DO NOT run intent classify / search / rerank / any billable step.
+   Set page_accounts.messages_depleted_at = NOW() if NULL.
+```
+No soft degradation, no partial service. Bot is either on or off. This is what makes "pay for what you use" honest.
 
-#### R8 — Flex-flavor swap inside a tier (fires at flavor-swap request)
-- Swap between Balanced ↔ High-Message allowed at cycle boundary only
-- Mid-cycle swap blocked (would let a merchant double-dip: use products this cycle, get high-message next-cycle refund without paying more)
-- Same price, same tier, just moves the product/message dial
+Successful message processing decrements: `messages_remaining -= 1`.
 
-#### R9 — Cross-cycle carryover (fires at renewal cron)
-- Bonus messages: **do not carry over** (fresh R3 calculation each cycle)
-- Overflow-mode usage: **counter resets to zero** on renewal
-- `overflow_mode` flag resets to false
-- Scheduled `next_plan_code` / `next_flavor` takes effect
+#### R4 — Message-pack purchase requires active products
+```
+IF request.sku_type = 'message_pack' AND
+   (product_slots_used == 0 OR catalog_status != 'active')
+   REJECT with: "You need at least one product uploaded before buying messages.
+                 Buy a product pack first."
+```
 
-#### R10 — Every cost row must carry `plan_binding_id`
+#### R5 — Product-pack purchase requires current server access
+```
+IF request.sku_type = 'product_pack' AND server_status != 'active'
+   REJECT with: "Renew server access before buying a product pack."
+```
+
+#### R6 — Multiple message packs stack (no ceremony)
+On successful message-pack purchase: `messages_remaining += pack.messages`. That is the entire logic. No "expiry" per pack, no LIFO/FIFO — one running balance.
+
+#### R7 — Catalog lifecycle state machine (fires by daily cron)
+| Trigger | Transition | Action |
+|---------|-----------|--------|
+| `messages_remaining` hits 0 | `catalog_status: active → messages_depleted` | Set `messages_depleted_at = NOW()`. Bot stops (R3). Catalog kept intact. |
+| Message pack purchased while `messages_depleted` | `→ active` | `messages_depleted_at = NULL`. Bot resumes. |
+| 90 days since `messages_depleted_at` without top-up | `→ deleted` | Hard-delete all products + embeddings + failed_products rows. `product_slots_used = 0`. Merchant must re-buy everything to restart. |
+| Server access lapses (30 days past `server_paid_until`) | `catalog_status → access_lapsed` | Hard-delete same as above. All packs voided (`messages_remaining = 0`, `product_slots_purchased = 0`). |
+
+#### R8 — Server access grace period
+| Days past `server_paid_until` | Server status | Bot behavior |
+|-------------------------------|---------------|--------------|
+| 0 | `active` | Normal |
+| 1 – 7 | `grace` | Normal service, yellow banner in page-owner panel |
+| 8 – 14 | `grace` | Chat replies append: "This shop's service is expiring, please renew." |
+| 15 – 30 | `grace` | Bot read-only, admin can renew with no data loss |
+| ≥ 30 | `lapsed` | R7 catalog wipe. Restart requires fresh purchase of everything. |
+
+#### R9 — Every cost row must carry `page_id`
 - Enforced at insert time (NOT NULL FK in `cost_logs`)
-- Enables per-page P&L, not just per-merchant
-- Enables profit-by-tier analytics (are Starter merchants actually profitable in practice, or just on paper?)
+- Enables per-page P&L
+- Enables profit analysis per merchant profile (are light merchants actually profitable?)
 
-### 12.3 Real-world scenarios you asked about
+#### R10 — All SKU catalog changes go through admin-only endpoints
+Only admin can create/edit/deactivate rows in `server_access_tiers`, `product_packs`, `message_packs`. Merchants can only *purchase* — the price sheet is locked from their side.
 
-**Scenario A — Bought Starter (100), tries to upload 200 products.**
-Upload wizard shows Gate G4 cost estimate for 200 rows → R1 fires → upload rejected with clear message. Nothing spent, nothing partial. Merchant either uploads fewer or upgrades in the same wizard.
+### 12.4 Real-world scenarios
 
-**Scenario B — Bought Starter (100), uploads only 50 products.**
-At upload confirmation, R3 fires → `bonus_messages = 5,000` → effective ceiling this cycle = 25,000 messages. Admin panel shows: *"You uploaded 50 of 100 products. Bonus: 5,000 extra messages this cycle."*
+**Scenario A — New merchant onboarding.**
+Admin creates a `pages` row and a `page_accounts` row → merchant pays for Basic server access (recorded in `purchases` + `page_accounts.server_paid_until = NOW() + 30 days`) → merchant pays for 100-product pack (`product_slots_purchased = 100`) → merchant uploads 100 products (`product_slots_used = 100`) → merchant pays for 5K message pack (`messages_remaining = 5000`) → `catalog_status = active` → bot goes live.
 
-**Scenario C — Starter this month with 80 products, upgrades to Growth next month, same catalog.**
-Merchant clicks Upgrade → R5 (downgrade path variant: it's an upgrade so effective immediately, but they can also *schedule* it for next cycle to avoid mid-cycle proration). Products stay. Ceilings become 500 products / 50,000 messages. Messages_used carries over. `bonus_messages` gets recalculated on next cycle (80 products vs 500 ceiling = 84% unused → +21,000 bonus).
+**Scenario B — Merchant uploads 100 products, later deletes 30.**
+`product_slots_used = 100` (not 70 — deletes don't refund). Merchant now has 0 free slots. To upload again they must buy another product pack.
 
-**Scenario D — Business (1000, has 700 uploaded) wants to downgrade to Starter.**
-R7 fires → blocked. Merchant sees: *"You have 700 products; Starter allows 100 and Growth allows 500. Please delete 200 products (to fit Growth) or 600 products (to fit Starter) before downgrading."*
+**Scenario C — Message balance depletes at day 12.**
+R3 fires — bot auto-replies with "balance run out, contact owner". `messages_depleted_at = 2026-01-12`. 90-day timer starts. Merchant sees banner "Catalog will be deleted on 2026-04-12 if no message pack purchased."
 
-**Scenario E — Growth page goes viral, hits 50K messages by day 20.**
-- Day 18 (at 90% = 45K): banner appears
-- Day 20 (at 100% = 50K): R2 fires, `overflow_mode = true`, response formatting drops to Layer-1 templates only (per-message cost drops from 0.051 to ~0.032 BDT)
-- Day 25 (at 150% = 75K): hard upgrade prompt to admin
-- Day 27 (at 200% = 100K): bot goes read-only for the rest of the cycle
-- Day 30: renewal → counters reset, `overflow_mode = false`, normal service resumes
+**Scenario D — Merchant buys 20K message pack at day 30 while depleted.**
+`messages_remaining = 0 + 20000 = 20000`. `messages_depleted_at = NULL`. `catalog_status = active`. Bot resumes immediately. Catalog untouched. Timer canceled.
 
-**Scenario F — Merchant with 3 pages.**
-3 rows in `plan_bindings`, one per page. Each with its own ceilings, own usage counters, own `cost_logs` filter, own P&L. Admin panel shows 3 dashboards.
+**Scenario E — Merchant depletes messages, ignores for 90 days.**
+Day 90 cron: `catalog_status → deleted`. All 100 products + embeddings dropped. `product_slots_used = 0`, `product_slots_purchased = 0`. To restart: buy server access renewal (if lapsed too), buy product pack, buy message pack, re-upload catalog. Nothing salvageable.
 
-**Scenario G — Payment fails at renewal.**
-Day 1 unpaid: `status = grace`, normal service, banner. Day 8: warning in customer chat responses. Day 15: `status = expired`, bot read-only. Day 90: products + embeddings hard-deleted from Postgres.
+**Scenario F — Merchant with 5K remaining stacks another 20K pack.**
+`messages_remaining = 5000 + 20000 = 25000`. Both packs simply add to the balance. No separate expiry tracking per pack.
 
-### 12.4 Where each rule is enforced in code
+**Scenario G — Server access unpaid for 20 days but messages still flowing.**
+Day 1–7: `grace`, normal service. Day 8–14: chat responses append renewal reminder. Day 15–30: bot goes read-only despite message balance still positive. Day 30+: catalog wiped, balance voided.
+
+**Scenario H — Merchant on Basic (200 max) wants to upgrade to Growth (700 max).**
+Just pay Growth's monthly price at next server renewal (or prorated diff mid-cycle). `server_tier_id` updates. Product slots already purchased carry over. Products stay. Nothing else changes.
+
+**Scenario I — Merchant with 3 Facebook pages.**
+3 separate `page_accounts` rows. Each has its own server access, its own product/message balances, its own catalog, its own P&L in `cost_logs`. Admin panel shows 3 independent dashboards.
+
+### 12.5 Where each rule is enforced in code
 
 | Rule | Fires at | Layer |
 |------|----------|-------|
-| R1 | Upload Gate G4 (cost estimate) | UploadService |
-| R2 | Every `POST /webhook` message | MessageDispatcher |
-| R3 | First successful upload of the cycle | UploadService |
-| R4 | Plan purchase, page-connect flow | PlanService (DB unique index) |
-| R5 | `POST /plans/upgrade` / `/downgrade` | PlanService |
-| R6 | Daily cron `renewal_check` | RenewalWorker |
-| R7 | `POST /plans/downgrade` pre-check | PlanService |
-| R8 | `POST /plans/flavor-swap` | PlanService |
-| R9 | Renewal cron on cycle boundary | RenewalWorker |
-| R10 | ORM layer / insert guard | CostLogger service |
+| R1 | Every webhook / upload / purchase entry point | AccountGuard middleware |
+| R2 | Product insert (bulk upload commit) | UploadService |
+| R3 | Every `POST /webhook` inbound message | MessageDispatcher |
+| R4 | `POST /purchases` (sku_type = message_pack) | PurchaseService |
+| R5 | `POST /purchases` (sku_type = product_pack) | PurchaseService |
+| R6 | `POST /purchases` (sku_type = message_pack) success | PurchaseService |
+| R7 | Daily cron `catalog_lifecycle` | LifecycleWorker |
+| R8 | Daily cron `server_grace_check` | LifecycleWorker |
+| R9 | ORM insert guard on cost_logs | CostLogger service |
+| R10 | Admin-only route decorators | Admin router |
 
 ---
 
@@ -1117,25 +1193,49 @@ Day 1 unpaid: `status = grace`, normal service, banner. Day 8: warning in custom
 - [x] `ngrok` documented in `backend/README.md` for exposing local `:80/webhook` to Meta
 
 ### Phase 1 — Full Pipeline End-to-End (Weeks 1–3, all runs locally in Docker)
-- [x] **`plans` catalog table + admin CRUD** — schema, model, endpoints and the admin UI (list / view / create / edit / activate / deactivate / hard delete) all done. Plan rows are entered manually per §11.1 + §11.2 after each fresh install; no auto-seeder. Merged 2026-08-02.
-- [ ] Merchant admin upload UI
-- [ ] **`plan_bindings` table + enforcement rules R1, R3, R4, R10 (upload-time and payment-time)**
-- [ ] All six upload gates (G1–G6), with R1 wired into G4
+
+**Pricing infrastructure (three-SKU model — supersedes the old bundled `plans` table)**
+- [x] ~~`plans` catalog table + admin CRUD~~ — **superseded**: initial single-`plans` build (merged 2026-08-02) is being replaced by the three-SKU model below. The existing plans-page UI patterns (list/create/edit/delete modals) will be repurposed for each new catalog table.
+- [ ] **`server_access_tiers` table + admin CRUD + admin UI** (list/create/edit/deactivate/delete)
+- [ ] **`product_packs` table + admin CRUD + admin UI**
+- [ ] **`message_packs` table + admin CRUD + admin UI**
+- [ ] **`page_accounts` table** (one row per page — tracks server_tier, server_paid_until, product_slots_purchased/used, messages_remaining, catalog_status)
+- [ ] **`purchases` audit table** — append-only log of every SKU purchase
+- [ ] **Admin: page-onboarding wizard** that creates page + page_account + records first server-access + product-pack + message-pack purchases in one flow
+- [ ] **Admin: per-page "buy for merchant" endpoints** to record additional pack purchases
+- [ ] Enforcement rule **R1** (server access must be current) — middleware/AccountGuard
+- [ ] Enforcement rule **R2** (product slot check) — UploadService
+- [ ] Enforcement rule **R3** (message balance hard cutoff) — MessageDispatcher (webhook)
+- [ ] Enforcement rules **R4 & R5** (purchase prerequisites) — PurchaseService
+- [ ] Enforcement rule **R6** (message packs stack) — PurchaseService
+- [ ] Enforcement rule **R7** (catalog lifecycle daily cron: messages_depleted → 90-day → hard-delete)
+- [ ] Enforcement rule **R8** (server grace-period daily cron: 30-day → hard-delete + void packs)
+- [ ] Enforcement rule **R9** (cost_logs NOT NULL page_id FK)
+- [ ] **Page-owner dashboard** — "My Account" page showing server tier + paid_until, product_slots_used/purchased, messages_remaining, purchase history, top-up buttons
+
+**Upload pipeline**
+- [ ] All six upload gates (G1–G6), with R2 wired into the row-validation step
 - [ ] **Tiktoken pre-flight guards in Phase U4 and Phase U5 (dynamic batch packing, safe truncation, oversized-input escalation)**
 - [ ] **`failed_products` table + admin panel review UI + inline edit-and-retry flow**
 - [ ] LLM enrichment (dynamic batch, default 2) with Tenacity retries
 - [ ] **Embedding generation + pgvector HNSW index — from day one**
-- [ ] `cost_logs` table with `page_id` + `plan_binding_id` on every row (R10)
+- [ ] `cost_logs` table with `page_id` on every row (R9)
+
+**Search + recommender**
 - [ ] Postgres FTS with weighted `tsvector`
 - [ ] pgvector cosine search
 - [ ] RRF fusion of FTS + vector
 - [ ] LLM listwise reranker
 - [ ] Business ranking rule (S4.5: top-5 by relevance, then price DESC)
 - [ ] Confidence gate + varied response formatting
-- [ ] Meta webhook wiring — every message enforces R2 (soft ceiling, overflow degradation)
+
+**Messaging + logging**
+- [ ] Meta webhook wiring — every message enforces R3 (hard cutoff at balance = 0)
 - [ ] **`customers` table + auto-upsert on every inbound message; Graph API name/locale fetch on first-seen**
 - [ ] **File-based logging infrastructure**: `logs/costs/YYYY-MM-DD.jsonl` (daily rotate) + `logs/pages/{page_id}/customers/{psid}.jsonl` (per-customer, size-rotated) + `logs/pages/{page_id}/system.jsonl`; gitignored, `chmod 640`
 - [ ] **Merchant admin "Customers" tab** with required page dropdown, filter/search, click-through to full JSONL conversation history
+
+**Ship**
 - [ ] **Ship to production (AWS EC2 single-box layout, section 2C).**
 
 ### Phase 2 — Plan Lifecycle + Recommender + Cache (Week 4)
@@ -1185,10 +1285,10 @@ Day 1 unpaid: `status = grace`, normal service, banner. Day 8: warning in custom
 2. **Six validation gates** (G1–G6) from file open → row check → cost consent → enrichment → embedding → atomic DB commit. Bad rows never poison the batch; bad batches never poison the upload.
 3. **Embeddings from day one** (no "no-embeddings" version). `text-embedding-3-small` (1536 dims) in pgvector HNSW.
 4. **Every message: intent → FTS + pgvector → RRF → LLM rerank → varied reply + 3 "you may also like".** Per-message cost ~0.05 BDT after Redis cache.
-5. **Pricing rebuilt for volume:** Starter 3,999 / Growth 7,999 / Business 14,999 BDT — with 3K/6K/10K minimum profit targets. Flex-swap flavor lets merchants trade products for messages inside the same tier.
-6. **Fair-use ceiling degrades response formatting instead of cutting service** — protects margin from viral pages, honest to the "unlimited" marketing.
-7. **100K-merchant target math checks out:** ~320–420 M BDT/month profit at realistic tier mixes.
-8. **Every page is bound to exactly one plan** (`plan_bindings` table) — no plan means no bot. Ten enforcement rules (R1–R10) cover: hard cap on over-uploads (R1), graceful message overflow (R2), flex bonus for unused product quota (R3), one-page-one-plan (R4), immediate upgrades / next-cycle downgrades (R5), grace-to-hard-delete lifecycle (R6), downgrade blocked if catalog too big (R7), flavor swap on cycle boundary only (R8), no bonus carryover (R9), every cost row tagged with `plan_binding_id` for per-page P&L (R10).
+5. **Pricing = three separate SKUs** (section 11): monthly **Server Access** (Basic 650 / Growth 1,000 / Pro 1,750 BDT — mandatory recurring), **Product Packs** (150/250/1000/1500 BDT for 50/100/500/1000 slots — one-time), and **Message Packs** (850–22,000 BDT for 5K–200K messages — one-time, stackable, never self-expire). Bangladesh anchor: every merchant profile costs less than hiring a moderator.
+6. **Message balance is a HARD cutoff at 0** — no soft ceiling, no hidden throttling. Bot either has credits or it doesn't. This is what makes "pay for what you use" honest.
+7. **100K-merchant target math:** ~302 M BDT/month profit at realistic 60/30/10 mix; per-customer projections at 1/20/100/1000/100K in section 11.6.
+8. **Every page has one `page_accounts` row** — tracks server tier + paid_until + product slots used/purchased + running message balance. Every SKU purchase writes a `purchases` audit row. Ten enforcement rules (R1–R10, section 12.3) cover: server access required (R1), product slot check on upload (R2), message balance hard cutoff (R3), no message pack without products (R4), no product pack without server access (R5), message packs stack (R6), 90-day catalog auto-delete when messages depleted (R7), 30-day server grace then wipe (R8), every cost row tagged with page_id (R9), SKU catalogs are admin-only (R10).
 9. **Business ranking rule (S4.5):** after the reranker gives us 10 candidates, we return the top 5 by relevance sorted by **price descending** — maximises merchant margin per sale without ever showing an irrelevant product. Adds < 1 ms, 0 BDT.
 10. **Infra starts as one EC2 box** (FastAPI + Postgres + Redis co-located), graduates to RDS at ~100 merchants, ElastiCache at ~1,000. **No S3** — uploaded files go straight to Postgres and are discarded. Merchants who cancel just re-upload; expired accounts (90+ days unpaid) are hard-deleted, not archived.
 11. **Two-stage architecture:** local dev runs entirely in Docker Compose (`pgvector/pgvector:pg16` + `redis:7-alpine` + our FastAPI image) — no AWS account needed to build or test end-to-end. Production is the same Dockerfile with different env vars pointing at AWS-managed services. See section 2A vs 2C.
