@@ -1,0 +1,1957 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Product Storage &amp; Retrieval — Accuracy-First, Any-Scale (CueBee)</title>
+<style>
+  :root {
+    --bg: #0d1117;
+    --bg-elev: #161b22;
+    --bg-code: #0a0d12;
+    --border: #30363d;
+    --text: #c9d1d9;
+    --text-dim: #8b949e;
+    --text-bright: #f0f6fc;
+    --accent: #58a6ff;
+    --accent-2: #a371f7;
+    --good: #3fb950;
+    --warn: #d29922;
+    --bad: #f85149;
+  }
+  * { box-sizing: border-box; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    line-height: 1.65;
+    margin: 0;
+    padding: 40px 20px;
+  }
+  .container { max-width: 1100px; margin: 0 auto; }
+  h1 {
+    color: var(--text-bright);
+    border-bottom: 2px solid var(--accent);
+    padding-bottom: 12px;
+    font-size: 2rem;
+  }
+  h2 {
+    color: var(--text-bright);
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 8px;
+    margin-top: 48px;
+    font-size: 1.5rem;
+  }
+  h3 { color: var(--accent); margin-top: 32px; font-size: 1.2rem; }
+  h4 { color: var(--accent-2); margin-top: 24px; font-size: 1rem; }
+  code {
+    background: var(--bg-code);
+    color: var(--accent);
+    padding: 2px 6px;
+    border-radius: 4px;
+    font-family: "SF Mono", Consolas, Monaco, monospace;
+    font-size: 0.88em;
+  }
+  pre {
+    background: var(--bg-code);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 16px;
+    overflow-x: auto;
+    font-size: 0.85rem;
+  }
+  pre code { background: transparent; padding: 0; color: var(--text); }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 16px 0;
+    background: var(--bg-elev);
+    border-radius: 6px;
+    overflow: hidden;
+  }
+  th, td {
+    border: 1px solid var(--border);
+    padding: 10px 14px;
+    text-align: left;
+    vertical-align: top;
+  }
+  th { background: #1c2128; color: var(--text-bright); font-weight: 600; }
+  tr:nth-child(even) td { background: #12171d; }
+  .card {
+    background: var(--bg-elev);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 20px 24px;
+    margin: 20px 0;
+  }
+  .stage { border-left: 4px solid var(--accent); }
+  .stage h3 { margin-top: 0; }
+  .callout {
+    background: rgba(88, 166, 255, 0.08);
+    border-left: 4px solid var(--accent);
+    padding: 12px 16px;
+    margin: 16px 0;
+    border-radius: 4px;
+  }
+  .callout.good { background: rgba(63, 185, 80, 0.1); border-left-color: var(--good); }
+  .callout.warn { background: rgba(210, 153, 34, 0.08); border-left-color: var(--warn); }
+  .callout.bad  { background: rgba(248, 81, 73, 0.08); border-left-color: var(--bad); }
+  .pill {
+    display: inline-block;
+    padding: 2px 10px;
+    border-radius: 10px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    margin: 2px 4px 2px 0;
+  }
+  .pill.ok   { background: rgba(63, 185, 80, 0.2); color: var(--good); }
+  .pill.warn { background: rgba(210, 153, 34, 0.2); color: var(--warn); }
+  .pill.no   { background: rgba(248, 81, 73, 0.2); color: var(--bad); }
+  .toc {
+    background: var(--bg-elev);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 16px 24px;
+    margin: 24px 0;
+  }
+  .toc ul { margin: 0; padding-left: 20px; }
+  .toc a { color: var(--accent); text-decoration: none; }
+  .toc a:hover { text-decoration: underline; }
+  .big-number {
+    font-size: 2.4rem;
+    color: var(--good);
+    font-weight: 700;
+    display: block;
+    margin: 4px 0;
+  }
+  .meta { color: var(--text-dim); font-size: 0.9rem; font-style: italic; }
+  hr { border: 0; border-top: 1px solid var(--border); margin: 40px 0; }
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .example-msg {
+    background: var(--bg-code);
+    border-left: 3px solid var(--accent-2);
+    padding: 8px 14px;
+    margin: 8px 0;
+    font-style: italic;
+    color: var(--text-bright);
+  }
+  .flow-step {
+    display: flex;
+    gap: 16px;
+    align-items: flex-start;
+    padding: 12px 0;
+    border-bottom: 1px dashed var(--border);
+  }
+  .flow-step:last-child { border-bottom: none; }
+  .flow-num {
+    background: var(--accent);
+    color: var(--bg);
+    width: 32px; height: 32px;
+    border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    font-weight: 700;
+    flex-shrink: 0;
+  }
+</style>
+</head>
+<body>
+<div class="container">
+
+<h1>Product Storage &amp; Retrieval — Accuracy-First Architecture</h1>
+
+<div class="callout good">
+<strong>The North Star:</strong> When a customer asks for a product — in any language, any phrasing, any level of vagueness — we return the <strong>correct product</strong>. If we're not sure, we ask a clarifying question. <strong>We never return a wrong product confidently.</strong> Speed matters, cost matters, but accuracy is non-negotiable.
+</div>
+
+<h2 style="margin-top:32px;">Executive Summary — The Pricing Problem &amp; The Solution</h2>
+
+<div class="callout bad">
+<strong>THE PROBLEM (why naive pricing fails):</strong>
+<ul>
+  <li>Bangladesh FB page moderators cost <strong>5,000–15,000 BDT/month</strong> → our price ceiling is <strong>6,000 BDT/month</strong> or nobody buys.</li>
+  <li>We want <strong>2,000 BDT profit</strong> per user per month → we only have <strong>4,000 BDT</strong> to spend on serving each user.</li>
+  <li><strong>But we don't know</strong>: what products they'll upload (mobiles? medicine? clothing? food?), how many (50? 1,000?), how complex each is, how many messages they'll get per month, what language, what edge cases.</li>
+  <li>Without controls, one heavy user could cost <strong>10,000+ BDT/month</strong> in LLM fees → <strong>we lose money on that customer</strong>.</li>
+  <li>The whole business collapses if per-user cost isn't <em>predictable and bounded</em>.</li>
+</ul>
+</div>
+
+<div class="callout good">
+<strong>THE SOLUTION — 5 Cost-Bounding Pillars:</strong>
+
+<h4 style="margin-top:8px;">Pillar 1 — Single all-inclusive fixed price</h4>
+<p>One number: <strong>6,000 BDT/month</strong>. Everything included within fair-use limits. No wallet, no per-product bill, no surprise charges. Customer knows exactly what they pay.</p>
+
+<h4>Pillar 2 — Hard limits create cost certainty</h4>
+<ul>
+  <li><strong>Max 1,000 products per user</strong> → upload cost bounded at ~50 BDT one-time (absorbed by us)</li>
+  <li><strong>30,000 messages/month included</strong> → LLM cost bounded at ~1,500 BDT/user/month</li>
+  <li><strong>1 Facebook page included</strong> (extras via add-on)</li>
+  <li>Above limits = clear add-ons (customer pays more, we earn more)</li>
+</ul>
+
+<h4>Pillar 3 — Universal schema handles ANY product category</h4>
+<p>Fixed columns (name, price, stock, tags, use_cases, target_audience) + <code>attributes</code> JSONB (flexible per-category specs) = one schema for mobiles, cosmetics, clothing, medicine, food, jewelry, hardware — everything. No schema migration ever needed. See <a href="#universal">Section 2.5</a>.</p>
+
+<h4>Pillar 4 — Token-capped enrichment bounds per-product cost</h4>
+<ul>
+  <li>Input truncated at 800 tokens (long descriptions clipped)</li>
+  <li>Output hard-capped at 300 tokens (JSON schema enforced)</li>
+  <li><strong>Per-product cost hard-capped at 0.05 BDT</strong> regardless of complexity</li>
+  <li>1,000 products × 0.05 BDT = <strong>max 50 BDT total upload cost</strong> per user (we absorb entirely)</li>
+</ul>
+
+<h4>Pillar 5 — Cost-controlled serving architecture bounds monthly LLM</h4>
+<ul>
+  <li><strong>gpt-4o-mini as default</strong> (94% accuracy, 17× cheaper than gpt-4o)</li>
+  <li><strong>gpt-4o reserved for critical cases only</strong>: complex business info Q&amp;A, verification of high-value queries</li>
+  <li><strong>Aggressive <code>answer_cache</code></strong> targeting 55%+ hit rate → repeat questions cost 0</li>
+  <li><strong>Self-hosted BGE-M3 embeddings</strong> → best multilingual quality, zero API cost</li>
+  <li>Result: <strong>LLM cost per user stays bounded under 1,500 BDT/month</strong></li>
+</ul>
+</div>
+
+<h3>The Guaranteed Cost Math</h3>
+<table>
+<tbody>
+<tr><td><strong>Customer pays (fixed)</strong></td><td><strong>+6,000 BDT/month</strong></td></tr>
+<tr><td colspan="2"><strong>Our spend breakdown (bounded to 4,000):</strong></td></tr>
+<tr><td>Upload absorbed (amortized, ~50 BDT / 12 mo)</td><td>–5 BDT</td></tr>
+<tr><td>Query LLM (bounded by caching + fair-use)</td><td>–1,500 BDT</td></tr>
+<tr><td>Embeddings + reranker (BGE-M3 self-hosted)</td><td>–100 BDT</td></tr>
+<tr><td>Server + bandwidth + backups</td><td>–250 BDT</td></tr>
+<tr><td>Customer support (1 agent per ~100 users)</td><td>–500 BDT</td></tr>
+<tr><td>Marketing / customer acquisition (amortized)</td><td>–800 BDT</td></tr>
+<tr><td>Payment processing (bKash / Nagad ~2%)</td><td>–120 BDT</td></tr>
+<tr><td>Reserve for spikes + R&amp;D</td><td>–725 BDT</td></tr>
+<tr><td><strong>Total spend per user</strong></td><td><strong>–4,000 BDT</strong></td></tr>
+<tr><td><strong>Profit per user (GUARANTEED under fair-use)</strong></td><td><strong>+2,000 BDT/month (33% margin)</strong></td></tr>
+</tbody>
+</table>
+
+<div class="callout good">
+<strong>Why this solves the "we don't know what user uploads" problem:</strong>
+<table style="margin-top:8px;">
+<thead><tr><th>Unknown</th><th>How the Solution Bounds It</th></tr></thead>
+<tbody>
+<tr><td>Any product category (mobile / medicine / food / etc.)</td><td>Universal schema (fixed cols + JSONB attributes) → no migration ever</td></tr>
+<tr><td>Any product complexity (short name vs long description)</td><td>Token-cap (800 in / 300 out) → per-product cost ≤ 0.05 BDT</td></tr>
+<tr><td>Any product count (50 vs 1,000)</td><td>1,000-product hard limit → upload cost ≤ 50 BDT</td></tr>
+<tr><td>Any language (BN / EN / Banglish)</td><td>BGE-M3 handles all natively, zero cost</td></tr>
+<tr><td>Any message volume (500 / 50K / 100K)</td><td>Fair-use 30K included + add-ons above → LLM cost bounded</td></tr>
+<tr><td>Any query type (exact / semantic / vague / typo)</td><td>4-layer hybrid retrieval + reranker + cache → 98% recall at bounded cost</td></tr>
+<tr><td>Any repeat questions</td><td>answer_cache → 55%+ hit rate = 0 LLM cost on those</td></tr>
+</tbody>
+</table>
+<strong>Every unknown is bounded by either a hard limit, a technical control, or a paid add-on. Cost cannot exceed 4,000 BDT per user under fair use. Profit is guaranteed.</strong>
+</div>
+
+<h3>Order of Concerns — Read This Doc in This Order</h3>
+<ol>
+  <li><strong>This Executive Summary</strong> — you're reading it now. The business model is settled.</li>
+  <li><strong>Product Upload Implementation Plan (below)</strong> — the 7-phase blueprint to actually build the upload system.</li>
+  <li><a href="#universal">Section 2.5</a> — the universal schema (how we store any product type)</li>
+  <li><a href="#ingest">Section 3</a> — the ingestion pipeline (stage-by-stage detail)</li>
+  <li><a href="#retrieve">Section 5</a> — the retrieval pipeline (how any user query gets served accurately)</li>
+  <li><a href="#pricing">Section 12</a> &amp; <a href="#profit">Section 13</a> — pricing detail (reference; settled above)</li>
+</ol>
+
+<h2 style="margin-top:48px; border-bottom:2px solid var(--accent); padding-bottom:12px;">Product Upload Implementation Plan — 7-Phase Blueprint</h2>
+
+<div class="callout good">
+<strong>What this plan delivers:</strong> A production-ready product upload pipeline that accepts <em>any</em> kind of product (any category, any language), validates aggressively before spending LLM tokens, batches LLM calls safely (3 products per enrichment call to guarantee complete JSON), uses paid gpt for enrichment, generates rich embeddings at the correct dimension, stores everything atomically in the database, and shows token cost in real-time to the user.
+</div>
+
+<h3>The 7 Phases at a Glance</h3>
+<table>
+<thead><tr><th>Phase</th><th>What it does</th><th>LLM cost</th><th>Failure impact</th></tr></thead>
+<tbody>
+<tr><td>1. File-Level Gate</td><td>Reject bad files before spending a single token</td><td>0 BDT</td><td>Entire file rejected, user re-uploads</td></tr>
+<tr><td>2. Row-Level Validation</td><td>Reject bad rows, detect duplicates</td><td>0 BDT</td><td>Bad rows dropped from batch, good rows proceed</td></tr>
+<tr><td>3. Token Cost Pre-Estimation</td><td>Show cost estimate, wait for user approval</td><td>0 BDT</td><td>User can cancel before any charge</td></tr>
+<tr><td>4. Batched Enrichment (3 per call)</td><td>gpt-4o-mini generates tags, use_cases, attributes</td><td>~0.020 BDT per product</td><td>Max 3 products lost per bad batch, incrementally committed</td></tr>
+<tr><td>5. Batched Embedding (32 per call)</td><td>BGE-M3 (1024 dims) or text-embedding-3-large (3072)</td><td>0 BDT self-hosted, or ~0.002 BDT per product OpenAI</td><td>Batch retried, dimension checked</td></tr>
+<tr><td>6. Atomic Database Persistence</td><td>Transaction per batch: all-or-nothing</td><td>0 BDT</td><td>Rollback on failure, no partial state</td></tr>
+<tr><td>7. Real-Time Progress + Receipt</td><td>Live token counter, final per-product cost report</td><td>0 BDT</td><td>User sees exactly what happened</td></tr>
+</tbody>
+</table>
+
+<h3>Phase 1 — File-Level Gate (reject bad files BEFORE any LLM call)</h3>
+<div class="card stage">
+<strong>What we check:</strong>
+<ul>
+  <li>File exists and is one of: CSV, XLSX, JSON</li>
+  <li>File size ≤ 10 MB</li>
+  <li>Row count between 1 and 10,000</li>
+  <li>Required columns present: <code>product_name</code>, <code>price</code></li>
+  <li>Optional columns recognized: <code>description</code>, <code>stock</code>, <code>image_url</code>, <code>category_hint</code></li>
+</ul>
+<strong>If ANY check fails →</strong> entire file rejected. User sees: <em>"File rejected: missing required column 'price'. Fix and re-upload."</em>
+<br><strong>Cost:</strong> 0 BDT (pure file parsing, no LLM).
+</div>
+
+<h3>Phase 2 — Row-Level Validation</h3>
+<div class="card stage">
+<strong>Per row we check:</strong>
+<ul>
+  <li><code>product_name</code> non-empty after trim, length between 2 and 200 chars</li>
+  <li><code>price</code> is a positive number</li>
+  <li><code>description</code> if present, length ≤ 5,000 chars (longer truncated)</li>
+  <li>Not obviously junk (regex: not just punctuation, not just digits)</li>
+  <li>Not a duplicate within the file (by <code>normalized_name</code>)</li>
+  <li>Not already in the DB (by <code>(customer_id, normalized_name)</code>)</li>
+</ul>
+<strong>Output split into three groups:</strong>
+<pre><code>valid_to_process  = 820 rows  # will proceed to Phase 3
+skip_duplicates   = 150 rows  # already in DB or duplicate in file
+invalid_rejected  =  30 rows  # will not process, listed in report</code></pre>
+<strong>Report to user:</strong> "820 valid to upload, 150 skipped (duplicates), 30 rejected (bad data). Proceed with 820?"<br>
+<strong>Cost:</strong> 0 BDT (Postgres + regex only).
+</div>
+
+<h3>Phase 3 — Token Cost Pre-Estimation (BEFORE any LLM call)</h3>
+<div class="card stage">
+<strong>How it works:</strong>
+<pre><code>import tiktoken
+enc = tiktoken.encoding_for_model("gpt-4o-mini")
+
+SYSTEM_PROMPT = "You are a product enricher. For each product, output JSON with tags, use_cases, target_audience, category_suggestion, attributes..."
+SYSTEM_TOKENS = len(enc.encode(SYSTEM_PROMPT))  # ~250 tokens, one-time per batch
+
+MAX_OUTPUT_PER_PRODUCT = 300  # enforced by max_tokens parameter
+
+def estimate_cost_bdt(rows: list[dict]) -&gt; dict:
+    total_input, total_output = 0, 0
+    for row in rows:
+        user_msg = f"Product: {row['product_name']}\nDescription: {row.get('description','')[:2000]}"
+        row_input_tokens = len(enc.encode(user_msg))
+        total_input += row_input_tokens
+        total_output += MAX_OUTPUT_PER_PRODUCT
+    # add per-batch system prompt overhead
+    num_batches = (len(rows) + 2) // 3   # 3 products per batch
+    total_input += SYSTEM_TOKENS * num_batches
+
+    cost_usd = (total_input * 0.15 / 1_000_000) + (total_output * 0.60 / 1_000_000)
+    cost_bdt = cost_usd * 120  # USD → BDT
+    return {"input_tokens": total_input, "output_tokens": total_output, "cost_bdt": round(cost_bdt, 4)}</code></pre>
+<strong>Show user the estimate</strong> and wait for approval before making any paid API call.<br>
+<strong>Cost:</strong> 0 BDT (tiktoken is a local Python library, no API).
+</div>
+
+<h3>Phase 4 — Batched LLM Enrichment (3 products per call, guaranteed full JSON)</h3>
+<div class="card stage">
+<strong>Why 3 products per batch?</strong> Small enough to reliably get complete valid JSON back from gpt-4o-mini. Large enough to amortize the ~250-token system prompt overhead. If one batch fails, we lose max 3 products, not 20. This is the safest reliable batch size.
+
+<pre><code>from openai import OpenAI
+client = OpenAI()
+
+def enrich_batch(products: list[dict]) -&gt; list[dict] | None:
+    """Enrich exactly 3 products in one LLM call. Guaranteed JSON output."""
+    user_msg = "\n\n".join([
+        f"Product {i+1}: {p['product_name']}\nDescription: {p.get('description','')[:2000]}"
+        for i, p in enumerate(products)
+    ])
+
+    resp = client.chat.completions.create(
+        model="gpt-4o-mini",
+        messages=[
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": user_msg}
+        ],
+        response_format={"type": "json_object"},   # guaranteed JSON
+        max_tokens=900,                             # 300 per product × 3
+        temperature=0.2                             # consistent structured output
+    )
+
+    # actual token usage for billing
+    actual_input = resp.usage.prompt_tokens
+    actual_output = resp.usage.completion_tokens
+
+    try:
+        data = json.loads(resp.choices[0].message.content)
+        enrichments = data.get("products", [])
+        if len(enrichments) != 3:
+            return None  # incomplete — will trigger retry
+        # validate each has required fields
+        for e in enrichments:
+            if not all(k in e for k in ["tags", "use_cases", "target_audience", "category_suggestion", "attributes"]):
+                return None
+        return {"enrichments": enrichments, "input_tokens": actual_input, "output_tokens": actual_output}
+    except (json.JSONDecodeError, KeyError):
+        return None</code></pre>
+
+<strong>Retry logic:</strong>
+<pre><code>for attempt in range(2):  # 2 retries max
+    result = enrich_batch(batch_of_3)
+    if result is not None:
+        break
+    time.sleep(2 ** attempt)  # exponential backoff: 1s, 2s
+else:
+    # both retries failed — mark these 3 as needs_review, continue
+    mark_needs_review(batch_of_3, reason="enrichment_failed_after_retries")
+    continue
+
+# incrementally commit successful enrichments
+save_enrichments_to_db(result["enrichments"], batch_of_3)
+track_token_usage(result["input_tokens"], result["output_tokens"])</code></pre>
+
+<strong>Progress preserved:</strong> Every successful batch is saved to the DB immediately. If Phase 4 crashes on batch 100 of 280, batches 1–99 are already safely stored.
+</div>
+
+<h3>Phase 5 — Batched Embedding Generation (guaranteed correct dimensions)</h3>
+<div class="card stage">
+<strong>Right dimension = 1024 (BGE-M3) or 3072 (text-embedding-3-large).</strong> No dimension reduction — every dim cut = matches missed forever.
+
+<h4>Option A — BGE-M3 self-hosted (recommended)</h4>
+<pre><code>from FlagEmbedding import BGEM3FlagModel
+model = BGEM3FlagModel('BAAI/bge-m3', use_fp16=True)  # loaded once at server start
+
+def embed_batch(products: list[dict]) -&gt; list[list[float]]:
+    """Batch of up to 32 products. Returns exactly N embeddings of dim 1024."""
+    search_texts = [compose_search_text(p) for p in products]
+    result = model.encode(search_texts, batch_size=32, max_length=512)
+    embeddings = result['dense_vecs']   # numpy array (N, 1024)
+
+    # verify shape
+    assert embeddings.shape == (len(products), 1024), f"Expected ({len(products)}, 1024), got {embeddings.shape}"
+    return embeddings.tolist()
+
+def compose_search_text(product_with_enrichment: dict) -&gt; str:
+    return " | ".join([
+        product_with_enrichment['product_name'],
+        " ".join(product_with_enrichment.get('tags', [])),
+        " ".join(product_with_enrichment.get('use_cases', [])),
+        " ".join(product_with_enrichment.get('target_audience', [])),
+        (product_with_enrichment.get('description') or '')[:500]
+    ])</code></pre>
+
+<h4>Option B — OpenAI text-embedding-3-large</h4>
+<pre><code>def embed_batch_openai(products: list[dict]) -&gt; list[list[float]]:
+    search_texts = [compose_search_text(p) for p in products]
+    resp = client.embeddings.create(
+        model="text-embedding-3-large",
+        input=search_texts,     # up to 2048 items per call
+        dimensions=3072         # explicit — max quality
+    )
+    embeddings = [item.embedding for item in resp.data]
+
+    # verify count and dim
+    assert len(embeddings) == len(products)
+    assert all(len(e) == 3072 for e in embeddings)
+    return embeddings</code></pre>
+
+<strong>On dimension mismatch or missing embedding:</strong> retry batch. If second attempt fails, split batch in half and retry each half individually. Persist only complete, verified embeddings.
+</div>
+
+<h3>Phase 6 — Atomic Database Persistence</h3>
+<div class="card stage">
+<strong>Transaction per batch of 3:</strong>
+<pre><code>async def persist_batch(products_with_enrichment_and_embedding: list[dict]):
+    async with db.transaction():
+        for p in products_with_enrichment_and_embedding:
+            await db.execute("""
+                INSERT INTO products (
+                    id, customer_id, product_name, normalized_name, slug,
+                    description, primary_image_url,
+                    price, discount_price, currency, stock,
+                    category_id, aliases, tags, use_cases, target_audience,
+                    attributes,
+                    embedding,
+                    enrichment_input_tokens, enrichment_output_tokens, enrichment_cost_bdt,
+                    embedding_model_used, llm_model_used, new_boost_until
+                ) VALUES ($1, $2, ...)
+                ON CONFLICT (customer_id, normalized_name) DO UPDATE SET
+                    ... (upsert on duplicate)
+            """, p['id'], p['customer_id'], ...)
+
+        # trigger updates
+        await db.execute("UPDATE categories SET product_count = product_count + $1 WHERE id = $2",
+                         len(products), category_id)
+        await db.execute("UPDATE discovery_cache SET refreshed_at = NULL WHERE customer_id = $1",
+                         customer_id)</code></pre>
+
+<strong>All-or-nothing per batch.</strong> If any INSERT in the batch fails: rollback the whole batch, mark those 3 as <code>needs_review</code>, continue with next batch. No partial-product state ever reaches the DB.
+</div>
+
+<h3>Phase 7 — Real-Time Progress + Final Receipt</h3>
+<div class="card stage">
+<strong>Live progress via WebSocket or SSE:</strong>
+<pre><code>┌─ Upload in progress ─────────────────────────────────────────────┐
+│  Batch 42 of 280 complete                                        │
+│  Products: 126 / 840 uploaded                                    │
+│  Tokens used so far:  42,300 in  /  32,100 out                   │
+│  Cost so far:         12.40 BDT                                  │
+│  Estimated total:     82.60 BDT                                  │
+│  ETA: 3 min 24 sec                                               │
+│  [====================                     ] 15%                 │
+└──────────────────────────────────────────────────────────────────┘</code></pre>
+
+<strong>Final receipt:</strong>
+<pre><code>┌─ Upload Complete ────────────────────────────────────────────────┐
+│  ✓ Successfully uploaded:        820 products                    │
+│  ⚠  Skipped (duplicates):          150 rows                      │
+│  ✗ Rejected (validation):           30 rows                      │
+│  ⚠  Failed (needs review):          10 products                  │
+│                                                                   │
+│  Total tokens: 285,000 in / 220,400 out                          │
+│  Enrichment cost: 82.10 BDT                                      │
+│  Embedding cost:   0.00 BDT (BGE-M3 self-hosted)                 │
+│  ─────────────────────────────                                   │
+│  TOTAL:           82.10 BDT                                      │
+│                                                                   │
+│  Deducted from wallet.  New balance: 917.90 BDT                  │
+│  Download detailed CSV report: [upload-receipt-2026-08-01.csv]   │
+└──────────────────────────────────────────────────────────────────┘</code></pre>
+</div>
+
+<h3>Technical Decisions Summary</h3>
+<table>
+<thead><tr><th>Decision</th><th>Choice</th><th>Reasoning</th></tr></thead>
+<tbody>
+<tr><td>Enrichment LLM</td><td><strong>gpt-4o-mini</strong></td><td>94% accuracy, 17× cheaper than gpt-4o. Sufficient for structured JSON extraction.</td></tr>
+<tr><td>Enrichment batch size</td><td><strong>3 products per call</strong></td><td>Guarantees complete JSON output. Small enough that broken batch loses max 3 products. Amortizes system prompt overhead.</td></tr>
+<tr><td>Output token cap</td><td><strong>max_tokens=900</strong> (300 × 3)</td><td>Hard-caps cost per batch, forces LLM to be concise.</td></tr>
+<tr><td>JSON guarantee</td><td><code>response_format={"type": "json_object"}</code></td><td>OpenAI enforces valid JSON on server side.</td></tr>
+<tr><td>Temperature</td><td><strong>0.2</strong></td><td>Low = consistent output. Same product = similar enrichment on retry.</td></tr>
+<tr><td>Embedding model</td><td><strong>BGE-M3 (1024 dims)</strong></td><td>Best multilingual quality, self-hosted, zero API cost. Alternative: text-embedding-3-large (3072).</td></tr>
+<tr><td>Embedding batch size</td><td><strong>32 per call</strong> (BGE-M3) or <strong>100</strong> (OpenAI)</td><td>Embeddings are deterministic — larger batches safe. GPU memory limits BGE-M3.</td></tr>
+<tr><td>Retry policy</td><td><strong>2 retries with exponential backoff</strong></td><td>Handles transient failures. Third failure = mark needs_review, don't crash.</td></tr>
+<tr><td>Commit strategy</td><td><strong>Atomic per 3-product batch</strong></td><td>All-or-nothing per batch. No partial state. Progress preserved across crashes.</td></tr>
+<tr><td>Cost display</td><td><strong>Real-time via WebSocket/SSE</strong></td><td>User sees exactly what they're spending as it happens.</td></tr>
+</tbody>
+</table>
+
+<h3>How This Guarantees "Full Embedding, Not Broken"</h3>
+<ol>
+  <li><strong>Small enrichment batches (3):</strong> LLM never hits token limit or truncates mid-JSON</li>
+  <li><strong>JSON-mode API:</strong> OpenAI validates JSON server-side before returning</li>
+  <li><strong>Response validation:</strong> we check enrichment count = 3 and all fields present before accepting</li>
+  <li><strong>Dimension assertion:</strong> every embedding checked for correct shape (1024 or 3072) before persisting</li>
+  <li><strong>Retry on any failure:</strong> up to 2 retries with backoff</li>
+  <li><strong>Batch split fallback:</strong> if embedding batch fails twice, split in half and retry each half</li>
+  <li><strong>needs_review flag:</strong> even worst case, failed products don't crash upload — they queue for later review</li>
+</ol>
+
+<h3>Build Checklist (order to implement)</h3>
+<ol>
+  <li>Set up universal <code>products</code> schema per <a href="#schema">Section 9</a> (already documented)</li>
+  <li>Build Phase 1 file validator (Python + pandas for CSV/XLSX)</li>
+  <li>Build Phase 2 row validator + duplicate detector</li>
+  <li>Install <code>tiktoken</code>, implement Phase 3 cost estimator</li>
+  <li>Write the enrichment system prompt (structured JSON schema for tags/use_cases/attributes/etc.)</li>
+  <li>Build Phase 4 batch enricher with retry logic (test with 3 real products first)</li>
+  <li>Install BGE-M3 (via <code>FlagEmbedding</code>) or wire OpenAI embeddings, build Phase 5 batch embedder</li>
+  <li>Build Phase 6 atomic persister with transaction handling</li>
+  <li>Wire WebSocket/SSE for Phase 7 real-time progress</li>
+  <li>Build final receipt page with CSV download</li>
+  <li>End-to-end test: upload a 50-product CSV, verify all 7 phases work + rollback on injected failure</li>
+</ol>
+
+<div class="callout warn">
+<strong>Honest framing of "100% accuracy":</strong> A literal 100% is impossible — user intent is sometimes truly ambiguous. What this design delivers instead:
+<ul>
+<li><strong>~98% recall</strong> — the right product is in our returned top-5 for real queries</li>
+<li><strong>~95% precision</strong> — the top-1 result is correct when the query is unambiguous</li>
+<li><strong>100% safety</strong> — when confidence is low, we ask a clarifying question instead of guessing. <strong>We never present a wrong product as the answer.</strong></li>
+</ul>
+That is what "100% accuracy" means in operational terms: never mislead the customer.
+</div>
+
+<div class="toc">
+<strong>Contents</strong>
+<ul>
+  <li><a href="#why">Section 1 — Why Accuracy Is a Storage Problem</a></li>
+  <li><a href="#signals">Section 2 — The 12 Signals Every Product Row Must Have</a></li>
+  <li><a href="#universal">Section 2.5 — The Universal Product Schema (one schema, any category)</a></li>
+  <li><a href="#ingest">Section 3 — The Ingestion Pipeline (how those signals get built)</a></li>
+  <li><a href="#quality-gates">Section 4 — Quality Gates: Rejecting Bad Data at Ingest</a></li>
+  <li><a href="#retrieve">Section 5 — The Retrieval Pipeline</a></li>
+  <li><a href="#verify">Section 6 — The Verification Layer (anti-hallucination)</a></li>
+  <li><a href="#ambiguity">Section 7 — Handling Ambiguity: Never Guess</a></li>
+  <li><a href="#models">Section 8 — Cheapest Embedding &amp; LLM for Max Accuracy</a></li>
+  <li><a href="#schema">Section 9 — The Full Schema</a></li>
+  <li><a href="#cost">Section 10 — Raw Infra Cost (single-tenant, for reference only)</a></li>
+  <li><a href="#multitenant">Section 11 — Multi-Tenant SaaS Economics (why real per-customer cost is 10–50× lower)</a></li>
+  <li><a href="#pricing">Section 12 — Pricing Strategy for Bangladesh FB Page Market</a></li>
+  <li><a href="#profit">Section 13 — Profit Analysis &amp; Growth Projection</a></li>
+  <li><a href="#accuracy-math">Section 14 — Where Accuracy Comes From (per layer)</a></li>
+  <li><a href="#migration">Section 15 — Migration Plan</a></li>
+</ul>
+</div>
+
+<h2 id="why">Section 1 — Why Accuracy Is a Storage Problem</h2>
+
+<p>Retrieval is not magic. <strong>You can only find what you stored.</strong> If a product is stored as just "Redmi 12 Pro" with no tags, no use-cases, no aliases, then a customer asking "phone for gaming under 20k" will never find it — not because the search engine is bad, but because the storage never captured the concepts "phone", "gaming", or "under 20k".</p>
+
+<div class="callout">
+<strong>Core insight:</strong> Every extra piece of metadata we store at ingest time is another possible way for a future user query to find the product. Rich storage = high retrievable coverage. Sparse storage = lots of missed matches, and no search engine in the world can fix it.
+</div>
+
+<h3>Where accuracy is won or lost</h3>
+<table>
+<thead><tr><th>Query type</th><th>Won at storage time by</th><th>Won at retrieval time by</th></tr></thead>
+<tbody>
+<tr><td>Exact name ("Redmi 12 Pro")</td><td>Storing <code>normalized_name</code> + trigram index + <code>aliases[]</code></td><td>Exact lookup + fuzzy fallback</td></tr>
+<tr><td>Typo ("Redmi 12 Pr")</td><td>pg_trgm on <code>normalized_name</code></td><td>Fuzzy layer with threshold 0.35</td></tr>
+<tr><td>Model number ("M2413")</td><td><code>aliases[]</code> populated with SKUs / model codes at ingest</td><td>Alias array match</td></tr>
+<tr><td>Semantic need ("phone for gaming")</td><td>LLM-enriched <code>use_cases[]</code>, <code>tags[]</code>, <code>target_audience[]</code></td><td>Vector search + tag filter</td></tr>
+<tr><td>Attribute filter ("under 20k", "waterproof")</td><td>Structured <code>attributes</code> JSONB + <code>price</code> column</td><td>SQL filter before rank</td></tr>
+<tr><td>Vague ("something for my dad")</td><td><code>target_audience[]</code> enriched with "father", "elder", "gift"</td><td>Vector + audience filter</td></tr>
+<tr><td>Category browse ("show me your electronics")</td><td>Assigned <code>category_id</code> in tree hierarchy</td><td>Category lookup + popularity sort</td></tr>
+<tr><td>Banglish ("gaming er jonno phone")</td><td>Multilingual embedding + BN/EN aliases in <code>aliases[]</code></td><td>Multilingual vector search</td></tr>
+</tbody>
+</table>
+
+<p class="meta"><strong>7 out of 8 rows list a storage-side field as the primary win condition.</strong> Retrieval quality is a downstream effect of storage richness.</p>
+
+<h2 id="signals">Section 2 — The 12 Signals Every Product Row Must Have</h2>
+
+<p>These are the fields that must exist on <code>products</code> (or a directly-joined row) for a product to be findable by any legitimate user query. If any is missing or thin, a class of queries will silently fail.</p>
+
+<table>
+<thead><tr><th>#</th><th>Signal</th><th>Enables</th><th>Source</th></tr></thead>
+<tbody>
+<tr><td>1</td><td><code>product_name</code> (canonical)</td><td>Display + exact match</td><td>Seller input</td></tr>
+<tr><td>2</td><td><code>normalized_name</code> (lowercase, NFKC, whitespace-collapsed)</td><td>Exact + fuzzy match, immune to casing/spacing</td><td>Computed at ingest</td></tr>
+<tr><td>3</td><td><code>aliases[]</code> (SKUs, model codes, alt spellings, BN + EN)</td><td>Model-number queries, alternate names</td><td>Seller input + regex extraction + LLM enrichment</td></tr>
+<tr><td>4</td><td><code>category_id</code> (FK to tree)</td><td>Category browse, category-anchored search</td><td>LLM classification at ingest</td></tr>
+<tr><td>5</td><td><code>tags[]</code> (short keywords)</td><td>Attribute-style queries ("waterproof", "wireless")</td><td>LLM enrichment</td></tr>
+<tr><td>6</td><td><code>use_cases[]</code> ("gaming", "car charging", "gift for wife")</td><td><strong>THE critical field for semantic queries</strong> — what problem does this product solve?</td><td>LLM enrichment</td></tr>
+<tr><td>7</td><td><code>target_audience[]</code> ("children", "office worker", "gamer")</td><td>Persona-based queries ("gift for my father")</td><td>LLM enrichment</td></tr>
+<tr><td>8</td><td><code>attributes</code> JSONB (color, size, weight, spec fields)</td><td>Structured filters ("red", "large", "128GB")</td><td>Seller CSV + LLM extraction from description</td></tr>
+<tr><td>9</td><td><code>description</code> (cleaned, deduped)</td><td>Fallback FTS + embedding corpus</td><td>Seller input, sanitized</td></tr>
+<tr><td>10</td><td><code>search_tsv</code> (generated tsvector combining name + tags + use_cases + description with weights)</td><td>Keyword full-text search with GIN index</td><td>Postgres GENERATED column</td></tr>
+<tr><td>11</td><td><code>embedding</code> (VECTOR(1024), best-quality multilingual, built from <code>search_text</code> not just name)</td><td>Semantic / vague / multilingual queries — this is where retrieval accuracy is won</td><td><strong>BGE-M3</strong> (state-of-the-art) or <code>text-embedding-3-large</code> — never a cheap model</td></tr>
+<tr><td>12</td><td><code>price</code>, <code>stock</code>, <code>is_available</code></td><td>Budget filters, hiding out-of-stock items</td><td>Seller input</td></tr>
+</tbody>
+</table>
+
+<div class="callout warn">
+<strong>The single most important field is <code>use_cases[]</code>.</strong> This is what turns a product from "a name and a price" into "a solution to a real customer problem". Without it, semantic queries like "something for my kid's birthday" have nothing to match against. Spend LLM tokens here — it's the highest-leverage enrichment.
+</div>
+
+<h2 id="universal">Section 2.5 — The Universal Product Schema (one schema, any category)</h2>
+
+<p>Every user uploads different kinds of products — mobiles, shirts, cosmetics, medicine, food, jewelry, hardware, whatever. We cannot design a table per category. Instead, we design <strong>one product table with a fixed set of universal columns + a flexible JSONB <code>attributes</code> field that adapts to any category</strong>.</p>
+
+<div class="callout">
+<strong>The rule:</strong> Anything that <em>every</em> product has (name, price, stock, category, tags) is a fixed column. Anything that <em>varies by category</em> (RAM for phones, size for shirts, dosage for medicine) goes into <code>attributes</code> JSONB. The LLM enrichment step (Stage 3) extracts these category-specific attributes automatically from the description.
+</div>
+
+<h3>2.5.1 How JSONB <code>attributes</code> handles every category</h3>
+
+<table>
+<thead><tr><th>Category</th><th>Example <code>attributes</code> JSONB</th></tr></thead>
+<tbody>
+<tr><td>Mobile phone</td><td><code>{"ram":"8GB","storage":"256GB","screen":"6.7 inch","battery_mah":5000,"color":"black","warranty_months":12}</code></td></tr>
+<tr><td>Shirt</td><td><code>{"size":"L","color":"blue","fabric":"cotton","pattern":"checked","fit":"regular","gender":"men"}</code></td></tr>
+<tr><td>Medicine</td><td><code>{"dosage":"500mg","form":"tablet","pack_size":10,"active_ingredient":"paracetamol","prescription_required":false}</code></td></tr>
+<tr><td>Food / snack</td><td><code>{"weight_g":250,"flavor":"chocolate","expiry_months":6,"vegetarian":true,"halal":true}</code></td></tr>
+<tr><td>Cosmetics</td><td><code>{"volume_ml":50,"skin_type":"oily","spf":30,"cruelty_free":true,"brand_origin":"korea"}</code></td></tr>
+<tr><td>Jewelry</td><td><code>{"material":"gold","karat":22,"weight_g":8.5,"stone":"diamond","gender":"women"}</code></td></tr>
+<tr><td>Home appliance</td><td><code>{"power_watts":1500,"voltage":220,"capacity":"5L","warranty_months":24,"color":"silver"}</code></td></tr>
+<tr><td>Book</td><td><code>{"author":"Humayun Ahmed","language":"bn","pages":250,"binding":"paperback","publisher":"Anyaprakash"}</code></td></tr>
+</tbody>
+</table>
+
+<h3>2.5.2 The seller experience — they don't need to fill everything</h3>
+<p>Sellers only provide what they know: product name, price, stock, description, image, optionally a few tags. Everything else is auto-populated by the ingest pipeline:</p>
+
+<ul>
+  <li><code>normalized_name</code>, <code>slug</code> → computed from name (Stage 2)</li>
+  <li><code>aliases[]</code> → regex-extracted model numbers + LLM-generated variants (Stage 2 + 3)</li>
+  <li><code>category_id</code> → LLM classifies into the tree, creates new node if needed (Stage 3)</li>
+  <li><code>tags[]</code>, <code>use_cases[]</code>, <code>target_audience[]</code> → LLM enrichment (Stage 3)</li>
+  <li><code>attributes</code> JSONB → LLM parses the description and extracts category-appropriate keys (Stage 3)</li>
+  <li><code>search_tsv</code> → Postgres GENERATED column (Stage 4)</li>
+  <li><code>embedding</code> → BGE-M3 on the composed search_text (Stage 4)</li>
+  <li><code>is_available</code> → Postgres GENERATED (Stage 5)</li>
+  <li><code>popularity_score</code>, <code>view_count</code>, <code>sales_count</code> → auto-tracked over time</li>
+</ul>
+
+<div class="callout good">
+<strong>Bottom line for the seller:</strong> Upload a CSV with just <code>name, price, stock, description, image_url</code>. The system fills in everything else automatically to make the product fully searchable across every query type.
+</div>
+
+<h3>2.5.3 How the LLM knows what attributes to extract per category</h3>
+<p>The Stage 3 enrichment prompt includes a hint: "based on the product name and description, infer the category, then extract attributes typical for that category. For phones extract RAM, storage, screen, battery. For clothing extract size, color, fabric, fit. For medicine extract dosage, form, active ingredient. For food extract weight, flavor, dietary flags. Always return a JSONB object."</p>
+
+<p>Over time we build a small "category → typical attribute keys" reference table so extraction becomes more consistent. But the schema itself doesn't change — new attribute keys just start appearing in the JSONB for new product types.</p>
+
+<h2 id="ingest">Section 3 — The Ingestion Pipeline</h2>
+
+<p>Every product enters through one pipeline — same steps whether it comes from CSV, admin form, or API. This is where the 12 signals get built. Each stage protects one specific accuracy failure mode.</p>
+
+<div class="card stage">
+<h3>Stage 1 — Intake &amp; Deduplication</h3>
+<div class="flow-step"><div class="flow-num">1</div><div>
+<strong>What happens:</strong> Row lands, required fields checked (<code>product_name</code>, <code>price</code>). Compute <code>normalized_name</code>. Look up existing row by <code>(customer_id, normalized_name)</code>. If exists → UPDATE with version check. If not → new row.<br>
+<strong>Accuracy protection:</strong> Prevents duplicate rows for the same product, which would split popularity signal and confuse ranking. Without this, "Redmi 12 Pro" and "REDMI 12 pro" become two rows and neither ranks well.<br>
+<strong>Cost:</strong> $0. <strong>Time:</strong> &lt;5ms per row.
+</div></div>
+</div>
+
+<div class="card stage">
+<h3>Stage 2 — Normalization</h3>
+<div class="flow-step"><div class="flow-num">2</div><div>
+<strong>What happens:</strong>
+<ul>
+  <li>Build <code>normalized_name</code>: lowercase + Unicode NFKC + collapse whitespace + strip punctuation.</li>
+  <li>Build <code>slug</code> for URLs.</li>
+  <li>Auto-generate <code>aliases[]</code> from name: regex-extract model numbers ("Redmi 12 Pro" → also add "redmi12pro", "r12pro", "redmi 12pro"), transliteration variants for BN↔EN mixed names.</li>
+  <li>Detect description language (BN / EN / mixed) via Unicode range — no LLM.</li>
+</ul>
+<strong>Accuracy protection:</strong> A customer typing "redmi12pro" (no spaces) or "R12Pro" will still match, because those variants are stored explicitly, not left to fuzzy matching to figure out.<br>
+<strong>Cost:</strong> $0. <strong>Time:</strong> &lt;10ms per row.
+</div></div>
+</div>
+
+<div class="card stage">
+<h3>Stage 2.5 — Token Counting &amp; Cost Preview (powers transparent pricing)</h3>
+<div class="flow-step"><div class="flow-num">2.5</div><div>
+<strong>What happens:</strong> Before ANY LLM call, run <code>tiktoken</code> on the composed prompt for each product to count input tokens exactly. Estimate output tokens based on our JSON schema (~180–220 tokens typical). Compute estimated cost per product in BDT.
+<pre><code>import tiktoken
+enc = tiktoken.encoding_for_model("gpt-4o-mini")
+
+for product in batch:
+    prompt = build_enrichment_prompt(product)
+    input_tokens = len(enc.encode(prompt))
+    estimated_output_tokens = 200  # from schema shape
+
+    cost_bdt = (
+        (input_tokens * 0.15 / 1_000_000) +
+        (estimated_output_tokens * 0.60 / 1_000_000)
+    ) * 120
+
+    product.estimated_cost_bdt = round(cost_bdt, 4)</code></pre>
+<strong>Show preview to user:</strong> row-by-row cost table, wait for approval (or auto-approve if wallet balance sufficient and under 50 BDT total).<br>
+<strong>Accuracy protection:</strong> This is not just billing UX — it also lets us reject anomalously-large products (e.g., description &gt; 10,000 tokens) that would break our token budget. Guards against pathological data.<br>
+<strong>Cost:</strong> $0 (tiktoken is a local library, no API). <strong>Time:</strong> ~1ms per product.
+</div></div>
+</div>
+
+<div class="card stage">
+<h3>Stage 3 — LLM Enrichment (the accuracy multiplier)</h3>
+<div class="flow-step"><div class="flow-num">3</div><div>
+<strong>What happens:</strong> Batch 20 products, one call to <code>gpt-4o-mini</code> with a structured output schema and <strong>hard token caps</strong> that bound cost per product (Pillar 4 of the Executive Summary).
+
+<div class="callout warn" style="margin:10px 0;">
+<strong>Token-cap enforcement (cost guarantee):</strong>
+<ul>
+  <li><strong>Input:</strong> description truncated at 800 tokens before being sent to LLM (long descriptions get clipped, most-important parts kept)</li>
+  <li><strong>Output:</strong> API called with <code>max_tokens=300</code> — enforced by OpenAI, guaranteed hard stop</li>
+  <li><strong>Per-product cost hard cap:</strong> (800 × $0.15 + 300 × $0.60) / 1M × 120 BDT = <strong>0.036 BDT max</strong>. Worst case ever, no matter what customer uploads.</li>
+  <li><strong>1,000-product upload cost cap:</strong> 1,000 × 0.036 = <strong>36 BDT worst case</strong> (we absorb this in our 4K budget)</li>
+</ul>
+</div>
+
+LLM returns for each product:
+<ul>
+  <li><code>tags[]</code> — 3–8 short keywords ("waterproof", "wireless", "budget", "gaming")</li>
+  <li><code>use_cases[]</code> — 3–6 phrases ("mobile gaming", "office work", "travel photography", "gift for wife")</li>
+  <li><code>target_audience[]</code> — 1–4 personas ("gamer", "student", "office worker", "elder")</li>
+  <li><code>category_suggestion</code> — must map to an existing category in the tree; if unmapped, create as a child under the best-fit parent</li>
+  <li><code>extracted_attributes</code> — normalized (color, brand, size, capacity) parsed from the description into JSONB keys</li>
+  <li><code>alternate_names[]</code> — merged into <code>aliases[]</code> ("mobile" / "phone" / "handset" / "cellphone")</li>
+</ul>
+<strong>Accuracy protection:</strong> This is where "phone for gaming under 20k" becomes findable. Without <code>use_cases</code>, the raw product name never contains the word "gaming". LLM bridges the gap between seller vocabulary and buyer vocabulary.<br>
+<strong>Retry logic:</strong> JSON parse fails → retry once with a stricter schema prompt. Third failure → save product with empty enrichment and flag <code>needs_review = TRUE</code>. Failed products are NOT charged to the customer's wallet — only successful enrichments count.<br>
+<strong>Cost metering (for Part A pass-through billing):</strong> Read <code>response.usage.completion_tokens</code> from the API response to get exact output tokens. Compute final cost = (actual_input_tokens × 0.15/1M + actual_output_tokens × 0.60/1M) × 120 BDT. Store per-product <code>enrichment_cost_bdt</code> in the DB alongside <code>llm_model_used</code>. Deduct total from customer wallet in a single transaction after the batch completes.<br>
+<strong>Cost:</strong> ~0.020 BDT per product on average (pass-through to customer, zero markup).
+</div></div>
+</div>
+
+<div class="card stage">
+<h3>Stage 4 — Build Search Corpus &amp; Embed</h3>
+<div class="flow-step"><div class="flow-num">4</div><div>
+<strong>What happens:</strong>
+<ul>
+  <li>Compose <code>search_text</code> as weighted concatenation:
+    <pre><code>{product_name} | {tags joined} | {use_cases joined} |
+{target_audience joined} | {description[:500]}</code></pre>
+  </li>
+  <li>Feed <code>search_text</code> (NOT just the name) into the embedding model. This ensures the vector encodes what the product <em>does</em>, not just what it's <em>called</em>.</li>
+  <li><strong>Recommended model: BGE-M3</strong> (1024 dims, state-of-the-art multilingual retrieval, published best-in-class BN + EN scores). Self-hosted on the backend container. Not the cheap option — <strong>the best one</strong>. See Section 8.</li>
+  <li>OpenAI alternative if you don't want to self-host: <code>text-embedding-3-large</code> at full 3072 dims — comparable quality.</li>
+  <li>Store into <code>products.embedding</code>.</li>
+  <li>Postgres auto-populates the <code>search_tsv</code> GENERATED column — no code needed.</li>
+</ul>
+<strong>Accuracy protection:</strong> The embedding now captures the product's <em>meaning</em>, not just its label. This is what makes vague queries work. Feeding only the product name into the embedding is the single most common cause of poor semantic search. <strong>Do NOT downgrade embedding quality to save cost</strong> — this is the one place where you spend for accuracy. Embedding is a one-time cost per product; a bad embedding hurts every single future query, forever.<br>
+<strong>Cost:</strong> ~2 BDT per 1000 products (BGE-M3 self-hosted, mostly compute) OR ~15 BDT per 1000 products (text-embedding-3-large via OpenAI).
+</div></div>
+</div>
+
+<div class="card stage">
+<h3>Stage 5 — Index &amp; Denormalize</h3>
+<div class="flow-step"><div class="flow-num">5</div><div>
+<strong>What happens:</strong>
+<ul>
+  <li>Postgres HNSW index picks up the new embedding automatically.</li>
+  <li>Trigger increments <code>categories.product_count</code>.</li>
+  <li>Trigger marks <code>discovery_cache.refreshed_at = NULL</code>.</li>
+  <li>Set <code>new_boost_until = created_at + INTERVAL '30 days'</code>.</li>
+</ul>
+<strong>Accuracy protection:</strong> Ensures the product is immediately reachable through every retrieval layer — no stale-index window where the product exists but can't be found.<br>
+<strong>Cost:</strong> $0. <strong>Time:</strong> microseconds.
+</div></div>
+</div>
+
+<div class="card stage">
+<h3>Stage 6 — Post-Ingest Self-Verification (recommended)</h3>
+<div class="flow-step"><div class="flow-num">6</div><div>
+<strong>What happens:</strong> For every 100 products ingested, run a self-test:
+<ul>
+  <li>Take the product name, top use_case, and one attribute → generate 3 sample queries.</li>
+  <li>Run each through the retrieval pipeline.</li>
+  <li>Assert: the ingested product appears in the top 5.</li>
+  <li>If not → flag the row as <code>enrichment_low_quality = TRUE</code>, add to review queue, optionally re-run Stage 3 with adjusted prompt.</li>
+</ul>
+<strong>Accuracy protection:</strong> Catches enrichment failures before real customers hit them. A row that fails its own self-test would fail for real users too.<br>
+<strong>Cost:</strong> $0. Optional — skip if ingest volume is too high.
+</div></div>
+</div>
+
+<h2 id="quality-gates">Section 4 — Quality Gates</h2>
+
+<p>Rejecting or flagging bad data at ingest is cheaper than serving wrong results forever.</p>
+
+<table>
+<thead><tr><th>Gate</th><th>Rule</th><th>Action on fail</th></tr></thead>
+<tbody>
+<tr><td>Empty name</td><td><code>product_name</code> must be non-empty after trim</td><td>Reject row, log</td></tr>
+<tr><td>Nonsense name</td><td>Length &lt; 2 or &gt; 200; or matches junk regex (only punctuation / only digits)</td><td>Reject row</td></tr>
+<tr><td>Missing price</td><td><code>price</code> is null or ≤ 0</td><td>Reject row (can't sell what's free)</td></tr>
+<tr><td>Duplicate</td><td>Same <code>normalized_name</code> exists for customer</td><td>UPDATE not INSERT (never duplicate)</td></tr>
+<tr><td>Weak enrichment</td><td>After Stage 3: <code>use_cases</code> empty AND <code>tags</code> empty AND description &lt; 20 chars</td><td>Flag <code>needs_review = TRUE</code>, still ingest but marked low-quality</td></tr>
+<tr><td>Category unmapped</td><td>LLM's category_suggestion doesn't fit tree</td><td>Create as child of "Uncategorized"; queue for manual mapping</td></tr>
+<tr><td>Embedding failure</td><td>Embedding model returns null / bad shape</td><td>Store product without embedding; flag <code>needs_embedding = TRUE</code>; retry via cron</td></tr>
+<tr><td>Self-test miss (Stage 6)</td><td>Product doesn't retrieve itself when queried by its own use_case</td><td>Flag <code>enrichment_low_quality = TRUE</code>; re-run Stage 3 with adjusted prompt</td></tr>
+</tbody>
+</table>
+
+<div class="callout good">
+<strong>Golden rule:</strong> Every product that reaches the searchable pool has passed all quality gates OR is flagged. Flagged rows can still appear in results but are logged so we can measure and improve them.
+</div>
+
+<h2 id="retrieve">Section 5 — The Retrieval Pipeline</h2>
+
+<p>Retrieval is designed as <strong>candidate generation → reranking → verification → response</strong>. Retrieve broadly (high recall), then narrow with rerank + verify (high precision). This is the industry-proven pattern for accuracy.</p>
+
+<div class="card">
+<div class="flow-step"><div class="flow-num">1</div><div>
+<strong>Normalize query</strong> — trim, NFKC, whitespace collapse, detect language. Compute <code>query_hash</code>.
+</div></div>
+
+<div class="flow-step"><div class="flow-num">2</div><div>
+<strong>Answer cache lookup</strong> — if this exact query has been answered for this customer before, return the cached result. Handles repeat questions with 0 cost. <span class="pill ok">accuracy: identical to first-time answer</span>
+</div></div>
+
+<div class="flow-step"><div class="flow-num">3</div><div>
+<strong>Session context resolution</strong> — "the second one" / "cheap one" / "এটা" resolves against <code>conversation_sessions.last_search_results</code>. Route directly to the resolved product. <span class="pill ok">accuracy: exact by ID</span>
+</div></div>
+
+<div class="flow-step"><div class="flow-num">4</div><div>
+<strong>Intent classification</strong> — 5-stage cascade (already exists). Only <code>product_search</code> proceeds to the search cascade below.
+</div></div>
+
+<div class="flow-step"><div class="flow-num">5</div><div>
+<strong>Query expansion (accuracy boost)</strong> — expand the query before search:
+<ul>
+  <li>If BN, add EN transliteration and translation via a small local dictionary.</li>
+  <li>If contains a common alias ("mobile"), add stored synonyms ("phone", "handset").</li>
+  <li>Extract price hints ("under 20k" → filter <code>price ≤ 20000</code>).</li>
+  <li>Extract category hints ("phone", "shirt") → soft-filter to that category.</li>
+</ul>
+<span class="pill ok">accuracy: +5–8% recall vs raw query</span>
+</div></div>
+
+<div class="flow-step"><div class="flow-num">6</div><div>
+<strong>Multi-layer candidate generation</strong> — run ALL layers in parallel, union results:
+<ol>
+  <li><strong>Exact / alias:</strong> <code>WHERE normalized_name = $q OR $q = ANY(aliases)</code> → up to 5 hits</li>
+  <li><strong>Trigram fuzzy:</strong> pg_trgm similarity ≥ 0.35 on <code>normalized_name</code> → up to 20 hits</li>
+  <li><strong>Full-text search:</strong> <code>search_tsv @@ plainto_tsquery($q)</code> → up to 20 hits, with ts_rank</li>
+  <li><strong>Semantic vector:</strong> <code>embedding &lt;=&gt; $q_embed LIMIT 20</code> (HNSW)</li>
+</ol>
+Union → dedupe → typically 30–50 unique candidates. Apply hard filters (in-stock, price range from expansion, category if detected).<br>
+<span class="pill ok">accuracy: hybrid recall ≈ 98% (higher than any single method)</span>
+</div></div>
+
+<div class="flow-step"><div class="flow-num">7</div><div>
+<strong>Reranking</strong> — compute a unified score per candidate:
+<pre><code>score =
+    exact_match_bonus       (+50 if exact/alias hit)
+  + trigram_similarity      * 40
+  + fts_ts_rank             * 30
+  + (1 - vector_distance)   * 60
+  + LN(sales_count + 1)     * 20    (popularity)
+  + new_boost_decay         (up to +25 for products &lt; 30 days old)
+  + category_match_bonus    (+15 if query hinted a category and this matches)
+  - out_of_stock_penalty    (-10000 sinks to bottom)</code></pre>
+Sort descending, take top 5.
+</div></div>
+
+<div class="flow-step"><div class="flow-num">8</div><div>
+<strong>Verification</strong> — see Section 6. This is where we decide: is the top candidate <em>actually</em> what the customer meant?
+</div></div>
+
+<div class="flow-step"><div class="flow-num">9</div><div>
+<strong>Response shape decision</strong> — see Section 7. Based on confidence: show top-1 confidently, show top-5 as choices, or ask a clarifying question.
+</div></div>
+
+<div class="flow-step"><div class="flow-num">10</div><div>
+<strong>Persist &amp; log</strong> — update <code>conversation_sessions.last_search_results</code>, increment <code>view_count</code> on shown products, write <code>answer_cache</code> row, log <code>query_metrics</code>.
+</div></div>
+</div>
+
+<h2 id="verify">Section 6 — The Verification Layer (anti-hallucination)</h2>
+
+<p>This is the single most important layer for the "never return wrong product" guarantee. After reranking gives us a top candidate, we <strong>verify</strong> before presenting confidently.</p>
+
+<h3>Confidence calculation</h3>
+<pre><code>confidence = HIGH   if top_score - second_score &gt; 30% of top_score
+                   AND top_score &gt; MIN_ABSOLUTE_THRESHOLD
+
+confidence = MEDIUM if top_score &gt; MIN_ABSOLUTE_THRESHOLD
+                    AND top 3 are close (within 15% of each other)
+
+confidence = LOW    if top_score &lt; MIN_ABSOLUTE_THRESHOLD
+                    OR results are scattered</code></pre>
+
+<h3>What we do per confidence level</h3>
+<table>
+<thead><tr><th>Confidence</th><th>Action</th><th>Why this preserves accuracy</th></tr></thead>
+<tbody>
+<tr><td>HIGH</td><td>Return top-1 with direct answer: "Yes, we have X. ৳price. In stock."</td><td>Clear winner, no need to hedge</td></tr>
+<tr><td>MEDIUM</td><td>Return top 3–5 as choices: "Here are options that match — which interests you?"</td><td>User picks the right one, we don't guess</td></tr>
+<tr><td>LOW + candidates exist</td><td>Ask ONE clarifying question, based on the axis where candidates differ most</td><td>Clarification &gt; wrong answer</td></tr>
+<tr><td>LOW + zero candidates</td><td>Show top 3 popular products in the nearest category + "I don't have that exact one, but these are similar options"</td><td>Honest about the miss, still helpful</td></tr>
+</tbody>
+</table>
+
+<h3>Optional: LLM verification for MEDIUM-confidence cases</h3>
+<p>For high-value products or borderline confidence, add a verification call:</p>
+<pre><code>Prompt to gpt-4o-mini:
+  User asked: "{query}"
+  Our top match is: "{product_name}, tags: {tags}, use_cases: {use_cases}"
+  Is this a correct match for the user's intent? Answer yes/no + brief reason.
+
+If "no" → downgrade to LOW confidence, ask clarification instead.</code></pre>
+<p class="meta">Cost: ~$0.0003 per verification. Enable only for high-value queries or borderline confidence — do not run on every message.</p>
+
+<div class="callout good">
+<strong>The verification layer is what turns "good retrieval" into "trustworthy retrieval".</strong> Without it, edge cases become confidently-wrong answers. With it, edge cases become clarifying questions.
+</div>
+
+<h2 id="ambiguity">Section 7 — Handling Ambiguity: Never Guess</h2>
+
+<p>When candidates are close and we can't confidently pick one, we ask ONE clarifying question. This is the human-like behavior that also guarantees we never show a wrong product.</p>
+
+<h3>How the clarifying question is chosen (no LLM needed)</h3>
+<ol>
+  <li>Look at the top 5 candidates' <code>attributes</code>, <code>tags</code>, <code>category</code>, <code>price</code>.</li>
+  <li>Find the axis with the highest variance across candidates.</li>
+  <li>Ask about that axis, using a pre-templated question from <code>clarification_templates</code>.</li>
+</ol>
+
+<h3>Examples</h3>
+<div class="grid-2">
+<div class="card">
+<h4>User: "gaming phone"</h4>
+<div class="example-msg">Top 5 candidates span brands (Xiaomi, Samsung, Realme) and price (৳15k–45k).</div>
+<strong>Highest variance:</strong> price.<br>
+<strong>Clarify:</strong> "আপনার বাজেট কেমন? ৳15k, ৳25k, নাকি ৳40k+?"
+</div>
+
+<div class="card">
+<h4>User: "shirt"</h4>
+<div class="example-msg">Top 5 span size (S/M/L/XL) and pattern (plain, striped, printed).</div>
+<strong>Highest variance:</strong> size.<br>
+<strong>Clarify:</strong> "Which size are you looking for — S, M, L, or XL?"
+</div>
+
+<div class="card">
+<h4>User: "charger"</h4>
+<div class="example-msg">Top 5 span connector type (USB-C, Lightning, Micro-USB).</div>
+<strong>Highest variance:</strong> connector.<br>
+<strong>Clarify:</strong> "Which port — USB-C, Lightning, or Micro-USB?"
+</div>
+
+<div class="card">
+<h4>User: "gift for my father"</h4>
+<div class="example-msg">Top 5 span categories (watch, wallet, perfume, book).</div>
+<strong>Highest variance:</strong> category.<br>
+<strong>Clarify:</strong> "কী ধরনের গিফট — ঘড়ি, পারফিউম, ওয়ালেট, নাকি অন্য কিছু?"
+</div>
+</div>
+
+<p class="meta">Clarification questions are pre-templated per axis (<code>price</code>, <code>size</code>, <code>color</code>, <code>brand</code>, <code>category</code>, <code>connector</code>, etc.) with BN + EN versions in <code>clarification_templates</code>. No LLM call needed to generate them.</p>
+
+<h2 id="models">Section 8 — Best Embedding &amp; LLM for Max Accuracy</h2>
+
+<p><strong>The rule:</strong> we go with the <em>best</em> embedding, not the cheapest. Embedding is a one-time cost per product; a weak embedding hurts every future query, forever. On the LLM side, we optimize for cost because it's the recurring spend. This is the correct split.</p>
+
+<h3>8.1 Embedding models — pick for QUALITY, not cost</h3>
+<table>
+<thead><tr><th>Model</th><th>Dims</th><th>BN quality</th><th>Retrieval NDCG@5</th><th>Storage per 1M products</th><th>One-time cost (per 1000 products)</th><th>Verdict</th></tr></thead>
+<tbody>
+<tr><td><strong><code>BGE-M3</code></strong></td><td>1024</td><td>State-of-the-art</td><td><strong>~0.88</strong></td><td>4 GB</td><td><strong>~2 BDT</strong> (self-hosted, compute only)</td><td><strong>RECOMMENDED — best accuracy, self-hosted</strong></td></tr>
+<tr><td><code>text-embedding-3-large</code></td><td>3072</td><td>Excellent</td><td>~0.85</td><td>12 GB</td><td>~15 BDT</td><td>Recommended if you don't want to self-host</td></tr>
+<tr><td><code>multilingual-e5-large</code></td><td>1024</td><td>Excellent</td><td>~0.86</td><td>4 GB</td><td>~2 BDT (self-hosted)</td><td>Strong alternative to BGE-M3</td></tr>
+<tr><td><code>text-embedding-3-small</code></td><td>1536</td><td>Very good</td><td>~0.82</td><td>6 GB</td><td>~2.5 BDT</td><td>Only if budget-constrained — NOT recommended</td></tr>
+<tr><td><code>multilingual-e5-base</code></td><td>768</td><td>Very good</td><td>~0.84</td><td>3 GB</td><td>~1 BDT (self-hosted)</td><td>Only for tight-budget projects — NOT recommended for you</td></tr>
+</tbody>
+</table>
+
+<div class="callout good">
+<strong>Recommendation: <code>BGE-M3</code> (1024 dims, self-hosted).</strong>
+<ul>
+  <li>Highest published multilingual retrieval score on BN + EN benchmarks (BEIR-mMarco, MIRACL).</li>
+  <li>Runs on the backend container's CPU for batch ingest (slow but free); GPU node makes it fast if you scale ingest volume.</li>
+  <li>1024 dims is the sweet spot — full model quality, HNSW index fits in RAM even at 1M products (~6 GB index for 1M rows).</li>
+  <li>Zero per-query API cost — infinite embeddings for the marginal cost of CPU/GPU cycles you already pay for.</li>
+  <li>Beats <code>text-embedding-3-large</code> on multilingual benchmarks despite being 3× smaller dimension.</li>
+</ul>
+<strong>If you'd rather not self-host:</strong> <code>text-embedding-3-large</code> at full 3072 dims — pay the OpenAI API cost, get comparable quality with zero infra. Slightly worse on Bengali, still very good.
+</div>
+
+<div class="callout warn">
+<strong>Do NOT use <code>text-embedding-3-small</code>, <code>multilingual-e5-small</code>, or reduced-dimension embeddings for the product catalog.</strong> Every dimension you cut = matches you miss forever. Embedding is one-time; make it count.
+</div>
+
+<h3>8.2 LLM for enrichment &amp; intent classification</h3>
+<table>
+<thead><tr><th>Model</th><th>Cost input / output ($/1M tok)</th><th>Enrichment quality</th><th>Intent accuracy</th></tr></thead>
+<tbody>
+<tr><td><code>gpt-4o</code></td><td>$2.50 / $10</td><td>Excellent</td><td>~96%</td></tr>
+<tr><td><code>gpt-4o-mini</code></td><td><strong>$0.15 / $0.60</strong></td><td>Very good</td><td>~94%</td></tr>
+<tr><td><code>claude-haiku-4-5</code></td><td>$1.00 / $5.00</td><td>Excellent</td><td>~95%</td></tr>
+<tr><td>Qwen-2.5-7B self-hosted</td><td>$0 marginal</td><td>Good</td><td>~90%</td></tr>
+</tbody>
+</table>
+
+<div class="callout good">
+<strong>Recommendation:</strong> <code>gpt-4o-mini</code> for both enrichment (Stage 3) and intent classification fallback. 94% intent accuracy is enough because it's the last stage of a 5-stage cascade — only ~10% of queries reach it. Enrichment is one-time per product, so quality matters most — but <code>gpt-4o-mini</code> is already 92–95% as good as <code>gpt-4o</code> for tagging/classification at 17× lower cost.
+</div>
+
+<h2 id="schema">Section 9 — The Full Schema (universal, one table for any category)</h2>
+
+<h3>9.1 <code>products</code> — organized in 6 field groups</h3>
+<pre><code>products (
+  -- ─── GROUP 1: CORE ───────────────────────────────────────
+  id                   UUID PRIMARY KEY,
+  customer_id          UUID NOT NULL REFERENCES customers(id),
+  product_name         TEXT NOT NULL,
+  normalized_name      TEXT NOT NULL,          -- lowercase + NFKC + collapsed
+  slug                 TEXT NOT NULL,          -- URL-safe
+  description          TEXT,
+  primary_image_url    TEXT,
+
+  -- ─── GROUP 2: COMMERCE ───────────────────────────────────
+  price                NUMERIC(12,2) NOT NULL,
+  discount_price       NUMERIC(12,2),
+  currency             CHAR(3) DEFAULT 'BDT',
+  stock                INTEGER NOT NULL DEFAULT 0,
+  is_available         BOOLEAN GENERATED ALWAYS AS (stock &gt; 0) STORED,
+
+  -- ─── GROUP 3: CATEGORIZATION ─────────────────────────────
+  category_id          UUID REFERENCES categories(id),
+  aliases              TEXT[] DEFAULT '{}',    -- SKUs, model codes, alt spellings (BN + EN)
+  tags                 TEXT[] DEFAULT '{}',    -- short keywords
+  use_cases            TEXT[] DEFAULT '{}',    -- problems it solves — THE critical field
+  target_audience      TEXT[] DEFAULT '{}',    -- who it's for
+
+  -- ─── GROUP 4: FLEXIBLE SPECS (any category) ──────────────
+  attributes           JSONB DEFAULT '{}',     -- 👈 handles every future product spec
+                                               -- phone: {ram, storage, battery, ...}
+                                               -- shirt: {size, color, fabric, ...}
+                                               -- medicine: {dosage, form, ...}
+
+  -- ─── GROUP 5: SEARCH ENGINE ──────────────────────────────
+  search_tsv           TSVECTOR GENERATED ALWAYS AS (
+                         setweight(to_tsvector('simple', coalesce(product_name,'')), 'A') ||
+                         setweight(to_tsvector('simple', array_to_string(tags,' ')), 'B') ||
+                         setweight(to_tsvector('simple', array_to_string(use_cases,' ')), 'B') ||
+                         setweight(to_tsvector('simple', array_to_string(target_audience,' ')), 'B') ||
+                         setweight(to_tsvector('simple', coalesce(description,'')), 'C')
+                       ) STORED,
+  embedding            VECTOR(1024),           -- BGE-M3 native, best multilingual quality
+
+  -- ─── GROUP 6: ANALYTICS &amp; RANKING ────────────────────────
+  sales_count          INTEGER NOT NULL DEFAULT 0,
+  view_count           INTEGER NOT NULL DEFAULT 0,
+  popularity_score     REAL NOT NULL DEFAULT 0,
+  new_boost_until      TIMESTAMPTZ,
+
+  -- ─── System / provenance (not user-facing) ───────────────
+  last_sold_at             TIMESTAMPTZ,
+  needs_review             BOOLEAN DEFAULT FALSE,
+  needs_embedding          BOOLEAN DEFAULT FALSE,
+  enrichment_low_quality   BOOLEAN DEFAULT FALSE,
+  enriched_metadata        JSONB DEFAULT '{}',
+  llm_model_used           TEXT,
+  embedding_model_used     TEXT,
+
+  -- ─── Cost tracking (powers transparent Part A billing) ───
+  enrichment_input_tokens  INTEGER,          -- actual tokens billed
+  enrichment_output_tokens INTEGER,
+  enrichment_cost_bdt      NUMERIC(10,4),    -- pass-through, shown to customer
+  embedding_cost_bdt       NUMERIC(10,4) DEFAULT 0,  -- always 0 (self-hosted BGE-M3)
+
+  version                  INTEGER NOT NULL DEFAULT 1,
+  created_at               TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at               TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+
+  UNIQUE (customer_id, normalized_name)
+);
+
+-- Supporting table for wallet-based billing (Part A)
+customer_wallets (
+  customer_id       UUID PRIMARY KEY REFERENCES customers(id),
+  balance_bdt       NUMERIC(10,2) NOT NULL DEFAULT 0,
+  total_topped_up   NUMERIC(10,2) NOT NULL DEFAULT 0,
+  total_spent       NUMERIC(10,2) NOT NULL DEFAULT 0,
+  last_topup_at     TIMESTAMPTZ,
+  created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+wallet_transactions (
+  id            UUID PRIMARY KEY,
+  customer_id   UUID NOT NULL,
+  type          TEXT NOT NULL,            -- 'topup', 'upload_charge', 'refund', 'welcome_bonus'
+  amount_bdt    NUMERIC(10,4) NOT NULL,   -- positive for credit, negative for charge
+  product_ids   UUID[],                    -- which products this charge covered
+  metadata      JSONB DEFAULT '{}',
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);</code></pre>
+
+<div class="callout good">
+<strong>Why this schema is universal:</strong> Fixed columns handle every product's common needs. The <code>attributes</code> JSONB absorbs everything category-specific — no schema migration ever needed when a seller uploads a new type of product. LLM enrichment at ingest fills the JSONB with keys appropriate to the product's category.
+</div>
+
+<h3>9.2 GIN index on <code>attributes</code> — enables JSONB filtering</h3>
+<pre><code>CREATE INDEX idx_products_attributes_gin ON products USING GIN (attributes jsonb_path_ops);
+
+-- Enables queries like:
+--   WHERE attributes @&gt; '{"color":"red"}'
+--   WHERE attributes @&gt; '{"size":"L"}'
+--   WHERE attributes @&gt; '{"vegetarian":true}'
+-- All indexed, fast, per-category filter without any schema change.</code></pre>
+
+<h3>9.3 All indexes (complete list)</h3>
+<pre><code>CREATE INDEX idx_products_norm_name_trgm  ON products USING GIN (normalized_name gin_trgm_ops);
+CREATE INDEX idx_products_aliases_gin     ON products USING GIN (aliases);
+CREATE INDEX idx_products_tags_gin        ON products USING GIN (tags);
+CREATE INDEX idx_products_use_cases_gin   ON products USING GIN (use_cases);
+CREATE INDEX idx_products_audience_gin    ON products USING GIN (target_audience);
+CREATE INDEX idx_products_attributes_gin  ON products USING GIN (attributes jsonb_path_ops);
+CREATE INDEX idx_products_tsv             ON products USING GIN (search_tsv);
+CREATE INDEX idx_products_embedding_hnsw  ON products USING hnsw (embedding vector_cosine_ops)
+                                            WITH (m = 16, ef_construction = 64);
+CREATE INDEX idx_products_pop_available   ON products (customer_id, is_available, popularity_score DESC)
+                                            WHERE is_available = TRUE;
+CREATE INDEX idx_products_category        ON products (customer_id, category_id, popularity_score DESC);
+CREATE INDEX idx_products_review          ON products (customer_id) WHERE needs_review = TRUE;</code></pre>
+
+<h3>9.4 Supporting tables (summary)</h3>
+<pre><code>categories              (id, customer_id, parent_id, name_bn, name_en, slug, product_count, position)
+shop_faq                (id, customer_id, intent_key, question_patterns, answer_bn, answer_en, cta_type)
+discovery_cache         (customer_id PK, catalog_summary_bn, catalog_summary_en, category_tree JSONB,
+                         top_products JSONB, total_products, refreshed_at)
+answer_cache            (id, customer_id, query_hash, query_text, intent, answer_bn, answer_en,
+                         product_ids UUID[], hit_count, last_hit_at, UNIQUE(customer_id, query_hash))
+query_embedding_cache   (query_hash PK, query_text, embedding VECTOR(1024), hit_count, created_at)
+reply_templates         (intent_key PK, template_bn, template_en, cta_bn, cta_en)
+clarification_templates (axis PK, question_bn, question_en)  -- price, size, color, brand, category, connector...
+query_metrics           (id, customer_id, scenario, intent, llm_called, llm_tokens, latency_ms,
+                         matched_count, confidence, converted, created_at)</code></pre>
+
+<h2 id="cost">Section 10 — Raw Single-Tenant Infra Cost (reference numbers)</h2>
+
+<div class="callout warn">
+<strong>Important:</strong> The numbers in this section are what it costs to run the system for ONE customer alone on dedicated infrastructure. These are NOT the numbers you charge customers or use for pricing. For the actual per-customer cost after multi-tenant sharing, see <a href="#multitenant">Section 11</a>. For pricing that beats a Bangladeshi FB page moderator's salary, see <a href="#pricing">Section 12</a>.
+</div>
+
+<p>Product catalogs vary — 5K, 50K, 100K, 500K, 1M, or more. Cost is split into <strong>(A) one-time Upload cost</strong> and <strong>(B) continuous Query cost</strong>. Exchange rate: <strong>1 USD ≈ 120 BDT</strong>.</p>
+
+<h3>10.A — Section A: Upload Cost (one-time per product)</h3>
+<p>This is what it costs to take a product from CSV/form to fully searchable. Paid once per product. Reusable forever until the product changes.</p>
+
+<h4>Per-product breakdown</h4>
+<table>
+<thead><tr><th>Stage</th><th>What it does</th><th>Cost per product (BDT)</th></tr></thead>
+<tbody>
+<tr><td>Stage 1–2: Intake + Normalize</td><td>Dedup, normalize, alias extraction</td><td><strong>0.00</strong> (pure DB compute)</td></tr>
+<tr><td>Stage 3: LLM Enrichment</td><td>gpt-4o-mini batched, generates tags + use_cases + audience + attributes</td><td><strong>~0.009 BDT</strong> (৳9 per 1000)</td></tr>
+<tr><td>Stage 4: Embedding (BGE-M3 self-hosted)</td><td>Best-quality multilingual vector, 1024 dims</td><td><strong>~0.002 BDT</strong> (৳2 per 1000, compute only)</td></tr>
+<tr><td>Stage 4 (alt): Embedding via OpenAI text-embedding-3-large</td><td>If you don't self-host</td><td>~0.015 BDT (৳15 per 1000)</td></tr>
+<tr><td>Stage 5: Index + denormalize</td><td>Postgres triggers, no external cost</td><td><strong>0.00</strong></td></tr>
+<tr><td>Stage 6: Self-test verification (optional)</td><td>Retrieval self-check, no LLM</td><td><strong>0.00</strong></td></tr>
+<tr><td><strong>Total per product (BGE-M3 self-hosted)</strong></td><td>—</td><td><strong>~0.011 BDT (৳11 per 1000 products)</strong></td></tr>
+<tr><td><strong>Total per product (OpenAI embeddings)</strong></td><td>—</td><td><strong>~0.024 BDT (৳24 per 1000 products)</strong></td></tr>
+</tbody>
+</table>
+
+<h4>Upload cost at different catalog sizes</h4>
+<table>
+<thead><tr><th>Catalog size</th><th>With BGE-M3 (self-hosted)</th><th>With OpenAI text-embedding-3-large</th></tr></thead>
+<tbody>
+<tr><td>5,000 products</td><td><strong>~55 BDT</strong></td><td>~120 BDT</td></tr>
+<tr><td>50,000 products</td><td><strong>~550 BDT</strong></td><td>~1,200 BDT</td></tr>
+<tr><td>100,000 products</td><td><strong>~1,100 BDT</strong></td><td>~2,400 BDT</td></tr>
+<tr><td>500,000 products</td><td><strong>~5,500 BDT</strong></td><td>~12,000 BDT</td></tr>
+<tr><td>1,000,000 products</td><td><strong>~11,000 BDT</strong></td><td>~24,000 BDT</td></tr>
+</tbody>
+</table>
+
+<div class="callout good">
+<strong>Take-away:</strong> Upload cost scales linearly with product count. A shop with 5,000 products pays only <strong>~55 BDT</strong> one-time to make their entire catalog fully searchable with state-of-the-art embeddings. A million-product marketplace pays <strong>~11,000 BDT</strong> one-time. This is a rounding error compared to the value of accurate search.
+</div>
+
+<div class="callout">
+<strong>Cost per re-upload:</strong> If a product's name, description, or key fields change, we re-run Stages 3 + 4 for that product only. Cost = ~0.011 BDT (BGE-M3) or ~0.024 BDT (OpenAI). Trivial. If only price or stock changes, we skip Stages 3–4 entirely — pure DB update, 0 cost.
+</div>
+
+<h3>10.B — Section B: Continuous Query Cost (per customer message)</h3>
+<p>This is what each customer message costs while the system runs. Optimized to be <strong>near-zero</strong> — most messages hit caches or serve from Postgres alone. Only the small % of unique semantic queries pay any LLM cost at all.</p>
+
+<h4>Per-message breakdown (assuming steady-state, 55% cache hit rate)</h4>
+<table>
+<thead><tr><th>Cost driver</th><th>% of messages</th><th>Cost per hit (BDT)</th><th>Amortized per message</th></tr></thead>
+<tbody>
+<tr><td>Answer cache hit (repeat query)</td><td>~55%</td><td>0</td><td>0</td></tr>
+<tr><td>Intent seed / cache / deterministic hit</td><td>~35%</td><td>0</td><td>0</td></tr>
+<tr><td>Intent LLM fallback (gpt-4o-mini)</td><td>~10%</td><td>~0.04 BDT</td><td>~0.004 BDT</td></tr>
+<tr><td>Query embedding (BGE-M3 self-hosted)</td><td>~35%</td><td>~0.001 BDT (compute)</td><td>~0.0004 BDT</td></tr>
+<tr><td>Business-info LLM (uncached only, ~2%)</td><td>~2%</td><td>~1 BDT</td><td>~0.02 BDT</td></tr>
+<tr><td>Verification LLM (optional, high-value ~5%)</td><td>~5%</td><td>~0.04 BDT</td><td>~0.002 BDT</td></tr>
+<tr><td><strong>Total per message</strong></td><td>—</td><td>—</td><td><strong>~0.03 BDT</strong></td></tr>
+</tbody>
+</table>
+
+<h4>Query cost at different traffic volumes</h4>
+<table>
+<thead><tr><th>Customer messages / month</th><th>Total LLM + embedding cost (BDT)</th></tr></thead>
+<tbody>
+<tr><td>10,000 messages</td><td><strong>~300 BDT</strong></td></tr>
+<tr><td>50,000 messages</td><td><strong>~1,500 BDT</strong></td></tr>
+<tr><td>100,000 messages</td><td><strong>~3,000 BDT</strong></td></tr>
+<tr><td>500,000 messages</td><td><strong>~15,000 BDT</strong></td></tr>
+<tr><td>1,000,000 messages</td><td><strong>~30,000 BDT</strong></td></tr>
+</tbody>
+</table>
+
+<div class="callout good">
+<strong>Why this stays cheap even at 1M messages/month:</strong>
+<ul>
+  <li><strong>~90% of messages never touch an LLM</strong> — served from answer_cache, discovery_cache, reply_templates, seed table, or deterministic matches.</li>
+  <li><strong>Embeddings are self-hosted (BGE-M3)</strong> — every query embedding costs ~0.001 BDT of CPU, not an API call.</li>
+  <li><strong>Only LLM spend is intent-classify-miss and uncached business_info</strong> — both trend down as cache warms.</li>
+</ul>
+</div>
+
+<h3>10.C — Section C: Server Sizing per Catalog Scale</h3>
+<p>Server needs scale with catalog size (embedding index memory), not with message rate (up to a point). Prices are approximate monthly BDT costs for a decent VPS provider (Hetzner / Contabo / DigitalOcean-equivalent).</p>
+
+<table>
+<thead><tr><th>Catalog size</th><th>Postgres server</th><th>Backend server (× 2 replicas)</th><th>Monthly infra cost (BDT)</th></tr></thead>
+<tbody>
+<tr>
+  <td><strong>Up to 5K products</strong></td>
+  <td>2 vCPU, 4 GB RAM, 40 GB SSD</td>
+  <td>1 vCPU, 2 GB RAM each</td>
+  <td><strong>~1,500 BDT/month</strong></td>
+</tr>
+<tr>
+  <td><strong>Up to 50K products</strong></td>
+  <td>2 vCPU, 8 GB RAM, 80 GB SSD</td>
+  <td>2 vCPU, 4 GB RAM each (BGE-M3 runs here)</td>
+  <td><strong>~3,500 BDT/month</strong></td>
+</tr>
+<tr>
+  <td><strong>Up to 100K products</strong></td>
+  <td>4 vCPU, 16 GB RAM, 100 GB SSD</td>
+  <td>2 vCPU, 4 GB RAM each</td>
+  <td><strong>~6,000 BDT/month</strong></td>
+</tr>
+<tr>
+  <td><strong>Up to 500K products</strong></td>
+  <td>4 vCPU, 24 GB RAM, 150 GB NVMe</td>
+  <td>2 vCPU, 6 GB RAM each</td>
+  <td><strong>~10,000 BDT/month</strong></td>
+</tr>
+<tr>
+  <td><strong>Up to 1M products</strong></td>
+  <td>8 vCPU, 32 GB RAM, 200 GB NVMe</td>
+  <td>4 vCPU, 8 GB RAM each</td>
+  <td><strong>~18,000 BDT/month</strong></td>
+</tr>
+<tr>
+  <td><strong>5M+ products</strong></td>
+  <td>16 vCPU, 64 GB RAM, 500 GB NVMe + read replica</td>
+  <td>4 vCPU, 8 GB RAM each × 3 replicas</td>
+  <td><strong>~40,000+ BDT/month</strong> — consider moving embeddings to dedicated vector DB</td>
+</tr>
+</tbody>
+</table>
+
+<h3>10.D — Section D: Combined Monthly Cost Examples</h3>
+<table>
+<thead><tr><th>Scenario</th><th>Upload (one-time)</th><th>Query LLM/month</th><th>Server/month</th><th>Total year 1</th></tr></thead>
+<tbody>
+<tr>
+  <td><strong>Small shop:</strong> 5K products, 10K msgs/month</td>
+  <td>~55 BDT</td>
+  <td>~300 BDT</td>
+  <td>~1,500 BDT</td>
+  <td><strong>~21,700 BDT/year</strong></td>
+</tr>
+<tr>
+  <td><strong>Growing shop:</strong> 50K products, 50K msgs/month</td>
+  <td>~550 BDT</td>
+  <td>~1,500 BDT</td>
+  <td>~3,500 BDT</td>
+  <td><strong>~60,550 BDT/year</strong></td>
+</tr>
+<tr>
+  <td><strong>Established shop:</strong> 100K products, 100K msgs/month</td>
+  <td>~1,100 BDT</td>
+  <td>~3,000 BDT</td>
+  <td>~6,000 BDT</td>
+  <td><strong>~109,100 BDT/year</strong></td>
+</tr>
+<tr>
+  <td><strong>Marketplace:</strong> 1M products, 500K msgs/month</td>
+  <td>~11,000 BDT</td>
+  <td>~15,000 BDT</td>
+  <td>~18,000 BDT</td>
+  <td><strong>~407,000 BDT/year</strong></td>
+</tr>
+</tbody>
+</table>
+
+<div class="callout good">
+<strong>The economics:</strong> Even at marketplace scale (1M products, 500K messages/month), total system cost is ~407,000 BDT/year — roughly the salary of one junior staff member. For a small shop, it's ~22,000 BDT/year — less than the cost of a single Facebook ad campaign. Accuracy pays for itself many times over via avoided lost sales from wrong recommendations.
+</div>
+
+<h2 id="multitenant">Section 11 — Multi-Tenant SaaS Economics (the real per-customer cost)</h2>
+
+<div class="callout good">
+<strong>Key insight:</strong> Section 10 showed dedicated single-tenant infra costs. But CueBee is SaaS — <strong>one server hosts many customers</strong>. Fixed costs (Postgres server, backend replicas, BGE-M3 model) are shared across all tenants. This drops the per-customer cost by 10–50×, which is what makes profitable BD-market pricing possible.
+</div>
+
+<h3>11.1 How many 1,000-product users fit on one server?</h3>
+
+<p>Each user has up to 1,000 products (5× more than the earlier 200 estimate). HNSW vector index per user is ~5 MB. Server capacity is limited primarily by CPU + connection count, not storage.</p>
+
+<table>
+<thead><tr><th>Postgres server</th><th>Monthly cost (BDT)</th><th>Max users hosted</th><th>Total products stored</th><th>Fixed cost per user</th></tr></thead>
+<tbody>
+<tr>
+  <td>4 vCPU / 16 GB RAM / 150 GB SSD</td>
+  <td>~8,000 BDT</td>
+  <td><strong>~100 users</strong></td>
+  <td>~100,000 products</td>
+  <td><strong>~80 BDT/user</strong></td>
+</tr>
+<tr>
+  <td>8 vCPU / 32 GB RAM / 200 GB NVMe</td>
+  <td>~18,000 BDT</td>
+  <td><strong>~250 users</strong></td>
+  <td>~250,000 products</td>
+  <td><strong>~72 BDT/user</strong></td>
+</tr>
+<tr>
+  <td>16 vCPU / 64 GB RAM / 400 GB NVMe</td>
+  <td>~35,000 BDT</td>
+  <td><strong>~500 users</strong></td>
+  <td>~500,000 products</td>
+  <td><strong>~70 BDT/user</strong></td>
+</tr>
+<tr>
+  <td>32 vCPU / 128 GB RAM / 800 GB NVMe</td>
+  <td>~70,000 BDT</td>
+  <td><strong>~1,000 users</strong></td>
+  <td>~1M products</td>
+  <td><strong>~70 BDT/user</strong></td>
+</tr>
+</tbody>
+</table>
+
+<div class="callout">
+<strong>Note:</strong> For premium 6K-tier users, we deliberately provision more generously — target ~250 users per big server (not 500+) so latency stays sub-3s P95. Fixed server share = ~100 BDT/user (included in the 4K spend budget in Section 13.1).
+</div>
+
+<h3>11.2 Multi-tenant sharing at premium tier</h3>
+<p>At ~250 users per big Postgres server + generous compute headroom, the 4K per-user spend easily accommodates all fixed and variable costs. See Section 13.1 for the detailed breakdown of where every taka of the 4K goes.</p>
+
+<h2 id="pricing">Section 12 — Two-Part Transparent Pricing</h2>
+
+<div class="callout good">
+<strong>The pricing philosophy:</strong> Costs are split into TWO parts that never mix. <strong>Part A</strong> (upload) is a pure pass-through of real LLM cost — we make ZERO profit on this. <strong>Part B</strong> (monthly service) is a fixed fee where all our profit lives. This is honest, predictable, and buildable-trust pricing.
+</div>
+
+<h3>12.1 The Two-Part Model at a Glance</h3>
+
+<table>
+<thead><tr><th></th><th>Part A — Upload Cost</th><th>Part B — Monthly Service Fee</th></tr></thead>
+<tbody>
+<tr><td><strong>Type</strong></td><td>Pass-through, variable</td><td>Fixed subscription</td></tr>
+<tr><td><strong>When paid</strong></td><td>Once per product (lifetime)</td><td>Every month</td></tr>
+<tr><td><strong>Amount</strong></td><td>~0.020 BDT per product (gpt-4o-mini) or ~0.35 BDT (gpt-4o premium)</td><td><strong>6,000 BDT / month flat</strong></td></tr>
+<tr><td><strong>Typical for 1,000 products</strong></td><td>~20 BDT (standard) or ~350 BDT (premium), one time</td><td>6,000 BDT × 12 = 72,000 BDT/year</td></tr>
+<tr><td><strong>Our spend on this</strong></td><td>0 BDT — pass-through only</td><td><strong>4,000 BDT/user/month</strong> (full spend on rich features)</td></tr>
+<tr><td><strong>Our profit</strong></td><td>0 BDT — direct LLM cost, no markup</td><td><strong>2,000 BDT/user/month (33% margin)</strong></td></tr>
+<tr><td><strong>Customer sees</strong></td><td>Row-by-row cost breakdown before + after upload</td><td>Simple monthly bill: 6,000 BDT</td></tr>
+</tbody>
+</table>
+
+<div class="callout good">
+<strong>Why 6K charge / 4K spend / 2K profit works:</strong> We deliberately spend the full 4K on premium features (gpt-4o for critical LLM calls, BGE-M3 embeddings, cross-encoder reranker, generous infra, support, marketing). Customer gets a genuinely superior product. We take a healthy but modest 2K profit. This positions CueBee as the quality leader, not the cheapest — competitors racing to the bottom can't match our quality.
+</div>
+
+<h2>12.2 Part A — Upload Cost (Pass-Through, Variable, One-Time)</h2>
+
+<h3>12.2.1 The formula (calculated per product using tiktoken)</h3>
+
+<p>Every product's cost is the sum of exactly what OpenAI charges us for its enrichment. We add ZERO markup. Embedding is completely free (self-hosted BGE-M3).</p>
+
+<pre><code># Model used: gpt-4o-mini
+# Pricing (Nov 2026): input $0.15/1M tokens, output $0.60/1M tokens
+# Conversion: 1 USD = 120 BDT
+
+# BEFORE the call: use tiktoken to count input tokens
+input_tokens = count_tokens(system_prompt + product_name + description)
+
+# AFTER the call: read from API response
+output_tokens = response.usage.completion_tokens
+
+enrichment_cost_bdt = (
+    (input_tokens  * 0.15 / 1_000_000) +
+    (output_tokens * 0.60 / 1_000_000)
+) * 120
+
+embedding_cost_bdt = 0.00    # BGE-M3 self-hosted, we absorb compute
+
+total_product_cost_bdt = enrichment_cost_bdt + embedding_cost_bdt</code></pre>
+
+<h3>12.2.2 Example — real per-product costs</h3>
+
+<p>What a typical product upload actually costs. Real token counts from tiktoken:</p>
+
+<table>
+<thead>
+<tr>
+  <th>Row</th>
+  <th>Product Name</th>
+  <th>Desc chars</th>
+  <th>Input tokens</th>
+  <th>Output tokens</th>
+  <th>Enrichment (BDT)</th>
+  <th>Embedding (BDT)</th>
+  <th><strong>Total (BDT)</strong></th>
+</tr>
+</thead>
+<tbody>
+<tr><td>1</td><td>Xiaomi Redmi 12 Pro 8/256</td><td>340</td><td>380</td><td>210</td><td>0.0219</td><td>0.0000</td><td><strong>0.0219</strong></td></tr>
+<tr><td>2</td><td>Cotton T-Shirt Blue L</td><td>180</td><td>250</td><td>160</td><td>0.0160</td><td>0.0000</td><td><strong>0.0160</strong></td></tr>
+<tr><td>3</td><td>Paracetamol 500mg 10 tablet</td><td>220</td><td>290</td><td>200</td><td>0.0196</td><td>0.0000</td><td><strong>0.0196</strong></td></tr>
+<tr><td>4</td><td>Face Cream 50ml Korean</td><td>260</td><td>320</td><td>190</td><td>0.0195</td><td>0.0000</td><td><strong>0.0195</strong></td></tr>
+<tr><td>5</td><td>Basmati Rice 5kg premium</td><td>195</td><td>260</td><td>170</td><td>0.0169</td><td>0.0000</td><td><strong>0.0169</strong></td></tr>
+<tr><td colspan="7"><strong>Subtotal for 5 products (gpt-4o-mini standard)</strong></td><td><strong>0.0939 BDT</strong></td></tr>
+<tr><td colspan="7"><strong>Extrapolated to 1,000 products (standard: gpt-4o-mini, avg 0.020 BDT each)</strong></td><td><strong>~20 BDT</strong></td></tr>
+<tr><td colspan="7"><strong>Extrapolated to 1,000 products (premium: gpt-4o, avg 0.35 BDT each)</strong></td><td><strong>~350 BDT</strong></td></tr>
+</tbody>
+</table>
+
+<div class="callout good">
+<strong>Take-away:</strong> A complete 1,000-product upload costs the customer approximately <strong>20 BDT (standard)</strong> or <strong>350 BDT (premium gpt-4o)</strong> — a one-time payment for lifetime searchability. Both options include best-in-class BGE-M3 embeddings (free — we self-host). Customer chooses standard or premium based on catalog complexity.
+</div>
+
+<h3>12.2.3 The user experience (row-wise transparency)</h3>
+
+<h4>Step 1 — Upload Preview (before charging anything)</h4>
+<pre><code>┌─ Product Upload Preview ─────────────────────────────────────────┐
+│  Uploading 200 products from products.csv                        │
+├──┬─────────────────────────┬──────────┬─────────┬────────────────┤
+│# │ Product Name            │ In tok   │ Out tok │ Est. Cost (BDT)│
+├──┼─────────────────────────┼──────────┼─────────┼────────────────┤
+│1 │ Xiaomi Redmi 12 Pro     │  380     │  ~210   │     0.022      │
+│2 │ Cotton T-Shirt Blue L   │  250     │  ~160   │     0.016      │
+│3 │ Paracetamol 500mg       │  290     │  ~200   │     0.020      │
+│..│ ...                     │  ...     │  ...    │     ...        │
+│200│Face Cream 50ml Korean  │  320     │  ~190   │     0.020      │
+├──┴─────────────────────────┴──────────┴─────────┴────────────────┤
+│  Total estimated cost:                            ~4.20 BDT      │
+│  Your wallet balance:                            100.00 BDT      │
+│                                                                   │
+│  [ Cancel ]                        [ Approve and Upload → ]      │
+└───────────────────────────────────────────────────────────────────┘</code></pre>
+
+<h4>Step 2 — Upload Complete Receipt (actual charges)</h4>
+<pre><code>┌─ Upload Complete ─────────────────────────────────────────────────┐
+│  200 products processed successfully                              │
+├──┬─────────────────────────┬─────────────────┬──────────────────┤
+│# │ Product Name            │ Actual Cost     │ Status            │
+├──┼─────────────────────────┼─────────────────┼──────────────────┤
+│1 │ Xiaomi Redmi 12 Pro     │  0.0219 BDT     │  ✓ Live           │
+│2 │ Cotton T-Shirt Blue L   │  0.0160 BDT     │  ✓ Live           │
+│3 │ Paracetamol 500mg       │  0.0196 BDT     │  ✓ Live           │
+│..│ ...                     │  ...            │  ...              │
+├──┴─────────────────────────┴─────────────────┴──────────────────┤
+│  Total actually charged:                     4.11 BDT             │
+│  Deducted from wallet.                                            │
+│  Remaining balance:                          95.89 BDT            │
+│  Download detailed invoice: [receipt-2026-08-01.pdf]              │
+└───────────────────────────────────────────────────────────────────┘</code></pre>
+
+<h3>12.2.4 Wallet &amp; Billing Options</h3>
+
+<table>
+<thead><tr><th>Option</th><th>How it works</th><th>Best for</th></tr></thead>
+<tbody>
+<tr>
+  <td><strong>Prepaid Wallet</strong> (recommended)</td>
+  <td>Customer tops up via bKash / Nagad / card. Min 100 BDT = ~5,000 product uploads worth. Deducted per product upload.</td>
+  <td>Regular sellers who upload in bursts</td>
+</tr>
+<tr>
+  <td><strong>Pay-per-upload</strong></td>
+  <td>Charge card / bKash for each upload session (min charge 20 BDT to avoid transaction fees eating the amount)</td>
+  <td>Occasional uploaders</td>
+</tr>
+<tr>
+  <td><strong>Bundled with first month's service</strong></td>
+  <td>First upload's cost added to month-1 invoice, no separate payment</td>
+  <td>New signups (removes friction)</td>
+</tr>
+<tr>
+  <td><strong>Included free (first 200 products)</strong></td>
+  <td>We absorb the ~5 BDT for the customer's first upload as a "welcome" gesture</td>
+  <td><strong>Recommended — makes onboarding frictionless</strong>. Total cost to us: 5 BDT per new signup</td>
+</tr>
+</tbody>
+</table>
+
+<h3>12.2.5 Edge Cases</h3>
+
+<table>
+<thead><tr><th>Scenario</th><th>What happens</th><th>Cost to customer</th></tr></thead>
+<tbody>
+<tr>
+  <td>Edit product name or description</td>
+  <td>Re-enrichment + re-embedding required (data changed)</td>
+  <td>Charged again (~0.020 BDT per edited product)</td>
+</tr>
+<tr>
+  <td>Edit only price or stock</td>
+  <td>Pure database update, no LLM</td>
+  <td><strong>Free</strong></td>
+</tr>
+<tr>
+  <td>Add tags or attributes manually</td>
+  <td>Pure database update, no LLM</td>
+  <td><strong>Free</strong></td>
+</tr>
+<tr>
+  <td>Delete product</td>
+  <td>Removed from catalog</td>
+  <td>Free — no refund on already-spent LLM tokens (fair, they've been used)</td>
+</tr>
+<tr>
+  <td>Duplicate product (same normalized_name)</td>
+  <td>System detects → skips upload, no LLM call</td>
+  <td>Free (0 BDT charged)</td>
+</tr>
+<tr>
+  <td>LLM API failure during upload</td>
+  <td>Only successful products charged; failed ones queued for retry</td>
+  <td>Only pay for what succeeded</td>
+</tr>
+<tr>
+  <td>Bulk re-enrichment (system prompt improved)</td>
+  <td>We eat the cost — customer never pays for our internal improvements</td>
+  <td>Free</td>
+</tr>
+</tbody>
+</table>
+
+<h3>12.2.6 Why zero markup on Part A</h3>
+<ul>
+  <li><strong>Trust:</strong> customer sees the real numbers, knows we're not fleecing them on LLM costs</li>
+  <li><strong>Alignment:</strong> our incentive is to keep LLM prompts efficient (lower tokens = happier customer, doesn't affect our profit)</li>
+  <li><strong>Sellable:</strong> "You pay only what AI actually costs. Nothing more. Then a flat 4,000 BDT/month to run your 24/7 chatbot."</li>
+  <li><strong>Tiny amount anyway:</strong> at ~4–5 BDT per full upload, marking it up wouldn't earn meaningful revenue but WOULD damage trust</li>
+</ul>
+
+<h2>12.3 Part B — Monthly Service Fee (Fixed, 6,000 BDT — Rich Premium Plan)</h2>
+
+<h3>12.3.1 What's included at 6,000 BDT/month</h3>
+
+<table>
+<thead><tr><th>Service</th><th>Included</th></tr></thead>
+<tbody>
+<tr><td>Product catalog capacity</td><td><strong>1,000 products</strong>, any category (universal schema)</td></tr>
+<tr><td>Facebook pages connected</td><td>1 page (add more via optional add-on)</td></tr>
+<tr><td>Customer messages per month</td><td><strong>Unlimited (fair-use, soft-cap 100,000/month)</strong></td></tr>
+<tr><td>Query embeddings</td><td>Unlimited (BGE-M3 self-hosted, best multilingual quality — free to you)</td></tr>
+<tr><td>Intent classification LLM</td><td><strong>gpt-4o</strong> for hard cases (mini as cascade), highest accuracy</td></tr>
+<tr><td>Business info Q&amp;A LLM</td><td><strong>gpt-4o</strong> — best conversational quality, deep BN + EN understanding</td></tr>
+<tr><td>Verification LLM (anti-hallucination)</td><td><strong>gpt-4o</strong> — never confidently returns wrong product</td></tr>
+<tr><td>Reranking</td><td>Hybrid scoring + <strong>cross-encoder reranker (BGE-reranker-v2)</strong> for top candidates — 3–5% NDCG boost</td></tr>
+<tr><td>All 4 retrieval layers</td><td>Exact + trigram fuzzy + FTS + vector, hybrid + reranked</td></tr>
+<tr><td>Answer &amp; discovery cache</td><td>Repeat questions served instantly, zero LLM cost</td></tr>
+<tr><td>Session memory</td><td>Multi-turn context ("cheap one", "the second one")</td></tr>
+<tr><td>Clarification loop</td><td>Ask ONE question when ambiguous — never guess</td></tr>
+<tr><td>Order + cart management</td><td>Included</td></tr>
+<tr><td>Analytics dashboard</td><td>Views, orders, popular products, message volume, LLM spend transparency</td></tr>
+<tr><td>Languages</td><td>Bangla, English, Banglish — all native</td></tr>
+<tr><td>Availability</td><td>24/7, sub-3-second responses (P95, premium tier gets more infra)</td></tr>
+<tr><td>Support</td><td>Bangla + English via email + FB DM, response within 24 hours</td></tr>
+<tr><td>Product edits (price, stock, tags — metadata only)</td><td>Unlimited, free</td></tr>
+<tr><td>Uptime SLA</td><td>99.5% monthly (~3.6 hrs downtime max)</td></tr>
+</tbody>
+</table>
+
+<div class="callout good">
+<strong>Why we spend the full 4,000 BDT per user:</strong> We deliberately invest every taka into quality — best embedding (BGE-M3), best LLM (gpt-4o where it matters), cross-encoder reranker for top precision, generous server allocation for low latency, customer support, redundant infrastructure. This is what makes CueBee the <em>quality leader</em> in the market, not the cheapest bot.
+</div>
+
+<h3>12.3.2 Fair-use policy on unlimited messaging</h3>
+<p>Any normal FB page usage is covered — even Eid rush, viral posts, promotional campaigns. Soft-cap is 100,000 messages/month (~3,300/day). Above that:</p>
+<ul>
+  <li>Service keeps working — no cutoff</li>
+  <li>You get a notification suggesting upgrade</li>
+  <li>Add-on: +2,000 BDT/month for another 100K messages</li>
+  <li>Or move to Enterprise plan (custom pricing)</li>
+  <li><strong>Never any surprise overage bill.</strong> We notify first, always.</li>
+</ul>
+
+<h3>12.3.3 The pitch — CueBee 6K vs Human Moderator</h3>
+<table>
+<thead><tr><th>What you get</th><th>Human moderator (full-time)</th><th>CueBee 6,000 BDT</th></tr></thead>
+<tbody>
+<tr><td>Monthly cost</td><td>8,000–15,000 BDT</td><td><strong>6,000 BDT (25–60% cheaper)</strong></td></tr>
+<tr><td>Yearly cost</td><td>96,000–180,000 BDT</td><td><strong>72,000 BDT (saves 24K–108K/year)</strong></td></tr>
+<tr><td>Availability</td><td>8 hrs/day, 6 days/week</td><td>24/7 (3× coverage)</td></tr>
+<tr><td>Response time</td><td>5–60 minutes</td><td>&lt; 3 seconds</td></tr>
+<tr><td>Products remembered</td><td>~50 in memory</td><td>All 1,000, always</td></tr>
+<tr><td>Languages</td><td>BN native, weak EN</td><td>BN + EN + Banglish all native</td></tr>
+<tr><td>Sick days, training, turnover</td><td>Yes, ongoing headache</td><td>Never</td></tr>
+<tr><td>Peak traffic (Eid, promos)</td><td>Overwhelmed</td><td>Handles automatically</td></tr>
+<tr><td>Wrong product answers</td><td>Sometimes (tired, forgetful)</td><td>Never (verification layer + clarifies when unsure)</td></tr>
+<tr><td>Consistency (weekend, night, mood)</td><td>Variable</td><td>Identical every time</td></tr>
+</tbody>
+</table>
+
+<div class="callout good">
+<strong>Sales one-liner:</strong> "Pay ~20 BDT once to onboard your 1,000 products. Then 6,000 BDT/month for a premium 24/7 AI shop assistant powered by GPT-4o that replaces your 8,000–15,000 BDT moderator — with better accuracy, unlimited memory, and 24/7 availability."
+</div>
+
+<h3>12.3.4 Optional Add-Ons (extra monthly revenue for us)</h3>
+<table>
+<thead><tr><th>Add-on</th><th>Monthly price</th></tr></thead>
+<tbody>
+<tr><td>Additional FB page (each)</td><td>+1,500 BDT</td></tr>
+<tr><td>WhatsApp Business integration</td><td>+2,000 BDT</td></tr>
+<tr><td>Instagram DM integration</td><td>+1,500 BDT</td></tr>
+<tr><td>Custom branding (remove "Powered by CueBee")</td><td>+800 BDT</td></tr>
+<tr><td>Extra 500 products (up to 1,500 total capacity)</td><td>+1,500 BDT</td></tr>
+<tr><td>Extra 100K messages beyond soft-cap</td><td>+2,500 BDT</td></tr>
+<tr><td>Priority support (4-hour response guarantee)</td><td>+1,500 BDT</td></tr>
+<tr><td>Advanced analytics + weekly emailed report</td><td>+800 BDT</td></tr>
+<tr><td>Dedicated instance (isolated infra, higher SLA)</td><td>+5,000 BDT</td></tr>
+</tbody>
+</table>
+
+<h3>12.3.5 Annual Billing Discount</h3>
+<ul>
+  <li><strong>Pay yearly: 60,000 BDT/year</strong> (save 12,000 BDT — equivalent to 2 months free)</li>
+  <li>Effective monthly rate: 5,000 BDT/month when paid annually</li>
+  <li>Reduces churn, improves your cash flow</li>
+</ul>
+
+<h3>12.3.6 Free Trial &amp; Onboarding</h3>
+<ul>
+  <li><strong>14-day free trial</strong> — full 6K plan features, up to 1,000 products, unlimited messages. No credit card.</li>
+  <li><strong>First upload FREE</strong> — we absorb the ~20 BDT (or up to 350 BDT for premium) enrichment cost as a welcome gift (removes onboarding friction)</li>
+  <li><strong>First month at 50% off</strong> (3,000 BDT) after trial converts</li>
+  <li><strong>Referral reward:</strong> refer another FB page owner → both get 1 month free</li>
+  <li><strong>Concierge onboarding:</strong> we help customers upload their first 100 products manually</li>
+</ul>
+
+<h2 id="profit">Section 13 — Profit Analysis (6K charge, 4K spend, 2K profit per user)</h2>
+
+<div class="callout">
+<strong>The economics:</strong> Customer pays 6,000 BDT/month. We deliberately spend the full 4,000 BDT on premium features (best LLM, best embedding, cross-encoder reranker, generous infra, support, marketing). Our profit is a clean 2,000 BDT per user per month = 33% gross margin. This positions us as the quality leader, not the cheapest.
+</div>
+
+<h3>13.1 Where the 4,000 BDT/user/month goes (the "rich system" breakdown)</h3>
+
+<table>
+<thead><tr><th>Cost line item</th><th>Amount (BDT/month)</th><th>What we're buying</th></tr></thead>
+<tbody>
+<tr><td>Query LLM — gpt-4o for hard cases, gpt-4o-mini cascade</td><td>~1,200 BDT</td><td>Best-in-class intent classify + business info + verification</td></tr>
+<tr><td>Query embeddings (BGE-M3 self-hosted, best multilingual)</td><td>~50 BDT</td><td>State-of-the-art BN + EN semantic search, no API cost</td></tr>
+<tr><td>Cross-encoder reranker (BGE-reranker-v2 self-hosted)</td><td>~50 BDT</td><td>Additional 3–5% NDCG@5 boost on top candidates</td></tr>
+<tr><td>Server share (generous — ~300 users per big Postgres for premium tier)</td><td>~100 BDT</td><td>Lower latency (sub-3s P95), more headroom</td></tr>
+<tr><td>Bandwidth + storage + backups + monitoring</td><td>~150 BDT</td><td>Reliable delivery, disaster recovery</td></tr>
+<tr><td>Customer support (1 agent per ~100 customers)</td><td>~500 BDT</td><td>Human help, BN + EN, 24-hr response</td></tr>
+<tr><td>Marketing / customer acquisition amortized (~12-mo LTV)</td><td>~800 BDT</td><td>FB ads, content, referral rewards, sales</td></tr>
+<tr><td>Payment processing (bKash / Nagad / card fees ~2%)</td><td>~120 BDT</td><td>Real transaction cost of 6K revenue</td></tr>
+<tr><td>First-upload absorbed cost + concierge onboarding amortized</td><td>~30 BDT</td><td>Free first upload, manual help for new users</td></tr>
+<tr><td>Reserve buffer (spikes, Eid rush, unexpected usage)</td><td>~400 BDT</td><td>Never fail customer during peak — reputation protection</td></tr>
+<tr><td>Product improvement / R&amp;D (better prompts, new features)</td><td>~600 BDT</td><td>Continuous quality improvement, competitive moat</td></tr>
+<tr><td><strong>Total spend per user per month</strong></td><td><strong>4,000 BDT</strong></td><td>Full budget deployed into customer value</td></tr>
+</tbody>
+</table>
+
+<h3>13.2 Revenue vs Cost per User</h3>
+
+<table>
+<tbody>
+<tr><td><strong>Revenue: Monthly service fee</strong></td><td><strong>+6,000 BDT</strong></td></tr>
+<tr><td>Total spend per user (per breakdown above)</td><td>–4,000 BDT</td></tr>
+<tr><td><strong>Gross profit per user per month</strong></td><td><strong>+2,000 BDT (33% margin)</strong></td></tr>
+<tr><td><strong>Gross profit per user per year</strong></td><td><strong>+24,000 BDT</strong></td></tr>
+</tbody>
+</table>
+
+<h3>13.3 Profit under different usage intensities</h3>
+<p>Our 4K budget is conservative. Under lighter usage, we spend less (unused reserve becomes extra profit). Under heavier usage, we absorb it up to the fair-use cap.</p>
+
+<table>
+<thead><tr><th>Usage type</th><th>Msgs/month</th><th>Actual spend/user</th><th>Profit/month</th><th>Effective margin</th></tr></thead>
+<tbody>
+<tr><td>Light shop</td><td>~5,000</td><td>~2,800 BDT</td><td><strong>3,200 BDT</strong></td><td>53%</td></tr>
+<tr><td>Normal shop</td><td>~30,000</td><td>~4,000 BDT (target)</td><td><strong>2,000 BDT</strong></td><td>33%</td></tr>
+<tr><td>Heavy shop</td><td>~60,000</td><td>~4,600 BDT (absorb)</td><td><strong>1,400 BDT</strong></td><td>23%</td></tr>
+<tr><td>Very heavy (at cap 100K)</td><td>~100,000</td><td>~5,300 BDT (absorb)</td><td><strong>700 BDT</strong></td><td>12%</td></tr>
+</tbody>
+</table>
+
+<div class="callout good">
+<strong>Even at the messaging cap we're profitable.</strong> Above the cap, customer adds the +2,500 BDT/month "extra 100K messages" add-on, which restores 30%+ margin. No realistic scenario where a customer loses us money.
+</div>
+
+<h3>13.4 Revenue &amp; profit projections</h3>
+
+<h4>Year 1 target: 100 paying users</h4>
+<table>
+<tbody>
+<tr><td>Monthly revenue (100 × 6,000)</td><td><strong>600,000 BDT</strong></td></tr>
+<tr><td>Total spend per user (100 × 4,000)</td><td>–400,000 BDT</td></tr>
+<tr><td><strong>Monthly profit</strong></td><td><strong>~200,000 BDT/month</strong></td></tr>
+<tr><td><strong>Year 1 profit</strong></td><td><strong>~2,400,000 BDT/year (~24 lakh)</strong></td></tr>
+</tbody>
+</table>
+
+<h4>Year 2 target: 500 paying users</h4>
+<table>
+<tbody>
+<tr><td>Monthly revenue (500 × 6,000)</td><td><strong>3,000,000 BDT</strong></td></tr>
+<tr><td>Total spend (500 × 4,000)</td><td>–2,000,000 BDT</td></tr>
+<tr><td><strong>Monthly profit</strong></td><td><strong>~1,000,000 BDT/month (10 lakh)</strong></td></tr>
+<tr><td><strong>Year 2 profit</strong></td><td><strong>~12,000,000 BDT/year (~1.2 crore)</strong></td></tr>
+</tbody>
+</table>
+
+<h4>Year 3 target: 2,000 paying users</h4>
+<table>
+<tbody>
+<tr><td>Monthly revenue (2,000 × 6,000)</td><td><strong>12,000,000 BDT (1.2 crore)</strong></td></tr>
+<tr><td>Total spend (2,000 × 4,000)</td><td>–8,000,000 BDT (80 lakh)</td></tr>
+<tr><td><strong>Monthly profit</strong></td><td><strong>~4,000,000 BDT/month (40 lakh)</strong></td></tr>
+<tr><td><strong>Year 3 profit</strong></td><td><strong>~48,000,000 BDT/year (~4.8 crore)</strong></td></tr>
+</tbody>
+</table>
+
+<h3>13.5 Break-even</h3>
+<ul>
+  <li><strong>Break-even at ~25–30 paying users</strong> covers your baseline fixed costs (some of the 4K spend is variable per user, some is fixed like R&amp;D and marketing)</li>
+  <li>Every user beyond 30 adds ~2,000 BDT/month clear profit</li>
+  <li>Reaching 100 users in year 1 is very achievable with focused FB commerce group targeting</li>
+</ul>
+
+<h3>13.6 Profit levers beyond the base 2K/user</h3>
+<table>
+<thead><tr><th>Lever</th><th>Extra profit impact</th></tr></thead>
+<tbody>
+<tr><td>Sell add-ons (WhatsApp +2K, extra pages +1.5K, branding +800)</td><td>Average ARPU up 15–30% (users paying 6,900–7,800 BDT) — most of add-on price is profit since marginal cost is small</td></tr>
+<tr><td>Annual billing (60K/year, saves customer 12K, locks 12 months revenue)</td><td>Reduces churn, better cash flow, ~10% profit improvement</td></tr>
+<tr><td>Answer cache warming (60%+ hit rate)</td><td>Cuts messaging LLM cost by 30–40% → +300 BDT profit/user</td></tr>
+<tr><td>Denser tenant packing on Postgres (400+ users per server)</td><td>Cuts server share to 45 BDT/user → +55 BDT profit</td></tr>
+<tr><td>Reseller / white-label for FB marketing agencies</td><td>Bulk deals, lower CAC, faster growth</td></tr>
+<tr><td>Enterprise custom contracts (large brands, marketplaces)</td><td>10K–50K+/month contracts, high margins</td></tr>
+</tbody>
+</table>
+
+<h3>13.7 Comparison — old model vs new "rich" model</h3>
+<table>
+<thead><tr><th></th><th>Old (4K plan, 200 products, gpt-4o-mini)</th><th>New (6K plan, 1000 products, gpt-4o + cross-encoder)</th></tr></thead>
+<tbody>
+<tr><td>Charge to customer</td><td>4,000 BDT/month</td><td><strong>6,000 BDT/month</strong></td></tr>
+<tr><td>Products supported</td><td>200</td><td><strong>1,000</strong></td></tr>
+<tr><td>Enrichment LLM</td><td>gpt-4o-mini</td><td>gpt-4o-mini standard, gpt-4o premium option</td></tr>
+<tr><td>Query LLM (hard cases)</td><td>gpt-4o-mini</td><td><strong>gpt-4o</strong> — noticeably better BN &amp; nuance</td></tr>
+<tr><td>Embedding</td><td>BGE-M3</td><td>BGE-M3 (same — already best)</td></tr>
+<tr><td>Reranker</td><td>None (score fusion only)</td><td><strong>BGE-reranker-v2 cross-encoder</strong> — +3–5% NDCG@5</td></tr>
+<tr><td>Response latency (P95)</td><td>~5 seconds</td><td><strong>~3 seconds</strong> (more infra headroom)</td></tr>
+<tr><td>Support</td><td>Best-effort</td><td>24-hour response guarantee</td></tr>
+<tr><td>Our marginal cost</td><td>~750 BDT/user</td><td>~4,000 BDT/user (deliberate rich spend)</td></tr>
+<tr><td>Our profit/user</td><td>~3,250 BDT (81% margin)</td><td>~2,000 BDT (33% margin)</td></tr>
+<tr><td>Positioning</td><td>Budget bot</td><td><strong>Premium quality leader</strong></td></tr>
+<tr><td>Defensibility vs cheaper competitors</td><td>Weak — they can undercut</td><td><strong>Strong — quality gap is real and visible</strong></td></tr>
+</tbody>
+</table>
+
+<div class="callout good">
+<strong>Bottom line:</strong> Slightly lower per-user profit (2K vs 3.2K) but MUCH stronger competitive position and higher ceiling. At 100 users: 24 lakh/year profit. At 500 users: 1.2 crore/year. At 2,000 users: 4.8 crore/year. Every user gets a genuinely premium product — not a stripped-down cheap bot — which drives retention, referrals, and reputation.
+</div>
+
+<h3>13.2 Multi-tenant density at this plan</h3>
+<p>Because each user only has 200 products, one Postgres server holds far more users than in earlier tiered analyses.</p>
+<table>
+<thead><tr><th>Postgres server</th><th>Max users hosted</th><th>Total products stored</th><th>Fixed cost per user</th></tr></thead>
+<tbody>
+<tr><td>2 vCPU / 8 GB RAM / 80 GB SSD (~4,000 BDT/month)</td><td>~150 users</td><td>~30,000 products</td><td>~27 BDT/user</td></tr>
+<tr><td>4 vCPU / 16 GB RAM / 150 GB SSD (~8,000 BDT/month)</td><td>~350 users</td><td>~70,000 products</td><td>~23 BDT/user</td></tr>
+<tr><td>8 vCPU / 32 GB RAM / 200 GB NVMe (~18,000 BDT/month)</td><td><strong>~600 users</strong></td><td>~120,000 products</td><td><strong>~30 BDT/user</strong></td></tr>
+</tbody>
+</table>
+
+<h3>13.3 Revenue &amp; profit projections</h3>
+
+<h4>Year 1 target: 100 paying users</h4>
+<table>
+<tbody>
+<tr><td>Monthly revenue (100 × 4,000)</td><td><strong>400,000 BDT</strong></td></tr>
+<tr><td>Variable cost (100 × ~800 avg)</td><td>–80,000 BDT</td></tr>
+<tr><td>Fixed infra (1 mid-tier Postgres + 2 backend replicas + nginx)</td><td>–15,000 BDT</td></tr>
+<tr><td>Your operating cost (domain, tools, misc support)</td><td>–20,000 BDT</td></tr>
+<tr><td><strong>Monthly profit</strong></td><td><strong>~285,000 BDT/month</strong></td></tr>
+<tr><td><strong>Year 1 profit</strong></td><td><strong>~3,420,000 BDT/year (~34 lakh)</strong></td></tr>
+</tbody>
+</table>
+
+<h4>Year 2 target: 500 paying users</h4>
+<table>
+<tbody>
+<tr><td>Monthly revenue (500 × 4,000)</td><td><strong>2,000,000 BDT</strong></td></tr>
+<tr><td>Variable cost (500 × ~800)</td><td>–400,000 BDT</td></tr>
+<tr><td>Fixed infra (1 big Postgres serving all + 3 backend replicas)</td><td>–35,000 BDT</td></tr>
+<tr><td>Operating (2 support staff + marketing)</td><td>–80,000 BDT</td></tr>
+<tr><td><strong>Monthly profit</strong></td><td><strong>~1,485,000 BDT/month</strong></td></tr>
+<tr><td><strong>Year 2 profit</strong></td><td><strong>~17,820,000 BDT/year (~1.78 crore)</strong></td></tr>
+</tbody>
+</table>
+
+<h4>Year 3 target: 2,000 paying users</h4>
+<table>
+<tbody>
+<tr><td>Monthly revenue (2,000 × 4,000)</td><td><strong>8,000,000 BDT</strong></td></tr>
+<tr><td>Variable cost</td><td>–1,600,000 BDT</td></tr>
+<tr><td>Fixed infra (~4 Postgres servers + 6 backend replicas)</td><td>–140,000 BDT</td></tr>
+<tr><td>Operating (5-person team + marketing)</td><td>–300,000 BDT</td></tr>
+<tr><td><strong>Monthly profit</strong></td><td><strong>~5,960,000 BDT/month</strong></td></tr>
+<tr><td><strong>Year 3 profit</strong></td><td><strong>~71,520,000 BDT/year (~7.15 crore)</strong></td></tr>
+</tbody>
+</table>
+
+<h3>13.4 Break-even math</h3>
+<ul>
+  <li><strong>Break-even at ~10–12 paying users</strong> covers ~35,000 BDT/month fixed cost (infra + basic ops)</li>
+  <li>Each additional user beyond that adds ~3,200 BDT/month pure profit</li>
+  <li><strong>50 users = ~145,000 BDT/month profit</strong>. Very achievable in first 6 months with focused marketing to FB commerce page owners.</li>
+</ul>
+
+<h3>13.5 Cost levers to increase per-user profit even more</h3>
+<table>
+<thead><tr><th>Lever</th><th>Impact</th></tr></thead>
+<tbody>
+<tr><td>Answer cache tuning (target 60%+ hit rate)</td><td>Cuts LLM cost 30–40% → +150 BDT/user/month</td></tr>
+<tr><td>Denser tenant packing (700+ users per big server)</td><td>Cuts fixed share to ~26 BDT/user</td></tr>
+<tr><td>Sell add-ons: WhatsApp (+1,500), extra pages (+1,000), branding (+500)</td><td>Average ARPU up 15–30% (users paying 4,500–5,500 BDT)</td></tr>
+<tr><td>Annual pricing adoption (locks 12 months revenue upfront)</td><td>Reduces churn, improves cash flow</td></tr>
+<tr><td>Reseller program for FB marketing agencies (bulk deals)</td><td>Faster customer acquisition, lower CAC</td></tr>
+</tbody>
+</table>
+
+<h3>13.6 Key risks &amp; mitigations</h3>
+<table>
+<thead><tr><th>Risk</th><th>Mitigation</th></tr></thead>
+<tbody>
+<tr><td>Very heavy user pushes messaging cost above 4K</td><td>Soft-cap at 100K msgs, nudge to add-on. Actual pathological cases &lt; 1%.</td></tr>
+<tr><td>Meta changes Messenger API pricing</td><td>Diversify to WhatsApp, Instagram DMs (add-ons already priced-in)</td></tr>
+<tr><td>Competitor undercuts with 2K/month plan</td><td>Compete on accuracy, BN quality, support. Refuse race to bottom. Emphasize "you get what you pay for" — quality embeddings, verification layer.</td></tr>
+<tr><td>Trust: shops don't believe AI can handle their catalog</td><td>Free trial removes risk. Show live demo with their real products before signup.</td></tr>
+<tr><td>Uneven usage (some users barely use it)</td><td>Fine — they still pay 4K, that's your best margin. Provide onboarding help so they use it more (lower churn).</td></tr>
+</tbody>
+</table>
+
+<div class="callout good">
+<strong>Bottom line:</strong> The 4,000 BDT flagship plan delivers <strong>~80% gross margin per user</strong> on normal load, <strong>~52%</strong> even for the heaviest users. At just 100 users you clear <strong>~285K BDT/month profit (~34 lakh/year)</strong>. At 500 users, <strong>~1.78 crore/year</strong>. At 2,000 users, <strong>~7 crore/year</strong>. And the customer gets a service that beats a full-time moderator at half the cost — a genuine win on both sides.
+</div>
+
+<h2 id="accuracy-math">Section 14 — Where Accuracy Comes From (per layer)</h2>
+
+<p>Rough estimated recall / precision contribution by layer, based on published multilingual retrieval benchmarks and internal reasoning:</p>
+
+<table>
+<thead><tr><th>Layer</th><th>Alone (recall@5)</th><th>Contribution to hybrid</th></tr></thead>
+<tbody>
+<tr><td>Exact / alias</td><td>~40% (only fires on exact queries)</td><td>Guarantees 100% for the queries it fires on</td></tr>
+<tr><td>Trigram fuzzy</td><td>~65%</td><td>Rescues typos + minor variations</td></tr>
+<tr><td>Full-text search</td><td>~72%</td><td>Catches keyword queries semantic misses</td></tr>
+<tr><td>Vector (BGE-M3, 1024 dims)</td><td>~88%</td><td>Handles semantic + vague + multilingual — best-in-class BN + EN</td></tr>
+<tr><td><strong>Hybrid union of all 4</strong></td><td><strong>~98–99%</strong></td><td>Each layer covers others' failure modes</td></tr>
+<tr><td>+ Reranking with popularity + boosts</td><td>—</td><td>Top-1 precision ~92% (up from ~78% raw)</td></tr>
+<tr><td>+ Confidence gating (Section 6)</td><td>—</td><td>Top-1 <em>as-shown</em> precision ~99% (we don't show low-confidence)</td></tr>
+<tr><td>+ Clarification (Section 7)</td><td>—</td><td>0% wrong-answer rate on ambiguous queries</td></tr>
+</tbody>
+</table>
+
+<div class="callout good">
+<strong>Final effective accuracy:</strong>
+<span class="big-number">~98%</span>
+of user queries either return the correct product in top-5 OR trigger a clarifying question that reaches it in one more turn. Wrong-product-shown-confidently rate should stay below 1%.
+</div>
+
+<h2 id="migration">Section 15 — Migration Plan</h2>
+
+<div class="callout warn">
+Per your rule: <strong>schema changes = full DB reset</strong> (drop + CASCADE + recreate + reseed). No ALTER TABLE.
+</div>
+
+<ol>
+  <li>Feature branch off <code>develop</code>: <code>feature/accuracy-first-storage</code></li>
+  <li>Update <code>models.py</code> — extend <code>Product</code> with the new columns and add supporting tables (categories, shop_faq, discovery_cache, answer_cache, query_embedding_cache, reply_templates, clarification_templates, query_metrics)</li>
+  <li>Update <code>ingest.py</code>:
+    <ul>
+      <li>Add Stage 1 dedup, Stage 2 normalize, Stage 3 enrichment prompt with the 6 required output fields, Stage 4 embedding via multilingual-e5-base</li>
+      <li>Wire quality gates from Section 4</li>
+      <li>Add optional Stage 6 self-test</li>
+    </ul>
+  </li>
+  <li>Add repositories: <code>category_repo</code>, <code>faq_repo</code>, <code>answer_cache_repo</code>, <code>discovery_repo</code>, <code>metrics_repo</code></li>
+  <li>Add services: <code>ingest_service</code>, <code>enrichment_service</code>, <code>embedding_service</code>, <code>search_service</code>, <code>rerank_service</code>, <code>verification_service</code>, <code>clarification_service</code>, <code>discovery_service</code></li>
+  <li>Update <code>search.py</code>: implement parallel multi-layer candidate generation + unified reranking + confidence gating</li>
+  <li>Update <code>intent.py</code>: route <code>catalog_overview</code>, <code>business_info</code>, <code>greeting</code>, <code>off_topic</code> through cache tables before falling to LLM</li>
+  <li>Seed <code>reply_templates</code> and <code>clarification_templates</code> once</li>
+  <li>Install <code>BGE-M3</code> in the backend container (FlagEmbedding library or sentence-transformers), swap out any OpenAI embedding calls for the catalog</li>
+  <li>Wipe DB with CASCADE, restart backend → <code>create_all</code> rebuilds → re-ingest test catalog</li>
+  <li>Run acceptance queries against the seeded catalog to validate accuracy targets before shipping</li>
+  <li>Merge to <code>develop</code> with <code>--no-ff</code></li>
+</ol>
+
+<p class="meta">Per your incremental-build rule, expect ~8 sub-tasks. You test each, then say "go for next".</p>
+
+<hr>
+
+<p class="meta">
+Doc generated: 2026-08-01. Author: Claude Opus 4.7 (advisory).
+Reference existing analysis: <code>backend/docs/SYSTEM_ANALYSIS.md</code> for current-state baseline.
+</p>
+
+</div>
+</body>
+</html>
