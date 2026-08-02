@@ -858,7 +858,9 @@ monthly_cost ≈ (0.051 × messages_used) + amortized_enrichment + infra
 
 **Strategy:** every tier has two flavors — **Balanced** (default) or **High-Message** (fewer products, more chat headroom). Merchants self-select without our involvement. Upgrading between tiers doesn't require a re-upload.
 
-### 11.1 Fixed tiers  ✅ **IMPLEMENTED** (seeded on backend startup — see `app/services_admin/plan_service.py:seed_default_plans`)
+> **📋 Fresh-install checklist:** the six plans below are **not auto-seeded**. After every clean `docker compose down -v` + `up`, log into the admin panel and manually create all six rows using the exact values in tables §11.1 + §11.2. This doc is the source of truth for those numbers.
+
+### 11.1 Fixed tiers  📋 **MANUAL ENTRY** — enter these 6 plans via the admin UI (`/plans → Add Plan`) after every fresh install. This table is the authoritative spec; no auto-seeder exists.
 
 | Tier | Products | Messages/mo (fair-use) | Price BDT | Est. cost BDT | **Profit BDT** |
 |------|----------|-----------------------|-----------|---------------|----------------|
@@ -884,7 +886,7 @@ Cost breakdown (Business example, 120K msgs):
 - Infra: 200 BDT (bigger merchants may push infra share)
 - **Total ~6,330 BDT** → 14,999 − 6,330 = **~8,670 BDT profit** on heaviest merchant; average merchant closer to **~10,700 BDT**
 
-### 11.2 Flex-swap within a tier (same price)  ✅ **IMPLEMENTED** (both flavors seeded per tier as separate `plans` rows sharing tier + price)
+### 11.2 Flex-swap within a tier (same price)  📋 **MANUAL ENTRY** — enter both flavors of every tier as separate plan rows sharing tier + price.
 
 Merchants who don't need many products but chat a lot get a better deal — increases retention.
 
@@ -1115,7 +1117,7 @@ Day 1 unpaid: `status = grace`, normal service, banner. Day 8: warning in custom
 - [x] `ngrok` documented in `backend/README.md` for exposing local `:80/webhook` to Meta
 
 ### Phase 1 — Full Pipeline End-to-End (Weeks 1–3, all runs locally in Docker)
-- [x] **`plans` catalog table + admin CRUD + startup seed of 6 default plans** (Starter/Growth/Business × Balanced/High-Message per §11.1 + §11.2) — merged 2026-08-02, branch `feature/plans-catalog-fields`
+- [x] **`plans` catalog table + admin CRUD** — schema, model, endpoints and the admin UI (list / view / create / edit / activate / deactivate / hard delete) all done. Plan rows are entered manually per §11.1 + §11.2 after each fresh install; no auto-seeder. Merged 2026-08-02.
 - [ ] Merchant admin upload UI
 - [ ] **`plan_bindings` table + enforcement rules R1, R3, R4, R10 (upload-time and payment-time)**
 - [ ] All six upload gates (G1–G6), with R1 wired into G4
