@@ -107,6 +107,52 @@ def page_me(page: models.Page = Depends(auth.get_current_page)):
     )
 
 
+# ==================== MY ACCOUNT (SKU balances + costs) ====================
+@router.get("/me/account", response_model=ApiResponse)
+def my_account(page: models.Page = Depends(auth.get_current_page),
+               db: Session = Depends(get_db)):
+    """Page-owner dashboard — server tier + product slots used/remaining +
+    message balance + catalog status. See master plan section 12."""
+    from app.services_admin import page_account_service
+    from app.repositories import cost_log_repo, purchase_repo
+    acc = page_account_service.get_or_ensure(db, page.id)
+    page_account_service.refresh_status(acc)
+    db.commit()
+    payload = page_account_service.as_out_dict(acc)
+    payload["server_tier"] = None
+    if acc.server_tier:
+        payload["server_tier"] = {
+            "id": acc.server_tier.id,
+            "code": acc.server_tier.code,
+            "display_name": acc.server_tier.display_name,
+            "catalog_max": acc.server_tier.catalog_max,
+            "price_cents": acc.server_tier.price_cents,
+        }
+    payload["costs"] = cost_log_repo.sum_for_page(db, page.id)
+    payload["recent_purchases"] = [
+        {"id": p.id, "sku_type": p.sku_type, "amount_paid_cents": p.amount_paid_cents,
+         "granted_product_slots": p.granted_product_slots,
+         "granted_messages": p.granted_messages,
+         "granted_server_days": p.granted_server_days,
+         "created_at": p.created_at}
+        for p in purchase_repo.list_for_page(db, page.id, 0, 10)
+    ]
+    return ok(payload, "Account overview retrieved.")
+
+
+@router.get("/me/costs", response_model=ApiResponse)
+def my_costs(offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=500),
+             page: models.Page = Depends(auth.get_current_page),
+             db: Session = Depends(get_db)):
+    """Page-owner sees their own cost logs."""
+    from app.repositories import cost_log_repo
+    from app.schemas_admin import CostLogOut
+    items = cost_log_repo.list_for_page(db, page.id, offset, limit)
+    total = cost_log_repo.count_for_page(db, page.id)
+    out = [CostLogOut.model_validate(c).model_dump() for c in items]
+    return paginated(out, total, offset, limit, "Cost logs retrieved.")
+
+
 # ==================== BUSINESS INFO ====================
 # Single endpoint answers every business question an end customer might ask
 # (location, delivery, return policy, payment). catalog_summary_bn/en are

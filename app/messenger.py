@@ -66,9 +66,8 @@ def _detect_target_category(db, customer_id, query_text: str) -> str | None:
 def _llm_gate_check(db, page: models.Page) -> tuple[bool, str]:
     """Return (ok, reason). Runs BEFORE any LLM/embedding call in the webhook
     to prevent spending tokens on messages we can't or shouldn't answer.
-    Fail order: customer_inactive → page_inactive → llm_disabled → no_products.
-    Message-balance / server-access gate lives in page_accounts (R1/R3) — added
-    when that table lands per master plan section 12."""
+    Fail order: customer_inactive → page_inactive → llm_disabled → no_products
+    → server_lapsed (R1) → messages_depleted (R3)."""
     customer = page.customer
     if customer is None or not customer.is_active:
         return False, "customer_inactive"
@@ -84,6 +83,18 @@ def _llm_gate_check(db, page: models.Page) -> tuple[bool, str]:
     )
     if product_count == 0:
         return False, "no_products"
+
+    # Rules R1 + R3 — server access must be current AND messages must remain.
+    from app.repositories import page_account_repo
+    from app.services_admin.page_account_service import refresh_status
+    acc = page_account_repo.get_by_page_id(db, page.id)
+    if acc is None:
+        return False, "no_page_account"
+    refresh_status(acc)
+    if acc.server_status != "active":
+        return False, "server_lapsed"
+    if acc.messages_remaining <= 0:
+        return False, "messages_depleted"
 
     return True, "ok"
 
@@ -497,6 +508,26 @@ async def process_messaging_event(event: dict, page_id: str):
             convo_log.set_path(f"gated:{gate_reason}")
             await send_text_message(sender_psid, GATED_REPLY_BN, page_id, access_token)
             return
+
+        # R3 — decrement message balance now that we've committed to processing.
+        # If any downstream LLM call fails, we've still "spent" the message
+        # (that's the honest accounting per the pay-per-use model).
+        try:
+            from app.repositories import page_account_repo
+            page_account_repo.decrement_message(db, page.id)
+        except Exception as exc:
+            print(f"[MSG DECREMENT] failed for page={page_id}: {exc}", flush=True)
+
+        # Log the anchor per-message cost (0.051 BDT). Fine-grained per-call
+        # instrumentation is added later; this gives admin the per-page total.
+        try:
+            from app.cost_logger import log_cost, ANCHOR_PER_MESSAGE_BDT
+            log_cost(db, page_id=page.id, operation="webhook_message",
+                     cost_bdt=ANCHOR_PER_MESSAGE_BDT,
+                     endpoint="/webhook",
+                     extra={"psid": sender_psid, "mid": message.get("mid")})
+        except Exception as exc:
+            print(f"[COST LOG] failed for page={page_id}: {exc}", flush=True)
 
         # Eager profile create + bot-enabled gate — Block B Part 2. Runs BEFORE
         # any other logic (attachment, test-bot commands, follow-up, intent

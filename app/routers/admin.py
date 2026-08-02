@@ -406,6 +406,31 @@ async def admin_upload_products(
         return JSONResponse(status_code=status.HTTP_400_BAD_REQUEST, content=validation)
 
     total = len(df)
+
+    # R2 — product slot check. Insert-only counter, deletes never refund.
+    from app.repositories import page_account_repo
+    from app.services_admin.page_account_service import refresh_status
+    acc = page_account_repo.get_or_create(db, page_id)
+    refresh_status(acc); db.commit()
+    if acc.server_status != "active":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Server access is not active. Renew the page's server tier before uploading products.",
+        )
+    remaining = max(0, acc.product_slots_purchased - acc.product_slots_used)
+    if total > remaining:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(f"This upload needs {total} product slots but only {remaining} remain "
+                    f"({acc.product_slots_used} used of {acc.product_slots_purchased} purchased). "
+                    "Buy a product pack, or upload fewer rows."),
+        )
+    # Reserve the slots up front (insert-only accounting).
+    acc.product_slots_used += total
+    if acc.catalog_status == "new":
+        acc.catalog_status = "active"
+    db.commit()
+
     job = models.UploadJob(customer_id=customer_id, status="pending", total=total, processed=0)
     db.add(job)
     db.commit()

@@ -172,28 +172,87 @@ class MessagePack(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
-class LLMUsageLog(Base):
-    __tablename__ = "llm_usage_logs"
+class PageAccount(Base):
+    """One row per page — tracks the merchant's SKU balances and lifecycle state.
+    See master plan section 12.1."""
+    __tablename__ = "page_accounts"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
-    page_id = Column(UUID(as_uuid=True), ForeignKey("pages.id"), nullable=False, index=True)
+    page_id = Column(UUID(as_uuid=True), ForeignKey("pages.id", ondelete="CASCADE"),
+                     nullable=False, unique=True, index=True)
 
-    # Usage metrics
-    messages_processed = Column(Integer, default=1)
-    products_uploaded = Column(Integer, default=0)
-    conversations_started = Column(Integer, default=1)
+    # Server access (SKU 1)
+    server_tier_id = Column(UUID(as_uuid=True), ForeignKey("server_access_tiers.id"), nullable=True)
+    server_paid_until = Column(DateTime, nullable=True)
+    server_status = Column(String, default="lapsed", nullable=False, index=True)  # active | grace | lapsed
 
-    # Cost tracking
-    api_calls_count = Column(Integer, nullable=True)
-    tokens_used = Column(Integer, nullable=True)
-    cost_usd = Column(Numeric, nullable=True)
+    # Products (SKU 2) — insert-only counter
+    product_slots_purchased = Column(Integer, default=0, nullable=False)
+    product_slots_used = Column(Integer, default=0, nullable=False)
 
-    # Monthly aggregation
-    year_month = Column(String(7), index=True)  # "2026-07"
-    messages_this_month = Column(Integer, default=1)
-    cost_this_month = Column(Numeric, nullable=True)
+    # Messages (SKU 3) — stacked balance
+    messages_remaining = Column(Integer, default=0, nullable=False)
+    messages_depleted_at = Column(DateTime, nullable=True)
+
+    # Catalog lifecycle
+    catalog_status = Column(String, default="new", nullable=False, index=True)
+    # new | active | messages_depleted | access_lapsed | deleted
 
     created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    server_tier = relationship("ServerAccessTier")
+
+
+class Purchase(Base):
+    """Immutable audit log of every SKU purchase (server access, product pack, message pack).
+    See master plan section 12.2."""
+    __tablename__ = "purchases"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    page_id = Column(UUID(as_uuid=True), ForeignKey("pages.id", ondelete="CASCADE"),
+                     nullable=False, index=True)
+    sku_type = Column(String, nullable=False, index=True)   # server_access | product_pack | message_pack
+    sku_ref_id = Column(UUID(as_uuid=True), nullable=False)  # loose FK to the catalog table
+
+    amount_paid_cents = Column(Integer, nullable=False)
+    payment_method = Column(String, nullable=False)   # cash | bkash | nagad | bank_transfer | other
+    payment_ref = Column(String, nullable=True)
+    payment_note = Column(Text, nullable=True)
+
+    # Snapshot of what was granted (survives catalog edits)
+    granted_product_slots = Column(Integer, default=0, nullable=False)
+    granted_messages = Column(Integer, default=0, nullable=False)
+    granted_server_days = Column(Integer, default=0, nullable=False)
+
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+
+
+class CostLog(Base):
+    """Per-operation cost row — every LLM/embedding/API call the platform makes.
+    Server infrastructure cost (EC2/RDS share) is NOT logged here yet; it will
+    be added as a monthly rollup entry once we're on AWS.
+    See master plan section 8 (cost_logs) and section 12.3 R9."""
+    __tablename__ = "cost_logs"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    page_id = Column(UUID(as_uuid=True), ForeignKey("pages.id", ondelete="CASCADE"),
+                     nullable=True, index=True)
+
+    operation = Column(String, nullable=False, index=True)
+    # intent_classify | query_embed | rerank | response_format | enrichment | product_embed | webhook_message
+
+    model = Column(String, nullable=True)             # e.g. gpt-4o-mini, text-embedding-3-small
+    tokens_input = Column(Integer, nullable=True)
+    tokens_output = Column(Integer, nullable=True)
+
+    cost_usd = Column(Numeric(12, 6), nullable=True)
+    cost_bdt = Column(Numeric(12, 4), nullable=False, default=0)
+
+    endpoint = Column(String, nullable=True)          # e.g. /webhook, /upload/enrich
+    extra = Column(JSONB, default=dict)               # any per-call metadata
+
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
 
 
 
