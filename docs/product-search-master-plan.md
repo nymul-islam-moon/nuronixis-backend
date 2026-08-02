@@ -868,6 +868,8 @@ monthly_cost ≈ (0.051 × messages_used) + amortized_enrichment + infra
 
 **No time-expiry on message packs.** Merchant only re-buys when balance actually runs out.
 
+**All profit numbers in this section are shown BOTH as gross AND net.** Gross = revenue minus direct COGS (messaging, enrichment, per-merchant infra). Net = gross minus fixed overhead (salaries, office, tools), variable overhead (payment fees, marketing, refund reserve) and 27.5% BD corporate tax. See sections 11.6 and 11.7 for the deductions and per-scale numbers.
+
 > **📋 Fresh-install checklist:** all three SKU catalogs are **not auto-seeded**. After every clean `docker compose down -v` + `up`, log into the admin panel and manually create rows for the three server-access tiers (section 11.1), the four product packs (section 11.2), and the five message packs (section 11.3), using the exact values in the tables below. This doc is the authoritative spec.
 
 ### 11.1 SKU 1 — Server Access (recurring monthly, mandatory)
@@ -926,45 +928,84 @@ Bangladesh anchor: part-time FB moderator = 8,000–15,000 BDT/month.
 | **Mid** | Growth | 250 | 20K | 1,000 + 750 + 2,900 = **4,650 BDT** | **3,900 BDT** | 74% cheaper |
 | **Heavy** | Pro | 1,000 | 100K | 1,750 + 1,500 + 12,500 = **15,750 BDT** | **14,250 BDT** | 53% cheaper vs. 2 hires |
 
-### 11.5 Our profit per merchant per month (steady state, after month 1)
+### 11.5 Our GROSS profit per merchant per month (steady state, after month 1)
 
-Product pack profit amortized (roughly +20 / +50 / +125 BDT/month for light/mid/heavy).
+Direct COGS only — messaging cost, amortized enrichment, per-merchant infra share. Product pack profit amortized (roughly +20 / +50 / +125 BDT/month for light/mid/heavy).
 
-| Merchant profile | Their monthly spend | Our cost | **Our profit** |
-|------------------|---------------------|----------|----------------|
+| Merchant profile | Their monthly spend | Direct COGS | **Gross profit** |
+|------------------|---------------------|-------------|------------------|
 | **Light** | 1,500 BDT | ~505 | **~995 BDT** |
 | **Mid** | 3,900 BDT | ~1,420 | **~2,480 BDT** |
 | **Heavy** | 14,250 BDT | ~5,800 | **~8,450 BDT** |
 
-### 11.6 Profit projection at scale (60% light / 30% mid / 10% heavy mix)
+**This is gross — not what we actually take home.** Net calculations in the next two sections deduct fixed overhead (salaries, office, tools), variable overhead (payment fees, marketing, refund reserve), and taxes.
 
-Weighted-average profit per merchant per month ≈ **2,186 BDT**.
+### 11.6 Overhead + tax assumptions (deducted from gross to get net)
 
-| Customer count | Monthly profit | Yearly profit |
-|----------------|----------------|---------------|
-| 1 customer | ~2,186 BDT | ~26,000 BDT |
-| 20 customers | ~43,720 BDT | ~5.25 lakh |
-| 100 customers | ~2.19 lakh | ~26.2 lakh |
-| 1,000 customers | ~21.9 lakh | ~2.62 crore |
-| 100,000 customers | ~30.2 crore (~302 M BDT) | ~36.24 crore per month × 12 = 36.24 crore |
+**Variable per-customer per-month:**
+- Payment processing (bKash/Nagad merchant fee): 1.5% of revenue
+- Marketing CAC amortized over 12-month customer lifetime: ~35 BDT/customer
+- Refund / bad-debt reserve: 2% of revenue
+- **Combined variable overhead: ~157 BDT per customer per month** (at the 3,495 avg revenue)
 
-**Best case** (all heavy at 1,000 customers): 8,450 × 1,000 = ~84.5 lakh/month
-**Worst case** (all light at 1,000 customers): 995 × 1,000 = ~9.95 lakh/month
+**Fixed monthly overhead (scales with team size, NOT with customer count):**
 
-**Break-even for a small team:** ~20 mixed customers covers a solo founder; ~100 customers funds a support hire.
+| Scale range | Team composition | Monthly fixed overhead |
+|-------------|------------------|-----------------------|
+| 1–20 customers | Solo founder (bare-minimum salary) | 40,000 BDT |
+| 20–100 customers | Founder + 1 support | 85,000 BDT |
+| 100–1,000 customers | 4-person team + office | 2.5 lakh BDT |
+| 1,000–10,000 customers | 10-person team | 10 lakh BDT |
+| 10,000–100,000 customers | 80–100-person team | 1 crore BDT |
 
-### 11.7 100K merchant sanity check
+**Corporate tax (Bangladesh):** 27.5% on pre-tax net profit. Losses are not taxed but do not refund.
 
-At 100K merchants with the 60/30/10 mix:
+### 11.7 NET profit projection at scale (60% light / 30% mid / 10% heavy mix)
 
-| | Revenue/mo | Cost/mo | **Profit/mo** |
-|---|---|---|---|
-| 60,000 light | 132 M BDT | 30 M | 102 M |
-| 30,000 mid | 156 M | 43 M | 113 M |
-| 10,000 heavy | 145 M | 58 M | 87 M |
-| **Total** | **~433 M BDT/mo** | **~131 M** | **~302 M BDT/mo** |
+Weighted-average revenue per customer per month: **3,495 BDT**
+Weighted-average gross profit per customer per month: **2,186 BDT**
 
-Overall gross margin ~49%. Comparable to the old bundled model's projection but every taka is earned from actual usage, not phantom bundled capacity.
+| Customers | Revenue/mo | Direct COGS | Variable OH | Fixed OH | Pre-tax net | Tax (27.5%) | **NET profit/mo** |
+|-----------|-----------|-------------|-------------|----------|-------------|-------------|-------------------|
+| **1** | 3,495 | 1,309 | 157 | 40,000 | -37,971 | 0 | **~38K BDT LOSS** |
+| **20** | 69,900 | 26,180 | 3,140 | 40,000 | 580 | 160 | **~420 BDT** |
+| **100** | 3.5 lakh | 1.31 lakh | 15,700 | 85,000 | 1.18 lakh | 32,423 | **~85,500 BDT** |
+| **1,000** | 34.95 lakh | 13.09 lakh | 1.57 lakh | 2.5 lakh | 17.79 lakh | 4.89 lakh | **~12.9 lakh** |
+| **10,000** | 3.5 crore | 1.31 crore | 15.7 lakh | 10 lakh | 1.63 crore | 44.8 lakh | **~1.18 crore** |
+| **100,000** | 34.95 crore | 13.09 crore | 1.57 crore | 1 crore | 19.29 crore | 5.30 crore | **~14 crore BDT** |
+
+**Key thresholds:**
+- **~20 customers = break-even.** Below this, the founder is subsidizing customers from savings.
+- **~100 customers = comfortable founder income** (~85K BDT/mo net).
+- **~1,000 customers = fund a real team** (~13 lakh BDT/mo net supports 4-person office).
+- **~100K customers = ~14 crore BDT/month net** (~168 crore/year). This is the "success" case.
+
+Net profit is roughly **46% of gross profit** at all scales, once overhead + taxes are honestly counted.
+
+### 11.7.1 GROSS vs NET side-by-side (for the marketing deck)
+
+| Customers | Gross profit/mo | NET profit/mo | Gross → Net conversion |
+|-----------|-----------------|---------------|-----------------------|
+| 20 | 43,720 BDT | 420 BDT | 1% (barely break-even) |
+| 100 | 2.19 lakh | 85,500 BDT | 39% |
+| 1,000 | 21.9 lakh | 12.9 lakh | 59% |
+| 100,000 | 30.2 crore | 14 crore | 46% |
+
+At small scale, fixed overhead eats most of gross. At large scale, fixed overhead amortizes and net converges to ~50% of gross (with tax taking most of the remaining gap).
+
+### 11.7.2 Sensitivity — what if the mix is worse?
+
+**Pessimistic (80% light / 15% mid / 5% heavy):**
+- Weighted avg revenue: 2,610 BDT/customer
+- Weighted avg gross profit: 1,562 BDT/customer
+- Net profit at 100K customers: ~9.8 crore BDT/month (~118 crore/year)
+
+**Optimistic (40% light / 40% mid / 20% heavy):**
+- Weighted avg revenue: 5,010 BDT/customer
+- Weighted avg gross profit: 3,278 BDT/customer
+- Net profit at 100K customers: ~22 crore BDT/month (~264 crore/year)
+
+The realistic 60/30/10 gives ~14 crore/month — comfortably between the two extremes.
 
 ### 11.8 Manual entry data sheet — paste these into the admin panel after every fresh install
 
@@ -1287,7 +1328,7 @@ Just pay Growth's monthly price at next server renewal (or prorated diff mid-cyc
 4. **Every message: intent → FTS + pgvector → RRF → LLM rerank → varied reply + 3 "you may also like".** Per-message cost ~0.05 BDT after Redis cache.
 5. **Pricing = three separate SKUs** (section 11): monthly **Server Access** (Basic 650 / Growth 1,000 / Pro 1,750 BDT — mandatory recurring), **Product Packs** (150/250/1000/1500 BDT for 50/100/500/1000 slots — one-time), and **Message Packs** (850–22,000 BDT for 5K–200K messages — one-time, stackable, never self-expire). Bangladesh anchor: every merchant profile costs less than hiring a moderator.
 6. **Message balance is a HARD cutoff at 0** — no soft ceiling, no hidden throttling. Bot either has credits or it doesn't. This is what makes "pay for what you use" honest.
-7. **100K-merchant target math:** ~302 M BDT/month profit at realistic 60/30/10 mix; per-customer projections at 1/20/100/1000/100K in section 11.6.
+7. **100K-merchant target math (NET after overhead + taxes, not just gross):** ~14 crore BDT/month net profit at realistic 60/30/10 mix (~168 crore BDT/year). Break-even at ~20 customers, comfortable founder income at ~100, real team at ~1,000. Full breakdown with fixed-overhead assumptions, variable overhead, and 27.5% BD corporate tax deduction in section 11.7. Gross vs net side-by-side in 11.7.1, mix sensitivity in 11.7.2.
 8. **Every page has one `page_accounts` row** — tracks server tier + paid_until + product slots used/purchased + running message balance. Every SKU purchase writes a `purchases` audit row. Ten enforcement rules (R1–R10, section 12.3) cover: server access required (R1), product slot check on upload (R2), message balance hard cutoff (R3), no message pack without products (R4), no product pack without server access (R5), message packs stack (R6), 90-day catalog auto-delete when messages depleted (R7), 30-day server grace then wipe (R8), every cost row tagged with page_id (R9), SKU catalogs are admin-only (R10).
 9. **Business ranking rule (S4.5):** after the reranker gives us 10 candidates, we return the top 5 by relevance sorted by **price descending** — maximises merchant margin per sale without ever showing an irrelevant product. Adds < 1 ms, 0 BDT.
 10. **Infra starts as one EC2 box** (FastAPI + Postgres + Redis co-located), graduates to RDS at ~100 merchants, ElastiCache at ~1,000. **No S3** — uploaded files go straight to Postgres and are discarded. Merchants who cancel just re-upload; expired accounts (90+ days unpaid) are hard-deleted, not archived.
