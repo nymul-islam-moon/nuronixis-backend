@@ -24,7 +24,7 @@ from app import models, auth, schemas, ingest, intent, inventory, cache, rate_li
 from app.api_response import ApiErrorResponse, ErrorDetail, ok
 from app.messenger import process_messaging_event
 from app.meta_utils import _meta_error_message
-from app.routers import admin, page, admin_server_tier, admin_product_pack, admin_message_pack, admin_page_account, admin_failed_products
+from app.routers import admin, page, admin_server_tier, admin_product_pack, admin_message_pack, admin_page_account, admin_failed_products, admin_adaptive
 from app.system_log import SystemLogMiddleware, system_log  # SYSTEM_LOG
 
 load_dotenv()
@@ -132,6 +132,7 @@ app.include_router(admin_product_pack.router) # /admin/product-packs/*
 app.include_router(admin_message_pack.router) # /admin/message-packs/*
 app.include_router(admin_page_account.router) # /admin/pages/{id}/account, /purchases, /costs
 app.include_router(admin_failed_products.router) # /admin/pages/{id}/failed-products
+app.include_router(admin_adaptive.router)     # /admin/adaptive/* — tier/status/reprocess
 app.include_router(page.router)               # /page/* — per-page operator endpoints
 
 
