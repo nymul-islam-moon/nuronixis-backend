@@ -26,8 +26,8 @@ Startup is idempotent — on every boot the backend will:
 - create any missing tables (via SQLAlchemy `create_all`)
 - create the HNSW + trigram + GIN indexes
 - sync the admin row from `ADMIN_EMAIL` / `ADMIN_PASSWORD` in `.env`
-- create the test customer from `CUSTOMER_EMAIL` / `CUSTOMER_PASSWORD` in `.env` if missing
-- seed `scripts/fixtures/test_products.csv` **only if** the test customer was just created this boot (never overwrites live catalogs)
+
+That is the ONLY seed. Customers, pages, and products are created through the normal API — no fixture data is loaded.
 
 ### 3. Fresh database (wipe + reseed)
 
@@ -35,16 +35,7 @@ Startup is idempotent — on every boot the backend will:
 docker compose down -v && docker compose up -d
 ```
 
-That's the whole reset flow — no separate script. `down -v` drops the Postgres volume, `up -d` boots the backend which rebuilds schema + reseeds admin + test customer + fixture products.
-
-To fill the adaptive pipeline columns (`normalization_tier`, `vec_identity`, `vec_semantic`, `vec_full`) on the seeded products, call:
-
-```bash
-curl -X POST http://localhost/admin/adaptive/reprocess \
-  -H "Authorization: Bearer <admin_token>" \
-  -H "Content-Type: application/json" \
-  -d '{"include_unprocessed": true, "limit": 100}'
-```
+That's the whole reset flow — no separate script. `down -v` drops the Postgres volume, `up -d` boots the backend which rebuilds schema, creates indexes, and reseeds the admin row from `.env`.
 
 ## Database Schema
 
