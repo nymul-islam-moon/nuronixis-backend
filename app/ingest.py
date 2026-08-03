@@ -50,7 +50,7 @@ def parse_number(value):
 
 def lowercase_row(row: dict) -> dict:
     """Lowercase product_name/category/description and the attribute dict's keys
-    + string values, before the row ever reaches normalize_batch(). Bengali script
+    + string values, before the row ever reaches the adaptive normalizer. Bengali script
     has no case (.lower() is a no-op on those characters), so this only affects
     ASCII/Latin letters — no data loss. price/stock are untouched (not in this
     dict's numeric fields to begin with; discount_price is handled separately in
