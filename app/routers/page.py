@@ -21,6 +21,7 @@ from app import auth, models, schemas, search, inventory, cache, rate_limiting
 from app.database import get_db
 from app.messenger import send_text_message
 from app.api_response import ApiResponse, ok, paginated
+from app.repositories import page_operator_repo
 
 
 router = APIRouter(prefix="/page", tags=["page"])
@@ -38,11 +39,7 @@ TRUST_AUTO_DISABLE_THRESHOLD = Decimal("-3")
 
 
 def _get_or_create_business_profile(db: Session, page: models.Page) -> models.BusinessProfile:
-    bp = (
-        db.query(models.BusinessProfile)
-        .filter(models.BusinessProfile.page_id == page.id)
-        .first()
-    )
+    bp = page_operator_repo.get_business_profile(db, page.id)
     if not bp:
         bp = models.BusinessProfile(page_id=page.id)
         db.add(bp)
@@ -68,11 +65,7 @@ def _business_info_payload(bp: models.BusinessProfile) -> dict:
 # ==================== AUTH ====================
 @router.post("/login")
 def page_login(credentials: schemas.PageLogin, db: Session = Depends(get_db)):
-    page = (
-        db.query(models.Page)
-        .filter(models.Page.page_username == credentials.page_username)
-        .first()
-    )
+    page = page_operator_repo.get_page_by_username(db, credentials.page_username)
     if not page or not auth.verify_password(credentials.page_password, page.page_password_hash):
         system_log("page_login", result="fail", page_username=credentials.page_username, reason="bad_credentials")  # SYSTEM_LOG
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid username or password.")
@@ -290,15 +283,7 @@ def _serialize_order(order: models.Order, profile: models.CustomerProfile) -> di
 
 
 def _get_owned_order(db: Session, order_id: uuid.UUID, page_id):
-    return (
-        db.query(models.Order, models.CustomerProfile)
-        .join(models.CustomerProfile, models.Order.customer_profile_id == models.CustomerProfile.id)
-        .filter(
-            models.Order.id == order_id,
-            models.CustomerProfile.page_id == page_id,
-        )
-        .first()
-    )
+    return page_operator_repo.find_owned_order(db, order_id, page_id)
 
 
 @router.get("/orders", response_model=ApiResponse)
@@ -307,14 +292,7 @@ def list_orders(
     page: models.Page = Depends(auth.get_current_page),
     db: Session = Depends(get_db),
 ):
-    q = (
-        db.query(models.Order, models.CustomerProfile)
-        .join(models.CustomerProfile, models.Order.customer_profile_id == models.CustomerProfile.id)
-        .filter(models.CustomerProfile.page_id == page.id)
-    )
-    if status_filter:
-        q = q.filter(models.Order.status == status_filter)
-    rows = q.order_by(models.Order.created_at.desc()).all()
+    rows = page_operator_repo.list_orders_for_page(db, page.id, status=status_filter)
     orders = [_serialize_order(o, p) for o, p in rows]
     return ok({"count": len(orders), "orders": orders}, "Orders retrieved.")
 
@@ -336,19 +314,14 @@ async def confirm_order(
             detail=f"Only pending orders can be confirmed, current status: {order.status}",
         )
 
-    bp = db.query(models.BusinessProfile).filter(models.BusinessProfile.page_id == page.id).first()
+    bp = page_operator_repo.get_business_profile(db, page.id)
     is_stock_management_active = bool(bp and bp.stock_management_enabled)
 
     if is_stock_management_active:
         try:
             for order_item in order.items:
                 if order_item.product_id:
-                    locked_product = (
-                        db.query(models.Product)
-                        .filter(models.Product.id == order_item.product_id)
-                        .with_for_update()
-                        .first()
-                    )
+                    locked_product = page_operator_repo.lock_product_for_update(db, order_item.product_id)
                     if not locked_product:
                         db.rollback()
                         raise HTTPException(
@@ -429,14 +402,7 @@ async def spam_order(
         )
         db.add(fresh_draft)
 
-        session_row = (
-            db.query(models.ConversationSession)
-            .filter(
-                models.ConversationSession.psid == profile.psid,
-                models.ConversationSession.page_id == page.meta_page_id,
-            )
-            .first()
-        )
+        session_row = page_operator_repo.find_session(db, profile.psid, page.id)
         if session_row:
             session_row.phase = "checkout"
             session_row.awaiting_cancel_confirmation = False
@@ -489,15 +455,10 @@ def list_customer_profiles(
     page: models.Page = Depends(auth.get_current_page),
     db: Session = Depends(get_db),
 ):
-    profiles = (
-        db.query(models.CustomerProfile)
-        .filter(models.CustomerProfile.page_id == page.id)
-        .order_by(models.CustomerProfile.id)
-        .all()
-    )
+    profiles = page_operator_repo.list_profiles_for_page(db, page.id)
     result = []
     for p in profiles:
-        order_count = db.query(models.Order).filter(models.Order.customer_profile_id == p.id).count()
+        order_count = page_operator_repo.count_orders_for_profile(db, p.id)
         result.append({
             "id": p.id,
             "psid": p.psid,
@@ -516,14 +477,7 @@ def reset_customer_profile(
     page: models.Page = Depends(auth.get_current_page),
     db: Session = Depends(get_db),
 ):
-    profile = (
-        db.query(models.CustomerProfile)
-        .filter(
-            models.CustomerProfile.id == profile_id,
-            models.CustomerProfile.page_id == page.id,
-        )
-        .first()
-    )
+    profile = page_operator_repo.find_profile_for_page(db, profile_id, page.id)
     if not profile:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Customer profile not found")
 
@@ -550,29 +504,22 @@ def get_cart(
     page: models.Page = Depends(auth.get_current_page),
     db: Session = Depends(get_db),
 ):
-    profile = (
-        db.query(models.CustomerProfile)
-        .filter(
-            models.CustomerProfile.id == profile_id,
-            models.CustomerProfile.page_id == page.id,
-        )
-        .first()
-    )
+    profile = page_operator_repo.find_profile_for_page(db, profile_id, page.id)
     if not profile:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Customer profile not found")
 
-    cart = db.query(models.Cart).filter(models.Cart.customer_profile_id == profile_id).first()
+    cart = page_operator_repo.find_cart_for_profile(db, profile_id)
     if not cart:
         return ok({"cart": None}, "No active cart.")
 
     cutoff = datetime.utcnow() - timedelta(hours=12)
     if cart.last_item_added_at < cutoff:
-        db.query(models.CartItem).filter(models.CartItem.cart_id == cart.id).delete()
+        page_operator_repo.delete_cart_items(db, cart.id)
         db.delete(cart)
         db.commit()
         return ok({"cart": None}, "No active cart.")
 
-    items = db.query(models.CartItem).filter(models.CartItem.cart_id == cart.id).all()
+    items = page_operator_repo.list_cart_items(db, cart.id)
     item_list = [
         {
             "id": item.id,
@@ -603,37 +550,12 @@ def get_cart(
 
 # ==================== PRODUCTS ====================
 def _build_products_summary(db: Session, page_id) -> dict:
-    """Catalog overview for a page: totals, stock health, active promos,
-    per-category counts, last-upload timestamp. Two SQL round-trips."""
-    P = models.Product
-    scope = db.query(P).filter(P.page_id == page_id)
-
-    row = (
-        scope.with_entities(
-            func.count(P.id).label("total_products"),
-            func.count(func.distinct(P.category)).label("total_categories"),
-            func.sum(case((P.stock > 0, 1), else_=0)).label("in_stock_count"),
-            func.sum(case((P.stock == 0, 1), else_=0)).label("out_of_stock_count"),
-            func.sum(case(((P.discount_price.isnot(None)) & (P.discount_price < P.price), 1), else_=0)).label("on_discount_count"),
-            func.max(P.created_at).label("last_upload_at"),
-        )
-        .one()
-    )
-    categories = (
-        scope.with_entities(P.category, func.count(P.id).label("count"))
-        .group_by(P.category)
-        .order_by(func.count(P.id).desc(), P.category.asc())
-        .all()
-    )
-    return {
-        "total_products": int(row.total_products or 0),
-        "total_categories": int(row.total_categories or 0),
-        "in_stock_count": int(row.in_stock_count or 0),
-        "out_of_stock_count": int(row.out_of_stock_count or 0),
-        "on_discount_count": int(row.on_discount_count or 0),
-        "last_upload_at": row.last_upload_at.isoformat() + "Z" if row.last_upload_at else None,
-        "categories": [{"name": c.category, "count": int(c.count)} for c in categories],
-    }
+    """Thin wrapper around page_operator_repo.products_summary — kept as a
+    router helper so `include_summary=true` composition stays inline."""
+    summary = page_operator_repo.products_summary(db, page_id)
+    if summary.get("last_upload_at") is not None:
+        summary["last_upload_at"] = summary["last_upload_at"].isoformat() + "Z"
+    return summary
 
 
 @router.get("/products")
@@ -651,14 +573,7 @@ def list_products(
     first load of a products page so the frontend gets totals + filters in a
     single call. Omit it on subsequent paginated scrolls to avoid recomputing
     the summary."""
-    items = (
-        db.query(models.Product)
-        .filter(models.Product.page_id == page.id)
-        .order_by(models.Product.created_at, models.Product.id)
-        .offset(skip)
-        .limit(limit)
-        .all()
-    )
+    items = page_operator_repo.list_products_for_page(db, page.id, offset=skip, limit=limit)
     items_out = [schemas.ProductResponse.model_validate(p).model_dump(mode="json") for p in items]
     if include_summary:
         return ok({"summary": _build_products_summary(db, page.id), "items": items_out}, "Products retrieved.")
@@ -681,14 +596,7 @@ def update_product_price_stock(
     max_retries = 3
     for attempt in range(max_retries):
         try:
-            product = (
-                db.query(models.Product)
-                .filter(
-                    models.Product.id == product_id,
-                    models.Product.page_id == page.id,
-                )
-                .first()
-            )
+            product = page_operator_repo.find_product_for_page(db, product_id, page.id)
             if not product:
                 raise HTTPException(
                     status_code=status.HTTP_404_NOT_FOUND,
@@ -699,27 +607,17 @@ def update_product_price_stock(
             new_price = update.price if update.price is not None else product.price
             new_stock = update.stock if update.stock is not None else product.stock
 
-            rows_updated = (
-                db.query(models.Product)
-                .filter(
-                    models.Product.id == product_id,
-                    models.Product.version == current_version,
-                )
-                .update({
-                    models.Product.price: new_price,
-                    models.Product.stock: new_stock,
-                    models.Product.version: current_version + 1,
-                    models.Product.updated_at: datetime.utcnow(),
-                })
+            rows_updated = page_operator_repo.update_price_stock_optimistic(
+                db,
+                product_id=product_id,
+                current_version=current_version,
+                new_price=new_price,
+                new_stock=new_stock,
             )
             db.commit()
 
             if rows_updated == 1:
-                updated_product = (
-                    db.query(models.Product)
-                    .filter(models.Product.id == product_id)
-                    .first()
-                )
+                updated_product = page_operator_repo.get_product_by_id(db, product_id)
                 return ok(schemas.ProductResponse.model_validate(updated_product), "Product updated.")
 
             db.rollback()
@@ -748,11 +646,7 @@ def delete_product(
     page: models.Page = Depends(auth.get_current_page),
     db: Session = Depends(get_db),
 ):
-    product = (
-        db.query(models.Product)
-        .filter(models.Product.id == product_id, models.Product.page_id == page.id)
-        .first()
-    )
+    product = page_operator_repo.find_product_for_page(db, product_id, page.id)
     if not product:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
 
@@ -768,7 +662,7 @@ def delete_all_products(
     page: models.Page = Depends(auth.get_current_page),
     db: Session = Depends(get_db),
 ):
-    deleted = db.query(models.Product).filter(models.Product.page_id == page.id).delete()
+    deleted = page_operator_repo.delete_all_products_for_page(db, page.id)
     db.commit()
     return ok({"deleted_count": deleted}, f"Deleted {deleted} product(s).")
 
