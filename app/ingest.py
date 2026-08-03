@@ -397,7 +397,7 @@ def process_upload(job_id: uuid.UUID, customer_id, rows: list[dict], column_map:
     routed to `failed_products` and the pipeline continues. Same for embeddings.
     """
     # Lazy imports to avoid circular dependency: ingest ← search ← intent ← ingest
-    from app import intent, data_enrichment_merged
+    from app import intent
     from app.cost_logger import log_cost
     _upload_started_at = time.perf_counter()  # SYSTEM_LOG
     system_log("upload", stage="received", job_id=str(job_id), customer_id=str(customer_id),  # SYSTEM_LOG
@@ -459,10 +459,10 @@ def process_upload(job_id: uuid.UUID, customer_id, rows: list[dict], column_map:
         # bust the safe context cap. Rows too big even alone are flagged
         # oversized and routed to failed_products WITHOUT any LLM call — we
         # never spend tokens on a row we've pre-determined is going to fail.
-        from app.token_estimator import (
-            plan_enrichment_batches, count_tokens,
-            GPT4O_INPUT_USD_PER_M, GPT4O_OUTPUT_USD_PER_M,
-        )
+        # The adaptive pipeline also has per-tier truncation guards inside the
+        # normalizer/embedder so oversized rows within the safe cap still
+        # normalize successfully via chunk-and-merge for heavy tier.
+        from app.token_estimator import plan_enrichment_batches
         plans = plan_enrichment_batches(all_prepared)
         system_log("upload", stage="tiktoken_preflight_done", job_id=str(job_id),
                    batches_planned=len(plans),
@@ -471,21 +471,28 @@ def process_upload(job_id: uuid.UUID, customer_id, rows: list[dict], column_map:
                    total_projected_output=sum(p.projected_output_tokens for p in plans),
                    total_projected_bdt=sum(p.projected_cost_bdt for p in plans))
 
-        # Embedding safety cap. text-embedding-3-large accepts up to 8191
-        # tokens per input; any search_text longer than that goes to
-        # failed_products with no embedding call.
-        EMBED_MAX_INPUT_TOKENS = 8191
-        EMBED_USD_PER_M = 0.13
-
         discount_col = column_map.get("discount_price")
 
+        # -------- Adaptive pipeline: classify -> normalize -> embed --------
+        # process_batch normalizes per-row (tier prompts differ) and embeds in
+        # bulk (one OpenAI call for all products under the token budget).
+        # Cost logging keeps the same per-batch estimate/actual pattern the
+        # old pipeline used so admin dashboards still line up.
+        from app.services.adaptive import pipeline as adaptive_pipeline
+        from app.services.adaptive.normalizer import LLM_MODEL as NORMALIZER_MODEL
+        from app.services.adaptive.embedder import EMBEDDING_MODEL as ADAPTIVE_EMBED_MODEL
+        # gpt-4o-mini pricing (per 1M tokens). If OpenAI moves prices we update here.
+        MINI_INPUT_USD_PER_M = 0.15
+        MINI_OUTPUT_USD_PER_M = 0.60
+        EMBED_SMALL_USD_PER_M = 0.02
+
         for batch_index, plan in enumerate(plans, start=1):
-            # -------- Oversized rows: route to failed_products, NEVER call LLM --------
+            # Oversized rows never hit the LLM — routed straight to failed_products.
             if plan.oversized:
                 for i in plan.row_indices:
                     _record_failed(db, page_id, job_id, all_prepared[i], new_rows[i],
                                    stage="token_overflow", reason=plan.oversized_reason,
-                                   model="gpt-4o")
+                                   model=NORMALIZER_MODEL)
                     job.failed = (job.failed or 0) + 1
                 db.commit()
                 system_log("upload", stage="batch_skipped_oversized", job_id=str(job_id),
@@ -495,148 +502,76 @@ def process_upload(job_id: uuid.UUID, customer_id, rows: list[dict], column_map:
             batch_prepared = [all_prepared[i] for i in plan.row_indices]
             batch_original = [new_rows[i] for i in plan.row_indices]
 
-            # Log the pre-flight ESTIMATE (before spending) so admin sees the
-            # projected cost per batch in cost_logs even if the call fails.
-            log_cost(db, page_id=page_id, operation="enrichment_estimate",
-                     model="gpt-4o",
+            log_cost(db, page_id=page_id, operation="adaptive_estimate",
+                     model=NORMALIZER_MODEL,
                      cost_usd=plan.projected_cost_usd,
                      cost_bdt=plan.projected_cost_bdt,
                      tokens_input=plan.projected_input_tokens,
                      tokens_output=plan.projected_output_tokens,
-                     endpoint="/upload/enrich",
+                     endpoint="/upload/adaptive",
                      extra={"job_id": str(job_id), "batch": batch_index,
                             "rows": len(batch_prepared), "kind": "estimate"})
 
-            # -------- STEP 1+2: Normalize + Enrich (real LLM call) --------
-            merged = None
-            enrich_usage = {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
             try:
-                merged, enrich_usage = data_enrichment_merged.normalize_and_enrich_batch(batch_prepared)
+                processed = adaptive_pipeline.process_batch(batch_prepared)
             except Exception as batch_exc:
-                # Shrink to size 1 only if the batch had >1 rows. If it was already
-                # a single row, one more retry is wasteful — send straight to
-                # failed_products.
-                system_log("upload", stage="enrichment_batch_failed_shrinking", job_id=str(job_id),
+                system_log("upload", stage="adaptive_batch_failed", job_id=str(job_id),
                            batch=batch_index, error=str(batch_exc))
-                if len(batch_prepared) > 1:
-                    merged = []
-                    for pr, orig in zip(batch_prepared, batch_original):
-                        try:
-                            one_merged, one_usage = data_enrichment_merged.normalize_and_enrich_batch([pr])
-                            merged.append(one_merged[0])
-                            for k in enrich_usage:
-                                enrich_usage[k] += one_usage.get(k, 0)
-                        except Exception as row_exc:
-                            _record_failed(db, page_id, job_id, pr, orig,
-                                           stage="enrichment", reason=str(row_exc), model="gpt-4o")
-                            job.failed = (job.failed or 0) + 1
-                            merged.append(None)
-                else:
-                    _record_failed(db, page_id, job_id, batch_prepared[0], batch_original[0],
-                                   stage="enrichment", reason=str(batch_exc), model="gpt-4o")
+                for pr, orig in zip(batch_prepared, batch_original):
+                    _record_failed(db, page_id, job_id, pr, orig,
+                                   stage="adaptive_pipeline", reason=str(batch_exc),
+                                   model=NORMALIZER_MODEL)
                     job.failed = (job.failed or 0) + 1
-                    merged = [None]
                 db.commit()
+                continue
 
-            # Log ACTUAL enrichment cost (may differ from estimate).
-            if enrich_usage.get("total_tokens"):
-                enrich_usd = (
-                    enrich_usage["input_tokens"] * GPT4O_INPUT_USD_PER_M / 1_000_000
-                    + enrich_usage["output_tokens"] * GPT4O_OUTPUT_USD_PER_M / 1_000_000
+            # Roll up token usage for cost logging.
+            total_input = sum(p.llm_usage.get("input_tokens", 0) for p in processed)
+            total_output = sum(p.llm_usage.get("output_tokens", 0) for p in processed)
+            total_embed = sum(p.embed_tokens for p in processed)
+
+            if total_input or total_output:
+                normalize_usd = (
+                    total_input * MINI_INPUT_USD_PER_M / 1_000_000
+                    + total_output * MINI_OUTPUT_USD_PER_M / 1_000_000
                 )
-                log_cost(db, page_id=page_id, operation="enrichment",
-                         model="gpt-4o", cost_usd=enrich_usd,
-                         tokens_input=enrich_usage["input_tokens"],
-                         tokens_output=enrich_usage["output_tokens"],
-                         endpoint="/upload/enrich",
+                log_cost(db, page_id=page_id, operation="adaptive_normalize",
+                         model=NORMALIZER_MODEL, cost_usd=normalize_usd,
+                         tokens_input=total_input, tokens_output=total_output,
+                         endpoint="/upload/adaptive",
                          extra={"job_id": str(job_id), "batch": batch_index, "kind": "actual"})
-            system_log("llm_cost", stage="enrichment", job_id=str(job_id),
-                       batch=batch_index, rows=len(batch_prepared),
-                       input_tokens=enrich_usage["input_tokens"],
-                       output_tokens=enrich_usage["output_tokens"],
-                       total_tokens=enrich_usage["total_tokens"])
+            if total_embed:
+                embed_usd = total_embed * EMBED_SMALL_USD_PER_M / 1_000_000
+                log_cost(db, page_id=page_id, operation="adaptive_embed",
+                         model=ADAPTIVE_EMBED_MODEL, cost_usd=embed_usd,
+                         tokens_input=total_embed,
+                         endpoint="/upload/adaptive",
+                         extra={"job_id": str(job_id), "batch": batch_index, "kind": "actual"})
+            system_log("adaptive_cost", stage="processed", job_id=str(job_id),
+                       batch=batch_index, rows=len(processed),
+                       normalize_input=total_input, normalize_output=total_output,
+                       embed_tokens=total_embed)
 
-            # -------- STEP 3+4: Embedding pre-flight (per row) + call --------
-            surviving = [(k, i) for k, i in enumerate(plan.row_indices) if merged[k] is not None]
-            if not surviving:
-                continue
-
-            embed_ready = []  # list of (merged_index_k, absolute_row_index_i, search_text, projected_tokens)
-            for k, i in surviving:
-                st = create_combined_search_text(merged[k])
-                st_tokens = count_tokens(st)
-                if st_tokens > EMBED_MAX_INPUT_TOKENS:
-                    _record_failed(db, page_id, job_id, all_prepared[i], new_rows[i],
-                                   stage="embed_token_overflow",
-                                   reason=(f"Generated search_text is {st_tokens} tokens, "
-                                           f"exceeds embedding cap {EMBED_MAX_INPUT_TOKENS}."),
-                                   model=EMBEDDING_MODEL)
-                    job.failed = (job.failed or 0) + 1
-                    continue
-                embed_ready.append((k, i, st, st_tokens))
-            if not embed_ready:
-                db.commit()
-                continue
-
-            # Log the embedding cost ESTIMATE.
-            est_embed_input = sum(t for _, _, _, t in embed_ready)
-            est_embed_usd = est_embed_input * EMBED_USD_PER_M / 1_000_000
-            log_cost(db, page_id=page_id, operation="embedding_estimate",
-                     model=EMBEDDING_MODEL, cost_usd=est_embed_usd,
-                     tokens_input=est_embed_input,
-                     endpoint="/upload/embed",
-                     extra={"job_id": str(job_id), "batch": batch_index,
-                            "rows": len(embed_ready), "kind": "estimate"})
-
-            search_texts = [st for _, _, st, _ in embed_ready]
-            try:
-                embeddings, embed_tokens = embed_texts(search_texts)
-            except Exception as embed_exc:
-                for k, i, _, _ in embed_ready:
-                    _record_failed(db, page_id, job_id, all_prepared[i], new_rows[i],
-                                   stage="embedding", reason=str(embed_exc),
-                                   model=EMBEDDING_MODEL)
-                    job.failed = (job.failed or 0) + 1
-                db.commit()
-                continue
-
-            if embed_tokens:
-                embed_usd = embed_tokens * EMBED_USD_PER_M / 1_000_000
-                log_cost(db, page_id=page_id, operation="product_embed",
-                         model=EMBEDDING_MODEL, cost_usd=embed_usd,
-                         tokens_input=embed_tokens,
-                         endpoint="/upload/embed",
-                         extra={"job_id": str(job_id), "batch": batch_index,
-                                "rows": len(search_texts), "kind": "actual"})
-            system_log("embed_cost", stage="embedding", job_id=str(job_id),
-                       batch=batch_index, rows=len(search_texts),
-                       total_tokens=embed_tokens)
-
-            # -------- Storage gate (G6) — per-row insert --------
-            for pos, (k, abs_i, _, _) in enumerate(embed_ready):
+            # -------- Storage gate (G6): per-row insert --------
+            for pos, product_result in enumerate(processed):
+                abs_i = plan.row_indices[pos]
                 original_row = new_rows[abs_i]
                 original = all_prepared[abs_i]
-                merged_row = merged[k]
-                vector = embeddings[pos]
-                # product_name/category/description/attributes are ALWAYS the seller's original
-                # values, verbatim — never the LLM's rewritten echo. gpt-4o's "typo fix only"
-                # instruction isn't reliable in practice (observed it silently altering Bangla
-                # word forms/spellings on ~9% of rows in testing), so the LLM's output for these
-                # fields is discarded entirely. The LLM is used ONLY to produce search_text (the
-                # bilingual, enriched string that gets embedded) and enriched_metadata (semantic
-                # synonyms, translations, Banglish variants) — that's the "normalization for
-                # information grab" step; it never touches the stored catalog values.
+
+                if not product_result.is_savable():
+                    _record_failed(db, page_id, job_id, original, original_row,
+                                   stage="adaptive_vectors_missing",
+                                   reason=f"tier={product_result.tier} status={product_result.status} "
+                                          f"notes={product_result.notes[:3]}",
+                                   model=NORMALIZER_MODEL)
+                    job.failed = (job.failed or 0) + 1
+                    continue
+
+                pname = str(original["product_name"] or "").strip()
                 category_name = str(original["category"] or "").strip()
                 attributes = original["attributes"]
                 discount_price = _to_optional_decimal(_to_native(original_row.get(discount_col))) if discount_col else None
-                enriched_metadata = merged_row.get("enriched_metadata") or {}
 
-                pname = str(original["product_name"] or "").strip()
-                # INSERT only — existing products were filtered out before this loop.
-                # To update a product the customer must delete it first and re-upload.
-                # Per-row storage gate (G6): if a single row fails (e.g. unique
-                # constraint violation, malformed price), route it to
-                # failed_products so peers in the same batch still get committed.
                 try:
                     db.add(models.Product(
                         customer_id=customer_id,
@@ -648,11 +583,25 @@ def process_upload(job_id: uuid.UUID, customer_id, rows: list[dict], column_map:
                         description=str(original["description"] or "").strip(),
                         post_link=str(original["post_link"] or "").strip(),
                         attributes=attributes,
-                        search_text=merged_row.get("search_text") or "",
-                        embedding=vector,
-                        enriched_metadata=enriched_metadata,
-                        llm_model_used="gpt-4o",
-                        embedding_model_used="text-embedding-3-large",
+                        # Adaptive multi-vector columns
+                        normalization_tier=product_result.tier,
+                        normalization_status=product_result.status,
+                        normalization_notes=product_result.notes,
+                        identity_text=product_result.identity_text,
+                        semantic_text=product_result.semantic_text,
+                        full_text=product_result.full_text,
+                        vec_identity=product_result.vec_identity,
+                        vec_semantic=product_result.vec_semantic,
+                        vec_full=product_result.vec_full,
+                        # Backward-compat: keep the legacy string columns filled so
+                        # anything still reading search_text / enriched_metadata
+                        # (fulltext Layer 2.5, admin views) keeps working. The old
+                        # embedding column stays NULL — Section 6 moves search.py
+                        # Layer 3 onto vec_semantic and drops the column.
+                        search_text=product_result.semantic_text,
+                        enriched_metadata=product_result.normalized_meta,
+                        llm_model_used=NORMALIZER_MODEL,
+                        embedding_model_used=ADAPTIVE_EMBED_MODEL,
                         version=0,
                     ))
                     db.commit()
