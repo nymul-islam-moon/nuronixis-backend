@@ -92,34 +92,6 @@ def connect_meta(db: Session, page_id: uuid.UUID, data: schemas.PageMetaConnect,
     }
 
 
-def set_page_active(db: Session, page_id: uuid.UUID, active: bool,
-                    admin: models.Admin) -> models.Page:
-    """Activation is a single-row flip. Deactivation also forces
-    llm_enabled=False on the same page. Reactivating does NOT auto-enable the
-    LLM — the admin must activate that separately."""
-    page = page_repo.get_by_id(db, page_id)
-    if not page:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
-
-    if bool(page.is_active) == active:
-        return page
-
-    if active and not page.customer.is_active:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Cannot activate a page whose customer is deactivated. Activate the customer first.",
-        )
-
-    if not active and page.llm_enabled:
-        page.llm_enabled = False
-
-    page.is_active = active
-    db.commit()
-    db.refresh(page)
-
-    return page
-
-
 def delete_page(db: Session, page_id: uuid.UUID, admin: models.Admin) -> dict:
     """Delete a page and cascade its children (business_profile → page)."""
     page = page_repo.get_by_id(db, page_id)

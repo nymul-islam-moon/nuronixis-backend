@@ -2,6 +2,7 @@
 the page_account counters accordingly. Every purchase enforces the master-plan
 rules R4 (message pack requires products) and R5 (product pack requires server)."""
 import uuid
+import logging
 from datetime import datetime, timedelta
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
@@ -12,6 +13,9 @@ from app.repositories import (
 )
 from app.schemas_admin import PurchaseCreate
 from app.services_admin.page_account_service import refresh_status
+from app.system_log import system_log
+
+logger = logging.getLogger(__name__)
 
 
 def _get_page_or_404(db: Session, page_id: uuid.UUID) -> models.Page:
@@ -22,7 +26,18 @@ def _get_page_or_404(db: Session, page_id: uuid.UUID) -> models.Page:
 
 
 def record_purchase(db: Session, page_id: uuid.UUID, data: PurchaseCreate) -> models.Purchase:
-    _get_page_or_404(db, page_id)
+    page = _get_page_or_404(db, page_id)
+    logger.info(f"[PURCHASE] Attempting {data.sku_type} purchase for page {page_id}")
+
+    # G1 — Meta connection gate: must connect Meta before buying any SKU
+    if not page.is_meta_connected:
+        error_msg = "GATE_G1_FAILED: Meta not connected. Must connect Meta before purchasing."
+        logger.warning(f"[PURCHASE] {error_msg} page_id={page_id} sku_type={data.sku_type}")
+        system_log("purchase_failed", page_id=str(page_id), sku_type=data.sku_type,
+                   reason="meta_not_connected", detail="Gate G1 failed")
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=error_msg)
+
+    logger.info(f"[PURCHASE] ✓ Gate G1 passed (Meta connected) for page {page_id}")
     acc = page_account_repo.get_or_create(db, page_id)
     refresh_status(acc)
 
@@ -48,8 +63,13 @@ def record_purchase(db: Session, page_id: uuid.UUID, data: PurchaseCreate) -> mo
     elif data.sku_type == "product_pack":
         # R5 — server access must be current
         if acc.server_status != "active":
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
-                                detail="Server access must be active before buying a product pack (rule R5).")
+            error_msg = f"GATE_R5_FAILED: Server access not active (status={acc.server_status}). Must buy server tier first."
+            logger.warning(f"[PURCHASE] {error_msg} page_id={page_id}")
+            system_log("purchase_failed", page_id=str(page_id), sku_type="product_pack",
+                       reason="server_not_active", server_status=acc.server_status)
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=error_msg)
+
+        logger.info(f"[PURCHASE] ✓ Gate R5 passed (Server active) for page {page_id}")
         pack = product_pack_repo.get_by_id(db, data.sku_ref_id)
         if not pack or not pack.is_active:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
@@ -76,8 +96,13 @@ def record_purchase(db: Session, page_id: uuid.UUID, data: PurchaseCreate) -> mo
         # merchant is ready to use it; the messenger webhook's product-
         # count gate keeps the bot silent in the meantime.
         if acc.server_status != "active":
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
-                                detail="Server access must be active before buying a message pack (rule R5).")
+            error_msg = f"GATE_R5_FAILED: Server access not active (status={acc.server_status}). Must buy server tier first."
+            logger.warning(f"[PURCHASE] {error_msg} page_id={page_id}")
+            system_log("purchase_failed", page_id=str(page_id), sku_type="message_pack",
+                       reason="server_not_active", server_status=acc.server_status)
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=error_msg)
+
+        logger.info(f"[PURCHASE] ✓ Gate R5 passed (Server active) for page {page_id}")
         pack = message_pack_repo.get_by_id(db, data.sku_ref_id)
         if not pack or not pack.is_active:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
@@ -106,7 +131,10 @@ def record_purchase(db: Session, page_id: uuid.UUID, data: PurchaseCreate) -> mo
         granted_messages=granted_messages,
         granted_server_days=granted_days,
     )
-    return purchase_repo.create(db, purchase)
+    purchase = purchase_repo.create(db, purchase)
+    logger.info(f"[PURCHASE] ✓ SUCCESS: {data.sku_type} purchase recorded for page {page_id}. "
+                f"slots={granted_slots} messages={granted_messages} days={granted_days}")
+    return purchase
 
 
 def list_purchases(db: Session, page_id: uuid.UUID, offset: int, limit: int):

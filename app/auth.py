@@ -116,6 +116,4 @@ def get_current_page(
     page = db.query(models.Page).filter(models.Page.id == page_uuid).first()
     if not page:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Page not found")
-    if not page.is_active:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Page is inactive")
     return page

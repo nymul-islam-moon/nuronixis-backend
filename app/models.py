@@ -78,9 +78,6 @@ class Page(Base):
     # LLM status — toggled by admin and by the midnight sweep
     llm_enabled = Column(Boolean, default=False, index=True)
 
-    # Page active status
-    is_active = Column(Boolean, default=True)
-
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 

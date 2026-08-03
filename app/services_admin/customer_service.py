@@ -94,17 +94,12 @@ def set_active(db: Session, customer_id: uuid.UUID, active: bool,
     cascade_info = {}
     if not active:
         pages = page_repo.list_by_customer(db, customer_id)
-        pages_deactivated = 0
         llm_deactivated = 0
         for p in pages:
-            if p.is_active:
-                p.is_active = False
-                pages_deactivated += 1
             if p.llm_enabled:
                 p.llm_enabled = False
                 llm_deactivated += 1
-        cascade_info = {"pages_deactivated": pages_deactivated,
-                        "llm_deactivated": llm_deactivated}
+        cascade_info = {"llm_deactivated": llm_deactivated}
 
     customer.is_active = active
     db.commit()

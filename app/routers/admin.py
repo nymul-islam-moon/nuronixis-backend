@@ -96,7 +96,6 @@ def get_customer(customer_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
                     "meta_page_id": p.meta_page_id,
                     "is_meta_connected": p.is_meta_connected,
                     "llm_enabled": p.llm_enabled,
-                    "is_active": p.is_active,
                     "created_at": p.created_at,
                 }
                 for p in c.pages
@@ -123,7 +122,6 @@ def _customer_dict(c) -> dict:
                 "meta_page_id": p.meta_page_id,
                 "is_meta_connected": p.is_meta_connected,
                 "llm_enabled": p.llm_enabled,
-                "is_active": p.is_active,
             }
             for p in c.pages
         ],
@@ -242,26 +240,11 @@ def list_pages(admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_
             "meta_page_id": p.meta_page_id,
             "is_meta_connected": p.is_meta_connected,
             "llm_enabled": p.llm_enabled,
-            "is_active": p.is_active,
             "created_at": p.created_at,
         }
         for p in pages
     ]
     return paginated(items, len(items), 0, len(items), "Pages retrieved.")
-
-
-@router.post("/pages/{page_id}/activate")
-def activate_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
-                  db: Session = Depends(get_db)):
-    p = page_service.set_page_active(db, page_id, True, admin)
-    return ok({"page_id": p.id, "is_active": p.is_active, "llm_enabled": p.llm_enabled}, "Page activated.")
-
-
-@router.post("/pages/{page_id}/deactivate")
-def deactivate_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
-                    db: Session = Depends(get_db)):
-    p = page_service.set_page_active(db, page_id, False, admin)
-    return ok({"page_id": p.id, "is_active": p.is_active, "llm_enabled": p.llm_enabled}, "Page deactivated.")
 
 
 @router.delete("/pages/{page_id}")
@@ -332,7 +315,6 @@ def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db: Sess
             "meta_page_id": p.meta_page_id,
             "is_meta_connected": p.is_meta_connected,
             "llm_enabled": p.llm_enabled,
-            "is_active": p.is_active,
             "products_count": products_count,
             "created_at": p.created_at,
         },
@@ -376,71 +358,118 @@ async def admin_upload_products(
 ):
     """Admin uploads a product CSV for the given page. Products are scoped to
     the page (not its owning customer) — two pages of the same customer keep
-    separate catalogs."""
+    separate catalogs.
+
+    Gate G1: Meta must be connected before uploading products."""
     from app.services.ingest import process_upload
     from app.repositories import page_repo
+
+    logger.info(f"[UPLOAD] Starting product upload for page {page_id}")
+
     page = page_repo.get_by_id(db, page_id)
     if not page:
+        logger.error(f"[UPLOAD] Page not found: {page_id}")
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
+
+    # G1 — Meta connection gate: must connect Meta before uploading
+    if not page.is_meta_connected:
+        error_msg = "GATE_G1_FAILED: Meta not connected. Must connect Meta before uploading products."
+        logger.warning(f"[UPLOAD] {error_msg} page_id={page_id}")
+        system_log("upload_failed", page_id=str(page_id), reason="meta_not_connected",
+                   detail="Gate G1 failed - Meta connection required")
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=error_msg)
+
+    logger.info(f"[UPLOAD] ✓ Gate G1 passed (Meta connected) for page {page_id}")
 
     raw = await file.read()
     try:
         df = pd.read_csv(io.BytesIO(raw))
+        logger.info(f"[UPLOAD] CSV parsed successfully for page {page_id}. Rows: {len(df)}")
     except Exception as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
-                            detail=f"Could not parse CSV file: {e}")
+        error_msg = f"CSV_PARSE_ERROR: Could not parse CSV file: {e}"
+        logger.error(f"[UPLOAD] {error_msg} page_id={page_id}")
+        system_log("upload_failed", page_id=str(page_id), reason="csv_parse_error", detail=str(e))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=error_msg)
 
     df = df.dropna(how="all").reset_index(drop=True)
     column_map = {c.strip().lower(): c for c in df.columns}
     missing = [col for col in ingest.REQUIRED_FIELDS if col not in column_map]
     if missing:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"CSV is missing required column(s): {', '.join(missing)}. "
-                   f"Required columns: {', '.join(ingest.REQUIRED_FIELDS)}.",
-        )
+        error_msg = f"CSV_VALIDATION_ERROR: Missing required column(s): {', '.join(missing)}"
+        logger.warning(f"[UPLOAD] {error_msg} page_id={page_id}")
+        system_log("upload_failed", page_id=str(page_id), reason="missing_columns",
+                   detail=f"Missing: {missing}")
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=error_msg)
+
+    logger.info(f"[UPLOAD] ✓ CSV columns valid for page {page_id}")
 
     validation = ingest.validate_rows(df)
     if not validation["valid"]:
+        error_msg = f"ROW_VALIDATION_ERROR: {validation['invalid_row_count']} row(s) failed validation"
+        logger.warning(f"[UPLOAD] {error_msg} page_id={page_id} total_rows={validation['total_rows']}")
+        system_log("upload_failed", page_id=str(page_id), reason="row_validation_failed",
+                   detail=f"Invalid rows: {validation['invalid_row_count']}/{validation['total_rows']}")
         return JSONResponse(status_code=status.HTTP_400_BAD_REQUEST, content=validation)
 
     total = len(df)
+    logger.info(f"[UPLOAD] ✓ All {total} rows passed validation for page {page_id}")
 
     # R2 — product slot check. Insert-only counter, deletes never refund.
     from app.repositories import page_account_repo
     from app.services_admin.page_account_service import refresh_status
     acc = page_account_repo.get_or_create(db, page_id)
-    refresh_status(acc); db.commit()
+    refresh_status(acc)
+    db.commit()
+
+    logger.info(f"[UPLOAD] Checking Gate R2: server_status={acc.server_status} page_id={page_id}")
+
     if acc.server_status != "active":
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Server access is not active. Renew the page's server tier before uploading products.",
-        )
+        error_msg = f"GATE_R2_FAILED: Server access not active (status={acc.server_status}). Must buy server tier before uploading."
+        logger.warning(f"[UPLOAD] {error_msg} page_id={page_id}")
+        system_log("upload_failed", page_id=str(page_id), reason="server_not_active",
+                   detail=f"Server status: {acc.server_status}")
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=error_msg)
+
+    logger.info(f"[UPLOAD] ✓ Gate R2 passed (Server active) for page {page_id}")
+
     remaining = max(0, acc.product_slots_purchased - acc.product_slots_used)
+    logger.info(f"[UPLOAD] Checking slots: need={total}, purchased={acc.product_slots_purchased}, "
+                f"used={acc.product_slots_used}, remaining={remaining} page_id={page_id}")
+
     if total > remaining:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=(f"This upload needs {total} product slots but only {remaining} remain "
-                    f"({acc.product_slots_used} used of {acc.product_slots_purchased} purchased). "
-                    "Buy a product pack, or upload fewer rows."),
-        )
+        error_msg = (f"INSUFFICIENT_SLOTS: Upload needs {total} product slots but only {remaining} remain "
+                     f"({acc.product_slots_used} used of {acc.product_slots_purchased} purchased).")
+        logger.warning(f"[UPLOAD] {error_msg} page_id={page_id}")
+        system_log("upload_failed", page_id=str(page_id), reason="insufficient_slots",
+                   detail=f"Need {total}, have {remaining}")
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=error_msg)
+
+    logger.info(f"[UPLOAD] ✓ Sufficient slots available for page {page_id}")
     # Reserve the slots up front (insert-only accounting).
     acc.product_slots_used += total
     if acc.catalog_status == "new":
         acc.catalog_status = "active"
     db.commit()
+    logger.info(f"[UPLOAD] Reserved {total} slots for page {page_id}. "
+                f"Slots now: used={acc.product_slots_used}/{acc.product_slots_purchased}")
 
     job = models.UploadJob(page_id=page_id,
                            status="pending", total=total, processed=0, failed=0)
     db.add(job)
     db.commit()
     db.refresh(job)
+    logger.info(f"[UPLOAD] Created UploadJob {job.id} for page {page_id} with {total} rows")
 
     required_column_map = {col: column_map[col] for col in ingest.REQUIRED_FIELDS}
     if "discount_price" in column_map:
         required_column_map["discount_price"] = column_map["discount_price"]
+
+    logger.info(f"[UPLOAD] Queuing background task process_upload for job {job.id}")
     background_tasks.add_task(process_upload, job.id, page_id,
                               df.to_dict(orient="records"), required_column_map)
+
+    logger.info(f"[UPLOAD] ✓ SUCCESS: Upload initiated for page {page_id}. Job ID: {job.id}")
+    system_log("upload_started", page_id=str(page_id), job_id=str(job.id), total_rows=total)
 
     return ok(
         {"job_id": job.id, "total_rows": total, "page_id": page.id},

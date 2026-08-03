@@ -70,9 +70,6 @@ def page_login(credentials: schemas.PageLogin, db: Session = Depends(get_db)):
     if not page or not auth.verify_password(credentials.page_password, page.page_password_hash):
         system_log("page_login", result="fail", page_username=credentials.page_username, reason="bad_credentials")  # SYSTEM_LOG
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid username or password.")
-    if not page.is_active:
-        system_log("page_login", result="fail", page_username=credentials.page_username, reason="deactivated")  # SYSTEM_LOG
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Page is deactivated. Contact admin.")
     cache.clear_page_cache(str(page.id))
     access_token = auth.create_access_token({"page_id": str(page.id), "type": "page"})
     system_log("page_login", result="success", page_id=str(page.id), page_username=page.page_username)  # SYSTEM_LOG
@@ -89,7 +86,6 @@ def page_me(page: models.Page = Depends(auth.get_current_page)):
             "page_username": page.page_username,
             "meta_page_id": page.meta_page_id,
             "is_meta_connected": page.is_meta_connected,
-            "is_active": page.is_active,
             "llm_enabled": page.llm_enabled,
             "created_at": page.created_at,
         },

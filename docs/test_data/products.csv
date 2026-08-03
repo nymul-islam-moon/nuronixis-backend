@@ -1,0 +1,147 @@
+product_name,category,price,stock,description,post_link,discount_price
+Assam Black Tea Premium,Black Tea,450,120,"Premium loose leaf Assam black tea from Assam region. Rich, bold flavor with malty notes. Perfect for morning tea. 250g pack.",https://facebook.com/post/123456,399
+Darjeeling First Flush,Black Tea,680,85,"First flush Darjeeling black tea with floral and muscatel notes. Premium quality from Darjeeling hills. 100g premium pack.",https://facebook.com/post/123457,599
+Keemun Black Tea,Black Tea,520,110,"Chinese Keemun black tea with smooth, wine-like taste. Perfect for afternoon tea. 200g pack.",https://facebook.com/post/123458,459
+Ceylon Black Tea,Black Tea,380,140,"Pure Ceylon black tea with bright color and citrus notes. Sri Lankan origin. 250g pack.",https://facebook.com/post/123459,329
+English Breakfast Blend,Black Tea,290,180,"Classic English breakfast blend with Assam and Ceylon. Strong and aromatic. 200g pack.",https://facebook.com/post/123460,249
+Irish Breakfast Tea,Black Tea,310,160,"Robust Irish breakfast blend. Energizing morning tea. 250g pack.",https://facebook.com/post/123461,269
+Lapsang Souchong,Black Tea,750,45,"Smoky Chinese black tea with pine and camphor notes. Unique flavor. 100g pack.",https://facebook.com/post/123462,649
+Green Tea Dragon Well,Green Tea,520,130,"Premium Dragon Well green tea from Hangzhou China. Delicate and sweet. 150g pack.",https://facebook.com/post/123463,449
+Sencha Green Tea,Green Tea,480,115,"Japanese Sencha green tea with fresh grass notes. High quality. 100g pack.",https://facebook.com/post/123464,419
+Gyokuro Premium,Green Tea,890,35,"Rare Japanese Gyokuro shade-grown green tea. Umami rich flavor. 50g premium pack.",https://facebook.com/post/123465,799
+Matcha Powder Green,Green Tea,650,75,"Pure Japanese matcha powder. Great for ceremonies and lattes. 50g tin.",https://facebook.com/post/123466,549
+Genmaicha Green Tea,Green Tea,380,100,"Green tea with roasted rice. Nutty and comforting flavor. 200g pack.",https://facebook.com/post/123467,329
+Longjing Green Tea,Green Tea,480,125,"Chinese Longjing (Dragon Well) green tea. Chestnut aroma and sweet taste. 150g pack.",https://facebook.com/post/123468,419
+Jasmine Green Tea,Green Tea,420,145,"Aromatic jasmine-scented green tea. Floral and delicate. 150g pack.",https://facebook.com/post/123469,369
+Oolong Tea Da Hong Pao,Oolong Tea,820,55,"Premium Da Hong Pao (Big Red Robe) oolong. Fruity and complex. 75g pack.",https://facebook.com/post/123470,729
+Tie Guan Yin Oolong,Oolong Tea,780,60,"Chinese Tie Guan Yin oolong with orchid fragrance. Premium quality. 75g pack.",https://facebook.com/post/123471,699
+Taiwan High Mountain Oolong,Oolong Tea,650,70,"Premium Taiwan oolong from high altitude. Floral and fruit notes. 100g pack.",https://facebook.com/post/123472,549
+Wuyi Rock Oolong,Oolong Tea,720,65,"Chinese Wuyi rock oolong with mineral notes. Rich and complex. 100g pack.",https://facebook.com/post/123473,629
+Milk Oolong Tea,Oolong Tea,580,90,"Sweet milk oolong with creamy texture. Premium Taiwan origin. 100g pack.",https://facebook.com/post/123474,499
+Formosa Oolong,Oolong Tea,650,75,"Traditional Taiwanese oolong with fruity and floral notes. 100g pack.",https://facebook.com/post/123475,549
+White Peony Tea,White Tea,580,85,"Delicate white tea with peony buds. Light and sweet flavor. 100g pack.",https://facebook.com/post/123476,499
+White Silver Needle,White Tea,720,50,"Premium white silver needle tea. Buds only, pale golden color. 75g pack.",https://facebook.com/post/123477,629
+White Tea Moon Cake,White Tea,850,40,"Rare white tea compressed into moon cake form. Elegant gift. 100g pack.",https://facebook.com/post/123478,749
+White Plum Flower Tea,White Tea,420,100,"White tea with plum flower aroma. Delicate and fruity. 150g pack.",https://facebook.com/post/123479,369
+Pu-erh Shou Dark Tea,Dark Tea,420,110,"Aged pu-erh shou tea. Earthy and smooth. 200g pack.",https://facebook.com/post/123480,369
+Pu-erh Sheng Dark Tea,Dark Tea,580,75,"Raw pu-erh sheng with potential for aging. Complex flavor profile. 150g pack.",https://facebook.com/post/123481,499
+Hei Cha Dark Tea,Dark Tea,380,120,"Chinese dark tea with earthy and musty notes. Full-bodied. 200g pack.",https://facebook.com/post/123482,329
+Liu Bao Dark Tea,Dark Tea,480,90,"Chinese Liu Bao dark tea with beetel nut aroma. Aged flavor. 150g pack.",https://facebook.com/post/123483,419
+Herbal Chamomile Tea,Herbal Tea,220,200,"Dried chamomile flowers. Calming and soothing. 150g pack.",https://facebook.com/post/123484,179
+Peppermint Tea,Herbal Tea,180,220,"Fresh dried peppermint leaves. Refreshing and digestive. 100g pack.",https://facebook.com/post/123485,149
+Hibiscus Flower Tea,Herbal Tea,240,180,"Dried hibiscus flowers. Tart and fruity flavor. Rich red color. 150g pack.",https://facebook.com/post/123486,199
+Ginger Root Tea,Herbal Tea,260,160,"Dried ginger root chunks. Warming and spicy. Perfect for cold weather. 150g pack.",https://facebook.com/post/123487,219
+Turmeric Tea Mix,Herbal Tea,280,140,"Golden turmeric blend with spices. Anti-inflammatory properties. 150g pack.",https://facebook.com/post/123488,239
+Green Tea with Lemongrass,Herbal Tea,320,130,"Green tea blended with lemongrass. Fresh and citrus notes. 150g pack.",https://facebook.com/post/123489,279
+Lavender Herbal Tea,Herbal Tea,300,150,"Dried lavender flowers blended with herbs. Calming aroma. 100g pack.",https://facebook.com/post/123490,259
+Rooibos Red Tea,Herbal Tea,200,190,"South African rooibos. Caffeine-free, sweet flavor. 150g pack.",https://facebook.com/post/123491,169
+Oolong with Ginseng,Blended Tea,420,110,"Premium oolong with ginseng root. Energizing and complex. 100g pack.",https://facebook.com/post/123492,369
+Green Tea with Honey,Blended Tea,350,125,"Green tea blended with honey crystals. Sweet and smooth. 150g pack.",https://facebook.com/post/123493,299
+Black Tea with Cardamom,Blended Tea,380,140,"Assam black tea with green cardamom pods. Aromatic blend. 150g pack.",https://facebook.com/post/123494,329
+Chai Tea Spice Blend,Blended Tea,320,165,"Indian chai spice blend with black tea. Warming spices. 150g pack.",https://facebook.com/post/123495,279
+Earl Grey Tea,Blended Tea,360,155,"Classic Earl Grey with bergamot oil. Citrus and floral. 150g pack.",https://facebook.com/post/123496,309
+Lady Grey Tea,Blended Tea,380,140,"Lady Grey with bergamot and citrus peels. Lighter than Earl Grey. 150g pack.",https://facebook.com/post/123497,329
+Oolong with Jasmine,Blended Tea,480,95,"Premium oolong blended with jasmine flowers. Elegant taste. 100g pack.",https://facebook.com/post/123498,419
+Green Tea with Mint,Blended Tea,300,170,"Fresh green tea with peppermint leaves. Cooling sensation. 150g pack.",https://facebook.com/post/123499,259
+White Tea Peach,Blended Tea,420,105,"Delicate white tea with peach flavor. Fruity and light. 100g pack.",https://facebook.com/post/123500,369
+Fruit Punch Tea Blend,Blended Tea,280,180,"Mixed fruit tea blend with strawberry and mango. Colorful and sweet. 150g pack.",https://facebook.com/post/123501,239
+Iced Tea Green Mango,Blended Tea,340,135,"Green tea with mango flavor. Perfect for summer. 150g pack.",https://facebook.com/post/123502,299
+Rose Flower Oolong,Blended Tea,520,80,"Oolong blended with rose petals. Romantic and aromatic. 100g pack.",https://facebook.com/post/123503,449
+Butterfly Pea Flower Tea,Blended Tea,380,120,"Butterfly pea flower tea. Color-changing when mixed with lemon. 100g pack.",https://facebook.com/post/123504,329
+Pu-erh with Chrysanthemum,Blended Tea,420,100,"Dark pu-erh blended with dried chrysanthemum. Floral and earthy. 150g pack.",https://facebook.com/post/123505,369
+Black Tea with Vanilla,Blended Tea,360,145,"Smooth black tea with vanilla flavor. Creamy and sweet. 150g pack.",https://facebook.com/post/123506,309
+Assam Black with Honey,Blended Tea,380,130,"Strong Assam tea blended with honey crystals. Sweet and bold. 150g pack.",https://facebook.com/post/123507,329
+Green Tea with Lychee,Blended Tea,400,115,"Green tea with lychee flavor. Fruity and refreshing. 150g pack.",https://facebook.com/post/123508,349
+White Tea Raspberry,Blended Tea,430,110,"Delicate white tea with raspberry flavor. Fruity and light. 100g pack.",https://facebook.com/post/123509,379
+Oolong with Osmanthus,Blended Tea,520,85,"Premium oolong with osmanthus flowers. Golden floral notes. 100g pack.",https://facebook.com/post/123510,449
+Matcha Latte Mix,Blended Tea,480,95,"Pre-mixed matcha latte powder. Quick and easy preparation. 100g tin.",https://facebook.com/post/123511,419
+Chocolate Tea Blend,Blended Tea,320,150,"Black tea with cocoa and vanilla. Rich chocolate flavor. 150g pack.",https://facebook.com/post/123512,279
+Jasmine Pearls Tea,Blended Tea,520,75,"Green tea rolled into pearls with jasmine scent. Premium quality. 100g pack.",https://facebook.com/post/123513,449
+Assam Gold Reserve,Black Tea,680,55,"Top-grade Assam tea from premium estates. Rich and full-bodied. 150g pack.",https://facebook.com/post/123514,599
+Nilgiri Black Tea,Black Tea,420,125,"Indian Nilgiri black tea from hill station. Aromatic and brisk. 150g pack.",https://facebook.com/post/123515,369
+Yunnan Golden Tea,Black Tea,580,90,"Chinese Yunnan black tea with golden buds. Fruity and sweet. 150g pack.",https://facebook.com/post/123516,499
+Kenyan Black Tea,Black Tea,380,140,"African black tea from Kenya. Bright and malty. 200g pack.",https://facebook.com/post/123517,329
+Tanzanian Black Tea,Black Tea,360,145,"Black tea from Tanzania. Full-bodied with floral notes. 200g pack.",https://facebook.com/post/123518,309
+Vietnamese Green Tea,Green Tea,320,155,"Vietnamese green tea with orchid aroma. Fresh and delicate. 150g pack.",https://facebook.com/post/123519,279
+Korean Green Tea,Green Tea,480,110,"Korean green tea with grassy notes. Pure and clean flavor. 100g pack.",https://facebook.com/post/123520,419
+Houji Green Tea,Green Tea,380,130,"Japanese roasted green tea. Nutty and warm. 150g pack.",https://facebook.com/post/123521,329
+Yabukita Green Tea,Green Tea,520,85,"Premium Japanese Yabukita green tea. Smooth and aromatic. 100g pack.",https://facebook.com/post/123522,449
+Thai Green Tea,Green Tea,300,160,"Thai green tea with jasmine. Floral and light. 150g pack.",https://facebook.com/post/123523,259
+Moroccan Mint Green,Green Tea,280,175,"Green tea with fresh mint. Traditional North African blend. 150g pack.",https://facebook.com/post/123524,239
+Gunpowder Green Tea,Green Tea,380,135,"Chinese gunpowder green tea rolled into pellets. Bold flavor. 150g pack.",https://facebook.com/post/123525,329
+Japanese Kukicha,Green Tea,320,145,"Green tea made from stems. Lower caffeine, nutty flavor. 150g pack.",https://facebook.com/post/123526,279
+Pi Lo Chun Green Tea,Green Tea,520,75,"Premium Chinese Pi Lo Chun green tea. Fruity and floral. 100g pack.",https://facebook.com/post/123527,449
+Tian Mu Qing Ding,Green Tea,480,80,"Chinese Tian Mu Qing Ding green tea. Fresh and sweet. 100g pack.",https://facebook.com/post/123528,419
+Bi Luo Chun Green Tea,Green Tea,580,65,"Rare Chinese Bi Luo Chun green tea. Complex fruity notes. 100g pack.",https://facebook.com/post/123529,499
+Lu An Gua Pian,Green Tea,480,90,"Chinese Lu An Gua Pian green tea. Sweet chestnut flavor. 150g pack.",https://facebook.com/post/123530,419
+Mao Jian Green Tea,Green Tea,420,105,"Chinese Mao Jian green tea with downy buds. Delicate taste. 150g pack.",https://facebook.com/post/123531,369
+Xin Yang Mao Jian,Green Tea,450,100,"Premium Xin Yang Mao Jian green tea. Fresh and aromatic. 150g pack.",https://facebook.com/post/123532,399
+Wuyi Rock Oolong Green,Oolong Tea,680,50,"Premium green oolong from Wuyi Mountains. Complex flavor. 100g pack.",https://facebook.com/post/123533,599
+Ali Shan Oolong,Oolong Tea,620,65,"Taiwanese Ali Shan oolong from high altitude. Floral notes. 100g pack.",https://facebook.com/post/123534,549
+Dong Ding Oolong,Oolong Tea,580,75,"Premium Taiwan Dong Ding oolong. Rich and roasted. 100g pack.",https://facebook.com/post/123535,499
+Lishan Oolong,Oolong Tea,720,55,"High-mountain Lishan oolong from Taiwan. Fruity and elegant. 100g pack.",https://facebook.com/post/123536,629
+Sun Moon Lake Oolong,Oolong Tea,650,70,"Premium oolong from Sun Moon Lake, Taiwan. Balanced flavor. 100g pack.",https://facebook.com/post/123537,549
+Penci Oolong,Oolong Tea,580,80,"Light roasted Taiwan penci oolong. Floral and fruity. 100g pack.",https://facebook.com/post/123538,499
+Han Gui Oolong,Oolong Tea,780,45,"Premium Han Gui oolong with sweet osmanthus aroma. 75g pack.",https://facebook.com/post/123539,699
+Qi Dan Oolong,Oolong Tea,850,40,"Rare Qi Dan oolong with unique rocky terroir. Complex profile. 75g pack.",https://facebook.com/post/123540,749
+Dong Fang Mei Ren,Oolong Tea,620,65,"Oriental Beauty oolong with fruity and floral notes. Taiwan premium. 100g pack.",https://facebook.com/post/123541,549
+Shui Jin Gui Oolong,Oolong Tea,800,50,"Rare Shui Jin Gui (Golden Water Turtle) oolong. Exceptional quality. 75g pack.",https://facebook.com/post/123542,699
+White Silver Needle Supreme,White Tea,850,40,"Top-grade white silver needle with only buds. Premium quality. 50g pack.",https://facebook.com/post/123543,749
+White Peony Supreme,White Tea,680,55,"Premium white peony with buds and leaves. Delicate flavor. 75g pack.",https://facebook.com/post/123544,599
+White Moonlight,White Tea,720,50,"Chinese white tea called moonlight white. Unique processing. 75g pack.",https://facebook.com/post/123545,629
+White Cloud Needle,White Tea,650,60,"Premium white cloud needle tea. Pure buds, light flavor. 100g pack.",https://facebook.com/post/123546,549
+Aged White Tea 2015,White Tea,520,35,"Aged white tea from 2015. Deepened flavor with age. 50g pack.",https://facebook.com/post/123547,449
+Aged White Tea 2018,White Tea,420,50,"Aged white tea from 2018. Developing complexity. 75g pack.",https://facebook.com/post/123548,369
+White Tea with Rose,White Tea,480,80,"White tea blended with dried rose petals. Floral notes. 100g pack.",https://facebook.com/post/123549,419
+Pu-erh Aged 15 Years,Dark Tea,1280,20,"Premium aged pu-erh from 2008. Deep and smooth. 50g pack.",https://facebook.com/post/123550,999
+Pu-erh Aged 10 Years,Dark Tea,850,30,"Quality aged pu-erh from 2013. Rich flavor development. 75g pack.",https://facebook.com/post/123551,749
+Pu-erh Factory Direct,Dark Tea,380,100,"Recently produced pu-erh shou. Fresh earthy taste. 200g pack.",https://facebook.com/post/123552,329
+Pu-erh Mini Cake,Dark Tea,280,120,"Small compressed pu-erh cakes. Convenient portions. 5 x 5g pack.",https://facebook.com/post/123553,239
+Pu-erh Dragon Ball,Dark Tea,520,75,"Dragon ball compressed pu-erh. Premium presentation. 10 x 8g pack.",https://facebook.com/post/123554,449
+Dian Hong Dark Tea,Dark Tea,420,95,"Yunnan dian hong dark tea. Sweet and fragrant. 150g pack.",https://facebook.com/post/123555,369
+Bai Lin Gong Fu,Dark Tea,480,85,"Red tea with golden buds from Fujian. Rich flavor. 150g pack.",https://facebook.com/post/123556,419
+Jasmine Pearls Herbal,Herbal Tea,280,150,"Jasmine pearls with herbal blend. Fragrant and smooth. 100g pack.",https://facebook.com/post/123557,239
+Lavender Chamomile,Herbal Tea,260,160,"Blend of lavender and chamomile. Calming and soothing. 100g pack.",https://facebook.com/post/123558,219
+Ginger Turmeric Wellness,Herbal Tea,300,140,"Ginger and turmeric blend with spices. Golden milk tea. 150g pack.",https://facebook.com/post/123559,259
+Licorice Root Tea,Herbal Tea,240,170,"Dried licorice root pieces. Sweet and soothing. 100g pack.",https://facebook.com/post/123560,199
+Fennel Seed Tea,Herbal Tea,220,180,"Dried fennel seeds. Digestive and aromatic. 100g pack.",https://facebook.com/post/123561,179
+Hibiscus Roselle Blend,Herbal Tea,280,160,"Hibiscus with roselle. Tangy and refreshing. 150g pack.",https://facebook.com/post/123562,239
+Nettle Leaf Tea,Herbal Tea,200,190,"Dried nettle leaves. Nutritious and earthy. 150g pack.",https://facebook.com/post/123563,169
+Rose Hip Tea,Herbal Tea,260,165,"Dried rose hip fruit. Vitamin C rich and tart. 150g pack.",https://facebook.com/post/123564,219
+Lemongrass Ginger,Herbal Tea,280,155,"Lemongrass with fresh ginger. Zesty and warming. 150g pack.",https://facebook.com/post/123565,239
+Passionflower Tea,Herbal Tea,300,145,"Dried passionflower herb. Calming and relaxing. 100g pack.",https://facebook.com/post/123566,259
+Verbena Herbal Tea,Herbal Tea,220,175,"Dried lemon verbena. Fresh and citrusy. 100g pack.",https://facebook.com/post/123567,179
+Pueraria Tea,Herbal Tea,240,160,"Pueraria root tea. Traditional wellness drink. 150g pack.",https://facebook.com/post/123568,199
+Barley Tea Roasted,Herbal Tea,180,210,"Roasted barley kernels. Nutty and light. 200g pack.",https://facebook.com/post/123569,149
+Buckwheat Tea,Herbal Tea,200,190,"Roasted buckwheat hulls. Earthy and warming. 150g pack.",https://facebook.com/post/123570,169
+Corn Silk Tea,Herbal Tea,160,220,"Dried corn silk strands. Light and refreshing. 100g pack.",https://facebook.com/post/123571,129
+Chrysanthemum Dried,Herbal Tea,220,180,"Dried chrysanthemum flowers. Clean and floral. 100g pack.",https://facebook.com/post/123572,179
+Osmanthus Flower Tea,Herbal Tea,300,135,"Dried osmanthus flowers. Golden and fragrant. 75g pack.",https://facebook.com/post/123573,259
+Magnolia Flower Tea,Herbal Tea,280,140,"Magnolia buds. Sweet floral taste. 50g pack.",https://facebook.com/post/123574,239
+Peach Blossom Tea,Herbal Tea,320,120,"Dried peach blossoms. Delicate floral notes. 50g pack.",https://facebook.com/post/123575,279
+Plum Flower Tea,Herbal Tea,300,130,"Dried plum blossoms. Sweet and elegant. 50g pack.",https://facebook.com/post/123576,259
+Orchid Flower Tea,Herbal Tea,380,100,"Dried orchid flowers. Rare and precious. 30g pack.",https://facebook.com/post/123577,329
+Premium Pu-erh Cake,Dark Tea,680,40,"Compressed premium pu-erh in cake form. Elegant aging potential. 357g pack.",https://facebook.com/post/123578,599
+Pu-erh Loose Leaves,Dark Tea,450,75,"Loose pu-erh leaves for easy brewing. Quality aged taste. 250g pack.",https://facebook.com/post/123579,399
+Aged Oolong 10 Years,Oolong Tea,720,45,"Aged oolong from 2013. Mellowed and smooth. 100g pack.",https://facebook.com/post/123580,629
+Aged Oolong 20 Years,Oolong Tea,1200,15,"Rare aged oolong from 2003. Deep complexity. 50g pack.",https://facebook.com/post/123581,999
+Green Tea 1st Harvest,Green Tea,580,70,"First spring harvest green tea. Fresh and vibrant. 150g pack.",https://facebook.com/post/123582,499
+Green Tea 2nd Harvest,Green Tea,420,95,"Second spring harvest. Richer flavor. 150g pack.",https://facebook.com/post/123583,369
+Black Tea 1st Flush,Black Tea,720,60,"First flush black tea. Delicate and aromatic. 100g pack.",https://facebook.com/post/123584,629
+Black Tea 2nd Flush,Black Tea,520,80,"Second flush black tea. Fuller body. 150g pack.",https://facebook.com/post/123585,449
+Instant Tea Green,Green Tea,320,150,"Instant green tea powder. Quick and easy. 200g jar.",https://facebook.com/post/123586,279
+Instant Tea Black,Black Tea,300,160,"Instant black tea powder. Convenient brewing. 200g jar.",https://facebook.com/post/123587,259
+Cold Brew Green Tea,Green Tea,280,140,"Cold brew green tea concentrate. Ready to drink. 500ml bottle.",https://facebook.com/post/123588,239
+Cold Brew Black Tea,Black Tea,300,130,"Cold brew black tea concentrate. Convenient serving. 500ml bottle.",https://facebook.com/post/123589,259
+Tea Sampler Pack,Blended Tea,680,50,"Sample pack with 10 different teas. Perfect for exploring. 10 x 5g pack.",https://facebook.com/post/123590,599
+Premium Tea Gift Box,Blended Tea,1200,25,"Luxury gift box with premium teas. Beautiful presentation. 5 x 25g pack.",https://facebook.com/post/123591,999
+Tea Lover Variety Pack,Blended Tea,880,40,"Variety pack with 15 different tea types. Complete collection. 15 x 8g pack.",https://facebook.com/post/123592,799
+Tea Tasting Kit,Blended Tea,1500,20,"Professional tea tasting kit with brewing equipment. 8 premium teas. Complete set.",https://facebook.com/post/123593,1299
+Loose Leaf Infuser,Blended Tea,180,200,"Stainless steel tea infuser ball. For loose leaf brewing. Reusable.",https://facebook.com/post/123594,149
+Tea Filter Paper,Blended Tea,120,300,"Disposable tea filter papers. Pack of 100. Easy cleanup.",https://facebook.com/post/123595,99
+Tea Brewing Pot,Blended Tea,420,85,"Glass brewing pot for loose leaf tea. 500ml capacity. Heat-resistant.",https://facebook.com/post/123596,369
+Tea Storage Jar,Blended Tea,280,110,"Airtight glass storage jar for tea. 500ml capacity. Preserves freshness.",https://facebook.com/post/123597,239
+Tea Kettle,Blended Tea,680,50,"Stainless steel tea kettle. 1.5 liter capacity. Fast heating.",https://facebook.com/post/123598,599
+Tea Cup Set,Blended Tea,520,60,"Ceramic tea cup set with saucers. 4 cups. Elegant design.",https://facebook.com/post/123599,449
+Sencha Premium Grade,Green Tea,580,75,"Top-grade Japanese sencha. Fresh and vibrant. 100g pack.",https://facebook.com/post/123600
+Assam Estate Select,Black Tea,720,50,"Premium estate-selected Assam tea. Exceptional quality. 100g pack.",https://facebook.com/post/123601
