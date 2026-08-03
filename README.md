@@ -21,7 +21,30 @@ This automatically starts:
 - ✅ Nginx reverse proxy (port 80)
 - ✅ PostgreSQL database (port 5432)
 
-Database is created automatically!
+Startup is idempotent — on every boot the backend will:
+- create the pgvector + pg_trgm extensions
+- create any missing tables (via SQLAlchemy `create_all`)
+- create the HNSW + trigram + GIN indexes
+- sync the admin row from `ADMIN_EMAIL` / `ADMIN_PASSWORD` in `.env`
+- create the test customer from `CUSTOMER_EMAIL` / `CUSTOMER_PASSWORD` in `.env` if missing
+- seed `scripts/fixtures/test_products.csv` **only if** the test customer was just created this boot (never overwrites live catalogs)
+
+### 3. Fresh database (wipe + reseed)
+
+```bash
+docker compose down -v && docker compose up -d
+```
+
+That's the whole reset flow — no separate script. `down -v` drops the Postgres volume, `up -d` boots the backend which rebuilds schema + reseeds admin + test customer + fixture products.
+
+To fill the adaptive pipeline columns (`normalization_tier`, `vec_identity`, `vec_semantic`, `vec_full`) on the seeded products, call:
+
+```bash
+curl -X POST http://localhost/admin/adaptive/reprocess \
+  -H "Authorization: Bearer <admin_token>" \
+  -H "Content-Type: application/json" \
+  -d '{"include_unprocessed": true, "limit": 100}'
+```
 
 ## Database Schema
 
