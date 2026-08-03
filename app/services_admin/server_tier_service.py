@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 from app import models
 from app.repositories import server_tier_repo
 from app.schemas_admin import ServerTierCreate, ServerTierUpdate
+from app.utils import codes
 
 
 def list_tiers_paginated(db: Session, offset: int, limit: int,
@@ -23,10 +24,12 @@ def get_tier(db: Session, tier_id: uuid.UUID) -> models.ServerAccessTier:
 
 
 def create_tier(db: Session, data: ServerTierCreate) -> models.ServerAccessTier:
-    if server_tier_repo.get_by_code(db, data.code):
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
-                            detail=f"Tier with code '{data.code}' already exists")
-    return server_tier_repo.create(db, models.ServerAccessTier(**data.model_dump()))
+    code = codes.generate_unique_code(
+        "tier",
+        data.display_name,
+        lambda c: server_tier_repo.get_by_code(db, c) is None,
+    )
+    return server_tier_repo.create(db, models.ServerAccessTier(code=code, **data.model_dump()))
 
 
 def update_tier(db: Session, tier_id: uuid.UUID, data: ServerTierUpdate) -> models.ServerAccessTier:
