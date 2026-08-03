@@ -225,38 +225,15 @@ def health_check():
 # ================= CUSTOMER ENDPOINTS =================
 @app.post("/api/login")
 def customer_login(credentials: schemas.CustomerLogin, db: Session = Depends(get_db)):
-    customer = db.query(models.Customer).filter(models.Customer.email == credentials.email).first()
-    if not customer or not auth.verify_password(credentials.password, customer.password):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password.")
-    if not customer.is_active:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is deactivated. Contact admin.")
-    cache.clear_customer_cache(str(customer.id))
-    access_token = auth.create_access_token({"email": customer.email, "type": "customer"})
-    return ok({"access_token": access_token, "token_type": "bearer"}, "Login successful.")
+    from app.services_admin import customer_service
+    token = customer_service.login(db, credentials)
+    return ok(token, "Login successful.")
 
 
 @app.get("/api/dashboard")
 def customer_dashboard(customer: models.Customer = Depends(auth.get_current_customer), db: Session = Depends(get_db)):
-    pages = db.query(models.Page).filter(models.Page.customer_id == customer.id).all()
-    return ok(
-        {
-            "customer": {"id": customer.id, "email": customer.email, "name": customer.name, "phone": customer.phone},
-            "meta_status": "Successfully connected to Meta" if pages else "No Meta page connected",
-            "pages": [
-                {
-                    "id": p.id,
-                    "page_name": p.page_name,
-                    "page_username": p.page_username,
-                    "meta_page_id": p.meta_page_id,
-                    "is_active": p.is_active,
-                    "is_meta_connected": p.is_meta_connected,
-                    "llm_enabled": p.llm_enabled,
-                }
-                for p in pages
-            ],
-        },
-        "Dashboard retrieved.",
-    )
+    from app.services_admin import customer_service
+    return ok(customer_service.dashboard(db, customer), "Dashboard retrieved.")
 
 
 # --- System/Service Control Settings (/api/settings) ---
