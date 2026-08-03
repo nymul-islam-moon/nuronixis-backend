@@ -271,7 +271,7 @@ def process_upload(job_id: uuid.UUID, page_id, rows: list[dict], column_map: dic
     batches. Runs in its own DB session. Scoped to a single Page (products
     belong to a Page, not a Customer).
 
-    Per-row failure isolation (master plan G5/G6): if a batch enrichment call
+    Per-row failure isolation (blueprint appendix B, gates G5/G6): if a batch enrichment call
     fails, we shrink to size 1 and retry each row; any row that still fails is
     routed to `failed_products` and the pipeline continues. Same for embeddings.
     """

@@ -69,6 +69,6 @@ def log_cost(
     return row
 
 
-# Anchor per-message cost (master plan section 10). This is the aggregate
+# Anchor per-message cost (blueprint section 12 (Observability)). This is the aggregate
 # per-webhook message cost; used until we have per-call instrumentation.
 ANCHOR_PER_MESSAGE_BDT = 0.051

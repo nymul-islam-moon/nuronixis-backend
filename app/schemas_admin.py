@@ -1,7 +1,7 @@
 """Admin-side Pydantic schemas for the three SKU catalogs:
 server access tiers, product packs, message packs.
 
-See master plan section 11 for pricing spec.
+See blueprint section 6 (SKU Catalog) for pricing spec.
 """
 import uuid
 from datetime import datetime

@@ -2,7 +2,7 @@
 
 Every enrichment call is priced before it's sent so we know exactly what a
 row / batch will cost, and so we never submit a batch that would overflow
-the model's context window (master plan section 4, Phase U4 tiktoken gate).
+the model's context window (blueprint appendix B (Gate G4)).
 
 Contracts used elsewhere:
     count_tokens(text)                 → int

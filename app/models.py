@@ -128,7 +128,7 @@ class BusinessProfile(Base):
 
 class ServerAccessTier(Base):
     """SKU 1 — recurring monthly server access. Admin-managed catalog.
-    Determines the merchant's catalog ceiling. See master plan section 11.1."""
+    Determines the merchant's catalog ceiling. See blueprint section 6 (Server Access tier)."""
     __tablename__ = "server_access_tiers"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
@@ -145,7 +145,7 @@ class ServerAccessTier(Base):
 
 class ProductPack(Base):
     """SKU 2 — one-time top-up. Buy N product upload slots.
-    Slots are insert-only — deletes never return quota. See master plan section 11.2."""
+    Slots are insert-only — deletes never return quota. See blueprint section 6 (Product Pack)."""
     __tablename__ = "product_packs"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
@@ -161,7 +161,7 @@ class ProductPack(Base):
 
 class MessagePack(Base):
     """SKU 3 — one-time top-up. Buy N messenger messages.
-    Stackable, never self-expire. See master plan section 11.3."""
+    Stackable, never self-expire. See blueprint section 6 (Message Pack)."""
     __tablename__ = "message_packs"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
@@ -177,7 +177,7 @@ class MessagePack(Base):
 
 class PageAccount(Base):
     """One row per page — tracks the merchant's SKU balances and lifecycle state.
-    See master plan section 12.1."""
+    See blueprint section 7 (Page Account)."""
     __tablename__ = "page_accounts"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
@@ -209,7 +209,7 @@ class PageAccount(Base):
 
 class Purchase(Base):
     """Immutable audit log of every SKU purchase (server access, product pack, message pack).
-    See master plan section 12.2."""
+    See blueprint section 7 (Purchase audit log)."""
     __tablename__ = "purchases"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
@@ -235,7 +235,7 @@ class CostLog(Base):
     """Per-operation cost row — every LLM/embedding/API call the platform makes.
     Server infrastructure cost (EC2/RDS share) is NOT logged here yet; it will
     be added as a monthly rollup entry once we're on AWS.
-    See master plan section 8 (cost_logs) and section 12.3 R9."""
+    See blueprint section 12 (cost_logs) and section 12.3 R9."""
     __tablename__ = "cost_logs"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
@@ -494,7 +494,7 @@ class UploadJob(Base):
 class FailedProduct(Base):
     """One row per product upload that could not be committed to the catalog.
     Failures land here instead of poisoning the whole batch — the merchant sees
-    them in the admin panel, can edit/delete/retry. See master plan section 3.6."""
+    them in the admin panel, can edit/delete/retry. See blueprint section 8 (failed_products)."""
     __tablename__ = "failed_products"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)

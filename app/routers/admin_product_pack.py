@@ -1,4 +1,4 @@
-"""Admin CRUD for the Product Packs catalog (SKU 2, master plan section 11.2)."""
+"""Admin CRUD for the Product Packs catalog (SKU 2, blueprint section 6 (Product Pack))."""
 import uuid
 from typing import Optional
 from fastapi import APIRouter, Depends, Query

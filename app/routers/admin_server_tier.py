@@ -1,4 +1,4 @@
-"""Admin CRUD for the Server Access Tiers catalog (SKU 1, master plan section 11.1)."""
+"""Admin CRUD for the Server Access Tiers catalog (SKU 1, blueprint section 6 (Server Access tier))."""
 import uuid
 from typing import Optional
 from fastapi import APIRouter, Depends, Query
