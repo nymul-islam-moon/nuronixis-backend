@@ -18,7 +18,7 @@ Combined score:
 Weights are tunable at module top. The keyword score is BOOSTED not
 required — a pure semantic hit still wins if it's strong enough.
 
-Filter-aware: passes customer_id and optional category down as SQL
+Filter-aware: passes page_id and optional category down as SQL
 predicates so the HNSW index doesn't over-fetch across tenants.
 """
 from __future__ import annotations
@@ -81,14 +81,14 @@ def _pgvector_literal(vec: list[float]) -> str:
 
 def multi_vector_search(
     db,
-    customer_id,
+    page_id,
     query: str,
     *,
     category: str | None = None,
     limit: int = 5,
     query_vector: list[float] | None = None,
 ) -> list[SearchHit]:
-    """Score every product in the customer's catalog against the query on
+    """Score every product in the page's catalog against the query on
     all three vectors + keyword, return the top `limit` by combined score
     that clear MIN_COMBINED_SCORE.
 
@@ -124,14 +124,14 @@ def multi_vector_search(
                 0
             ) AS score_keyword
         FROM products p
-        WHERE p.customer_id = :customer_id
+        WHERE p.page_id = :page_id
           AND p.vec_semantic IS NOT NULL
           {"AND lower(p.category) = lower(:category)" if category else ""}
         ORDER BY p.vec_semantic <=> '{qvec_literal}'::vector
         LIMIT :fetch_limit
     """
     params: dict[str, Any] = {
-        "customer_id": str(customer_id),
+        "page_id": str(page_id),
         "query_raw": query,
         # Over-fetch so we can rerank by combined score, not just semantic.
         "fetch_limit": max(limit * 4, 20),

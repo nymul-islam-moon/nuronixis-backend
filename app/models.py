@@ -260,13 +260,18 @@ class CostLog(Base):
 
 
 class Product(Base):
+    """A product row belongs to a single Facebook Page (each Page is a shop
+    with its own catalog). One merchant Customer may own several Pages, and
+    each Page has its own distinct product list — the same product_name can
+    exist on two pages of the same customer without conflict."""
     __tablename__ = "products"
     __table_args__ = (
-        UniqueConstraint("customer_id", "product_name", name="uq_products_customer_product_name"),
+        UniqueConstraint("page_id", "product_name", name="uq_products_page_product_name"),
     )
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
-    customer_id = Column(UUID(as_uuid=True), ForeignKey("customers.id"), index=True)
+    page_id = Column(UUID(as_uuid=True), ForeignKey("pages.id", ondelete="CASCADE"),
+                     nullable=False, index=True)
     product_name = Column(Text)
     category = Column(Text, index=True)
     price = Column(Numeric)
@@ -465,11 +470,13 @@ class OrderItem(Base):
 
 
 class UploadJob(Base):
+    """One row per CSV upload. Scoped to a Page — the owning customer is
+    reachable via page.customer_id and does not need to be denormalized here."""
     __tablename__ = "upload_jobs"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
-    customer_id = Column(UUID(as_uuid=True), ForeignKey("customers.id"), index=True)
-    page_id = Column(UUID(as_uuid=True), ForeignKey("pages.id"), nullable=True, index=True)
+    page_id = Column(UUID(as_uuid=True), ForeignKey("pages.id", ondelete="CASCADE"),
+                     nullable=False, index=True)
     status = Column(String, default="pending")          # pending/processing/done/failed
     total = Column(Integer, default=0)
     processed = Column(Integer, default=0)

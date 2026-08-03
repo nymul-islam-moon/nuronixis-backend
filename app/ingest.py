@@ -4,7 +4,7 @@ Public entry points:
     REQUIRED_FIELDS                                       # CSV column contract
     validate_rows(df) -> dict                             # row-level validation
     expand_query(query) -> dict                           # query-side expansion
-    process_upload(job_id, customer_id, rows, ...)        # background task
+    process_upload(job_id, page_id, rows, column_map)     # background task
 
 The heavy lifting (classify -> normalize -> embed) lives in
 app/services/adaptive/*. This module now handles only:
@@ -266,10 +266,10 @@ def _record_failed(db, page_id, upload_job_id, prepared_row, original_row, stage
         print(f"[FAILED_PRODUCT] could not record failure ({stage}): {exc}", flush=True)
 
 
-def process_upload(job_id: uuid.UUID, customer_id, rows: list[dict], column_map: dict,
-                   page_id=None):
-    """Background task: normalize (gpt-4o) + embed (OpenAI) + store, in
-    batches, then merge the per-category field schema. Runs in its own DB session.
+def process_upload(job_id: uuid.UUID, page_id, rows: list[dict], column_map: dict):
+    """Background task: normalize (gpt-4o-mini) + embed (OpenAI) + store, in
+    batches. Runs in its own DB session. Scoped to a single Page (products
+    belong to a Page, not a Customer).
 
     Per-row failure isolation (master plan G5/G6): if a batch enrichment call
     fails, we shrink to size 1 and retry each row; any row that still fails is
@@ -279,23 +279,22 @@ def process_upload(job_id: uuid.UUID, customer_id, rows: list[dict], column_map:
     from app import intent
     from app.cost_logger import log_cost
     _upload_started_at = time.perf_counter()  # SYSTEM_LOG
-    system_log("upload", stage="received", job_id=str(job_id), customer_id=str(customer_id),  # SYSTEM_LOG
+    system_log("upload", stage="received", job_id=str(job_id), page_id=str(page_id),  # SYSTEM_LOG
                rows=len(rows), columns_mapped=list(column_map.keys()))
     db = SessionLocal()
     try:
         job = db.query(models.UploadJob).filter(models.UploadJob.id == job_id).first()
         job.status = "processing"
-        if page_id is not None:
-            job.page_id = page_id
         db.commit()
 
-        # ONE DB call — fetch every product_name already stored for this customer.
+        # ONE DB call — fetch every product_name already stored for this page.
         # Build a set for O(1) lookups, then filter the entire row list before
-        # any LLM or embedding work happens.
+        # any LLM or embedding work happens. Dedup is per-page (per business
+        # constraint) — the same product_name can exist on two different pages.
         existing_names = {
             pname for (pname,) in
             db.query(models.Product.product_name)
-            .filter(models.Product.customer_id == customer_id)
+            .filter(models.Product.page_id == page_id)
             .all()
         }
         new_rows = [
@@ -453,7 +452,7 @@ def process_upload(job_id: uuid.UUID, customer_id, rows: list[dict], column_map:
 
                 try:
                     db.add(models.Product(
-                        customer_id=customer_id,
+                        page_id=page_id,
                         product_name=pname,
                         category=category_name,
                         price=_to_decimal(original["price"]),
@@ -494,7 +493,7 @@ def process_upload(job_id: uuid.UUID, customer_id, rows: list[dict], column_map:
         system_log("upload", stage="embed_and_insert_done", job_id=str(job_id),  # SYSTEM_LOG
                    processed=job.processed, total=job.total)
         system_log("upload", stage="catalog_summary_start", job_id=str(job_id))  # SYSTEM_LOG
-        intent.generate_catalog_summary(db, customer_id)
+        intent.generate_catalog_summary(db, page_id)
         job.status = "done"
         db.commit()
         system_log("upload", stage="complete", job_id=str(job_id), result="success",  # SYSTEM_LOG

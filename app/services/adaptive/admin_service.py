@@ -1,7 +1,7 @@
 """Admin service for adaptive-pipeline operations.
 
 Two entry points:
-    get_overview(db, customer_id) -> dict          # tier/status counts + cache stats
+    get_overview(db, page_id) -> dict          # tier/status counts + cache stats
     reprocess_products(db, ...)  -> dict           # re-run pipeline on selected rows
 
 Reprocess uses the SAME pipeline as fresh uploads (services.adaptive.pipeline.
@@ -22,11 +22,11 @@ from app.services.adaptive import pipeline as adaptive_pipeline
 from app.services.adaptive import query_expansion
 
 
-def get_overview(db: Session, customer_id: uuid.UUID | None = None) -> dict[str, Any]:
+def get_overview(db: Session, page_id: uuid.UUID | None = None) -> dict[str, Any]:
     return {
-        "scope": {"customer_id": str(customer_id) if customer_id else "all"},
-        "counts_by_tier": adaptive_repo.counts_by_tier(db, customer_id),
-        "counts_by_status": adaptive_repo.counts_by_status(db, customer_id),
+        "scope": {"page_id": str(page_id) if page_id else "all-pages"},
+        "counts_by_tier": adaptive_repo.counts_by_tier(db, page_id),
+        "counts_by_status": adaptive_repo.counts_by_status(db, page_id),
         "query_expansion_cache": query_expansion.cache_stats(),
     }
 
@@ -34,7 +34,7 @@ def get_overview(db: Session, customer_id: uuid.UUID | None = None) -> dict[str,
 def reprocess_products(
     db: Session,
     *,
-    customer_id: uuid.UUID | None = None,
+    page_id: uuid.UUID | None = None,
     product_ids: list[uuid.UUID] | None = None,
     status: str | None = None,
     tier: str | None = None,
@@ -50,7 +50,7 @@ def reprocess_products(
     """
     products = adaptive_repo.select_for_reprocess(
         db,
-        customer_id=customer_id,
+        page_id=page_id,
         product_ids=product_ids,
         status=status,
         tier=tier,

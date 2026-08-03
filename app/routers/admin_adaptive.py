@@ -2,7 +2,8 @@
 
 Provides observability (tier/status counts, product listings) and the
 reprocess trigger so admins can re-run the classify -> normalize -> embed
-flow on any subset of products without a CSV re-upload.
+flow on any subset of products without a CSV re-upload. All endpoints
+scope by page_id because Products belong to a Page.
 """
 from __future__ import annotations
 
@@ -24,7 +25,7 @@ _ADMIN = auth.get_current_admin
 
 
 class ReprocessRequest(BaseModel):
-    customer_id: uuid.UUID | None = None
+    page_id: uuid.UUID | None = None
     product_ids: list[uuid.UUID] | None = None
     status: str | None = Field(default=None, description="ok | partial | failed | unprocessed")
     tier: str | None = Field(default=None, description="thin | normal | heavy")
@@ -34,16 +35,16 @@ class ReprocessRequest(BaseModel):
 
 @router.get("/overview", response_model=ApiResponse)
 def overview(
-    customer_id: uuid.UUID | None = Query(default=None),
+    page_id: uuid.UUID | None = Query(default=None),
     admin: models.Admin = Depends(_ADMIN),
     db: Session = Depends(get_db),
 ):
-    return ok(admin_service.get_overview(db, customer_id), "Adaptive overview retrieved.")
+    return ok(admin_service.get_overview(db, page_id), "Adaptive overview retrieved.")
 
 
 @router.get("/products", response_model=ApiResponse)
 def products(
-    customer_id: uuid.UUID | None = Query(default=None),
+    page_id: uuid.UUID | None = Query(default=None),
     status: str | None = Query(default=None, description="ok | partial | failed | unprocessed"),
     tier: str | None = Query(default=None, description="thin | normal | heavy"),
     offset: int = Query(default=0, ge=0),
@@ -53,7 +54,7 @@ def products(
 ):
     items, total = adaptive_repo.list_products(
         db,
-        customer_id=customer_id,
+        page_id=page_id,
         status=status,
         tier=tier,
         offset=offset,
@@ -62,7 +63,7 @@ def products(
     out = [
         {
             "id": str(p.id),
-            "customer_id": str(p.customer_id),
+            "page_id": str(p.page_id),
             "product_name": p.product_name,
             "category": p.category,
             "normalization_tier": p.normalization_tier,
@@ -86,7 +87,7 @@ def reprocess(
 ):
     result = admin_service.reprocess_products(
         db,
-        customer_id=payload.customer_id,
+        page_id=payload.page_id,
         product_ids=payload.product_ids,
         status=payload.status,
         tier=payload.tier,
@@ -96,7 +97,7 @@ def reprocess(
     system_log(
         "adaptive_reprocess",
         by_admin=admin.email,
-        customer_id=str(payload.customer_id) if payload.customer_id else None,
+        page_id=str(payload.page_id) if payload.page_id else None,
         selected=result["selected"],
         updated=result["updated"],
         failed=result["failed"],

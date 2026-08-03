@@ -83,7 +83,7 @@ def page_login(credentials: schemas.PageLogin, db: Session = Depends(get_db)):
     if not page.is_active:
         system_log("page_login", result="fail", page_username=credentials.page_username, reason="deactivated")  # SYSTEM_LOG
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Page is deactivated. Contact admin.")
-    cache.clear_customer_cache(str(page.customer_id))
+    cache.clear_page_cache(str(page.id))
     access_token = auth.create_access_token({"page_id": str(page.id), "type": "page"})
     system_log("page_login", result="success", page_id=str(page.id), page_username=page.page_username)  # SYSTEM_LOG
     return ok({"access_token": access_token, "token_type": "bearer"}, "Login successful.")
@@ -606,11 +606,11 @@ def get_cart(
 
 
 # ==================== PRODUCTS ====================
-def _build_products_summary(db: Session, customer_id) -> dict:
-    """Catalog overview for a customer: totals, stock health, active promos,
+def _build_products_summary(db: Session, page_id) -> dict:
+    """Catalog overview for a page: totals, stock health, active promos,
     per-category counts, last-upload timestamp. Two SQL round-trips."""
     P = models.Product
-    scope = db.query(P).filter(P.customer_id == customer_id)
+    scope = db.query(P).filter(P.page_id == page_id)
 
     row = (
         scope.with_entities(
@@ -657,7 +657,7 @@ def list_products(
     the summary."""
     items = (
         db.query(models.Product)
-        .filter(models.Product.customer_id == page.customer_id)
+        .filter(models.Product.page_id == page.id)
         .order_by(models.Product.created_at, models.Product.id)
         .offset(skip)
         .limit(limit)
@@ -665,7 +665,7 @@ def list_products(
     )
     items_out = [schemas.ProductResponse.model_validate(p).model_dump(mode="json") for p in items]
     if include_summary:
-        return ok({"summary": _build_products_summary(db, page.customer_id), "items": items_out}, "Products retrieved.")
+        return ok({"summary": _build_products_summary(db, page.id), "items": items_out}, "Products retrieved.")
     return paginated(items_out, len(items_out), skip, limit, "Products retrieved.")
 
 
@@ -689,7 +689,7 @@ def update_product_price_stock(
                 db.query(models.Product)
                 .filter(
                     models.Product.id == product_id,
-                    models.Product.customer_id == page.customer_id,
+                    models.Product.page_id == page.id,
                 )
                 .first()
             )
@@ -754,7 +754,7 @@ def delete_product(
 ):
     product = (
         db.query(models.Product)
-        .filter(models.Product.id == product_id, models.Product.customer_id == page.customer_id)
+        .filter(models.Product.id == product_id, models.Product.page_id == page.id)
         .first()
     )
     if not product:
@@ -772,7 +772,7 @@ def delete_all_products(
     page: models.Page = Depends(auth.get_current_page),
     db: Session = Depends(get_db),
 ):
-    deleted = db.query(models.Product).filter(models.Product.customer_id == page.customer_id).delete()
+    deleted = db.query(models.Product).filter(models.Product.page_id == page.id).delete()
     db.commit()
     return ok({"deleted_count": deleted}, f"Deleted {deleted} product(s).")
 
@@ -794,7 +794,7 @@ async def search_products(
 
     result = await search.search_products(
         db=db,
-        customer_id=page.customer_id,
+        page_id=page.id,
         query=query,
         category=category,
         limit=limit,
@@ -808,15 +808,15 @@ def get_inventory_snapshot(
     page: models.Page = Depends(auth.get_current_page),
     db: Session = Depends(get_db),
 ):
-    return ok(inventory.get_inventory_snapshot(db, page.customer_id), "Inventory snapshot retrieved.")
+    return ok(inventory.get_inventory_snapshot(db, page.id), "Inventory snapshot retrieved.")
 
 
 @router.get("/cache/stats")
 def get_my_cache_stats(page: models.Page = Depends(auth.get_current_page)):
-    return ok(cache.get_customer_cache_stats(str(page.customer_id)), "Cache stats retrieved.")
+    return ok(cache.get_page_cache_stats(str(page.id)), "Cache stats retrieved.")
 
 
 @router.post("/cache/clear")
 def clear_my_cache(page: models.Page = Depends(auth.get_current_page)):
-    cache.clear_customer_cache(str(page.customer_id))
+    cache.clear_page_cache(str(page.id))
     return ok(None, "Cache cleared.")

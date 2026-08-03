@@ -33,9 +33,9 @@ _CATEGORY_ANCHOR_GROUPS = [
 ]
 
 
-def _detect_target_category(db, customer_id, query_text: str) -> str | None:
+def _detect_target_category(db, page_id, query_text: str) -> str | None:
     """If the query contains an anchor from a concept group AND exactly one of
-    the customer's categories matches any variant in the SAME group, return that
+    the page's categories matches any variant in the SAME group, return that
     category name. Multiple/zero matches → None (don't guess)."""
     if not query_text:
         return None
@@ -49,7 +49,7 @@ def _detect_target_category(db, customer_id, query_text: str) -> str | None:
         return None
     rows = (
         db.query(models.Product.category)
-        .filter(models.Product.customer_id == customer_id)
+        .filter(models.Product.page_id == page_id)
         .distinct()
         .all()
     )
@@ -78,7 +78,7 @@ def _llm_gate_check(db, page: models.Page) -> tuple[bool, str]:
 
     product_count = (
         db.query(models.Product)
-        .filter(models.Product.customer_id == page.customer_id)
+        .filter(models.Product.page_id == page.id)
         .count()
     )
     if product_count == 0:
@@ -296,7 +296,7 @@ def _session_last_products(session_row):
     return session_row.last_search_results if session_row and session_row.last_search_results else []
 
 
-async def _check_direct_product_match(db, text: str, customer_id, limit: int = 1):
+async def _check_direct_product_match(db, text: str, page_id, limit: int = 1):
     """Check if text directly matches a product name (without purchase language signals).
     Returns the product dict if match found, None otherwise.
 
@@ -317,7 +317,7 @@ async def _check_direct_product_match(db, text: str, customer_id, limit: int = 1
 
     # No purchase signal — probe for direct product match via search cascade
     try:
-        result = await search.search_products(db, customer_id, text, limit=limit)
+        result = await search.search_products(db, page_id, text, limit=limit)
         print(f"[SEARCH] direct_match_probe: query={text!r} results={len(result.get('results', []))} tier={result.get('tier')}", flush=True)
         if result and result.get("results"):
             # Found a match — return the first result
@@ -694,8 +694,8 @@ async def process_messaging_event(event: dict, page_id: str):
 
                 # ---- PRODUCT MATCH FIX (Bug 2) ----
                 # Before using session memory, check if the message itself is a bare product name
-                print(f"[ORDER_INTENT] Checking direct match for: {text!r} customer={customer_id}", flush=True)
-                direct_match = await _check_direct_product_match(db, text, customer_id)
+                print(f"[ORDER_INTENT] Checking direct match for: {text!r} page={page.id}", flush=True)
+                direct_match = await _check_direct_product_match(db, text, page.id)
                 print(f"[ORDER_INTENT] Direct match result: {direct_match is not None}", flush=True)
                 chosen = None
 
@@ -907,14 +907,14 @@ async def process_messaging_event(event: dict, page_id: str):
 
             else:  # product_search
                 search_query = intent_result["normalized_query"]
-                target_category = _detect_target_category(db, customer_id, text)
+                target_category = _detect_target_category(db, page.id, text)
                 if target_category:
                     print(f"[CATEGORY ANCHOR] query={text!r} -> filter category={target_category!r}", flush=True)
                 # Use pre-loaded search results if available (from Stage 1.5b), otherwise search again
                 if "search_results" in intent_result and intent_result["search_results"]:
                     result = {"results": intent_result["search_results"], "tier": "found"}
                 else:
-                    result = await search.search_products(db, customer_id, search_query, category=target_category, limit=3)
+                    result = await search.search_products(db, page.id, search_query, category=target_category, limit=3)
 
                 # Refine the response_path with the actual search tier so the log
                 # distinguishes "found" from "similar" from "none" fallbacks.
@@ -956,7 +956,7 @@ async def process_messaging_event(event: dict, page_id: str):
                         category_items = (
                             db.query(models.Product)
                             .filter(
-                                models.Product.customer_id == customer_id,
+                                models.Product.page_id == page.id,
                                 models.Product.category == target_category,
                             )
                             .order_by(models.Product.stock.desc(), models.Product.id)

@@ -638,14 +638,15 @@ def seed_static_phrases(db):
     print(f"[SEED] Static phrases seeded/verified: {count} rows", flush=True)
 
 
-def generate_catalog_summary(db, customer_id):
-    """One cheap gpt-4o call per upload job: sample up to 20 products and
-    write a short description in BOTH Bangla and English (single call, single
-    JSON response — not two calls), stored on BusinessProfile and reused for every
-    business_info/greeting/none-tier reply until the next upload regenerates it."""
+def generate_catalog_summary(db, page_id):
+    """One cheap gpt-4o call per upload job: sample up to 20 products from
+    THIS page and write a short description in BOTH Bangla and English (single
+    call, single JSON response), stored on the page's BusinessProfile and
+    reused for every business_info/greeting/none-tier reply until the next
+    upload regenerates it."""
     sample = (
         db.query(models.Product.product_name, models.Product.category)
-        .filter(models.Product.customer_id == customer_id)
+        .filter(models.Product.page_id == page_id)
         .limit(20)
         .all()
     )
@@ -670,14 +671,13 @@ def generate_catalog_summary(db, customer_id):
         parsed = json.loads(_strip_code_fences(response.choices[0].message.content))
         description_bn = parsed.get("bangla")
         description_en = parsed.get("english")
-        business_type = parsed.get("business_type")
         if not description_bn or not description_en:
             raise ValueError(f"missing bangla/english key in {parsed!r}")
     except Exception as e:
-        print(f"[INTENT] generate_catalog_summary failed for customer={customer_id}: {e}", flush=True)
+        print(f"[INTENT] generate_catalog_summary failed for page={page_id}: {e}", flush=True)
         return
 
-    page = db.query(models.Page).filter(models.Page.customer_id == customer_id, models.Page.is_active == True).first()
+    page = db.query(models.Page).filter(models.Page.id == page_id).first()
     if page and page.business_profile:
         bp = page.business_profile
         bp.catalog_summary_bn = description_bn

@@ -374,15 +374,14 @@ async def admin_upload_products(
     admin: models.Admin = Depends(_ADMIN),
     db: Session = Depends(get_db),
 ):
-    """Admin uploads a product CSV for the given page. Same CSV validation and
-    background-processing pipeline as before — only the scoping differs
-    (products are scoped to a page's owning customer)."""
+    """Admin uploads a product CSV for the given page. Products are scoped to
+    the page (not its owning customer) — two pages of the same customer keep
+    separate catalogs."""
     from app.ingest import process_upload
     from app.repositories import page_repo
     page = page_repo.get_by_id(db, page_id)
     if not page:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
-    customer_id = page.customer_id
 
     raw = await file.read()
     try:
@@ -431,7 +430,7 @@ async def admin_upload_products(
         acc.catalog_status = "active"
     db.commit()
 
-    job = models.UploadJob(customer_id=customer_id, page_id=page_id,
+    job = models.UploadJob(page_id=page_id,
                            status="pending", total=total, processed=0, failed=0)
     db.add(job)
     db.commit()
@@ -440,12 +439,11 @@ async def admin_upload_products(
     required_column_map = {col: column_map[col] for col in ingest.REQUIRED_FIELDS}
     if "discount_price" in column_map:
         required_column_map["discount_price"] = column_map["discount_price"]
-    background_tasks.add_task(process_upload, job.id, customer_id,
-                              df.to_dict(orient="records"), required_column_map,
-                              page_id)
+    background_tasks.add_task(process_upload, job.id, page_id,
+                              df.to_dict(orient="records"), required_column_map)
 
     return ok(
-        {"job_id": job.id, "total_rows": total, "page_id": page.id, "customer_id": customer_id},
+        {"job_id": job.id, "total_rows": total, "page_id": page.id},
         "Upload started. Track progress using the job ID.",
     )
 

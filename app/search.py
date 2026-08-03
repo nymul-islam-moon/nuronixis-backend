@@ -7,8 +7,12 @@ when the cheaper one finds nothing.
     Layer 3    ADAPTIVE   — hybrid multi-vector (identity + semantic + full + keyword)
                             via app.services.adaptive.search
 
+All layers are scoped by page_id — Products belong to a Page (a Facebook
+shop). A merchant customer with multiple pages gets a separate catalog per
+page, so search never leaks products across pages.
+
 Entry point:
-    search_products(db, customer_id, query, category=None, limit=5) -> dict
+    search_products(db, page_id, query, category=None, limit=5) -> dict
 """
 from sqlalchemy import func
 
@@ -54,8 +58,8 @@ def _serialize_hit(hit: adaptive_search.SearchHit, layer: str) -> dict:
     }
 
 
-def _base_query(db, customer_id, category: str | None):
-    q = db.query(models.Product).filter(models.Product.customer_id == customer_id)
+def _base_query(db, page_id, category: str | None):
+    q = db.query(models.Product).filter(models.Product.page_id == page_id)
     if category:
         q = q.filter(func.lower(models.Product.category) == category.strip().lower())
     return q
@@ -97,12 +101,12 @@ def _resolve_multi_vector_hits(hits: list[adaptive_search.SearchHit], limit: int
     }
 
 
-async def search_products(db, customer_id, query: str, category: str | None = None, limit: int = 5) -> dict:
+async def search_products(db, page_id, query: str, category: str | None = None, limit: int = 5) -> dict:
     normalized = query.strip().lower()
 
     # ---- Layer 1: EXACT ----
     exact_matches = (
-        _base_query(db, customer_id, category)
+        _base_query(db, page_id, category)
         .filter(func.lower(models.Product.product_name) == normalized)
         .limit(limit)
         .all()
@@ -114,7 +118,7 @@ async def search_products(db, customer_id, query: str, category: str | None = No
     # ---- Layer 2: FUZZY (pg_trgm) ----
     similarity = func.similarity(models.Product.product_name, normalized)
     fuzzy_matches = (
-        _base_query(db, customer_id, category)
+        _base_query(db, page_id, category)
         .with_entities(models.Product, similarity.label("sim"))
         .filter(similarity > FUZZY_THRESHOLD)
         .order_by(similarity.desc())
@@ -127,7 +131,7 @@ async def search_products(db, customer_id, query: str, category: str | None = No
 
     # ---- Layer 2.5: FULLTEXT SEARCH on semantic_text ----
     try:
-        q = _base_query(db, customer_id, category)
+        q = _base_query(db, page_id, category)
         tsvector = func.to_tsvector("simple", models.Product.semantic_text)
         tsquery = func.plainto_tsquery("simple", normalized)
         fulltext_matches = q.filter(tsvector.op("@@")(tsquery)).limit(limit).all()
@@ -146,15 +150,15 @@ async def search_products(db, customer_id, query: str, category: str | None = No
     expansion = query_expansion.expand_query_cached(query)
     expanded_text = expansion.get("expanded_text", query)
 
-    query_vector = cache.get_cached_embedding(str(customer_id), expanded_text, category)
+    query_vector = cache.get_cached_embedding(str(page_id), expanded_text, category)
     if query_vector is None:
         query_vector = adaptive_search.embed_query(expanded_text)
         convo_log.record_llm(adaptive_search.EMBEDDING_MODEL, len(expanded_text.split()), 0, kind="embedding")
-        cache.set_cached_embedding(str(customer_id), expanded_text, query_vector, category)
+        cache.set_cached_embedding(str(page_id), expanded_text, query_vector, category)
 
     hits = adaptive_search.multi_vector_search(
         db,
-        customer_id=customer_id,
+        page_id=page_id,
         query=query,
         category=category,
         limit=limit,
