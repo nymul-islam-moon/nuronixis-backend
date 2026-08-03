@@ -17,9 +17,10 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Query, status
 from sqlalchemy import func, case
 from sqlalchemy.orm import Session
 
-from app import auth, models, schemas, search, inventory, cache, rate_limiting
+from app import auth, models, schemas, cache, rate_limiting
+from app.services import search, inventory
 from app.database import get_db
-from app.messenger import send_text_message
+from app.services.messenger import send_text_message
 from app.api_response import ApiResponse, ok, paginated
 from app.repositories import page_operator_repo
 

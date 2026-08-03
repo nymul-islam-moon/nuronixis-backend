@@ -32,7 +32,8 @@ from openai import OpenAI
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 
-from app import models, search
+from app import models
+from app.services import search
 
 EMBEDDING_MODEL = "text-embedding-3-small"
 EMBEDDING_DIM = 1536

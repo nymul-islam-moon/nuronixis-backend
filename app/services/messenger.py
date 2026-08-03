@@ -9,7 +9,8 @@ from sqlalchemy.exc import IntegrityError
 from openai import OpenAI
 
 from app.database import SessionLocal
-from app import models, search, intent, orders, convo_log
+from app import models, convo_log
+from app.services import search, intent, orders
 
 # Canned Bangla reply used when the LLM pre-flight gate blocks a page (page
 # inactive, customer inactive, subscription expired/suspended, no products
@@ -773,7 +774,7 @@ async def process_messaging_event(event: dict, page_id: str):
                 return
 
             elif intent_result["intent"] == "cart_modify":
-                from app.orders import resolve_cart_item
+                from app.services.orders import resolve_cart_item
 
                 # Get the active cart (reuse same expired-check logic as GET /api/cart)
                 cart = db.query(models.Cart).filter(models.Cart.customer_profile_id == profile.id).first()

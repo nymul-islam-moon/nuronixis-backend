@@ -18,7 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException, status, Query, UploadFile
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
-from app import ingest
+from app.services import ingest
 
 from app import auth, models, schemas
 from app.database import get_db
@@ -377,7 +377,7 @@ async def admin_upload_products(
     """Admin uploads a product CSV for the given page. Products are scoped to
     the page (not its owning customer) — two pages of the same customer keep
     separate catalogs."""
-    from app.ingest import process_upload
+    from app.services.ingest import process_upload
     from app.repositories import page_repo
     page = page_repo.get_by_id(db, page_id)
     if not page:
