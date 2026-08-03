@@ -12,8 +12,9 @@ Entry point:
 """
 from sqlalchemy import func
 
-from app import cache, convo_log, ingest, models
+from app import cache, convo_log, models
 from app.services.adaptive import search as adaptive_search
+from app.services.adaptive import query_expansion
 
 FUZZY_THRESHOLD = 0.35
 SEMANTIC_SIMILAR_THRESHOLD = 0.30
@@ -140,8 +141,9 @@ async def search_products(db, customer_id, query: str, category: str | None = No
     # ---- Layer 3: ADAPTIVE HYBRID MULTI-VECTOR ----
     # Cache the query embedding so repeat queries skip the OpenAI call. The
     # cache key includes the category so category-scoped queries don't clash
-    # with catalog-wide ones.
-    expansion = ingest.expand_query(query)
+    # with catalog-wide ones. Expansion itself is also cached (LRU + TTL) so
+    # only the first user to search a given phrase pays the expansion cost.
+    expansion = query_expansion.expand_query_cached(query)
     expanded_text = expansion.get("expanded_text", query)
 
     query_vector = cache.get_cached_embedding(str(customer_id), expanded_text, category)
