@@ -124,7 +124,7 @@ async def _start_background_schedulers():
     asyncio.create_task(_intent_cache_cleanup_loop())
     asyncio.create_task(_cart_cleanup_loop())
     # Message-balance / catalog-lifecycle daily cron will be added when
-    # page_accounts + purchases tables land — see master plan section 12.3 R7/R8.
+    # page_accounts + purchases tables land — see blueprint section 7 pending (daily status cron).
 
 
 @app.exception_handler(StarletteHTTPException)

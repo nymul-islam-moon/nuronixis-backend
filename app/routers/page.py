@@ -102,7 +102,7 @@ def page_me(page: models.Page = Depends(auth.get_current_page)):
 def my_account(page: models.Page = Depends(auth.get_current_page),
                db: Session = Depends(get_db)):
     """Page-owner dashboard — server tier + product slots used/remaining +
-    message balance + catalog status. See master plan section 12."""
+    message balance + catalog status. See blueprint section 7 (Page Account)."""
     from app.services_admin import page_account_service
     from app.repositories import cost_log_repo, purchase_repo
     acc = page_account_service.get_or_ensure(db, page.id)
