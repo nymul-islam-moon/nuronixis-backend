@@ -29,83 +29,26 @@ from app.system_log import SystemLogMiddleware, system_log  # SYSTEM_LOG
 
 load_dotenv()
 
-# pgvector's type needs the extension to exist before create_all runs, since
-# some tables have vector(...) columns. pg_trgm backs search.py's Layer-2
-# fuzzy match (trigram similarity on product_name).
-with engine.connect() as conn:
-    conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
-    conn.execute(text("CREATE EXTENSION IF NOT EXISTS pg_trgm"))
-    conn.commit()
+# Extensions must exist BEFORE create_all() because some columns declare
+# vector(...) types that depend on pgvector. Index creation and every seed
+# (admin, test customer, fixture products) is handled by app.bootstrap after
+# tables exist. See app/bootstrap.py for the full contract.
+from app import bootstrap
+bootstrap.enable_extensions(engine)
 
 # Schema management: no migration tool. Base.metadata.create_all() creates any
-# MISSING tables on startup — it will NOT alter existing ones. See CLAUDE.md for
-# the drop-and-recreate procedure when a column needs to change.
+# MISSING tables on startup — it will NOT alter existing ones. See CLAUDE.md
+# for the drop-and-recreate procedure when a column needs to change.
+# (For a full wipe use: docker compose down -v && docker compose up -d.)
 Base.metadata.create_all(bind=engine)
 
-# Trigram GIN indexes for fuzzy match — need their tables to already exist, so
-# these run after create_all(). ix_seedphrase_phrase_trgm backs app.intent's
-# Stage -1 seed-table fuzzy match (greeting/identity_probe typo variants).
-# Full-text search GIN index on search_text backs Layer 2.5 keyword search.
-with engine.connect() as conn:
-    conn.execute(text(
-        "CREATE INDEX IF NOT EXISTS ix_products_name_trgm "
-        "ON products USING gin (product_name gin_trgm_ops)"
-    ))
-    conn.execute(text(
-        "CREATE INDEX IF NOT EXISTS ix_seedphrase_phrase_trgm "
-        "ON seed_phrases USING gin (phrase gin_trgm_ops)"
-    ))
-    conn.execute(text(
-        "CREATE INDEX IF NOT EXISTS idx_products_search_text_gin "
-        "ON products USING gin(to_tsvector('english', search_text))"
-    ))
-    conn.commit()
+bootstrap.run_startup(engine, SessionLocal)
 
 # In-memory inbox of messages received via the webhook. NOT persisted — cleared
 # on restart. Newest appended last; capped to the most recent entries.
 RECENT_MESSAGES = []
 MAX_RECENT = 200
 
-
-def sync_admin_from_env(db: Session):
-    """Always-sync (not seed-once): overwrites the single admin row's
-    email+password from .env on EVERY startup, so editing .env + restarting
-    always takes effect — including changing ADMIN_EMAIL itself, which is why
-    this looks up the admin row by "first row" (single-admin system) rather
-    than by matching email."""
-    admin_email = os.getenv("ADMIN_EMAIL")
-    admin_password = os.getenv("ADMIN_PASSWORD")
-    admin_name = os.getenv("ADMIN_NAME")
-
-    if not admin_email or not admin_password:
-        print("[ADMIN SYNC] .env ADMIN_EMAIL/ADMIN_PASSWORD not set — skipping")
-        return
-
-    # Single-operator system: exactly one admin row, seeded from .env.
-    existing = db.query(models.Admin).first()
-    if existing:
-        existing.email = admin_email
-        existing.password = auth.hash_password(admin_password)
-        if admin_name:
-            existing.full_name = admin_name
-        db.commit()
-        print(f"[ADMIN SYNC] Admin updated from .env — email={admin_email} name={admin_name!r}")
-    else:
-        new_admin = models.Admin(
-            email=admin_email,
-            password=auth.hash_password(admin_password),
-            full_name=admin_name,
-        )
-        db.add(new_admin)
-        db.commit()
-        print(f"[ADMIN SYNC] Admin created from .env — email={admin_email} name={admin_name!r}")
-
-
-_admin_sync_db = SessionLocal()
-try:
-    sync_admin_from_env(_admin_sync_db)
-finally:
-    _admin_sync_db.close()
 
 app = FastAPI(title="CueBeeTest API")
 
