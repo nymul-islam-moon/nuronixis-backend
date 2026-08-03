@@ -350,14 +350,15 @@ class IntentCache(Base):
 
 class ConversationSession(Base):
     """Tracks per-(psid, page) recency so the messenger flow can tell a brand
-    new conversation from an active one and pick the right greeting tone."""
+    new conversation from an active one and pick the right greeting tone.
+    page_id is the internal Page UUID (not the Meta page id) so a merchant
+    who reuses the same PSID across two of their pages gets two sessions."""
     __tablename__ = "conversation_sessions"
     __table_args__ = (UniqueConstraint("psid", "page_id", name="uq_conversation_sessions_psid_page"),)
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
     psid = Column(Text, index=True)
-    page_id = Column(Text, index=True)
-    customer_id = Column(UUID(as_uuid=True), ForeignKey("customers.id"))
+    page_id = Column(UUID(as_uuid=True), ForeignKey("pages.id", ondelete="CASCADE"), index=True)
     last_message_at = Column(DateTime, default=datetime.utcnow)
     last_intent = Column(Text, nullable=True)
     preferred_language = Column(String(2), nullable=True)  # NULL = default Bangla; "en" = explicitly
@@ -390,17 +391,22 @@ class UnrecognizedQuery(Base):
 
 
 class CustomerProfile(Base):
-    """One row per (business, end-customer psid) — persists across orders so a
+    """One row per (page, end-customer psid) — persists across orders so a
     repeat customer's saved name/phone/address can be reused for later
-    checkouts. Created eagerly on the first Messenger message we receive from a
-    given psid (see messenger.process_messaging_event)."""
+    checkouts. Created eagerly on the first Messenger message received from
+    a given psid on this page (see messenger.process_messaging_event).
+
+    Keyed by page_id (not the merchant customer_id) because PSIDs are
+    page-scoped in Facebook: the same real person messaging two different
+    Pages appears under different PSIDs, so a merchant with two pages has
+    two independent customer bases."""
     __tablename__ = "customer_profiles"
     __table_args__ = (
-        UniqueConstraint("business_customer_id", "psid", name="uq_customer_profiles_business_psid"),
+        UniqueConstraint("page_id", "psid", name="uq_customer_profiles_page_psid"),
     )
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
-    business_customer_id = Column(UUID(as_uuid=True), ForeignKey("customers.id"), index=True, nullable=False)
+    page_id = Column(UUID(as_uuid=True), ForeignKey("pages.id", ondelete="CASCADE"), index=True, nullable=False)
     psid = Column(Text, index=True, nullable=False)
     name = Column(Text, nullable=True)
     phone = Column(Text, nullable=True)

@@ -16,7 +16,7 @@ before it misses.
 Entry points used by messenger.py:
     try_resolve_followup(db, psid, page_id, text) -> dict | None   # checked FIRST, before classify_intent
     classify_intent(db, text) -> dict
-    get_or_update_session(db, psid, page_id, customer_id, intent) -> dict
+    get_or_update_session(db, psid, page_id, intent) -> dict
     set_last_search_results(db, psid, page_id, products)
 
 Entry points used by main.py:
@@ -445,10 +445,11 @@ async def classify_intent(db, text: str) -> dict:
     return result
 
 
-def get_or_update_session(db, psid: str, page_id: str, customer_id, intent: str | None) -> dict:
-    """Track per-(psid, page) recency. A session is NEW if none exists yet or
-    the last message was more than SESSION_TIMEOUT ago — the caller uses this
-    to decide between a full greeting and a brief mid-conversation one.
+def get_or_update_session(db, psid: str, page_id, intent: str | None) -> dict:
+    """Track per-(psid, page) recency. page_id is the internal Page UUID.
+    A session is NEW if none exists yet or the last message was more than
+    SESSION_TIMEOUT ago — the caller uses this to decide between a full
+    greeting and a brief mid-conversation one.
 
     Also owns the ONLY write path for preferred_language: when the current
     message's intent is "switch_to_english" and the field is still NULL, it's
@@ -475,7 +476,6 @@ def get_or_update_session(db, psid: str, page_id: str, customer_id, intent: str 
         row = models.ConversationSession(
             psid=psid,
             page_id=page_id,
-            customer_id=customer_id,
             last_message_at=now,
             last_intent=intent,
             preferred_language="en" if intent == "switch_to_english" else None,
@@ -486,7 +486,7 @@ def get_or_update_session(db, psid: str, page_id: str, customer_id, intent: str 
     return {"is_new_session": is_new_session, "preferred_language": row.preferred_language}
 
 
-def get_preferred_language(db, psid: str, page_id: str) -> str | None:
+def get_preferred_language(db, psid: str, page_id) -> str | None:
     """Read-only lookup of a PSID's locked-in language preference, for callers
     that don't otherwise touch the session this turn (e.g. the attachment-
     redirect branch, which has no classified intent to record)."""
@@ -501,7 +501,7 @@ def get_preferred_language(db, psid: str, page_id: str) -> str | None:
     return row.preferred_language if row else None
 
 
-def set_last_search_results(db, psid: str, page_id: str, products: list[dict]):
+def set_last_search_results(db, psid: str, page_id, products: list[dict]):
     """Overwrite the session's last_search_results with the products just shown
     in a resolved product_search reply (found/similar/choose tiers only) — read
     back by try_resolve_followup() to answer "cheap"/"expensive"/"this one"
@@ -532,7 +532,7 @@ def set_last_search_results(db, psid: str, page_id: str, products: list[dict]):
     db.commit()
 
 
-async def try_resolve_followup(db, psid: str, page_id: str, text: str) -> dict | None:
+async def try_resolve_followup(db, psid: str, page_id, text: str) -> dict | None:
     """Checked FIRST in messenger.py, before classify_intent() — this is about
     session-specific CONTEXT (what was just shown to THIS customer), not a
     general language pattern, so it's a new earliest stage, not part of the

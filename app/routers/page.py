@@ -1,13 +1,9 @@
 """Page routes — /page/*
 
 Per-page operator endpoints. Authed via `auth.get_current_page` (PageBearer JWT
-scheme). All data access is scoped to the authenticated Page and, transitively,
-to `page.customer_id` for customer-scoped tables (products, customer_profiles,
-orders, schema).
-
-Migrated from the old `/api/*` (customer-scoped) endpoints in main.py — same
-logic, re-scoped so a page operator only sees data for the page they logged in
-to.
+scheme). All data access is scoped to the authenticated Page — Products,
+CustomerProfiles, Orders, and ConversationSessions all belong to a single Page,
+so a merchant with two pages sees two independent catalogs and customer bases.
 """
 import uuid
 import time
@@ -293,13 +289,13 @@ def _serialize_order(order: models.Order, profile: models.CustomerProfile) -> di
     }
 
 
-def _get_owned_order(db: Session, order_id: uuid.UUID, customer_id):
+def _get_owned_order(db: Session, order_id: uuid.UUID, page_id):
     return (
         db.query(models.Order, models.CustomerProfile)
         .join(models.CustomerProfile, models.Order.customer_profile_id == models.CustomerProfile.id)
         .filter(
             models.Order.id == order_id,
-            models.CustomerProfile.business_customer_id == customer_id,
+            models.CustomerProfile.page_id == page_id,
         )
         .first()
     )
@@ -314,7 +310,7 @@ def list_orders(
     q = (
         db.query(models.Order, models.CustomerProfile)
         .join(models.CustomerProfile, models.Order.customer_profile_id == models.CustomerProfile.id)
-        .filter(models.CustomerProfile.business_customer_id == page.customer_id)
+        .filter(models.CustomerProfile.page_id == page.id)
     )
     if status_filter:
         q = q.filter(models.Order.status == status_filter)
@@ -329,7 +325,7 @@ async def confirm_order(
     page: models.Page = Depends(auth.get_current_page),
     db: Session = Depends(get_db),
 ):
-    row = _get_owned_order(db, order_id, page.customer_id)
+    row = _get_owned_order(db, order_id, page.id)
     if not row:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Order not found")
     order, profile = row
@@ -398,7 +394,7 @@ async def spam_order(
     page: models.Page = Depends(auth.get_current_page),
     db: Session = Depends(get_db),
 ):
-    row = _get_owned_order(db, order_id, page.customer_id)
+    row = _get_owned_order(db, order_id, page.id)
     if not row:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Order not found")
     order, profile = row
@@ -457,7 +453,7 @@ def block_order(
     page: models.Page = Depends(auth.get_current_page),
     db: Session = Depends(get_db),
 ):
-    row = _get_owned_order(db, order_id, page.customer_id)
+    row = _get_owned_order(db, order_id, page.id)
     if not row:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Order not found")
     order, profile = row
@@ -478,7 +474,7 @@ def delete_order(
     page: models.Page = Depends(auth.get_current_page),
     db: Session = Depends(get_db),
 ):
-    row = _get_owned_order(db, order_id, page.customer_id)
+    row = _get_owned_order(db, order_id, page.id)
     if not row:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Order not found")
     order, _profile = row
@@ -495,7 +491,7 @@ def list_customer_profiles(
 ):
     profiles = (
         db.query(models.CustomerProfile)
-        .filter(models.CustomerProfile.business_customer_id == page.customer_id)
+        .filter(models.CustomerProfile.page_id == page.id)
         .order_by(models.CustomerProfile.id)
         .all()
     )
@@ -524,7 +520,7 @@ def reset_customer_profile(
         db.query(models.CustomerProfile)
         .filter(
             models.CustomerProfile.id == profile_id,
-            models.CustomerProfile.business_customer_id == page.customer_id,
+            models.CustomerProfile.page_id == page.id,
         )
         .first()
     )
@@ -558,7 +554,7 @@ def get_cart(
         db.query(models.CustomerProfile)
         .filter(
             models.CustomerProfile.id == profile_id,
-            models.CustomerProfile.business_customer_id == page.customer_id,
+            models.CustomerProfile.page_id == page.id,
         )
         .first()
     )

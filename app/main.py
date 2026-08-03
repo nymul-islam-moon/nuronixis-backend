@@ -267,8 +267,8 @@ def update_settings(
 # ================= ORDER MANAGEMENT (Block C — business owner) =================
 # The business owner (CustomerBearer JWT) lists and acts on the orders their
 # Messenger customers placed via Block B's checkout flow. Every endpoint scopes
-# strictly to the logged-in business through CustomerProfile.business_customer_id
-# and 404s on anything owned by a different business (never leaks existence).
+# strictly to the logged-in page through CustomerProfile.page_id and 404s on
+# anything owned by a different page (never leaks existence).
 #
 # Customer notifications are sent with messenger.send_text_message() — the SAME
 # non-raising sender the webhook flow uses, so a Send API failure (e.g. an

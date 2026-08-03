@@ -267,13 +267,9 @@ def _load_business_settings(db, page_id: str) -> dict:
     }
 
 
-def _get_catalog_summary(db, customer_id: str, lang: str | None) -> str:
-    """Get catalog summary for a customer by fetching their first active page's business profile."""
-    customer = db.query(models.Customer).filter(models.Customer.id == customer_id).first()
-    if not customer:
-        return "We sell a variety of products!" if lang == "en" else "আমরা বিভিন্ন পণ্য বিক্রি করি!"
-
-    page = db.query(models.Page).filter(models.Page.customer_id == customer_id, models.Page.is_active == True).first()
+def _get_catalog_summary(db, page_id, lang: str | None) -> str:
+    """Get catalog summary for a specific Page by reading its BusinessProfile."""
+    page = db.query(models.Page).filter(models.Page.id == page_id).first()
     if page and page.business_profile:
         bp = page.business_profile
         if lang == "en":
@@ -537,7 +533,7 @@ async def process_messaging_event(event: dict, page_id: str):
         profile = (
             db.query(models.CustomerProfile)
             .filter(
-                models.CustomerProfile.business_customer_id == customer_id,
+                models.CustomerProfile.page_id == page.id,
                 models.CustomerProfile.psid == sender_psid,
             )
             .first()
@@ -545,21 +541,21 @@ async def process_messaging_event(event: dict, page_id: str):
         if profile is None:
             try:
                 profile = models.CustomerProfile(
-                    business_customer_id=customer_id,
+                    page_id=page.id,
                     psid=sender_psid,
                 )
                 db.add(profile)
                 db.commit()
                 db.refresh(profile)
-                print(f"[PROFILE] New customer profile created: psid={sender_psid} business={customer_id}", flush=True)
+                print(f"[PROFILE] New customer profile created: psid={sender_psid} page={page.id}", flush=True)
             except IntegrityError:
                 # A near-simultaneous first message from the same psid can race the
-                # UNIQUE(business_customer_id, psid) constraint. Refetch and continue.
+                # UNIQUE(page_id, psid) constraint. Refetch and continue.
                 db.rollback()
                 profile = (
                     db.query(models.CustomerProfile)
                     .filter(
-                        models.CustomerProfile.business_customer_id == customer_id,
+                        models.CustomerProfile.page_id == page.id,
                         models.CustomerProfile.psid == sender_psid,
                     )
                     .first()
@@ -575,7 +571,7 @@ async def process_messaging_event(event: dict, page_id: str):
         # language lookup for a PSID that already switched to English earlier.
         if message.get("attachments"):
             convo_log.set_path("attachment_redirect")
-            attachment_lang = intent.get_preferred_language(db, sender_psid, page_id)
+            attachment_lang = intent.get_preferred_language(db, sender_psid, page.id)
             reply = _t(attachment_lang, ATTACHMENT_REDIRECT_REPLY_BN, ATTACHMENT_REDIRECT_REPLY_EN)
             for attachment in message["attachments"]:
                 att_type = attachment.get("type")
@@ -594,7 +590,7 @@ async def process_messaging_event(event: dict, page_id: str):
                 db.query(models.ConversationSession)
                 .filter(
                     models.ConversationSession.psid == sender_psid,
-                    models.ConversationSession.page_id == page_id,
+                    models.ConversationSession.page_id == page.id,
                 )
                 .first()
             )
@@ -611,10 +607,10 @@ async def process_messaging_event(event: dict, page_id: str):
 
             # Checked FIRST, before any intent classification — session-specific context
             # (what was just shown to THIS customer), not a general language pattern.
-            followup_result = await intent.try_resolve_followup(db, sender_psid, page_id, text)
+            followup_result = await intent.try_resolve_followup(db, sender_psid, page.id, text)
             if followup_result:
                 convo_log.set_path("followup")
-                session_info = intent.get_or_update_session(db, sender_psid, page_id, customer_id, "product_search")
+                session_info = intent.get_or_update_session(db, sender_psid, page.id, "product_search")
                 lang = session_info.get("preferred_language")
                 p = followup_result["results"][0]
                 header = _t(lang, "হ্যাঁ! আমরা এটি পেয়েছি ✅", "Yes! We have this ✅")
@@ -629,7 +625,7 @@ async def process_messaging_event(event: dict, page_id: str):
             intent_result = await intent.classify_intent(db, text)
             convo_log.set_path(f"intent:{intent_result['intent']}")
             session_info = intent.get_or_update_session(
-                db, sender_psid, page_id, customer_id, intent_result["intent"]
+                db, sender_psid, page.id, intent_result["intent"]
             )
             # Locked in permanently by get_or_update_session on the first "switch_to_english"
             # message; None means default Bangla. Every branch below picks its template off this.
@@ -637,7 +633,7 @@ async def process_messaging_event(event: dict, page_id: str):
 
             if intent_result["intent"] == "greeting":
                 if session_info["is_new_session"]:
-                    catalog_summary = _get_catalog_summary(db, customer_id, lang)
+                    catalog_summary = _get_catalog_summary(db, page.id, lang)
                     if lang == "en":
                         reply = f"Hello! {catalog_summary}\n\nWhat are you looking for today?"
                     else:
@@ -660,7 +656,7 @@ async def process_messaging_event(event: dict, page_id: str):
                 reply = await _answer_business_info_query(page, text, lang)
 
             elif intent_result["intent"] == "catalog_overview":
-                catalog_summary = _get_catalog_summary(db, customer_id, lang)
+                catalog_summary = _get_catalog_summary(db, page.id, lang)
                 if lang == "en":
                     reply = f"{catalog_summary}\n\nWhat would you like to know more about?"
                 else:
@@ -673,7 +669,7 @@ async def process_messaging_event(event: dict, page_id: str):
                     reply = intent_result.get("cached_reply") or "আমরা মূলত পণ্য বিক্রি নিয়ে সাহায্য করি! কিছু খুঁজছেন কি?"
 
             elif intent_result["intent"] == "unrecognized":
-                catalog_summary = _get_catalog_summary(db, customer_id, lang)
+                catalog_summary = _get_catalog_summary(db, page.id, lang)
                 if lang == "en":
                     reply = f"I couldn't quite understand that. 😊\n\n{catalog_summary}\n\nLet us know what you're looking for!"
                 else:
@@ -686,7 +682,7 @@ async def process_messaging_event(event: dict, page_id: str):
                     db.query(models.ConversationSession)
                     .filter(
                         models.ConversationSession.psid == sender_psid,
-                        models.ConversationSession.page_id == page_id,
+                        models.ConversationSession.page_id == page.id,
                     )
                     .first()
                 )
@@ -895,7 +891,7 @@ async def process_messaging_event(event: dict, page_id: str):
 
                         # Set session to await confirmation
                         session_row = db.query(models.ConversationSession).filter_by(
-                            psid=sender_psid, page_id=page_id
+                            psid=sender_psid, page_id=page.id
                         ).first()
                         if session_row:
                             session_row.phase = "checkout_confirm"
@@ -930,12 +926,12 @@ async def process_messaging_event(event: dict, page_id: str):
                         f"আমাদের কাছে এই ধরনের কয়েকটি আছে:\n{names}\n\nকোনটা চান, বা আপনার বাজেট বলুন?",
                         f"We have a few options like this:\n{names}\n\nWhich one would you like, or tell us your budget?",
                     )
-                    intent.set_last_search_results(db, sender_psid, page_id, result["results"])
+                    intent.set_last_search_results(db, sender_psid, page.id, result["results"])
                 elif result["tier"] == "found":
                     p = result["results"][0]
                     header = _t(lang, "হ্যাঁ! আমরা এটি পেয়েছি ✅", "Yes! We have this ✅")
                     reply = _build_product_reply(p, header, lang)
-                    intent.set_last_search_results(db, sender_psid, page_id, result["results"])
+                    intent.set_last_search_results(db, sender_psid, page.id, result["results"])
                 elif result["tier"] == "similar":
                     p = result["results"][0]
                     header = _t(
@@ -944,7 +940,7 @@ async def process_messaging_event(event: dict, page_id: str):
                         "That exact item isn't available right now, but you might like this:",
                     )
                     reply = _build_product_reply(p, header, lang)
-                    intent.set_last_search_results(db, sender_psid, page_id, result["results"])
+                    intent.set_last_search_results(db, sender_psid, page.id, result["results"])
                 else:  # tier == "none"
                     # If the query anchored to a category we have products in
                     # (e.g. "gaming pc" → Computer Related), list a few top items
@@ -982,7 +978,7 @@ async def process_messaging_event(event: dict, page_id: str):
                             )
                         convo_log.set_path(f"intent:product_search:tier=none:cat_upsell={target_category}")
                     else:
-                        catalog_summary = _get_catalog_summary(db, customer_id, lang)
+                        catalog_summary = _get_catalog_summary(db, page.id, lang)
                         if lang == "en":
                             reply = (
                                 f"This exact item isn't available right now, but don't worry! 😊\n\n"
