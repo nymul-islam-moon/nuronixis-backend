@@ -34,8 +34,8 @@ from sqlalchemy.exc import IntegrityError
 
 from app import models, search
 
-EMBEDDING_MODEL = "text-embedding-3-large"
-EMBEDDING_DIM = 3072
+EMBEDDING_MODEL = "text-embedding-3-small"
+EMBEDDING_DIM = 1536
 EMBEDDING_CACHE_THRESHOLD = 0.85
 SEED_FUZZY_THRESHOLD = 0.35   # NOT 0.75 (see startup log / test notes) — pg_trgm similarity
                               # on short strings punishes single-character edits heavily

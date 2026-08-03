@@ -21,8 +21,8 @@ logger = logging.getLogger(__name__)
 
 # Semantic matching thresholds
 SEMANTIC_SIMILARITY_THRESHOLD = 0.65  # Cosine similarity threshold for semantic match (lowered from 0.75 for better recall)
-EMBEDDING_MODEL = "text-embedding-3-large"
-EMBEDDING_DIM = 3072
+EMBEDDING_MODEL = "text-embedding-3-small"
+EMBEDDING_DIM = 1536
 
 # Reference phrases for each business info type (used to generate embeddings)
 BUSINESS_INFO_REFERENCE_PHRASES = {

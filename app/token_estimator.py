@@ -57,14 +57,16 @@ _SYSTEM_PROMPT_TOKENS: int | None = None
 
 
 def _system_prompt_tokens() -> int:
+    """Approximate token cost of the adaptive normalizer's system prompt.
+    Uses the live prompt so edits stay reflected in the estimate."""
     global _SYSTEM_PROMPT_TOKENS
     if _SYSTEM_PROMPT_TOKENS is not None:
         return _SYSTEM_PROMPT_TOKENS
     try:
-        from app.data_enrichment_merged import MERGED_NORMALIZE_ENRICH_SYSTEM_PROMPT
-        _SYSTEM_PROMPT_TOKENS = count_tokens(MERGED_NORMALIZE_ENRICH_SYSTEM_PROMPT)
+        from app.services.adaptive.normalizer import _BASE_SYSTEM_PROMPT
+        _SYSTEM_PROMPT_TOKENS = count_tokens(_BASE_SYSTEM_PROMPT)
     except Exception:
-        _SYSTEM_PROMPT_TOKENS = 800  # safe fallback if import fails
+        _SYSTEM_PROMPT_TOKENS = 400  # safe fallback (adaptive prompt is smaller than the old merged one)
     return _SYSTEM_PROMPT_TOKENS
 
 

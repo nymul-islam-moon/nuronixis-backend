@@ -6,7 +6,10 @@ from datetime import datetime
 from pgvector.sqlalchemy import Vector
 from app.database import Base
 
-EMBEDDING_DIM = 3072
+# text-embedding-3-small — used for every product vector and every query
+# vector in the adaptive multi-vector pipeline. 1536 dims, ~$0.02 per 1M
+# tokens, HNSW index ~half the size of the old -large (3072) setup.
+EMBEDDING_DIM = 1536
 
 
 class Admin(Base):
@@ -272,10 +275,29 @@ class Product(Base):
     description = Column(Text)
     post_link = Column(Text)                             # social media post link (mandatory)
     attributes = Column(JSONB, default=dict)          # extra CSV columns, as-is
-    search_text = Column(Text)                          # LLM-normalized, enriched, embedded
-    embedding = Column(Vector(EMBEDDING_DIM))
-    enriched_metadata = Column(JSONB, default=dict)    # semantic synonyms, translations, Banglish variants
-    is_admin_test = Column(Boolean, default=False, index=True)  # admin test data isolation flag
+    # Structured LLM enrichment (synonyms/translations/keywords/etc.) —
+    # the JSON produced by app.services.adaptive.normalizer.
+    enriched_metadata = Column(JSONB, default=dict)
+    is_admin_test = Column(Boolean, default=False, index=True)
+
+    # Adaptive multi-vector pipeline
+    # tier: thin | normal | heavy — set by the row classifier before normalization
+    normalization_tier = Column(String, nullable=True, index=True)
+    # status: ok | partial | failed — partial = product saved but with warnings;
+    # failed products land in FailedProduct instead
+    normalization_status = Column(String, nullable=True, index=True)
+    # non-fatal warnings collected during normalization/embedding (truncation, retries, etc.)
+    normalization_notes = Column(JSONB, default=list)
+
+    # Per-tier text inputs to the three embedding vectors — stored so we can
+    # reprocess without re-running normalization
+    identity_text = Column(Text, nullable=True)
+    semantic_text = Column(Text, nullable=True)
+    full_text = Column(Text, nullable=True)
+
+    vec_identity = Column(Vector(EMBEDDING_DIM), nullable=True)
+    vec_semantic = Column(Vector(EMBEDDING_DIM), nullable=True)
+    vec_full = Column(Vector(EMBEDDING_DIM), nullable=True)
 
     # Model version tracking for audit trail and compatibility
     llm_model_used = Column(String, nullable=True)      # e.g., "gpt-4o", set during normalize+enrich

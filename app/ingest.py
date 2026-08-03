@@ -1,11 +1,16 @@
-"""Product ingest pipeline: normalization → enrichment (merged gpt-4o call) → embeddings (OpenAI).
+"""Product ingest pipeline (adaptive multi-vector).
 
-Entry points:
-    validate_rows(df)           -> dict               # row-level validation
-    normalize_batch(rows)       -> list[dict]         # cleaned fields + search_text
-    create_combined_search_text -> str                # merge original + enrichment
-    embed_texts(texts)          -> (list[list[float]], int)  # 3072-dim vectors + token count
-    process_upload(...)                               # background task: normalize+embed+store
+Public entry points:
+    REQUIRED_FIELDS                                       # CSV column contract
+    validate_rows(df) -> dict                             # row-level validation
+    expand_query(query) -> dict                           # query-side expansion
+    process_upload(job_id, customer_id, rows, ...)        # background task
+
+The heavy lifting (classify -> normalize -> embed) lives in
+app/services/adaptive/*. This module now handles only:
+  - CSV validation + row preparation
+  - The upload orchestration loop (dedup, batching, cost logging, storage)
+  - Query expansion (kept here for backward compat with app/search.py)
 """
 import os
 import json
@@ -20,45 +25,9 @@ from app.database import SessionLocal
 from app import models
 from app.system_log import system_log
 
-EMBEDDING_MODEL = "text-embedding-3-large"
-EMBEDDING_DIM = 3072
-
 REQUIRED_FIELDS = ["product_name", "category", "price", "stock", "description", "post_link"]
 
 BANGLA_DIGIT_MAP = str.maketrans("০১২৩৪৫৬৭৮৯", "0123456789")
-
-NORMALIZE_SYSTEM_PROMPT = """You are a product data normalization assistant for a bilingual (Bangla + English)
-e-commerce catalog. You will receive a JSON array of raw product rows. For EACH row, return an object with
-exactly these keys: product_name, category, price, stock, description, post_link, attributes, search_text, enriched_metadata
-
-Rules:
-- product_name, category, description, post_link: fix obvious spelling/typo mistakes only in text fields.
-  Do NOT translate or rewrite them into a different language — keep them in whatever language(s)/script
-  the seller originally used (Bangla, English, or Banglish/phonetic-mixed). Only correct typos and normalize
-  casing/spacing. Post links should be passed through as-is without modification.
-- First, detect whether each row's text is Bangla, English, or Banglish (mixed/phonetic) — use that to decide
-  what the "other language" version should look like for search_text.
-- price: a plain number (no currency symbols).
-- stock: a plain integer.
-- post_link: pass through the social media link as-is (no modification).
-- attributes: pass through the given attributes object, cleaning values but keeping all original keys.
-- search_text: a rich, BILINGUAL enriched string that includes:
-    * the product name in BOTH Bangla and English forms (translate/transliterate as needed — regardless of
-      which language the original product_name was written in)
-    * the category in BOTH Bangla and English forms
-    * key descriptive terms, synonyms, and use-cases in BOTH languages
-  so a Bangla search query can match a listing the seller wrote in English, and vice versa. Example: a
-  product named "Black Winter Boot" (English-only) becomes a search_text like
-  "black winter boot leather জুতা শীতকালীন বুট কালো চামড়া winter cold warm snow".
-- enriched_metadata: a JSON object (NOT a string) containing:
-    * "synonyms": array of alternative names/spellings in both languages (e.g., ["rice", "চাল", "basmati"])
-    * "bengali_translations": array of key terms in Bengali script
-    * "banglish_variants": array of phonetic/Banglish spellings (e.g., "chikpea" for "chickpea")
-    * "keywords": array of searchable keywords extracted from description
-    * "language_detected": string indicating "bengali", "english", or "banglish"
-
-Output STRICT JSON only: a single JSON array, same order and same length as the input, no prose, no markdown
-fences, no explanations."""
 
 
 def convert_bangla_digits(value) -> str:
@@ -81,7 +50,7 @@ def parse_number(value):
 
 def lowercase_row(row: dict) -> dict:
     """Lowercase product_name/category/description and the attribute dict's keys
-    + string values, before the row ever reaches normalize_batch(). Bengali script
+    + string values, before the row ever reaches the adaptive normalizer. Bengali script
     has no case (.lower() is a no-op on those characters), so this only affects
     ASCII/Latin letters — no data loss. price/stock are untouched (not in this
     dict's numeric fields to begin with; discount_price is handled separately in
@@ -180,58 +149,6 @@ def _strip_code_fences(text: str) -> str:
     return match.group(1) if match else text
 
 
-def _fallback_row(row: dict) -> dict:
-    fallback = dict(row)
-    fallback["search_text"] = " ".join(
-        str(v) for v in (row.get("product_name"), row.get("category"), row.get("description")) if v
-    )
-    return fallback
-
-
-def normalize_batch(rows: list[dict]) -> list[dict]:
-    """Normalize ~15 rows in one gpt-4o call. Falls back to a simple
-    concatenated search_text per row on any API/parse failure."""
-    if not rows:
-        return []
-
-    try:
-        client = _get_openai_client()
-        response = client.chat.completions.create(
-            model="gpt-4o",
-            messages=[
-                {"role": "system", "content": NORMALIZE_SYSTEM_PROMPT},
-                {"role": "user", "content": json.dumps(rows, default=str)},
-            ],
-            temperature=0.2,
-        )
-        content = response.choices[0].message.content
-        parsed = json.loads(_strip_code_fences(content))
-        if not isinstance(parsed, list) or len(parsed) != len(rows):
-            raise ValueError(f"expected {len(rows)} normalized rows, got {parsed!r}")
-        return parsed
-    except Exception as e:
-        print(f"[INGEST] normalize_batch failed, using fallback search_text: {e}", flush=True)
-        return [_fallback_row(row) for row in rows]
-
-
-def embed_texts(texts: list[str]) -> tuple[list[list[float]], int]:
-    """Embed a batch of texts with OpenAI text-embedding-3-large (3072-dim).
-
-    Returns:
-      (embeddings, total_tokens)
-    """
-    if not texts:
-        return [], 0
-
-    client = _get_openai_client()
-    response = client.embeddings.create(
-        model=EMBEDDING_MODEL,
-        input=texts,
-        dimensions=EMBEDDING_DIM,
-    )
-    return [item.embedding for item in response.data], response.usage.total_tokens
-
-
 def expand_query(query: str) -> dict:
     """Pre-flight query expansion: extract keywords and add Bengali transliterations.
 
@@ -294,44 +211,6 @@ Return STRICT JSON only, no prose.""".format(query)
             "expanded_text": query
         }
 
-
-
-def create_combined_search_text(row: dict) -> str:
-    """Create combined search text from original fields + enrichment for embedding.
-
-    Merges:
-    - Original product_name, category, description
-    - Enriched synonyms, translations, transliterations
-    - Use-case keywords
-
-    Args:
-        row: Row dict with original fields + enriched_metadata
-
-    Returns:
-        Combined search text optimized for embedding
-    """
-    parts = [
-        row.get("product_name", ""),
-        row.get("category", ""),
-        row.get("description", ""),
-    ]
-
-    enriched = row.get("enriched_metadata", {})
-    if isinstance(enriched, dict):
-        parts.extend(enriched.get("synonyms", []))
-        parts.extend(enriched.get("english_translations", []))
-        parts.extend(enriched.get("bengali_translations", []))
-        parts.extend(enriched.get("banglish_phonetic", []))
-        parts.extend(enriched.get("category_aliases", []))
-        parts.extend(enriched.get("keywords", []))
-        parts.extend(enriched.get("use_cases", []))
-
-    # Filter out empty strings and join
-    combined = " ".join(
-        str(p).strip() for p in parts if p and str(p).strip()
-    )
-
-    return combined
 
 
 # ---------------------------------------------------------------------------
@@ -397,7 +276,7 @@ def process_upload(job_id: uuid.UUID, customer_id, rows: list[dict], column_map:
     routed to `failed_products` and the pipeline continues. Same for embeddings.
     """
     # Lazy imports to avoid circular dependency: ingest ← search ← intent ← ingest
-    from app import intent, data_enrichment_merged
+    from app import intent
     from app.cost_logger import log_cost
     _upload_started_at = time.perf_counter()  # SYSTEM_LOG
     system_log("upload", stage="received", job_id=str(job_id), customer_id=str(customer_id),  # SYSTEM_LOG
@@ -459,10 +338,10 @@ def process_upload(job_id: uuid.UUID, customer_id, rows: list[dict], column_map:
         # bust the safe context cap. Rows too big even alone are flagged
         # oversized and routed to failed_products WITHOUT any LLM call — we
         # never spend tokens on a row we've pre-determined is going to fail.
-        from app.token_estimator import (
-            plan_enrichment_batches, count_tokens,
-            GPT4O_INPUT_USD_PER_M, GPT4O_OUTPUT_USD_PER_M,
-        )
+        # The adaptive pipeline also has per-tier truncation guards inside the
+        # normalizer/embedder so oversized rows within the safe cap still
+        # normalize successfully via chunk-and-merge for heavy tier.
+        from app.token_estimator import plan_enrichment_batches
         plans = plan_enrichment_batches(all_prepared)
         system_log("upload", stage="tiktoken_preflight_done", job_id=str(job_id),
                    batches_planned=len(plans),
@@ -471,21 +350,28 @@ def process_upload(job_id: uuid.UUID, customer_id, rows: list[dict], column_map:
                    total_projected_output=sum(p.projected_output_tokens for p in plans),
                    total_projected_bdt=sum(p.projected_cost_bdt for p in plans))
 
-        # Embedding safety cap. text-embedding-3-large accepts up to 8191
-        # tokens per input; any search_text longer than that goes to
-        # failed_products with no embedding call.
-        EMBED_MAX_INPUT_TOKENS = 8191
-        EMBED_USD_PER_M = 0.13
-
         discount_col = column_map.get("discount_price")
 
+        # -------- Adaptive pipeline: classify -> normalize -> embed --------
+        # process_batch normalizes per-row (tier prompts differ) and embeds in
+        # bulk (one OpenAI call for all products under the token budget).
+        # Cost logging keeps the same per-batch estimate/actual pattern the
+        # old pipeline used so admin dashboards still line up.
+        from app.services.adaptive import pipeline as adaptive_pipeline
+        from app.services.adaptive.normalizer import LLM_MODEL as NORMALIZER_MODEL
+        from app.services.adaptive.embedder import EMBEDDING_MODEL as ADAPTIVE_EMBED_MODEL
+        # gpt-4o-mini pricing (per 1M tokens). If OpenAI moves prices we update here.
+        MINI_INPUT_USD_PER_M = 0.15
+        MINI_OUTPUT_USD_PER_M = 0.60
+        EMBED_SMALL_USD_PER_M = 0.02
+
         for batch_index, plan in enumerate(plans, start=1):
-            # -------- Oversized rows: route to failed_products, NEVER call LLM --------
+            # Oversized rows never hit the LLM — routed straight to failed_products.
             if plan.oversized:
                 for i in plan.row_indices:
                     _record_failed(db, page_id, job_id, all_prepared[i], new_rows[i],
                                    stage="token_overflow", reason=plan.oversized_reason,
-                                   model="gpt-4o")
+                                   model=NORMALIZER_MODEL)
                     job.failed = (job.failed or 0) + 1
                 db.commit()
                 system_log("upload", stage="batch_skipped_oversized", job_id=str(job_id),
@@ -495,148 +381,76 @@ def process_upload(job_id: uuid.UUID, customer_id, rows: list[dict], column_map:
             batch_prepared = [all_prepared[i] for i in plan.row_indices]
             batch_original = [new_rows[i] for i in plan.row_indices]
 
-            # Log the pre-flight ESTIMATE (before spending) so admin sees the
-            # projected cost per batch in cost_logs even if the call fails.
-            log_cost(db, page_id=page_id, operation="enrichment_estimate",
-                     model="gpt-4o",
+            log_cost(db, page_id=page_id, operation="adaptive_estimate",
+                     model=NORMALIZER_MODEL,
                      cost_usd=plan.projected_cost_usd,
                      cost_bdt=plan.projected_cost_bdt,
                      tokens_input=plan.projected_input_tokens,
                      tokens_output=plan.projected_output_tokens,
-                     endpoint="/upload/enrich",
+                     endpoint="/upload/adaptive",
                      extra={"job_id": str(job_id), "batch": batch_index,
                             "rows": len(batch_prepared), "kind": "estimate"})
 
-            # -------- STEP 1+2: Normalize + Enrich (real LLM call) --------
-            merged = None
-            enrich_usage = {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
             try:
-                merged, enrich_usage = data_enrichment_merged.normalize_and_enrich_batch(batch_prepared)
+                processed = adaptive_pipeline.process_batch(batch_prepared)
             except Exception as batch_exc:
-                # Shrink to size 1 only if the batch had >1 rows. If it was already
-                # a single row, one more retry is wasteful — send straight to
-                # failed_products.
-                system_log("upload", stage="enrichment_batch_failed_shrinking", job_id=str(job_id),
+                system_log("upload", stage="adaptive_batch_failed", job_id=str(job_id),
                            batch=batch_index, error=str(batch_exc))
-                if len(batch_prepared) > 1:
-                    merged = []
-                    for pr, orig in zip(batch_prepared, batch_original):
-                        try:
-                            one_merged, one_usage = data_enrichment_merged.normalize_and_enrich_batch([pr])
-                            merged.append(one_merged[0])
-                            for k in enrich_usage:
-                                enrich_usage[k] += one_usage.get(k, 0)
-                        except Exception as row_exc:
-                            _record_failed(db, page_id, job_id, pr, orig,
-                                           stage="enrichment", reason=str(row_exc), model="gpt-4o")
-                            job.failed = (job.failed or 0) + 1
-                            merged.append(None)
-                else:
-                    _record_failed(db, page_id, job_id, batch_prepared[0], batch_original[0],
-                                   stage="enrichment", reason=str(batch_exc), model="gpt-4o")
+                for pr, orig in zip(batch_prepared, batch_original):
+                    _record_failed(db, page_id, job_id, pr, orig,
+                                   stage="adaptive_pipeline", reason=str(batch_exc),
+                                   model=NORMALIZER_MODEL)
                     job.failed = (job.failed or 0) + 1
-                    merged = [None]
                 db.commit()
+                continue
 
-            # Log ACTUAL enrichment cost (may differ from estimate).
-            if enrich_usage.get("total_tokens"):
-                enrich_usd = (
-                    enrich_usage["input_tokens"] * GPT4O_INPUT_USD_PER_M / 1_000_000
-                    + enrich_usage["output_tokens"] * GPT4O_OUTPUT_USD_PER_M / 1_000_000
+            # Roll up token usage for cost logging.
+            total_input = sum(p.llm_usage.get("input_tokens", 0) for p in processed)
+            total_output = sum(p.llm_usage.get("output_tokens", 0) for p in processed)
+            total_embed = sum(p.embed_tokens for p in processed)
+
+            if total_input or total_output:
+                normalize_usd = (
+                    total_input * MINI_INPUT_USD_PER_M / 1_000_000
+                    + total_output * MINI_OUTPUT_USD_PER_M / 1_000_000
                 )
-                log_cost(db, page_id=page_id, operation="enrichment",
-                         model="gpt-4o", cost_usd=enrich_usd,
-                         tokens_input=enrich_usage["input_tokens"],
-                         tokens_output=enrich_usage["output_tokens"],
-                         endpoint="/upload/enrich",
+                log_cost(db, page_id=page_id, operation="adaptive_normalize",
+                         model=NORMALIZER_MODEL, cost_usd=normalize_usd,
+                         tokens_input=total_input, tokens_output=total_output,
+                         endpoint="/upload/adaptive",
                          extra={"job_id": str(job_id), "batch": batch_index, "kind": "actual"})
-            system_log("llm_cost", stage="enrichment", job_id=str(job_id),
-                       batch=batch_index, rows=len(batch_prepared),
-                       input_tokens=enrich_usage["input_tokens"],
-                       output_tokens=enrich_usage["output_tokens"],
-                       total_tokens=enrich_usage["total_tokens"])
+            if total_embed:
+                embed_usd = total_embed * EMBED_SMALL_USD_PER_M / 1_000_000
+                log_cost(db, page_id=page_id, operation="adaptive_embed",
+                         model=ADAPTIVE_EMBED_MODEL, cost_usd=embed_usd,
+                         tokens_input=total_embed,
+                         endpoint="/upload/adaptive",
+                         extra={"job_id": str(job_id), "batch": batch_index, "kind": "actual"})
+            system_log("adaptive_cost", stage="processed", job_id=str(job_id),
+                       batch=batch_index, rows=len(processed),
+                       normalize_input=total_input, normalize_output=total_output,
+                       embed_tokens=total_embed)
 
-            # -------- STEP 3+4: Embedding pre-flight (per row) + call --------
-            surviving = [(k, i) for k, i in enumerate(plan.row_indices) if merged[k] is not None]
-            if not surviving:
-                continue
-
-            embed_ready = []  # list of (merged_index_k, absolute_row_index_i, search_text, projected_tokens)
-            for k, i in surviving:
-                st = create_combined_search_text(merged[k])
-                st_tokens = count_tokens(st)
-                if st_tokens > EMBED_MAX_INPUT_TOKENS:
-                    _record_failed(db, page_id, job_id, all_prepared[i], new_rows[i],
-                                   stage="embed_token_overflow",
-                                   reason=(f"Generated search_text is {st_tokens} tokens, "
-                                           f"exceeds embedding cap {EMBED_MAX_INPUT_TOKENS}."),
-                                   model=EMBEDDING_MODEL)
-                    job.failed = (job.failed or 0) + 1
-                    continue
-                embed_ready.append((k, i, st, st_tokens))
-            if not embed_ready:
-                db.commit()
-                continue
-
-            # Log the embedding cost ESTIMATE.
-            est_embed_input = sum(t for _, _, _, t in embed_ready)
-            est_embed_usd = est_embed_input * EMBED_USD_PER_M / 1_000_000
-            log_cost(db, page_id=page_id, operation="embedding_estimate",
-                     model=EMBEDDING_MODEL, cost_usd=est_embed_usd,
-                     tokens_input=est_embed_input,
-                     endpoint="/upload/embed",
-                     extra={"job_id": str(job_id), "batch": batch_index,
-                            "rows": len(embed_ready), "kind": "estimate"})
-
-            search_texts = [st for _, _, st, _ in embed_ready]
-            try:
-                embeddings, embed_tokens = embed_texts(search_texts)
-            except Exception as embed_exc:
-                for k, i, _, _ in embed_ready:
-                    _record_failed(db, page_id, job_id, all_prepared[i], new_rows[i],
-                                   stage="embedding", reason=str(embed_exc),
-                                   model=EMBEDDING_MODEL)
-                    job.failed = (job.failed or 0) + 1
-                db.commit()
-                continue
-
-            if embed_tokens:
-                embed_usd = embed_tokens * EMBED_USD_PER_M / 1_000_000
-                log_cost(db, page_id=page_id, operation="product_embed",
-                         model=EMBEDDING_MODEL, cost_usd=embed_usd,
-                         tokens_input=embed_tokens,
-                         endpoint="/upload/embed",
-                         extra={"job_id": str(job_id), "batch": batch_index,
-                                "rows": len(search_texts), "kind": "actual"})
-            system_log("embed_cost", stage="embedding", job_id=str(job_id),
-                       batch=batch_index, rows=len(search_texts),
-                       total_tokens=embed_tokens)
-
-            # -------- Storage gate (G6) — per-row insert --------
-            for pos, (k, abs_i, _, _) in enumerate(embed_ready):
+            # -------- Storage gate (G6): per-row insert --------
+            for pos, product_result in enumerate(processed):
+                abs_i = plan.row_indices[pos]
                 original_row = new_rows[abs_i]
                 original = all_prepared[abs_i]
-                merged_row = merged[k]
-                vector = embeddings[pos]
-                # product_name/category/description/attributes are ALWAYS the seller's original
-                # values, verbatim — never the LLM's rewritten echo. gpt-4o's "typo fix only"
-                # instruction isn't reliable in practice (observed it silently altering Bangla
-                # word forms/spellings on ~9% of rows in testing), so the LLM's output for these
-                # fields is discarded entirely. The LLM is used ONLY to produce search_text (the
-                # bilingual, enriched string that gets embedded) and enriched_metadata (semantic
-                # synonyms, translations, Banglish variants) — that's the "normalization for
-                # information grab" step; it never touches the stored catalog values.
+
+                if not product_result.is_savable():
+                    _record_failed(db, page_id, job_id, original, original_row,
+                                   stage="adaptive_vectors_missing",
+                                   reason=f"tier={product_result.tier} status={product_result.status} "
+                                          f"notes={product_result.notes[:3]}",
+                                   model=NORMALIZER_MODEL)
+                    job.failed = (job.failed or 0) + 1
+                    continue
+
+                pname = str(original["product_name"] or "").strip()
                 category_name = str(original["category"] or "").strip()
                 attributes = original["attributes"]
                 discount_price = _to_optional_decimal(_to_native(original_row.get(discount_col))) if discount_col else None
-                enriched_metadata = merged_row.get("enriched_metadata") or {}
 
-                pname = str(original["product_name"] or "").strip()
-                # INSERT only — existing products were filtered out before this loop.
-                # To update a product the customer must delete it first and re-upload.
-                # Per-row storage gate (G6): if a single row fails (e.g. unique
-                # constraint violation, malformed price), route it to
-                # failed_products so peers in the same batch still get committed.
                 try:
                     db.add(models.Product(
                         customer_id=customer_id,
@@ -648,11 +462,23 @@ def process_upload(job_id: uuid.UUID, customer_id, rows: list[dict], column_map:
                         description=str(original["description"] or "").strip(),
                         post_link=str(original["post_link"] or "").strip(),
                         attributes=attributes,
-                        search_text=merged_row.get("search_text") or "",
-                        embedding=vector,
-                        enriched_metadata=enriched_metadata,
-                        llm_model_used="gpt-4o",
-                        embedding_model_used="text-embedding-3-large",
+                        # Adaptive multi-vector columns
+                        normalization_tier=product_result.tier,
+                        normalization_status=product_result.status,
+                        normalization_notes=product_result.notes,
+                        identity_text=product_result.identity_text,
+                        semantic_text=product_result.semantic_text,
+                        full_text=product_result.full_text,
+                        vec_identity=product_result.vec_identity,
+                        vec_semantic=product_result.vec_semantic,
+                        vec_full=product_result.vec_full,
+                        # enriched_metadata holds the structured LLM output
+                        # (synonyms/translations/keywords). semantic_text is the
+                        # bilingual concatenation of the same content used for
+                        # both the vec_semantic embedding and Layer 2.5 fulltext.
+                        enriched_metadata=product_result.normalized_meta,
+                        llm_model_used=NORMALIZER_MODEL,
+                        embedding_model_used=ADAPTIVE_EMBED_MODEL,
                         version=0,
                     ))
                     db.commit()
