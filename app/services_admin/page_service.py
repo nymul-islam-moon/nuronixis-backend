@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 from app import auth, models, schemas
 from app.meta_utils import fetch_meta_page, subscribe_page_to_webhook
 from app.repositories import customer_repo, page_repo, business_profile_repo
+from app.utils import codes
 
 
 def register_page(db: Session, customer_id: uuid.UUID, data: schemas.PageCreate,
@@ -15,15 +16,13 @@ def register_page(db: Session, customer_id: uuid.UUID, data: schemas.PageCreate,
     if not customer:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Customer not found")
 
-    if page_repo.get_by_username(db, data.page_username):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Page username already exists",
-        )
+    page_username = codes.generate_unique_page_username(
+        lambda u: page_repo.get_by_username(db, u) is None,
+    )
 
     page = models.Page(
         customer_id=customer.id,
-        page_username=data.page_username,
+        page_username=page_username,
         page_password_hash=auth.hash_password(data.page_password),
         is_meta_connected=False,
     )
@@ -47,7 +46,7 @@ def register_page(db: Session, customer_id: uuid.UUID, data: schemas.PageCreate,
 
     return {
         "status": "success",
-        "message": f"Page '{data.page_username}' registered. Connect Meta credentials when ready.",
+        "message": f"Page '{page.page_username}' registered. Connect Meta credentials when ready.",
         "page_id": page.id,
         "page_username": page.page_username,
         "is_meta_connected": False,

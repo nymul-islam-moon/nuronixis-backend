@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 from app import models
 from app.repositories import message_pack_repo
 from app.schemas_admin import MessagePackCreate, MessagePackUpdate
+from app.utils import codes
 
 
 def list_packs_paginated(db: Session, offset: int, limit: int,
@@ -23,10 +24,12 @@ def get_pack(db: Session, pack_id: uuid.UUID) -> models.MessagePack:
 
 
 def create_pack(db: Session, data: MessagePackCreate) -> models.MessagePack:
-    if message_pack_repo.get_by_code(db, data.code):
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
-                            detail=f"Pack with code '{data.code}' already exists")
-    return message_pack_repo.create(db, models.MessagePack(**data.model_dump()))
+    code = codes.generate_unique_code(
+        "msg",
+        data.display_name,
+        lambda c: message_pack_repo.get_by_code(db, c) is None,
+    )
+    return message_pack_repo.create(db, models.MessagePack(code=code, **data.model_dump()))
 
 
 def update_pack(db: Session, pack_id: uuid.UUID, data: MessagePackUpdate) -> models.MessagePack:
