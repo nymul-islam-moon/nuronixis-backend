@@ -420,16 +420,16 @@ def validate_and_deduct_batch(
 
 def get_inventory_snapshot(
     db: Session,
-    customer_id: str,
+    page_id: str,
     limit: int = 100
 ) -> List[dict]:
     """Get current inventory snapshot (read-only, no locking).
 
-    Returns list of products with current stock levels for this customer.
+    Returns list of products with current stock levels for this page.
     """
     products = (
         db.query(models.Product)
-        .filter(models.Product.customer_id == customer_id)
+        .filter(models.Product.page_id == page_id)
         .order_by(models.Product.created_at.desc())
         .limit(limit)
         .all()

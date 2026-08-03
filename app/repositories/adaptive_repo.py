@@ -1,7 +1,8 @@
 """Repository for adaptive-pipeline admin queries.
 
 Isolates all DB access for tier/status counts, partial/failed product listings,
-and reprocess selection so services stay free of raw SQLAlchemy.
+and reprocess selection so services stay free of raw SQLAlchemy. All queries
+are scoped by page_id — Products live under Pages, not Customers.
 """
 from __future__ import annotations
 
@@ -14,18 +15,18 @@ from sqlalchemy.orm import Session
 from app import models
 
 
-def counts_by_tier(db: Session, customer_id: uuid.UUID | None = None) -> dict[str, int]:
+def counts_by_tier(db: Session, page_id: uuid.UUID | None = None) -> dict[str, int]:
     q = db.query(models.Product.normalization_tier, func.count(models.Product.id))
-    if customer_id is not None:
-        q = q.filter(models.Product.customer_id == customer_id)
+    if page_id is not None:
+        q = q.filter(models.Product.page_id == page_id)
     q = q.group_by(models.Product.normalization_tier)
     return {(tier or "unclassified"): int(count) for tier, count in q.all()}
 
 
-def counts_by_status(db: Session, customer_id: uuid.UUID | None = None) -> dict[str, int]:
+def counts_by_status(db: Session, page_id: uuid.UUID | None = None) -> dict[str, int]:
     q = db.query(models.Product.normalization_status, func.count(models.Product.id))
-    if customer_id is not None:
-        q = q.filter(models.Product.customer_id == customer_id)
+    if page_id is not None:
+        q = q.filter(models.Product.page_id == page_id)
     q = q.group_by(models.Product.normalization_status)
     return {(status_ or "unprocessed"): int(count) for status_, count in q.all()}
 
@@ -33,15 +34,15 @@ def counts_by_status(db: Session, customer_id: uuid.UUID | None = None) -> dict[
 def list_products(
     db: Session,
     *,
-    customer_id: uuid.UUID | None,
+    page_id: uuid.UUID | None,
     status: str | None,
     tier: str | None,
     offset: int,
     limit: int,
 ) -> tuple[list[models.Product], int]:
     q = db.query(models.Product)
-    if customer_id is not None:
-        q = q.filter(models.Product.customer_id == customer_id)
+    if page_id is not None:
+        q = q.filter(models.Product.page_id == page_id)
     if status == "unprocessed":
         q = q.filter(models.Product.normalization_status.is_(None))
     elif status is not None:
@@ -56,7 +57,7 @@ def list_products(
 def select_for_reprocess(
     db: Session,
     *,
-    customer_id: uuid.UUID | None,
+    page_id: uuid.UUID | None,
     product_ids: list[uuid.UUID] | None,
     status: str | None,
     tier: str | None,
@@ -66,8 +67,8 @@ def select_for_reprocess(
     """Resolve a reprocess request into the actual product rows to run through
     the adaptive pipeline again. product_ids beats every other filter."""
     q = db.query(models.Product)
-    if customer_id is not None:
-        q = q.filter(models.Product.customer_id == customer_id)
+    if page_id is not None:
+        q = q.filter(models.Product.page_id == page_id)
     if product_ids:
         q = q.filter(models.Product.id.in_(product_ids))
     else:

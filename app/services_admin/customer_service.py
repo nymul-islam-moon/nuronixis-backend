@@ -135,7 +135,6 @@ def login(db: Session, credentials: schemas.CustomerLogin) -> dict:
     """Authenticate a customer against the customers table. Raises 401/403 on
     bad credentials or a deactivated account, otherwise returns an access
     token dict ready for the router to wrap in ok()."""
-    from app import cache
     customer = customer_repo.get_by_email(db, credentials.email)
     if not customer or not auth.verify_password(credentials.password, customer.password):
         raise HTTPException(
@@ -147,7 +146,7 @@ def login(db: Session, credentials: schemas.CustomerLogin) -> dict:
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Account is deactivated. Contact admin.",
         )
-    cache.clear_customer_cache(str(customer.id))
+    # Search cache is per-page and TTL-expired; no per-customer clear needed on login.
     access_token = auth.create_access_token({"email": customer.email, "type": "customer"})
     return {"access_token": access_token, "token_type": "bearer"}
 

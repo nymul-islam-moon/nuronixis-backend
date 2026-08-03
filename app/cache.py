@@ -1,20 +1,20 @@
-"""Query Embedding Cache with Per-Customer Isolation.
+"""Query Embedding Cache with Per-Page Isolation.
 
-Implements lightweight in-process LRU cache for query embeddings, isolated per customer.
-Each customer has their own cache instance for their product searches.
+Implements lightweight in-process LRU cache for query embeddings, isolated
+per Page (each Facebook shop keeps its own cache since products are per-page).
 
 Architecture:
-  1. Per-Customer Cache: Each customer_id gets separate cache instance
+  1. Per-Page Cache: Each page_id gets a separate cache instance
   2. Intent-Based Keying: Cache keys based on semantic intent (e.g., "winter_jacket")
   3. LRU Eviction: Oldest entries removed when cache exceeds max size
   4. TTL Management: Entries expire after 24h (configurable)
-  5. Hit/Miss Tracking: Monitor cache effectiveness per customer
+  5. Hit/Miss Tracking: Monitor cache effectiveness per page
 
 Entry Points:
-  get_cached_embedding() — Get cached embedding for query
-  set_cached_embedding() — Store embedding in customer's cache
-  get_customer_cache_stats() — Get stats for customer
-  clear_customer_cache() — Clear customer's cache (called on login)
+  get_cached_embedding(page_id, ...) — cache lookup
+  set_cached_embedding(page_id, ...) — cache write
+  get_page_cache_stats(page_id) — stats for a page
+  clear_page_cache(page_id) — reset one page's cache
 """
 
 import hashlib
@@ -28,7 +28,7 @@ logger = logging.getLogger(__name__)
 
 # Configuration
 QUERY_CACHE_TTL_SECONDS = int(os.getenv("QUERY_CACHE_TTL_SECONDS", 24 * 60 * 60))  # 24h default
-QUERY_CACHE_MAX_SIZE = int(os.getenv("QUERY_CACHE_MAX_SIZE", 1000))  # LRU limit per customer
+QUERY_CACHE_MAX_SIZE = int(os.getenv("QUERY_CACHE_MAX_SIZE", 1000))  # LRU limit per page
 
 
 class QueryEmbeddingCache:
@@ -161,65 +161,45 @@ class QueryEmbeddingCache:
         }
 
 
-# Per-customer cache storage: {customer_id: QueryEmbeddingCache}
-_customer_caches: Dict[str, QueryEmbeddingCache] = {}
+# Per-page cache storage: {page_id: QueryEmbeddingCache}
+_page_caches: Dict[str, QueryEmbeddingCache] = {}
 
 
-def _get_or_create_customer_cache(customer_id: str) -> QueryEmbeddingCache:
-    """Get or create cache for a customer."""
-    if customer_id not in _customer_caches:
-        _customer_caches[customer_id] = QueryEmbeddingCache()
-        logger.info(f"[QUERY_CACHE] Created new cache for customer={customer_id}")
-    return _customer_caches[customer_id]
+def _get_or_create_page_cache(page_id: str) -> QueryEmbeddingCache:
+    """Get or create cache for a page."""
+    if page_id not in _page_caches:
+        _page_caches[page_id] = QueryEmbeddingCache()
+        logger.info(f"[QUERY_CACHE] Created new cache for page={page_id}")
+    return _page_caches[page_id]
 
 
-def get_cached_embedding(customer_id: str, query: str, category: Optional[str] = None) -> Optional[List[float]]:
-    """Retrieve cached query embedding for a customer if available.
-
-    Public API for checking cache before generating a fresh embedding.
-
-    Args:
-      customer_id: UUID of the customer
-      query: User's search query
-      category: Optional category filter
-
-    Returns:
-      3072-dim embedding if cache hit and not expired, else None
-    """
-    cache = _get_or_create_customer_cache(str(customer_id))
+def get_cached_embedding(page_id: str, query: str, category: Optional[str] = None) -> Optional[List[float]]:
+    """Retrieve cached query embedding for a page if available."""
+    cache = _get_or_create_page_cache(str(page_id))
     return cache.get(query, category)
 
 
-def set_cached_embedding(customer_id: str, query: str, embedding: List[float], category: Optional[str] = None) -> None:
-    """Store query embedding in customer's cache.
-
-    Public API for storing an embedding after generation via OpenAI.
-
-    Args:
-      customer_id: UUID of the customer
-      query: User's search query
-      embedding: 3072-dim embedding from OpenAI
-      category: Optional category filter
-    """
-    cache = _get_or_create_customer_cache(str(customer_id))
+def set_cached_embedding(page_id: str, query: str, embedding: List[float], category: Optional[str] = None) -> None:
+    """Store query embedding in the page's cache."""
+    cache = _get_or_create_page_cache(str(page_id))
     cache.set(query, embedding, category)
 
 
-def get_customer_cache_stats(customer_id: str) -> Dict[str, any]:
-    """Return cache statistics for a specific customer."""
-    cache = _get_or_create_customer_cache(str(customer_id))
+def get_page_cache_stats(page_id: str) -> Dict[str, any]:
+    """Return cache statistics for a specific page."""
+    cache = _get_or_create_page_cache(str(page_id))
     return cache.stats()
 
 
-def clear_customer_cache(customer_id: str) -> None:
-    """Clear cache for a specific customer (called on login)."""
-    cache = _get_or_create_customer_cache(str(customer_id))
+def clear_page_cache(page_id: str) -> None:
+    """Clear cache for a specific page."""
+    cache = _get_or_create_page_cache(str(page_id))
     cache.clear()
-    logger.info(f"[QUERY_CACHE] Cleared cache for customer={customer_id}")
+    logger.info(f"[QUERY_CACHE] Cleared cache for page={page_id}")
 
 
 def clear_all_caches() -> None:
-    """Clear all customer caches (admin operation)."""
-    for customer_id, cache in _customer_caches.items():
+    """Clear every page cache (admin operation)."""
+    for page_id, cache in _page_caches.items():
         cache.clear()
-    logger.info(f"[QUERY_CACHE] Cleared all {len(_customer_caches)} customer caches")
+    logger.info(f"[QUERY_CACHE] Cleared all {len(_page_caches)} page caches")

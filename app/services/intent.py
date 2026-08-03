@@ -16,7 +16,7 @@ before it misses.
 Entry points used by messenger.py:
     try_resolve_followup(db, psid, page_id, text) -> dict | None   # checked FIRST, before classify_intent
     classify_intent(db, text) -> dict
-    get_or_update_session(db, psid, page_id, customer_id, intent) -> dict
+    get_or_update_session(db, psid, page_id, intent) -> dict
     set_last_search_results(db, psid, page_id, products)
 
 Entry points used by main.py:
@@ -32,7 +32,8 @@ from openai import OpenAI
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 
-from app import models, search
+from app import models
+from app.services import search
 
 EMBEDDING_MODEL = "text-embedding-3-small"
 EMBEDDING_DIM = 1536
@@ -445,10 +446,11 @@ async def classify_intent(db, text: str) -> dict:
     return result
 
 
-def get_or_update_session(db, psid: str, page_id: str, customer_id, intent: str | None) -> dict:
-    """Track per-(psid, page) recency. A session is NEW if none exists yet or
-    the last message was more than SESSION_TIMEOUT ago — the caller uses this
-    to decide between a full greeting and a brief mid-conversation one.
+def get_or_update_session(db, psid: str, page_id, intent: str | None) -> dict:
+    """Track per-(psid, page) recency. page_id is the internal Page UUID.
+    A session is NEW if none exists yet or the last message was more than
+    SESSION_TIMEOUT ago — the caller uses this to decide between a full
+    greeting and a brief mid-conversation one.
 
     Also owns the ONLY write path for preferred_language: when the current
     message's intent is "switch_to_english" and the field is still NULL, it's
@@ -475,7 +477,6 @@ def get_or_update_session(db, psid: str, page_id: str, customer_id, intent: str 
         row = models.ConversationSession(
             psid=psid,
             page_id=page_id,
-            customer_id=customer_id,
             last_message_at=now,
             last_intent=intent,
             preferred_language="en" if intent == "switch_to_english" else None,
@@ -486,7 +487,7 @@ def get_or_update_session(db, psid: str, page_id: str, customer_id, intent: str 
     return {"is_new_session": is_new_session, "preferred_language": row.preferred_language}
 
 
-def get_preferred_language(db, psid: str, page_id: str) -> str | None:
+def get_preferred_language(db, psid: str, page_id) -> str | None:
     """Read-only lookup of a PSID's locked-in language preference, for callers
     that don't otherwise touch the session this turn (e.g. the attachment-
     redirect branch, which has no classified intent to record)."""
@@ -501,7 +502,7 @@ def get_preferred_language(db, psid: str, page_id: str) -> str | None:
     return row.preferred_language if row else None
 
 
-def set_last_search_results(db, psid: str, page_id: str, products: list[dict]):
+def set_last_search_results(db, psid: str, page_id, products: list[dict]):
     """Overwrite the session's last_search_results with the products just shown
     in a resolved product_search reply (found/similar/choose tiers only) — read
     back by try_resolve_followup() to answer "cheap"/"expensive"/"this one"
@@ -532,7 +533,7 @@ def set_last_search_results(db, psid: str, page_id: str, products: list[dict]):
     db.commit()
 
 
-async def try_resolve_followup(db, psid: str, page_id: str, text: str) -> dict | None:
+async def try_resolve_followup(db, psid: str, page_id, text: str) -> dict | None:
     """Checked FIRST in messenger.py, before classify_intent() — this is about
     session-specific CONTEXT (what was just shown to THIS customer), not a
     general language pattern, so it's a new earliest stage, not part of the
@@ -638,14 +639,15 @@ def seed_static_phrases(db):
     print(f"[SEED] Static phrases seeded/verified: {count} rows", flush=True)
 
 
-def generate_catalog_summary(db, customer_id):
-    """One cheap gpt-4o call per upload job: sample up to 20 products and
-    write a short description in BOTH Bangla and English (single call, single
-    JSON response — not two calls), stored on BusinessProfile and reused for every
-    business_info/greeting/none-tier reply until the next upload regenerates it."""
+def generate_catalog_summary(db, page_id):
+    """One cheap gpt-4o call per upload job: sample up to 20 products from
+    THIS page and write a short description in BOTH Bangla and English (single
+    call, single JSON response), stored on the page's BusinessProfile and
+    reused for every business_info/greeting/none-tier reply until the next
+    upload regenerates it."""
     sample = (
         db.query(models.Product.product_name, models.Product.category)
-        .filter(models.Product.customer_id == customer_id)
+        .filter(models.Product.page_id == page_id)
         .limit(20)
         .all()
     )
@@ -670,14 +672,13 @@ def generate_catalog_summary(db, customer_id):
         parsed = json.loads(_strip_code_fences(response.choices[0].message.content))
         description_bn = parsed.get("bangla")
         description_en = parsed.get("english")
-        business_type = parsed.get("business_type")
         if not description_bn or not description_en:
             raise ValueError(f"missing bangla/english key in {parsed!r}")
     except Exception as e:
-        print(f"[INTENT] generate_catalog_summary failed for customer={customer_id}: {e}", flush=True)
+        print(f"[INTENT] generate_catalog_summary failed for page={page_id}: {e}", flush=True)
         return
 
-    page = db.query(models.Page).filter(models.Page.customer_id == customer_id, models.Page.is_active == True).first()
+    page = db.query(models.Page).filter(models.Page.id == page_id).first()
     if page and page.business_profile:
         bp = page.business_profile
         bp.catalog_summary_bn = description_bn

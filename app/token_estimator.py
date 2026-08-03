@@ -9,7 +9,7 @@ Contracts used elsewhere:
     estimate_input_tokens_for_row(row) → int   (input side, per row)
     ESTIMATED_OUTPUT_TOKENS_PER_ROW    → int   (output-side reservation per row)
     plan_enrichment_batches(rows)      → list[BatchPlan]
-    estimate_cost(input_tokens, output_tokens, model="gpt-4o") → (usd, bdt)
+    estimate_cost(input_tokens, output_tokens, model="gpt-4o-mini") → (usd, bdt)
 """
 from __future__ import annotations
 
@@ -33,18 +33,26 @@ except Exception as _exc:                                    # pragma: no cover
 
 
 # ── Constants ────────────────────────────────────────────────────────────
-# gpt-4o pricing (August 2026 anchor). Update as OpenAI changes it.
-GPT4O_INPUT_USD_PER_M  = 2.50
-GPT4O_OUTPUT_USD_PER_M = 10.00
+# gpt-4o-mini pricing (August 2026 anchor). The adaptive normalizer pipeline
+# uses gpt-4o-mini exclusively (see app/services/adaptive/normalizer.py); the
+# pre-flight cost estimates therefore price against mini, not the flagship
+# gpt-4o rate. Update these as OpenAI changes them.
+MINI_INPUT_USD_PER_M  = 0.15
+MINI_OUTPUT_USD_PER_M = 0.60
 
-# Practical safe cap on total prompt tokens per call. gpt-4o's window is 128K
-# but we stay well below to leave headroom for the output and to keep latency
-# reasonable.
+# Backward-compatibility aliases — older callers that imported GPT4O_*
+# constants still work but now reflect the actual pipeline cost.
+GPT4O_INPUT_USD_PER_M  = MINI_INPUT_USD_PER_M
+GPT4O_OUTPUT_USD_PER_M = MINI_OUTPUT_USD_PER_M
+
+# Practical safe cap on total prompt tokens per call. gpt-4o-mini's window is
+# 128K but we stay well below to leave headroom for the output and to keep
+# latency reasonable.
 SAFE_INPUT_TOKENS = 15000
 
-# Rough per-row output reservation. The enrichment prompt caps the JSON
-# response at ~1.5KB per row (search_text ≤ 500 chars + ≤ 8 synonyms × 40 +
-# ≤ 5 translations, etc). 700 gives generous headroom.
+# Rough per-row output reservation. The adaptive normalizer's per-tier
+# response caps out well under this (thin 400 tokens, normal 800, heavy_chunk
+# 400 per chunk) — 700 leaves headroom without over-reserving.
 ESTIMATED_OUTPUT_TOKENS_PER_ROW = 700
 
 # Master-plan default: 2 rows per batch, shrink to 1 if the pair would
@@ -86,10 +94,11 @@ def estimate_input_tokens_for_row(row: dict[str, Any]) -> int:
     return count_tokens(json.dumps(row, ensure_ascii=False, default=str)) + 5
 
 
-def estimate_cost(input_tokens: int, output_tokens: int, model: str = "gpt-4o") -> tuple[float, float]:
-    """Return (cost_usd, cost_bdt) for a projected call. USD → BDT via env."""
-    usd = (input_tokens / 1_000_000) * GPT4O_INPUT_USD_PER_M \
-        + (output_tokens / 1_000_000) * GPT4O_OUTPUT_USD_PER_M
+def estimate_cost(input_tokens: int, output_tokens: int, model: str = "gpt-4o-mini") -> tuple[float, float]:
+    """Return (cost_usd, cost_bdt) for a projected call. Priced against
+    gpt-4o-mini because that is what the adaptive pipeline actually calls."""
+    usd = (input_tokens / 1_000_000) * MINI_INPUT_USD_PER_M \
+        + (output_tokens / 1_000_000) * MINI_OUTPUT_USD_PER_M
     try:
         rate = float(os.getenv("USD_TO_BDT_RATE", "120"))
     except Exception:

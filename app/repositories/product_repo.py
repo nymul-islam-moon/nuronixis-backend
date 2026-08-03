@@ -1,10 +1,7 @@
 """Repository for the Product model.
 
-Product queries are still scattered across ingest / search / messenger /
-inventory / router.page because those modules pre-date this repo and each
-has a very specific access pattern (semantic search, bulk upload,
-inventory sweeps, cart matching). This repo is the seed for consolidating
-them — add methods here first, then migrate call sites in follow-up work.
+Products belong to a single Page. Add page-scoped query methods here and
+migrate call sites over from ad-hoc db.query() as each site is touched.
 """
 from __future__ import annotations
 
@@ -15,9 +12,9 @@ from sqlalchemy.orm import Session
 from app import models
 
 
-def count_for_customer(db: Session, customer_id: uuid.UUID) -> int:
+def count_for_page(db: Session, page_id: uuid.UUID) -> int:
     return (
         db.query(models.Product)
-        .filter(models.Product.customer_id == customer_id)
+        .filter(models.Product.page_id == page_id)
         .count()
     )

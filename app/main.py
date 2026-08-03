@@ -20,9 +20,10 @@ from dotenv import load_dotenv
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 from app.database import engine, get_db, Base, SessionLocal
-from app import models, auth, schemas, ingest, intent, inventory, cache, rate_limiting
+from app import models, auth, schemas, cache, rate_limiting
+from app.services import ingest, intent, inventory
 from app.api_response import ApiErrorResponse, ErrorDetail, ok
-from app.messenger import process_messaging_event
+from app.services.messenger import process_messaging_event
 from app.meta_utils import _meta_error_message
 from app.routers import admin, page, admin_server_tier, admin_product_pack, admin_message_pack, admin_page_account, admin_failed_products, admin_adaptive
 from app.system_log import SystemLogMiddleware, system_log  # SYSTEM_LOG
@@ -267,8 +268,8 @@ def update_settings(
 # ================= ORDER MANAGEMENT (Block C — business owner) =================
 # The business owner (CustomerBearer JWT) lists and acts on the orders their
 # Messenger customers placed via Block B's checkout flow. Every endpoint scopes
-# strictly to the logged-in business through CustomerProfile.business_customer_id
-# and 404s on anything owned by a different business (never leaks existence).
+# strictly to the logged-in page through CustomerProfile.page_id and 404s on
+# anything owned by a different page (never leaks existence).
 #
 # Customer notifications are sent with messenger.send_text_message() — the SAME
 # non-raising sender the webhook flow uses, so a Send API failure (e.g. an
