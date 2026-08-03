@@ -154,7 +154,7 @@ models.py          →  repositories/       →  services/           →  router
 - `GET /page/me/account` — SKU balances (section 7)
 - `GET /page/me/costs` — cost logs for this page
 - `GET/PUT /page/business-info` — business profile editor
-- `page_username` auto-generated as `page_<ts32>-<random>` (users no longer supply it)
+- `page_username` supplied by the admin at registration (must be unique across all pages)
 
 ### Pending
 - [ ] "Reconnect Meta" if the access token expires

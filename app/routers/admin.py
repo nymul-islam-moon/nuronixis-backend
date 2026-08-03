@@ -188,8 +188,8 @@ Register a Facebook page for a customer. Creates the Page and seeds its Business
 
 | Field | Required | Description |
 |---|---|---|
+| `page_username` | ✅ | Login username the page operator will use (must be unique) |
 | `page_password` | ✅ | Login password for the page operator |
-| _(page_username)_ | — | Auto-generated as `page_<ts32>-<random>`; returned in the response |
 | `business_address` | — | Physical address shown to customers |
 | `delivery_charge_default` | — | Default delivery fee (BDT) |
 | `delivery_area_overrides` | — | Per-area delivery charges `[{"area":"Dhaka","charge":60}]` |
@@ -208,7 +208,7 @@ def register_page(customer_id: uuid.UUID, data: schemas.PageCreate,
         system_log("page_register", result="fail", customer_id=str(customer_id), error=str(exc))  # SYSTEM_LOG
         raise
     system_log("page_register", result="success", customer_id=str(customer_id),  # SYSTEM_LOG
-               page_username=result.get("page_username"), by_admin=admin.email)
+               page_username=data.page_username, by_admin=admin.email)
     return ok(result, result.get("message", "Page registered."))
 
 
@@ -321,7 +321,7 @@ def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db: Sess
     p = page_repo.get_by_id(db, page_id)
     if not p:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
-    products_count = product_repo.count_for_customer(db, p.customer_id)
+    products_count = product_repo.count_for_page(db, p.id)
     return ok(
         {
             "id": p.id,
