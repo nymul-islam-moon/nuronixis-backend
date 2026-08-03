@@ -7,6 +7,10 @@ from pgvector.sqlalchemy import Vector
 from app.database import Base
 
 EMBEDDING_DIM = 3072
+# text-embedding-3-small — used for the adaptive multi-vector pipeline
+# (vec_identity, vec_semantic, vec_full). Cheaper + smaller index than -large,
+# quality is close for retrieval.
+EMBEDDING_DIM_V2 = 1536
 
 
 class Admin(Base):
@@ -276,6 +280,25 @@ class Product(Base):
     embedding = Column(Vector(EMBEDDING_DIM))
     enriched_metadata = Column(JSONB, default=dict)    # semantic synonyms, translations, Banglish variants
     is_admin_test = Column(Boolean, default=False, index=True)  # admin test data isolation flag
+
+    # Adaptive multi-vector pipeline (Sections 1-6)
+    # tier: thin | normal | heavy — set by the row classifier before normalization
+    normalization_tier = Column(String, nullable=True, index=True)
+    # status: ok | partial | failed — partial = product saved but with warnings;
+    # failed products land in FailedProduct instead
+    normalization_status = Column(String, nullable=True, index=True)
+    # non-fatal warnings collected during normalization/embedding (truncation, retries, etc.)
+    normalization_notes = Column(JSONB, default=list)
+
+    # Per-tier text inputs to the three embedding vectors — stored so we can
+    # reprocess without re-running normalization
+    identity_text = Column(Text, nullable=True)
+    semantic_text = Column(Text, nullable=True)
+    full_text = Column(Text, nullable=True)
+
+    vec_identity = Column(Vector(EMBEDDING_DIM_V2), nullable=True)
+    vec_semantic = Column(Vector(EMBEDDING_DIM_V2), nullable=True)
+    vec_full = Column(Vector(EMBEDDING_DIM_V2), nullable=True)
 
     # Model version tracking for audit trail and compatibility
     llm_model_used = Column(String, nullable=True)      # e.g., "gpt-4o", set during normalize+enrich
