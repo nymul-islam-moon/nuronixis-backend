@@ -317,11 +317,11 @@ def page_token_info(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
 
 @router.get("/pages/{page_id}")
 def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
-    from app.repositories import page_repo
+    from app.repositories import page_repo, product_repo
     p = page_repo.get_by_id(db, page_id)
     if not p:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
-    products_count = db.query(models.Product).filter(models.Product.customer_id == p.customer_id).count()
+    products_count = product_repo.count_for_customer(db, p.customer_id)
     return ok(
         {
             "id": p.id,

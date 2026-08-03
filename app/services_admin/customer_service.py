@@ -127,3 +127,52 @@ def delete_customer(db: Session, customer_id: uuid.UUID, admin: models.Admin) ->
 
     page_repo.delete_by_customer(db, customer_id)
     customer_repo.delete(db, customer)
+
+
+# ─── Customer-facing (login + dashboard) ────────────────────────────────────
+
+def login(db: Session, credentials: schemas.CustomerLogin) -> dict:
+    """Authenticate a customer against the customers table. Raises 401/403 on
+    bad credentials or a deactivated account, otherwise returns an access
+    token dict ready for the router to wrap in ok()."""
+    from app import cache
+    customer = customer_repo.get_by_email(db, credentials.email)
+    if not customer or not auth.verify_password(credentials.password, customer.password):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid email or password.",
+        )
+    if not customer.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Account is deactivated. Contact admin.",
+        )
+    cache.clear_customer_cache(str(customer.id))
+    access_token = auth.create_access_token({"email": customer.email, "type": "customer"})
+    return {"access_token": access_token, "token_type": "bearer"}
+
+
+def dashboard(db: Session, customer: models.Customer) -> dict:
+    """Build the customer-dashboard payload from the customer's pages."""
+    pages = page_repo.list_by_customer(db, customer.id)
+    return {
+        "customer": {
+            "id": customer.id,
+            "email": customer.email,
+            "name": customer.name,
+            "phone": customer.phone,
+        },
+        "meta_status": "Successfully connected to Meta" if pages else "No Meta page connected",
+        "pages": [
+            {
+                "id": p.id,
+                "page_name": p.page_name,
+                "page_username": p.page_username,
+                "meta_page_id": p.meta_page_id,
+                "is_active": p.is_active,
+                "is_meta_connected": p.is_meta_connected,
+                "llm_enabled": p.llm_enabled,
+            }
+            for p in pages
+        ],
+    }
