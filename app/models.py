@@ -305,8 +305,8 @@ class Product(Base):
     vec_full = Column(Vector(EMBEDDING_DIM), nullable=True)
 
     # Model version tracking for audit trail and compatibility
-    llm_model_used = Column(String, nullable=True)      # e.g., "gpt-4o", set during normalize+enrich
-    embedding_model_used = Column(String, nullable=True)  # e.g., "text-embedding-3-large", set during embedding
+    llm_model_used = Column(String, nullable=True)      # e.g., "gpt-4o-mini", set during normalize+enrich
+    embedding_model_used = Column(String, nullable=True)  # e.g., "text-embedding-3-small", set during embedding
 
     # Optimistic locking for concurrent stock updates (replaces pessimistic locking)
     version = Column(Integer, default=0)                # incremented on each update
