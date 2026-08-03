@@ -22,7 +22,6 @@ from sqlalchemy.orm import Session
 from app.database import engine, get_db, Base, SessionLocal
 from app import models, auth, schemas, ingest, intent, inventory, cache, rate_limiting
 from app.api_response import ApiErrorResponse, ErrorDetail, ok
-from app import data_enrichment_merged
 from app.messenger import process_messaging_event
 from app.meta_utils import _meta_error_message
 from app.routers import admin, page, admin_server_tier, admin_product_pack, admin_message_pack, admin_page_account, admin_failed_products

@@ -51,7 +51,9 @@ FIXTURE_PATH = Path(__file__).parent / "fixtures" / "test_products.csv"
 def enable_pgvector() -> None:
     with engine.begin() as conn:
         conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector;"))
-    print("[reset_db] pgvector extension: ready")
+        # pg_trgm powers Layer 2 (fuzzy) product-name similarity in app/search.py.
+        conn.execute(text("CREATE EXTENSION IF NOT EXISTS pg_trgm;"))
+    print("[reset_db] extensions: vector + pg_trgm ready")
 
 
 def drop_and_create() -> None:
@@ -59,6 +61,33 @@ def drop_and_create() -> None:
     print("[reset_db] dropped all tables")
     Base.metadata.create_all(engine)
     print("[reset_db] created all tables from current models")
+
+
+def create_hnsw_indexes() -> None:
+    """Create HNSW indexes for the three adaptive vector columns.
+    Uses cosine ops to match the text-embedding-3-small L2-normalized output.
+    Skipped silently if pgvector < 0.5 or an index already exists."""
+    statements = [
+        "CREATE INDEX IF NOT EXISTS idx_products_vec_identity "
+        "ON products USING hnsw (vec_identity vector_cosine_ops) "
+        "WITH (m = 16, ef_construction = 64);",
+        "CREATE INDEX IF NOT EXISTS idx_products_vec_semantic "
+        "ON products USING hnsw (vec_semantic vector_cosine_ops) "
+        "WITH (m = 16, ef_construction = 64);",
+        "CREATE INDEX IF NOT EXISTS idx_products_vec_full "
+        "ON products USING hnsw (vec_full vector_cosine_ops) "
+        "WITH (m = 16, ef_construction = 64);",
+        # Trigram index for the pg_trgm-powered fuzzy layer (search.py Layer 2).
+        "CREATE INDEX IF NOT EXISTS idx_products_name_trgm "
+        "ON products USING gin (lower(product_name) gin_trgm_ops);",
+    ]
+    with engine.begin() as conn:
+        for stmt in statements:
+            try:
+                conn.execute(text(stmt))
+            except Exception as exc:  # noqa: BLE001
+                print(f"[reset_db] index creation skipped ({exc.__class__.__name__}): {stmt.split()[5]}")
+    print("[reset_db] hnsw + trgm indexes: ready")
 
 
 def seed_admin(db) -> models.Admin | None:
@@ -188,6 +217,7 @@ def main() -> None:
 
     enable_pgvector()
     drop_and_create()
+    create_hnsw_indexes()
 
     db = SessionLocal()
     try:

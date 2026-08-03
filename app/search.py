@@ -1,32 +1,23 @@
 """Product search: a 4-layer cascade that escalates to a more expensive layer only
 when the cheaper one finds nothing.
 
-    Layer 1    EXACT    — case-insensitive product_name equality (no LLM/embedding)
-    Layer 2    FUZZY    — pg_trgm trigram similarity on product_name
-    Layer 2.5  FULLTEXT — PostgreSQL full-text search on search_text
-    Layer 3    SEMANTIC — OpenAI embedding + pgvector cosine distance
-                          (embedding cache checked first; HNSW ef_search widened)
+    Layer 1    EXACT      — case-insensitive product_name equality (no LLM/embedding)
+    Layer 2    FUZZY      — pg_trgm trigram similarity on product_name
+    Layer 2.5  FULLTEXT   — Postgres full-text search on semantic_text
+    Layer 3    ADAPTIVE   — hybrid multi-vector (identity + semantic + full + keyword)
+                            via app.services.adaptive.search
 
 Entry point:
     search_products(db, customer_id, query, category=None, limit=5) -> dict
 """
-import os
+from sqlalchemy import func
 
-from openai import OpenAI
-from sqlalchemy import func, text
-
-from app import models, ingest, cache, convo_log
-from app.ingest import EMBEDDING_MODEL, EMBEDDING_DIM
-
-HNSW_EF_SEARCH = int(os.getenv("HNSW_EF_SEARCH", "100"))
+from app import cache, convo_log, ingest, models
+from app.services.adaptive import search as adaptive_search
 
 FUZZY_THRESHOLD = 0.35
-SEMANTIC_SIMILAR_THRESHOLD = 0.4
+SEMANTIC_SIMILAR_THRESHOLD = 0.30
 CLOSE_SCORE_MARGIN = 0.1
-
-
-def _get_openai_client() -> OpenAI:
-    return OpenAI(api_key=os.getenv("OPEN_AI_API_KEY"))
 
 
 def _serialize(product: models.Product, relevance_score: float, match_layer: str) -> dict:
@@ -42,6 +33,26 @@ def _serialize(product: models.Product, relevance_score: float, match_layer: str
     }
 
 
+def _serialize_hit(hit: adaptive_search.SearchHit, layer: str) -> dict:
+    return {
+        "id": hit.product_id,
+        "product_name": hit.product_name,
+        "category": hit.category,
+        "price": hit.price,
+        "discount_price": hit.discount_price,
+        "stock": hit.stock,
+        "relevance_score": hit.combined_score,
+        "match_layer": layer,
+        "score_breakdown": {
+            "identity": hit.score_identity,
+            "semantic": hit.score_semantic,
+            "full": hit.score_full,
+            "keyword": hit.score_keyword,
+        },
+        "match_reason": hit.match_reason,
+    }
+
+
 def _base_query(db, customer_id, category: str | None):
     q = db.query(models.Product).filter(models.Product.customer_id == customer_id)
     if category:
@@ -51,9 +62,7 @@ def _base_query(db, customer_id, category: str | None):
 
 def _resolve_tier(scored: list[tuple], layer: str, found_tier: str, limit: int) -> dict:
     """Given (product, score) pairs already sorted best-first, decide between a
-    single clear winner (found_tier) and a disambiguation set (tier="choose"):
-    "close" means the 2nd result's score is within CLOSE_SCORE_MARGIN of the
-    top score AND there are at least 2 such close-scored results."""
+    single clear winner (found_tier) and a disambiguation set (tier="choose")."""
     top_score = scored[0][1]
     close = [(p, s) for p, s in scored if (top_score - s) <= CLOSE_SCORE_MARGIN]
 
@@ -65,18 +74,32 @@ def _resolve_tier(scored: list[tuple], layer: str, found_tier: str, limit: int) 
     return {"results": [_serialize(p, s, layer)], "match_layer": layer, "tier": found_tier}
 
 
+def _resolve_multi_vector_hits(hits: list[adaptive_search.SearchHit], limit: int) -> dict:
+    """Multi-vector version of _resolve_tier — decides found vs similar vs choose
+    from the hits' combined_score distribution."""
+    top = hits[0].combined_score
+    close = [h for h in hits if (top - h.combined_score) <= CLOSE_SCORE_MARGIN]
+
+    if len(close) >= 2:
+        return {
+            "results": [_serialize_hit(h, "adaptive") for h in close[:limit]],
+            "match_layer": "adaptive",
+            "tier": "choose",
+        }
+
+    # Solo top hit: "found" if it's strong, "similar" if it's weak-ish
+    outcome_tier = "found" if top >= 0.55 else "similar"
+    return {
+        "results": [_serialize_hit(hits[0], "adaptive")],
+        "match_layer": "adaptive",
+        "tier": outcome_tier,
+    }
+
+
 async def search_products(db, customer_id, query: str, category: str | None = None, limit: int = 5) -> dict:
     normalized = query.strip().lower()
 
-    # Single bare words (e.g. "rice") produce weaker embeddings (~0.32-0.37) than
-    # multi-word phrases (~0.44-0.48). Lower threshold to 0.30 for single words
-    # to catch valid matches; multi-word queries keep 0.4 for precision.
-    is_single_word = ' ' not in normalized
-    effective_semantic_threshold = 0.30 if is_single_word else SEMANTIC_SIMILAR_THRESHOLD
-
     # ---- Layer 1: EXACT ----
-    # Product.id is a UUID (not an integer), so a digit-only query can never be
-    # a valid id lookup — no id sub-check applies to this schema.
     exact_matches = (
         _base_query(db, customer_id, category)
         .filter(func.lower(models.Product.product_name) == normalized)
@@ -85,8 +108,7 @@ async def search_products(db, customer_id, query: str, category: str | None = No
     )
     if exact_matches:
         scored = [(p, 1.0) for p in exact_matches]
-        outcome = _resolve_tier(scored, "exact", "found", limit)
-        return outcome
+        return _resolve_tier(scored, "exact", "found", limit)
 
     # ---- Layer 2: FUZZY (pg_trgm) ----
     similarity = func.similarity(models.Product.product_name, normalized)
@@ -100,65 +122,49 @@ async def search_products(db, customer_id, query: str, category: str | None = No
     )
     if fuzzy_matches:
         scored = [(p, float(sim)) for p, sim in fuzzy_matches]
-        outcome = _resolve_tier(scored, "fuzzy", "found", limit)
-        return outcome
+        return _resolve_tier(scored, "fuzzy", "found", limit)
 
-    # ---- Layer 2.5: FULLTEXT SEARCH (keyword matching on search_text) ----
+    # ---- Layer 2.5: FULLTEXT SEARCH on semantic_text ----
     try:
         q = _base_query(db, customer_id, category)
-        # Use the @@ operator directly instead of .match() to avoid double-wrapping
-        tsvector = func.to_tsvector('english', models.Product.search_text)
-        tsquery = func.plainto_tsquery('english', normalized)
-        fulltext_matches = q.filter(tsvector.op('@@')(tsquery)).limit(limit).all()
+        tsvector = func.to_tsvector("simple", models.Product.semantic_text)
+        tsquery = func.plainto_tsquery("simple", normalized)
+        fulltext_matches = q.filter(tsvector.op("@@")(tsquery)).limit(limit).all()
 
         if fulltext_matches:
             scored = [(p, 0.75) for p in fulltext_matches]
-            outcome = _resolve_tier(scored, "fulltext", "found", limit)
-            return outcome
-    except Exception as e:
-        db.rollback()  # Reset transaction state so next queries can execute
+            return _resolve_tier(scored, "fulltext", "found", limit)
+    except Exception:
+        db.rollback()
 
-    # ---- Layer 3: VECTOR SEMANTIC (with query expansion + embedding cache) ----
+    # ---- Layer 3: ADAPTIVE HYBRID MULTI-VECTOR ----
+    # Cache the query embedding so repeat queries skip the OpenAI call. The
+    # cache key includes the category so category-scoped queries don't clash
+    # with catalog-wide ones.
     expansion = ingest.expand_query(query)
     expanded_text = expansion.get("expanded_text", query)
 
     query_vector = cache.get_cached_embedding(str(customer_id), expanded_text, category)
     if query_vector is None:
-        client = _get_openai_client()
-        response = client.embeddings.create(
-            model=EMBEDDING_MODEL,
-            input=[expanded_text],
-            dimensions=EMBEDDING_DIM
-        )
-        usage = getattr(response, "usage", None)
-        if usage is not None:
-            convo_log.record_llm(EMBEDDING_MODEL, getattr(usage, "prompt_tokens", 0), 0, kind="embedding")
-        query_vector = response.data[0].embedding
+        query_vector = adaptive_search.embed_query(expanded_text)
+        convo_log.record_llm(adaptive_search.EMBEDDING_MODEL, len(expanded_text.split()), 0, kind="embedding")
         cache.set_cached_embedding(str(customer_id), expanded_text, query_vector, category)
 
-    db.execute(text(f"SET LOCAL hnsw.ef_search = {HNSW_EF_SEARCH}"))
-    distance = models.Product.embedding.cosine_distance(query_vector)
-    semantic_matches = (
-        _base_query(db, customer_id, category)
-        .with_entities(models.Product, distance.label("dist"))
-        .order_by(distance.asc())
-        .limit(limit)
-        .all()
+    hits = adaptive_search.multi_vector_search(
+        db,
+        customer_id=customer_id,
+        query=query,
+        category=category,
+        limit=limit,
+        query_vector=query_vector,
     )
 
-    scored = []
-    for product, dist in semantic_matches:
-        relevance_score = 1 - float(dist)
-        if relevance_score >= effective_semantic_threshold:
-            scored.append((product, relevance_score))
-
-    if scored:
-        outcome = _resolve_tier(scored, "semantic", "similar", limit)
-        return outcome
+    if hits:
+        return _resolve_multi_vector_hits(hits, limit)
 
     return {
         "results": [],
-        "match_layer": "semantic",
+        "match_layer": "adaptive",
         "tier": "none",
         "message": "No matching or closely related products found",
     }

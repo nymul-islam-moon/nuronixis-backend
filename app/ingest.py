@@ -1,11 +1,16 @@
-"""Product ingest pipeline: normalization → enrichment (merged gpt-4o call) → embeddings (OpenAI).
+"""Product ingest pipeline (adaptive multi-vector).
 
-Entry points:
-    validate_rows(df)           -> dict               # row-level validation
-    normalize_batch(rows)       -> list[dict]         # cleaned fields + search_text
-    create_combined_search_text -> str                # merge original + enrichment
-    embed_texts(texts)          -> (list[list[float]], int)  # 3072-dim vectors + token count
-    process_upload(...)                               # background task: normalize+embed+store
+Public entry points:
+    REQUIRED_FIELDS                                       # CSV column contract
+    validate_rows(df) -> dict                             # row-level validation
+    expand_query(query) -> dict                           # query-side expansion
+    process_upload(job_id, customer_id, rows, ...)        # background task
+
+The heavy lifting (classify -> normalize -> embed) lives in
+app/services/adaptive/*. This module now handles only:
+  - CSV validation + row preparation
+  - The upload orchestration loop (dedup, batching, cost logging, storage)
+  - Query expansion (kept here for backward compat with app/search.py)
 """
 import os
 import json
@@ -20,45 +25,9 @@ from app.database import SessionLocal
 from app import models
 from app.system_log import system_log
 
-EMBEDDING_MODEL = "text-embedding-3-large"
-EMBEDDING_DIM = 3072
-
 REQUIRED_FIELDS = ["product_name", "category", "price", "stock", "description", "post_link"]
 
 BANGLA_DIGIT_MAP = str.maketrans("০১২৩৪৫৬৭৮৯", "0123456789")
-
-NORMALIZE_SYSTEM_PROMPT = """You are a product data normalization assistant for a bilingual (Bangla + English)
-e-commerce catalog. You will receive a JSON array of raw product rows. For EACH row, return an object with
-exactly these keys: product_name, category, price, stock, description, post_link, attributes, search_text, enriched_metadata
-
-Rules:
-- product_name, category, description, post_link: fix obvious spelling/typo mistakes only in text fields.
-  Do NOT translate or rewrite them into a different language — keep them in whatever language(s)/script
-  the seller originally used (Bangla, English, or Banglish/phonetic-mixed). Only correct typos and normalize
-  casing/spacing. Post links should be passed through as-is without modification.
-- First, detect whether each row's text is Bangla, English, or Banglish (mixed/phonetic) — use that to decide
-  what the "other language" version should look like for search_text.
-- price: a plain number (no currency symbols).
-- stock: a plain integer.
-- post_link: pass through the social media link as-is (no modification).
-- attributes: pass through the given attributes object, cleaning values but keeping all original keys.
-- search_text: a rich, BILINGUAL enriched string that includes:
-    * the product name in BOTH Bangla and English forms (translate/transliterate as needed — regardless of
-      which language the original product_name was written in)
-    * the category in BOTH Bangla and English forms
-    * key descriptive terms, synonyms, and use-cases in BOTH languages
-  so a Bangla search query can match a listing the seller wrote in English, and vice versa. Example: a
-  product named "Black Winter Boot" (English-only) becomes a search_text like
-  "black winter boot leather জুতা শীতকালীন বুট কালো চামড়া winter cold warm snow".
-- enriched_metadata: a JSON object (NOT a string) containing:
-    * "synonyms": array of alternative names/spellings in both languages (e.g., ["rice", "চাল", "basmati"])
-    * "bengali_translations": array of key terms in Bengali script
-    * "banglish_variants": array of phonetic/Banglish spellings (e.g., "chikpea" for "chickpea")
-    * "keywords": array of searchable keywords extracted from description
-    * "language_detected": string indicating "bengali", "english", or "banglish"
-
-Output STRICT JSON only: a single JSON array, same order and same length as the input, no prose, no markdown
-fences, no explanations."""
 
 
 def convert_bangla_digits(value) -> str:
@@ -180,58 +149,6 @@ def _strip_code_fences(text: str) -> str:
     return match.group(1) if match else text
 
 
-def _fallback_row(row: dict) -> dict:
-    fallback = dict(row)
-    fallback["search_text"] = " ".join(
-        str(v) for v in (row.get("product_name"), row.get("category"), row.get("description")) if v
-    )
-    return fallback
-
-
-def normalize_batch(rows: list[dict]) -> list[dict]:
-    """Normalize ~15 rows in one gpt-4o call. Falls back to a simple
-    concatenated search_text per row on any API/parse failure."""
-    if not rows:
-        return []
-
-    try:
-        client = _get_openai_client()
-        response = client.chat.completions.create(
-            model="gpt-4o",
-            messages=[
-                {"role": "system", "content": NORMALIZE_SYSTEM_PROMPT},
-                {"role": "user", "content": json.dumps(rows, default=str)},
-            ],
-            temperature=0.2,
-        )
-        content = response.choices[0].message.content
-        parsed = json.loads(_strip_code_fences(content))
-        if not isinstance(parsed, list) or len(parsed) != len(rows):
-            raise ValueError(f"expected {len(rows)} normalized rows, got {parsed!r}")
-        return parsed
-    except Exception as e:
-        print(f"[INGEST] normalize_batch failed, using fallback search_text: {e}", flush=True)
-        return [_fallback_row(row) for row in rows]
-
-
-def embed_texts(texts: list[str]) -> tuple[list[list[float]], int]:
-    """Embed a batch of texts with OpenAI text-embedding-3-large (3072-dim).
-
-    Returns:
-      (embeddings, total_tokens)
-    """
-    if not texts:
-        return [], 0
-
-    client = _get_openai_client()
-    response = client.embeddings.create(
-        model=EMBEDDING_MODEL,
-        input=texts,
-        dimensions=EMBEDDING_DIM,
-    )
-    return [item.embedding for item in response.data], response.usage.total_tokens
-
-
 def expand_query(query: str) -> dict:
     """Pre-flight query expansion: extract keywords and add Bengali transliterations.
 
@@ -294,44 +211,6 @@ Return STRICT JSON only, no prose.""".format(query)
             "expanded_text": query
         }
 
-
-
-def create_combined_search_text(row: dict) -> str:
-    """Create combined search text from original fields + enrichment for embedding.
-
-    Merges:
-    - Original product_name, category, description
-    - Enriched synonyms, translations, transliterations
-    - Use-case keywords
-
-    Args:
-        row: Row dict with original fields + enriched_metadata
-
-    Returns:
-        Combined search text optimized for embedding
-    """
-    parts = [
-        row.get("product_name", ""),
-        row.get("category", ""),
-        row.get("description", ""),
-    ]
-
-    enriched = row.get("enriched_metadata", {})
-    if isinstance(enriched, dict):
-        parts.extend(enriched.get("synonyms", []))
-        parts.extend(enriched.get("english_translations", []))
-        parts.extend(enriched.get("bengali_translations", []))
-        parts.extend(enriched.get("banglish_phonetic", []))
-        parts.extend(enriched.get("category_aliases", []))
-        parts.extend(enriched.get("keywords", []))
-        parts.extend(enriched.get("use_cases", []))
-
-    # Filter out empty strings and join
-    combined = " ".join(
-        str(p).strip() for p in parts if p and str(p).strip()
-    )
-
-    return combined
 
 
 # ---------------------------------------------------------------------------
@@ -593,12 +472,10 @@ def process_upload(job_id: uuid.UUID, customer_id, rows: list[dict], column_map:
                         vec_identity=product_result.vec_identity,
                         vec_semantic=product_result.vec_semantic,
                         vec_full=product_result.vec_full,
-                        # Backward-compat: keep the legacy string columns filled so
-                        # anything still reading search_text / enriched_metadata
-                        # (fulltext Layer 2.5, admin views) keeps working. The old
-                        # embedding column stays NULL — Section 6 moves search.py
-                        # Layer 3 onto vec_semantic and drops the column.
-                        search_text=product_result.semantic_text,
+                        # enriched_metadata holds the structured LLM output
+                        # (synonyms/translations/keywords). semantic_text is the
+                        # bilingual concatenation of the same content used for
+                        # both the vec_semantic embedding and Layer 2.5 fulltext.
                         enriched_metadata=product_result.normalized_meta,
                         llm_model_used=NORMALIZER_MODEL,
                         embedding_model_used=ADAPTIVE_EMBED_MODEL,

@@ -138,7 +138,6 @@ class ProductResponse(BaseModel):
     description: str
     post_link: str
     attributes: dict[str, Any]
-    search_text: Optional[str] = None
     created_at: datetime
 
     model_config = {"from_attributes": True}

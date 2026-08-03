@@ -35,7 +35,7 @@ from typing import Iterable
 
 from openai import OpenAI
 
-from app.models import EMBEDDING_DIM_V2
+from app.models import EMBEDDING_DIM
 from app.token_estimator import count_tokens
 
 EMBEDDING_MODEL = "text-embedding-3-small"   # 1536 dims, ~$0.02/1M tokens
@@ -110,7 +110,7 @@ def _chunk_for_full(text: str) -> list[str]:
 
 def _mean_pool(vectors: list[list[float]]) -> list[float]:
     if not vectors:
-        return [0.0] * EMBEDDING_DIM_V2
+        return [0.0] * EMBEDDING_DIM
     dim = len(vectors[0])
     acc = [0.0] * dim
     for v in vectors:
