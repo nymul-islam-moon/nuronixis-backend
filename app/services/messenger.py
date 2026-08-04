@@ -67,11 +67,7 @@ def _detect_target_category(db, page_id, query_text: str) -> str | None:
 def _llm_gate_check(db, page: models.Page) -> tuple[bool, str]:
     """Return (ok, reason). Runs BEFORE any LLM/embedding call in the webhook
     to prevent spending tokens on messages we can't or shouldn't answer.
-    Fail order: customer_inactive → llm_disabled → no_products
-    → server_lapsed (R1) → messages_depleted (R3)."""
-    customer = page.customer
-    if customer is None or not customer.is_active:
-        return False, "customer_inactive"
+    Fail order: llm_disabled → no_products → server_lapsed (R1) → messages_depleted (R3)."""
     if not page.llm_enabled:
         return False, "llm_disabled"
 
