@@ -81,7 +81,6 @@ def page_me(page: models.Page = Depends(auth.get_current_page)):
     return ok(
         {
             "id": page.id,
-            "customer_id": page.customer_id,
             "page_name": page.page_name,
             "page_username": page.page_username,
             "meta_page_id": page.meta_page_id,

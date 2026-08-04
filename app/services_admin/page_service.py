@@ -4,17 +4,13 @@ from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 from app import auth, models, schemas
 from app.meta_utils import fetch_meta_page, subscribe_page_to_webhook
-from app.repositories import customer_repo, page_repo, business_profile_repo
+from app.repositories import page_repo, business_profile_repo
 
 
-def register_page(db: Session, customer_id: uuid.UUID, data: schemas.PageCreate,
+def register_page(db: Session, data: schemas.PageCreate,
                   admin: models.Admin) -> dict:
     """Register a page without Meta credentials. Meta is connected separately via connect_meta().
     Creates the Page and seeds its BusinessProfile with any provided business info."""
-    customer = customer_repo.get_by_id(db, customer_id)
-    if not customer:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Customer not found")
-
     if page_repo.get_by_username(db, data.page_username):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -22,7 +18,6 @@ def register_page(db: Session, customer_id: uuid.UUID, data: schemas.PageCreate,
         )
 
     page = models.Page(
-        customer_id=customer.id,
         page_username=data.page_username,
         page_password_hash=auth.hash_password(data.page_password),
         is_meta_connected=False,

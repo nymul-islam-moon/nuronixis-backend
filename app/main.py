@@ -25,15 +25,15 @@ from app.services import ingest, intent, inventory
 from app.api_response import ApiErrorResponse, ErrorDetail, ok
 from app.services.messenger import process_messaging_event
 from app.meta_utils import _meta_error_message
-from app.routers import admin, page, admin_server_tier, admin_product_pack, admin_message_pack, admin_page_account, admin_failed_products, admin_adaptive
+from app.routers import admin, page, admin_server_tier, admin_product_pack, admin_message_pack, admin_page_account, admin_failed_products, admin_adaptive, page_product_upload, admin_product_upload, admin_product_costs, page_products
 from app.system_log import SystemLogMiddleware, system_log  # SYSTEM_LOG
 
 load_dotenv()
 
 # Extensions must exist BEFORE create_all() because some columns declare
 # vector(...) types that depend on pgvector. Index creation and every seed
-# (admin, test customer, fixture products) is handled by app.bootstrap after
-# tables exist. See app/bootstrap.py for the full contract.
+# (admin, fixture data) is handled by app.bootstrap after tables exist.
+# See app/bootstrap.py for the full contract.
 from app import bootstrap
 bootstrap.enable_extensions(engine)
 
@@ -78,6 +78,10 @@ app.include_router(admin_page_account.router) # /admin/pages/{id}/account, /purc
 app.include_router(admin_failed_products.router) # /admin/pages/{id}/failed-products
 app.include_router(admin_adaptive.router)     # /admin/adaptive/* — tier/status/reprocess
 app.include_router(page.router)               # /page/* — per-page operator endpoints
+app.include_router(page_product_upload.router) # /page/uploads/* — page owner product submission
+app.include_router(admin_product_upload.router) # /admin/product-uploads/* — admin review & approval
+app.include_router(admin_product_costs.router)  # /admin/pages/{id}/products/* — products with costs (admin only)
+app.include_router(page_products.router)        # /page/products/* — products without costs (page owner view)
 
 
 CACHE_CLEANUP_INTERVAL_SECONDS = 24 * 60 * 60
@@ -223,40 +227,10 @@ def health_check():
 # ================= CACHE STATS (Admin) =================
 
 
-# ================= CUSTOMER ENDPOINTS =================
-@app.post("/api/login")
-def customer_login(credentials: schemas.CustomerLogin, db: Session = Depends(get_db)):
-    from app.services_admin import customer_service
-    token = customer_service.login(db, credentials)
-    return ok(token, "Login successful.")
 
 
-@app.get("/api/dashboard")
-def customer_dashboard(customer: models.Customer = Depends(auth.get_current_customer), db: Session = Depends(get_db)):
-    from app.services_admin import customer_service
-    return ok(customer_service.dashboard(db, customer), "Dashboard retrieved.")
 
 
-# --- System/Service Control Settings (/api/settings) ---
-@app.get("/api/settings", response_model=schemas.SettingsResponse)
-def get_settings(customer: models.Customer = Depends(auth.get_current_customer)):
-    """Get system control settings: active status, schedule, AI settings, rate limits, timezone."""
-    return customer
-
-
-@app.put("/api/settings", response_model=schemas.SettingsResponse)
-def update_settings(
-    data: schemas.SettingsUpdate,
-    customer: models.Customer = Depends(auth.get_current_customer),
-    db: Session = Depends(get_db),
-):
-    """Update system control settings (active/inactive, schedule, timeouts, etc.)"""
-    for field, value in data.model_dump().items():
-        if value is not None:
-            setattr(customer, field, value)
-    db.commit()
-    db.refresh(customer)
-    return customer
 
 
 
@@ -265,16 +239,16 @@ def update_settings(
 # (see app/routers/page.py).
 
 
-# ================= ORDER MANAGEMENT (Block C — business owner) =================
-# The business owner (CustomerBearer JWT) lists and acts on the orders their
-# Messenger customers placed via Block B's checkout flow. Every endpoint scopes
-# strictly to the logged-in page through CustomerProfile.page_id and 404s on
-# anything owned by a different page (never leaks existence).
+# ================= ORDER MANAGEMENT (Block C — page operator) =================
+# The page operator (PageBearer JWT) lists and acts on the orders that end customers
+# (via Messenger) placed through the checkout flow. Every endpoint scopes
+# strictly to the logged-in page and 404s on anything owned by a different page
+# (never leaks existence).
 #
-# Customer notifications are sent with messenger.send_text_message() — the SAME
+# End-customer notifications are sent with messenger.send_text_message() — the SAME
 # non-raising sender the webhook flow uses, so a Send API failure (e.g. an
 # expired token or, in tests, a synthetic PSID) logs [SEND ERROR] but never rolls
-# back the status change the owner just made. The order/profile write is always
+# back the status change the operator just made. The order/profile write is always
 # committed BEFORE the send for exactly this reason.
 
 # Order list moved to /page/orders (see routers/page.py).

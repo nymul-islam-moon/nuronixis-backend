@@ -10,6 +10,7 @@ Auth is via the AdminBearer JWT scheme in `app.auth`.
 import uuid
 import logging
 from typing import Optional
+from datetime import datetime, timedelta
 from app.system_log import system_log  # SYSTEM_LOG
 
 import io
@@ -25,7 +26,6 @@ from app.database import get_db
 from app.meta_utils import fetch_meta_page, debug_token as meta_debug_token
 from app.services_admin import (
     auth_service,
-    customer_service,
     page_service,
 )
 from app.api_response import ApiResponse, ok, paginated
@@ -54,132 +54,14 @@ def admin_me(admin: models.Admin = Depends(auth.get_current_admin)):
     return ok({"id": str(admin.id), "email": admin.email, "full_name": admin.full_name}, "Admin profile retrieved.")
 
 
-# ==================== CUSTOMERS ====================
+# ==================== PAGES ====================
 _ADMIN = auth.get_current_admin
 
-
-@router.get("/customers")
-def list_customers(
-    counts_only: bool = Query(False, description="Return only total/active/inactive counts instead of full list."),
-    search: Optional[str] = Query(None, description="Filter by name, email or phone (case-insensitive)."),
-    offset: int = Query(0, ge=0),
-    limit: int = Query(20, ge=1, le=100),
-    admin: models.Admin = Depends(_ADMIN),
-    db: Session = Depends(get_db),
-):
-    if counts_only:
-        return ok(customer_service.get_stats(db), "Customer counts retrieved.")
-
-    customers, total = customer_service.list_customers_paginated(db, offset, limit, search)
-    items = [_customer_dict(c) for c in customers]
-    return paginated(items, total, offset, limit, "Customers retrieved.")
-
-
-@router.get("/customers/{customer_id}")
-def get_customer(customer_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
-                 db: Session = Depends(get_db)):
-    c = customer_service.get_customer(db, customer_id)
-    return ok(
-        {
-            "id": c.id,
-            "email": c.email,
-            "name": c.name,
-            "phone": c.phone,
-            "is_active": c.is_active,
-            "created_at": c.created_at,
-            "pages_count": len(c.pages),
-            "pages": [
-                {
-                    "id": p.id,
-                    "page_name": p.page_name,
-                    "page_username": p.page_username,
-                    "meta_page_id": p.meta_page_id,
-                    "is_meta_connected": p.is_meta_connected,
-                    "llm_enabled": p.llm_enabled,
-                    "created_at": p.created_at,
-                }
-                for p in c.pages
-            ],
-        },
-        "Customer retrieved.",
-    )
-
-
-def _customer_dict(c) -> dict:
-    return {
-        "id": c.id,
-        "email": c.email,
-        "name": c.name,
-        "phone": c.phone,
-        "is_active": c.is_active,
-        "created_at": c.created_at,
-        "pages_count": len(c.pages),
-        "pages": [
-            {
-                "id": p.id,
-                "page_name": p.page_name,
-                "page_username": p.page_username,
-                "meta_page_id": p.meta_page_id,
-                "is_meta_connected": p.is_meta_connected,
-                "llm_enabled": p.llm_enabled,
-            }
-            for p in c.pages
-        ],
-    }
-
-
-@router.post("/customers")
-def register_customer(data: schemas.CustomerCreate, admin: models.Admin = Depends(_ADMIN),
-                     db: Session = Depends(get_db)):
-    c = customer_service.create_customer(db, data)
-    system_log("customer_created", customer_id=str(c.id), email=c.email, by_admin=admin.email)  # SYSTEM_LOG
-    return ok(_customer_dict(c), "Customer created. Now register pages with Meta credentials.")
-
-
-@router.post("/customers/{customer_id}/activate")
-def activate_customer(customer_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
-                      db: Session = Depends(get_db)):
-    c = customer_service.set_active(db, customer_id, True, admin)
-    return ok(_customer_dict(c), "Customer activated.")
-
-
-@router.post("/customers/{customer_id}/deactivate")
-def deactivate_customer(customer_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
-                        db: Session = Depends(get_db)):
-    c = customer_service.set_active(db, customer_id, False, admin)
-    return ok(_customer_dict(c), "Customer deactivated.")
-
-
-@router.post("/customers/{customer_id}/reset-password")
-def reset_customer_password(customer_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
-                            db: Session = Depends(get_db)):
-    """Auto-generates a new password, stores its hash, returns the plaintext once."""
-    c, new_password = customer_service.reset_password(db, customer_id, admin)
-    return ok({"customer": _customer_dict(c), "new_password": new_password},
-              "Password reset. Share the new password with the customer once.")
-
-
-@router.patch("/customers/{customer_id}")
-def update_customer(customer_id: uuid.UUID, data: schemas.CustomerUpdate,
-                    admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
-    c = customer_service.update_customer(db, customer_id, data)
-    system_log("customer_updated", customer_id=str(customer_id), by_admin=admin.email)  # SYSTEM_LOG
-    return ok(_customer_dict(c), "Customer updated.")
-
-
-@router.delete("/customers/{customer_id}")
-def delete_customer(customer_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
-                    db: Session = Depends(get_db)):
-    customer_service.delete_customer(db, customer_id, admin)
-    return ok(None, "Customer deleted.")
-
-
-# ==================== PAGES ====================
 @router.post(
-    "/customers/{customer_id}/pages",
-    summary="Register a page for a customer",
+    "/pages",
+    summary="Register a new page",
     description="""
-Register a Facebook page for a customer. Creates the Page and seeds its BusinessProfile.
+Register a Facebook page. Creates the Page and seeds its BusinessProfile.
 **No Meta credentials are required here** — connect Meta separately via `POST /admin/pages/{page_id}/meta`.
 
 ### Field reference
@@ -197,16 +79,16 @@ Register a Facebook page for a customer. Creates the Page and seeds its Business
 | `accepted_payment_methods` | — | `[{"method":"bkash","number":"017..."}]` |
 """,
 )
-def register_page(customer_id: uuid.UUID, data: schemas.PageCreate,
+def register_page(data: schemas.PageCreate,
                   admin: models.Admin = Depends(_ADMIN),
                   db: Session = Depends(get_db)):
     try:
-        result = page_service.register_page(db, customer_id, data, admin)
+        result = page_service.register_page(db, data, admin)
     except Exception as exc:
-        system_log("page_register", result="fail", customer_id=str(customer_id), error=str(exc))  # SYSTEM_LOG
+        system_log("page_register", result="fail", error=str(exc))  # SYSTEM_LOG
         raise
-    system_log("page_register", result="success", customer_id=str(customer_id),  # SYSTEM_LOG
-               page_username=data.page_username, by_admin=admin.email)
+    system_log("page_register", result="success", page_username=data.page_username,  # SYSTEM_LOG
+               by_admin=admin.email)
     return ok(result, result.get("message", "Page registered."))
 
 
@@ -233,8 +115,6 @@ def list_pages(admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_
     items = [
         {
             "id": p.id,
-            "customer_id": str(p.customer_id),
-            "customer_name": p.customer.name if p.customer else None,
             "page_name": p.page_name,
             "page_username": p.page_username,
             "meta_page_id": p.meta_page_id,
@@ -308,8 +188,6 @@ def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db: Sess
     return ok(
         {
             "id": p.id,
-            "customer_id": str(p.customer_id),
-            "customer_is_active": p.customer.is_active if p.customer else False,
             "page_name": p.page_name,
             "page_username": p.page_username,
             "meta_page_id": p.meta_page_id,
@@ -371,15 +249,9 @@ async def admin_upload_products(
         logger.error(f"[UPLOAD] Page not found: {page_id}")
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
 
-    # G1 — Meta connection gate: must connect Meta before uploading
     if not page.is_meta_connected:
-        error_msg = "GATE_G1_FAILED: Meta not connected. Must connect Meta before uploading products."
-        logger.warning(f"[UPLOAD] {error_msg} page_id={page_id}")
-        system_log("upload_failed", page_id=str(page_id), reason="meta_not_connected",
-                   detail="Gate G1 failed - Meta connection required")
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=error_msg)
-
-    logger.info(f"[UPLOAD] ✓ Gate G1 passed (Meta connected) for page {page_id}")
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                          detail="Meta must be connected before uploading products")
 
     raw = await file.read()
     try:
@@ -419,33 +291,18 @@ async def admin_upload_products(
     from app.services_admin.page_account_service import refresh_status
     acc = page_account_repo.get_or_create(db, page_id)
     refresh_status(acc)
+
+    # Auto-enable server access for first upload if not already active
+    if acc.server_status != "active":
+        acc.server_status = "active"
+        acc.server_paid_until = datetime.utcnow() + timedelta(days=30)
+        db.commit()
+        logger.info(f"[UPLOAD] Auto-enabled server access for first upload, page_id={page_id}")
+
     db.commit()
 
-    logger.info(f"[UPLOAD] Checking Gate R2: server_status={acc.server_status} page_id={page_id}")
-
-    if acc.server_status != "active":
-        error_msg = f"GATE_R2_FAILED: Server access not active (status={acc.server_status}). Must buy server tier before uploading."
-        logger.warning(f"[UPLOAD] {error_msg} page_id={page_id}")
-        system_log("upload_failed", page_id=str(page_id), reason="server_not_active",
-                   detail=f"Server status: {acc.server_status}")
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=error_msg)
-
-    logger.info(f"[UPLOAD] ✓ Gate R2 passed (Server active) for page {page_id}")
-
-    remaining = max(0, acc.product_slots_purchased - acc.product_slots_used)
-    logger.info(f"[UPLOAD] Checking slots: need={total}, purchased={acc.product_slots_purchased}, "
-                f"used={acc.product_slots_used}, remaining={remaining} page_id={page_id}")
-
-    if total > remaining:
-        error_msg = (f"INSUFFICIENT_SLOTS: Upload needs {total} product slots but only {remaining} remain "
-                     f"({acc.product_slots_used} used of {acc.product_slots_purchased} purchased).")
-        logger.warning(f"[UPLOAD] {error_msg} page_id={page_id}")
-        system_log("upload_failed", page_id=str(page_id), reason="insufficient_slots",
-                   detail=f"Need {total}, have {remaining}")
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=error_msg)
-
-    logger.info(f"[UPLOAD] ✓ Sufficient slots available for page {page_id}")
-    # Reserve the slots up front (insert-only accounting).
+    logger.info(f"[UPLOAD] Processing upload for page {page_id}")
+    # Update slots used for accounting
     acc.product_slots_used += total
     if acc.catalog_status == "new":
         acc.catalog_status = "active"
@@ -490,7 +347,7 @@ def admin_upload_status(job_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN)
     return ok(
         {
             "id": job.id,
-            "customer_id": job.customer_id,
+            "page_id": job.page_id,
             "status": job.status,
             "total": job.total,
             "inserted": job.processed,

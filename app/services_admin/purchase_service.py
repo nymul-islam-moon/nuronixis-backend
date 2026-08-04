@@ -29,15 +29,9 @@ def record_purchase(db: Session, page_id: uuid.UUID, data: PurchaseCreate) -> mo
     page = _get_page_or_404(db, page_id)
     logger.info(f"[PURCHASE] Attempting {data.sku_type} purchase for page {page_id}")
 
-    # G1 — Meta connection gate: must connect Meta before buying any SKU
     if not page.is_meta_connected:
-        error_msg = "GATE_G1_FAILED: Meta not connected. Must connect Meta before purchasing."
-        logger.warning(f"[PURCHASE] {error_msg} page_id={page_id} sku_type={data.sku_type}")
-        system_log("purchase_failed", page_id=str(page_id), sku_type=data.sku_type,
-                   reason="meta_not_connected", detail="Gate G1 failed")
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=error_msg)
-
-    logger.info(f"[PURCHASE] ✓ Gate G1 passed (Meta connected) for page {page_id}")
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                          detail="Meta must be connected before purchasing SKUs")
     acc = page_account_repo.get_or_create(db, page_id)
     refresh_status(acc)
 

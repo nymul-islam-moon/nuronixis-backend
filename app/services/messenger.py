@@ -144,7 +144,7 @@ Customer Question: {user_question}"""
             temperature=0.3,
         )
         reply = response.choices[0].message.content.strip()
-        print(f"[BUSINESS_INFO] LLM answered page_id={page.id} customer_id={page.customer_id} question={user_question[:50]!r}", flush=True)
+        print(f"[BUSINESS_INFO] LLM answered page_id={page.id} question={user_question[:50]!r}", flush=True)
         return reply
     except Exception as e:
         print(f"[BUSINESS_INFO] LLM call failed: {e}", flush=True)
@@ -481,13 +481,12 @@ async def process_messaging_event(event: dict, page_id: str):
     try:
         page = db.query(models.Page).filter(models.Page.meta_page_id == page_id).first()
         if not page:
-            print(f"[WEBHOOK] Unregistered page_id={page_id} — no matching customer, message dropped", flush=True)
+            print(f"[WEBHOOK] Unregistered page_id={page_id} — message dropped", flush=True)
             return
-        customer_id = page.customer_id
         access_token = page.meta_page_access_token
 
         convo_log.start_event(
-            customer_id=customer_id,
+            customer_id=None,
             page_id=page_id,
             psid=sender_psid,
             inbound_text=message.get("text"),
