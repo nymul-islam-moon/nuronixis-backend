@@ -12,22 +12,12 @@ class AdminLogin(BaseModel):
 
 
 class PageCreate(BaseModel):
-    """Page registration — no Meta credentials required. Meta is connected
-    separately via PATCH /admin/pages/{id}/meta. page_name is auto-populated
-    from Meta on connection.
-
-    Both page_username and page_password are admin-supplied. Username must
-    be unique across all pages."""
+    """Page registration — admin-supplied credentials only.
+    Business profile is set separately by page owner after login.
+    Meta is connected separately via POST /admin/pages/{id}/meta.
+    page_name is auto-populated from Meta on connection."""
     page_username: str
     page_password: str
-    # Optional business profile fields — seeded into BusinessProfile at registration
-    business_address: Optional[str] = None
-    delivery_charge_default: Optional[float] = None
-    delivery_area_overrides: Optional[list] = None
-    max_delivery_days: Optional[int] = None
-    return_policy: Optional[str] = None
-    cod_enabled: Optional[bool] = None
-    accepted_payment_methods: Optional[list] = None
 
     @field_validator("page_username", "page_password")
     @classmethod
@@ -35,6 +25,32 @@ class PageCreate(BaseModel):
         if not v or not v.strip():
             raise ValueError("field must not be empty")
         return v.strip()
+
+
+class BusinessProfileUpdate(BaseModel):
+    """Page owner updates their business profile.
+    All fields are required for profile to be marked complete."""
+    business_address: str
+    delivery_charge_default: float
+    max_delivery_days: int
+    return_policy: str
+    cod_enabled: bool
+    accepted_payment_methods: list  # [{"method": "bkash", "number": "017..."}, ...]
+    delivery_area_overrides: Optional[list] = None  # Optional area-specific overrides
+
+    @field_validator("business_address", "return_policy")
+    @classmethod
+    def _not_blank(cls, v):
+        if not v or not str(v).strip():
+            raise ValueError("field must not be empty")
+        return v
+
+    @field_validator("delivery_charge_default", "max_delivery_days")
+    @classmethod
+    def _positive(cls, v):
+        if v <= 0:
+            raise ValueError("must be greater than 0")
+        return v
 
 
 class PageMetaConnect(BaseModel):

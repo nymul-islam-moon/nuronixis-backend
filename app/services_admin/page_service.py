@@ -9,8 +9,8 @@ from app.repositories import page_repo, business_profile_repo
 
 def register_page(db: Session, data: schemas.PageCreate,
                   admin: models.Admin) -> dict:
-    """Register a page without Meta credentials. Meta is connected separately via connect_meta().
-    Creates the Page and seeds its BusinessProfile with any provided business info."""
+    """Register a page without Meta or business profile. Meta is connected separately via connect_meta().
+    Business profile is set by page owner after login. Page starts with empty BusinessProfile."""
     if page_repo.get_by_username(db, data.page_username):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -24,25 +24,15 @@ def register_page(db: Session, data: schemas.PageCreate,
     )
     page = page_repo.create(db, page)
 
-    bp_fields = {
-        k: v for k, v in {
-            "business_address": data.business_address,
-            "delivery_charge_default": data.delivery_charge_default,
-            "delivery_area_overrides": data.delivery_area_overrides,
-            "max_delivery_days": data.max_delivery_days,
-            "return_policy": data.return_policy,
-            "cod_enabled": data.cod_enabled,
-            "accepted_payment_methods": data.accepted_payment_methods,
-        }.items() if v is not None
-    }
-    business_profile = models.BusinessProfile(page_id=page.id, **bp_fields)
+    # Create empty BusinessProfile — page owner fills it in after login
+    business_profile = models.BusinessProfile(page_id=page.id)
     db.add(business_profile)
     db.commit()
     db.refresh(business_profile)
 
     return {
         "status": "success",
-        "message": f"Page '{data.page_username}' registered. Connect Meta credentials when ready.",
+        "message": f"Page '{data.page_username}' registered. Page owner will complete business profile after login.",
         "page_id": page.id,
         "page_username": page.page_username,
         "is_meta_connected": False,
