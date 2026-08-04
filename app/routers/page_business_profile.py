@@ -1,71 +1,25 @@
-"""Business profile management for page owners.
+"""Business profile router — HTTP endpoints (thin layer).
 
-Page owners must complete their business profile after first login.
-This includes: address, delivery charges, payment methods, return policy, etc.
+Page owners manage their business profile (address, delivery, payment methods).
+Business logic is in services/business_profile_service.py
 """
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 from app.database import get_db
 from app.auth import get_current_page
 from app import models, schemas
-from app.repositories import business_profile_repo
+from app.services import business_profile_service
 from app.api_response import ok
 
 router = APIRouter(prefix="/page/business-info", tags=["page-business-info"])
-
-
-def _is_profile_complete(profile: models.BusinessProfile) -> bool:
-    """Check if business profile has all required fields filled."""
-    required_fields = [
-        profile.business_address,
-        profile.delivery_charge_default,
-        profile.max_delivery_days,
-        profile.return_policy,
-        profile.accepted_payment_methods,
-    ]
-    # cod_enabled can be False (falsy but valid), so don't check it in this list
-    return all(field is not None for field in required_fields)
 
 
 @router.get("")
 def get_business_profile(page: models.Page = Depends(get_current_page),
                          db: Session = Depends(get_db)):
     """Get current business profile + completion status."""
-    profile = business_profile_repo.get_by_page_id(db, page.id)
-    if not profile:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
-                          detail="Business profile not found")
-
-    is_complete = _is_profile_complete(profile)
-
-    # Find missing required fields
-    missing_fields = []
-    if not profile.business_address:
-        missing_fields.append("business_address")
-    if profile.delivery_charge_default is None:
-        missing_fields.append("delivery_charge_default")
-    if not profile.max_delivery_days:
-        missing_fields.append("max_delivery_days")
-    if not profile.return_policy:
-        missing_fields.append("return_policy")
-    if not profile.accepted_payment_methods:
-        missing_fields.append("accepted_payment_methods")
-
-    return ok({
-        "profile": {
-            "business_address": profile.business_address,
-            "delivery_charge_default": float(profile.delivery_charge_default) if profile.delivery_charge_default else None,
-            "delivery_area_overrides": profile.delivery_area_overrides or [],
-            "max_delivery_days": profile.max_delivery_days,
-            "return_policy": profile.return_policy,
-            "cod_enabled": profile.cod_enabled or False,
-            "accepted_payment_methods": profile.accepted_payment_methods or [],
-            "created_at": profile.created_at,
-            "updated_at": profile.updated_at,
-        },
-        "is_complete": is_complete,
-        "missing_fields": missing_fields,
-    }, "Business profile retrieved.")
+    result = business_profile_service.get_business_profile(db, page)
+    return ok(result, "Business profile retrieved.")
 
 
 @router.post("")
@@ -85,41 +39,8 @@ def create_or_update_business_profile(data: schemas.BusinessProfileUpdate,
     Optional fields:
     - delivery_area_overrides: Area-specific fees [{"area": "Dhaka", "charge": 60}, ...]
     """
-    profile = business_profile_repo.get_by_page_id(db, page.id)
-    if not profile:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
-                          detail="Business profile not found")
-
-    # Update all fields
-    profile.business_address = data.business_address
-    profile.delivery_charge_default = data.delivery_charge_default
-    profile.max_delivery_days = data.max_delivery_days
-    profile.return_policy = data.return_policy
-    profile.cod_enabled = data.cod_enabled
-    profile.accepted_payment_methods = data.accepted_payment_methods
-    if data.delivery_area_overrides:
-        profile.delivery_area_overrides = data.delivery_area_overrides
-
-    db.commit()
-    db.refresh(profile)
-
-    is_complete = _is_profile_complete(profile)
-
-    return ok({
-        "message": "Business profile updated successfully.",
-        "is_complete": is_complete,
-        "profile": {
-            "business_address": profile.business_address,
-            "delivery_charge_default": float(profile.delivery_charge_default),
-            "delivery_area_overrides": profile.delivery_area_overrides or [],
-            "max_delivery_days": profile.max_delivery_days,
-            "return_policy": profile.return_policy,
-            "cod_enabled": profile.cod_enabled,
-            "accepted_payment_methods": profile.accepted_payment_methods,
-            "created_at": profile.created_at,
-            "updated_at": profile.updated_at,
-        },
-    }, "Business profile saved.")
+    result = business_profile_service.update_business_profile(db, page, data)
+    return ok(result, "Business profile saved.")
 
 
 @router.get("/status")
@@ -130,26 +51,5 @@ def check_profile_status(page: models.Page = Depends(get_current_page),
     Returns: { is_complete: bool, missing_fields: [] }
     Frontend uses this to decide: redirect to profile form or go to dashboard.
     """
-    profile = business_profile_repo.get_by_page_id(db, page.id)
-    if not profile:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
-                          detail="Business profile not found")
-
-    is_complete = _is_profile_complete(profile)
-
-    missing_fields = []
-    if not profile.business_address:
-        missing_fields.append("business_address")
-    if profile.delivery_charge_default is None:
-        missing_fields.append("delivery_charge_default")
-    if not profile.max_delivery_days:
-        missing_fields.append("max_delivery_days")
-    if not profile.return_policy:
-        missing_fields.append("return_policy")
-    if not profile.accepted_payment_methods:
-        missing_fields.append("accepted_payment_methods")
-
-    return ok({
-        "is_complete": is_complete,
-        "missing_fields": missing_fields,
-    }, "Profile status checked.")
+    result = business_profile_service.check_profile_completion_status(db, page)
+    return ok(result, "Profile status checked.")

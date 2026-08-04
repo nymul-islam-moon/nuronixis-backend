@@ -62,7 +62,9 @@ _ADMIN = auth.get_current_admin
     summary="Register a new page",
     description="""
 Register a Facebook page. Creates the Page and seeds its BusinessProfile.
-**No Meta credentials are required here** — connect Meta separately via `POST /admin/pages/{page_id}/meta`.
+**No Meta credentials required here** — connect Meta separately via `POST /admin/pages/{page_id}/meta`.
+
+**Business profile is NOT set during registration.** Page owner fills business details (address, delivery charges, payment methods, return policy) after their first login via the page panel.
 
 ### Field reference
 
@@ -70,13 +72,6 @@ Register a Facebook page. Creates the Page and seeds its BusinessProfile.
 |---|---|---|
 | `page_username` | ✅ | Login username the page operator will use (must be unique) |
 | `page_password` | ✅ | Login password for the page operator |
-| `business_address` | — | Physical address shown to customers |
-| `delivery_charge_default` | — | Default delivery fee (BDT) |
-| `delivery_area_overrides` | — | Per-area delivery charges `[{"area":"Dhaka","charge":60}]` |
-| `max_delivery_days` | — | Max delivery time in days |
-| `return_policy` | — | Free-text return/refund policy |
-| `cod_enabled` | — | Whether Cash on Delivery is accepted |
-| `accepted_payment_methods` | — | `[{"method":"bkash","number":"017..."}]` |
 """,
 )
 def register_page(data: schemas.PageCreate,
