@@ -7,6 +7,7 @@ Admin can:
 - Reject (send feedback to page owner)
 """
 import uuid
+import logging
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from app.database import get_db
@@ -14,6 +15,8 @@ from app.auth import get_current_admin
 from app import models, schemas
 from app.repositories import product_upload_repo
 from app.api_response import ok
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/admin/product-uploads", tags=["admin-uploads"])
 
