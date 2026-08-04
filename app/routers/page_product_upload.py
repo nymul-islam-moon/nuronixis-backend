@@ -1,9 +1,12 @@
-"""Product upload endpoints for page owners (page login).
+"""Product upload workflow for page owners (page login).
 
-Page owners can:
-- Submit product data for validation
-- View their uploads and validation status
-- Delete/archive uploads
+Workflow:
+1. Page owner creates/edits products (saved as draft)
+2. System validates immediately
+3. Page owner submits for review when ready
+4. Admin reviews and approves OR rejects with feedback
+5. If rejected: page owner fixes and resubmits
+6. On approval: system enriches + embeds + inserts to DB + enables LLM
 """
 import uuid
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -19,32 +22,110 @@ router = APIRouter(prefix="/page/uploads", tags=["page-uploads"])
 
 
 @router.post("")
-def submit_product(data: schemas.ProductUploadCreate, page: models.Page = Depends(get_current_page),
-                   db: Session = Depends(get_db)):
-    """Submit a product for upload. Data is validated immediately.
+def create_product_draft(data: schemas.ProductUploadCreate, page: models.Page = Depends(get_current_page),
+                         db: Session = Depends(get_db)):
+    """Create a product draft. Validates immediately but doesn't submit for review yet.
 
+    Status: draft (page owner can edit or submit when ready)
     Sparse data is OK! LLM will enrich it after admin approves.
     """
     # Validate
     is_valid, errors = validate_product_upload(data.model_dump())
 
-    # Store upload request
+    # Store as draft (submission_status = "draft")
     upload = product_upload_repo.create(db, page.id, {
         **data.model_dump(),
         "is_valid": is_valid,
-        "validation_errors": errors
+        "validation_errors": errors,
+        "submission_status": "draft"  # Start as draft, not submitted
     })
 
     return ok(
         schemas.ProductUploadResponse.model_validate(upload),
-        "Product submitted for validation."
+        "Product saved as draft. Fix validation errors or submit for review when ready."
+    )
+
+
+@router.patch("/{upload_id}")
+def edit_product_draft(upload_id: uuid.UUID, data: schemas.ProductUploadCreate,
+                       page: models.Page = Depends(get_current_page),
+                       db: Session = Depends(get_db)):
+    """Edit a draft product. Re-validates immediately.
+
+    Only allowed for draft products. Once submitted for review, editing is not allowed.
+    """
+    upload = product_upload_repo.get_by_id(db, upload_id)
+    if not upload:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Upload not found")
+    if upload.page_id != page.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not your upload")
+    if upload.submission_status != "draft":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                          detail=f"Cannot edit product in '{upload.submission_status}' status. Only drafts can be edited.")
+
+    # Re-validate
+    is_valid, errors = validate_product_upload(data.model_dump())
+
+    # Update the product
+    for field, value in data.model_dump().items():
+        setattr(upload, field, value)
+    upload.is_valid = is_valid
+    upload.validation_errors = errors
+    db.commit()
+    db.refresh(upload)
+
+    return ok(
+        schemas.ProductUploadResponse.model_validate(upload),
+        "Product updated. Submit for review when all validation errors are fixed."
+    )
+
+
+@router.post("/{upload_id}/submit-for-review")
+def submit_for_review(upload_id: uuid.UUID, page: models.Page = Depends(get_current_page),
+                      db: Session = Depends(get_db)):
+    """Submit a product for admin review. Works for draft or rejected products.
+
+    Workflow:
+    - Draft: Fix validation errors, then submit
+    - Rejected: Fix per admin's rejection_reason, then resubmit
+
+    Requires: is_valid=true (no validation errors)
+    Status changes: draft/rejected → submitted_for_review → under_review (when admin opens)
+    """
+    upload = product_upload_repo.get_by_id(db, upload_id)
+    if not upload:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Upload not found")
+    if upload.page_id != page.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not your upload")
+
+    # Allow submission from draft or rejected status only
+    if upload.submission_status not in ["draft", "rejected"]:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                          detail=f"Cannot submit from '{upload.submission_status}' status. Must be draft or rejected.")
+
+    if not upload.is_valid:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                          detail="Cannot submit: product has validation errors. Fix them first.")
+
+    # Mark as submitted for review
+    upload.submission_status = "submitted_for_review"
+    upload.rejection_reason = None  # Clear rejection reason if resubmitting
+    db.commit()
+    db.refresh(upload)
+
+    return ok(
+        schemas.ProductUploadResponse.model_validate(upload),
+        "✅ Submitted for admin review. You'll be notified of the result soon."
     )
 
 
 @router.get("")
 def list_uploads(offset: int = 0, limit: int = 20, page: models.Page = Depends(get_current_page),
                  db: Session = Depends(get_db)):
-    """List your product uploads with validation status."""
+    """List all your product uploads with their current status.
+
+    Statuses: draft, submitted_for_review, under_review, approved, rejected, enriching, live
+    """
     uploads = product_upload_repo.get_by_page_id(db, page.id, offset, limit)
     return ok(
         [schemas.ProductUploadResponse.model_validate(u) for u in uploads],
@@ -55,7 +136,11 @@ def list_uploads(offset: int = 0, limit: int = 20, page: models.Page = Depends(g
 @router.get("/{upload_id}")
 def get_upload(upload_id: uuid.UUID, page: models.Page = Depends(get_current_page),
                db: Session = Depends(get_db)):
-    """Get details of an upload (including validation errors if any)."""
+    """Get details of a product including validation errors or rejection reason.
+
+    If rejected: shows rejection_reason (reason why admin rejected)
+    If draft: shows validation_errors (if any)
+    """
     upload = product_upload_repo.get_by_id(db, upload_id)
     if not upload:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Upload not found")
@@ -71,15 +156,22 @@ def get_upload(upload_id: uuid.UUID, page: models.Page = Depends(get_current_pag
 @router.delete("/{upload_id}")
 def delete_upload(upload_id: uuid.UUID, page: models.Page = Depends(get_current_page),
                   db: Session = Depends(get_db)):
-    """Delete/archive an upload (only allowed if not already approved/enriched)."""
+    """Delete/archive an upload. Only allowed for draft or rejected products.
+
+    Cannot delete: submitted_for_review, under_review, approved, enriching, live
+    """
     upload = product_upload_repo.get_by_id(db, upload_id)
     if not upload:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Upload not found")
     if upload.page_id != page.id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not your upload")
-    if upload.approval_status == "approved":
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
-                          detail="Cannot delete approved uploads")
+
+    # Only allow deletion of draft or rejected products
+    if upload.submission_status not in ["draft", "rejected"]:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Cannot delete product in '{upload.submission_status}' status. Only draft or rejected products can be deleted."
+        )
 
     product_upload_repo.delete(db, upload_id)
     return ok(None, "Upload deleted.")

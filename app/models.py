@@ -511,13 +511,19 @@ class ProductUpload(Base):
     attributes = Column(JSONB, default=dict)
 
     # Validation status
-    validation_errors = Column(JSONB, default=list)  # [{field, error, row_num}]
+    validation_errors = Column(JSONB, default=list)  # [{field, error}]
     is_valid = Column(Boolean, default=False, index=True)
+
+    # Submission workflow
+    submission_status = Column(String, default="draft", index=True)
+    # draft → submitted_for_review → under_review → (approved | rejected) → enriching → live
+    rejection_reason = Column(Text, nullable=True)  # Why admin rejected
+    rejected_at = Column(DateTime, nullable=True)
 
     # Admin approval
     approval_status = Column(String, default="pending", index=True)  # pending | approved | rejected
     admin_id = Column(UUID(as_uuid=True), ForeignKey("admins.id"), nullable=True)
-    admin_notes = Column(Text, nullable=True)
+    admin_notes = Column(Text, nullable=True)  # General admin notes
     approved_at = Column(DateTime, nullable=True)
 
     # Enrichment status (after approval)

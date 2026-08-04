@@ -221,11 +221,14 @@ class ProductUploadResponse(BaseModel):
     category: Optional[str]
     description: Optional[str]
     price: Optional[float]
+    discount_price: Optional[float] = None
     stock: Optional[int]
     post_link: str
     is_valid: bool
     validation_errors: list = []
+    submission_status: str  # draft | submitted_for_review | under_review | approved | rejected | enriching | live
     approval_status: str  # pending | approved | rejected
+    rejection_reason: Optional[str] = None  # Why admin rejected
     admin_notes: Optional[str] = None
     enrichment_status: str  # pending | processing | done | failed
     created_at: datetime

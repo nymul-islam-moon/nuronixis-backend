@@ -1,13 +1,15 @@
-"""Product upload review endpoints for admins.
+"""Product upload review workflow for admins.
 
-Admin can:
-- List uploads pending approval
-- View upload details
-- Approve (triggers enrichment + embedding)
-- Reject (send feedback to page owner)
+Workflow:
+1. Admin views pending submissions (submitted_for_review)
+2. Admin opens product details (status → under_review)
+3. Admin reviews product data
+4. Admin approves (triggers enrichment + embedding + DB insertion + LLM activation)
+   OR rejects with reason (page owner can fix and resubmit)
 """
 import uuid
 import logging
+from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from app.database import get_db
@@ -22,27 +24,46 @@ router = APIRouter(prefix="/admin/product-uploads", tags=["admin-uploads"])
 
 
 @router.get("/pending")
-def list_pending_approvals(offset: int = 0, limit: int = 20, admin: models.Admin = Depends(get_current_admin),
-                           db: Session = Depends(get_db)):
-    """List product uploads waiting for admin approval."""
-    uploads = product_upload_repo.get_pending_approval(db, offset, limit)
+def list_pending_submissions(offset: int = 0, limit: int = 20, admin: models.Admin = Depends(get_current_admin),
+                             db: Session = Depends(get_db)):
+    """List product submissions waiting for admin review.
+
+    Only shows: submitted_for_review, under_review (opened by other admins)
+    """
+    from sqlalchemy import and_
+    submissions = db.query(models.ProductUpload).filter(
+        and_(
+            models.ProductUpload.submission_status.in_(["submitted_for_review", "under_review"]),
+        )
+    ).order_by(models.ProductUpload.created_at.desc()).offset(offset).limit(limit).all()
+
     return ok(
-        [schemas.ProductUploadResponse.model_validate(u) for u in uploads],
-        f"Found {len(uploads)} uploads pending approval."
+        [schemas.ProductUploadResponse.model_validate(u) for u in submissions],
+        f"Found {len(submissions)} submissions pending review."
     )
 
 
 @router.get("/{upload_id}")
 def get_upload_details(upload_id: uuid.UUID, admin: models.Admin = Depends(get_current_admin),
                        db: Session = Depends(get_db)):
-    """View full details of an upload (data + validation errors)."""
+    """View full details of a submission for review.
+
+    Changes status: submitted_for_review → under_review (only on first view)
+    Shows: product data, validation status, rejection reason (if previously rejected)
+    """
     upload = product_upload_repo.get_by_id(db, upload_id)
     if not upload:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Upload not found")
 
+    # Mark as "under_review" when admin opens it
+    if upload.submission_status == "submitted_for_review":
+        upload.submission_status = "under_review"
+        db.commit()
+        db.refresh(upload)
+
     return ok(
         schemas.ProductUploadResponse.model_validate(upload),
-        "Upload details retrieved."
+        "Submission details. Review and approve or reject."
     )
 
 
@@ -50,42 +71,68 @@ def get_upload_details(upload_id: uuid.UUID, admin: models.Admin = Depends(get_c
 def approve_upload(upload_id: uuid.UUID, req: schemas.ProductUploadApproveRequest,
                    admin: models.Admin = Depends(get_current_admin),
                    db: Session = Depends(get_db)):
-    """Approve an upload for enrichment + embedding.
+    """Approve a submission for enrichment + embedding + insertion.
 
-    This triggers a background task to:
-    1. Normalize (LLM: add synonyms, use cases, keywords in Bangla/English/Banglish)
-    2. Embed (3 vectors: vec_identity, vec_semantic, vec_full)
-    3. Create Product row → searchable in catalog
+    Workflow:
+    1. Normalize product (LLM: add synonyms, use cases, keywords)
+    2. Generate embeddings (3 vectors: identity, semantic, full)
+    3. Insert to Product table (product becomes searchable)
+    4. Activate LLM for the page (if first product inserted)
+
+    Status changes: under_review → approved → enriching → live
     """
     upload = product_upload_repo.get_by_id(db, upload_id)
     if not upload:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Upload not found")
-    if upload.approval_status != "pending":
+
+    if upload.submission_status not in ["under_review", "submitted_for_review"]:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
-                          detail=f"Upload is already {upload.approval_status}")
+                          detail=f"Cannot approve product in '{upload.submission_status}' status")
 
     # Mark as approved
-    upload = product_upload_repo.approve(db, upload_id, admin.id, req.admin_notes)
+    upload.submission_status = "approved"
+    upload.approval_status = "approved"
+    upload.admin_id = admin.id
+    upload.admin_notes = req.admin_notes
+    upload.approved_at = datetime.utcnow()
+    db.commit()
+    db.refresh(upload)
 
-    # Start enrichment immediately (sync - simpler than Celery for MVP)
+    # Start enrichment immediately
     from app.services.product_upload_enrichment import enrich_product_upload
     try:
         product = enrich_product_upload(db, upload_id)
+
+        # After product insertion, activate LLM for the page
         if product:
+            page = db.query(models.Page).filter(models.Page.id == upload.page_id).first()
+            if page and not page.llm_enabled:
+                page.llm_enabled = True
+                db.commit()
+                logger.info(f"LLM activated for page {page.id} after first product inserted")
+
+            # Update upload status to live
+            upload.submission_status = "live"
+            db.commit()
+            db.refresh(upload)
+
             return ok(
                 schemas.ProductUploadResponse.model_validate(upload),
-                f"✅ Upload approved & enriched! Product {product.id} is now live."
+                f"✅ Approved & enriched! Product is live and searchable. LLM enabled for page."
             )
         else:
+            logger.error(f"Enrichment returned None for upload {upload_id}")
             return ok(
                 schemas.ProductUploadResponse.model_validate(upload),
-                "⚠️ Upload approved but enrichment failed. Check logs."
+                "⚠️ Approved but enrichment failed. Check logs."
             )
     except Exception as e:
-        logger.error(f"Enrichment error: {e}")
+        logger.error(f"Enrichment error for upload {upload_id}: {e}")
+        upload.submission_status = "approved"  # Stay approved, enrichment can retry
+        db.commit()
         return ok(
             schemas.ProductUploadResponse.model_validate(upload),
-            f"❌ Enrichment error: {str(e)}"
+            f"⚠️ Approved but enrichment failed: {str(e)}"
         )
 
 
@@ -93,17 +140,33 @@ def approve_upload(upload_id: uuid.UUID, req: schemas.ProductUploadApproveReques
 def reject_upload(upload_id: uuid.UUID, req: schemas.ProductUploadRejectRequest,
                   admin: models.Admin = Depends(get_current_admin),
                   db: Session = Depends(get_db)):
-    """Reject an upload with feedback (page owner can then resubmit with fixes)."""
+    """Reject a submission with feedback. Page owner can then fix and resubmit.
+
+    Status changes: under_review → rejected
+    Page owner can edit and resubmit once in 'rejected' status.
+    """
     upload = product_upload_repo.get_by_id(db, upload_id)
     if not upload:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Upload not found")
-    if upload.approval_status != "pending":
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
-                          detail=f"Upload is already {upload.approval_status}")
 
-    upload = product_upload_repo.reject(db, upload_id, admin.id, req.rejection_reason)
+    if upload.submission_status not in ["under_review", "submitted_for_review"]:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                          detail=f"Cannot reject product in '{upload.submission_status}' status")
+
+    if not req.rejection_reason or not req.rejection_reason.strip():
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                          detail="Rejection reason is required")
+
+    # Mark as rejected
+    upload.submission_status = "rejected"
+    upload.approval_status = "rejected"
+    upload.rejection_reason = req.rejection_reason
+    upload.admin_id = admin.id
+    upload.rejected_at = datetime.utcnow()
+    db.commit()
+    db.refresh(upload)
 
     return ok(
         schemas.ProductUploadResponse.model_validate(upload),
-        "Upload rejected. Page owner can fix and resubmit."
+        f"✗ Rejected with feedback. Page owner can now edit and resubmit."
     )
