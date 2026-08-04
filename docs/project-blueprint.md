@@ -309,9 +309,11 @@ STATE 7: LIVE
 - [x] LLM activation: automatic after first product approved + inserted to DB
 - [x] Admin CSV upload: disabled (410 Gone) — enforces page owner submission model
 - [x] Backend workflow: fully featured end-to-end
-- [x] Frontend UI: ProductUpload.jsx (page owner) + AdminProductUploadReview.jsx (admin)
+- [x] Frontend UI: Unified Dashboard (role-aware rendering) — admin side shows pending review queue; page owner side shows upload form + submissions + live products
+- [x] AdminProductUploadReview.jsx (admin review panel with approve/reject)
 - [x] API functions: all endpoints wired (create, edit, submit, list, details, approve, reject, delete)
 - [x] Status badges: showing draft/submitted/under_review/approved/rejected/enriching/live
+- [x] Subscription menu items removed from admin + page owner sidebars
 
 ### Testing checklist ✅
 
