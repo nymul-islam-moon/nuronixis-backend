@@ -234,7 +234,13 @@ async def admin_upload_products(
     admin: models.Admin = Depends(_ADMIN),
     db: Session = Depends(get_db),
 ):
-    """Admin uploads a product CSV for the given page. Products are scoped to
+    """DEPRECATED: Admin CSV product upload. Use new /page/uploads flow instead.
+
+    This endpoint is deprecated. Page owners should now use POST /page/uploads
+    to submit products individually, which triggers immediate validation and
+    admin approval workflow. This legacy endpoint remains for backward compatibility.
+
+    Admin uploads a product CSV for the given page. Products are scoped to
     the page (not its owning customer) — two pages of the same customer keep
     separate catalogs.
 
@@ -337,7 +343,12 @@ async def admin_upload_products(
 @router.get("/upload-status/{job_id}")
 def admin_upload_status(job_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
                         db: Session = Depends(get_db)):
-    """Look up any upload job by ID (admin sees across all customers)."""
+    """DEPRECATED: Check legacy CSV upload job status. Use new /admin/product-uploads instead.
+
+    This endpoint is for the deprecated CSV upload flow. Use the new product
+    upload workflow at /admin/product-uploads/pending instead.
+
+    Look up any upload job by ID (admin sees across all customers)."""
     from app.repositories import upload_job_repo
     job = upload_job_repo.get_by_id(db, job_id)
     if not job:
