@@ -234,123 +234,31 @@ async def admin_upload_products(
     admin: models.Admin = Depends(_ADMIN),
     db: Session = Depends(get_db),
 ):
-    """DEPRECATED: Admin CSV product upload. Use new /page/uploads flow instead.
+    """REMOVED: Admin CSV product upload.
 
-    This endpoint is deprecated. Page owners should now use POST /page/uploads
-    to submit products individually, which triggers immediate validation and
-    admin approval workflow. This legacy endpoint remains for backward compatibility.
-
-    Admin uploads a product CSV for the given page. Products are scoped to
-    the page (not its owning customer) — two pages of the same customer keep
-    separate catalogs.
-
-    Gate G1: Meta must be connected before uploading products."""
-    from app.services.ingest import process_upload
-    from app.repositories import page_repo
-
-    logger.info(f"[UPLOAD] Starting product upload for page {page_id}")
-
-    page = page_repo.get_by_id(db, page_id)
-    if not page:
-        logger.error(f"[UPLOAD] Page not found: {page_id}")
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
-
-    if not page.is_meta_connected:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
-                          detail="Meta must be connected before uploading products")
-
-    raw = await file.read()
-    try:
-        df = pd.read_csv(io.BytesIO(raw))
-        logger.info(f"[UPLOAD] CSV parsed successfully for page {page_id}. Rows: {len(df)}")
-    except Exception as e:
-        error_msg = f"CSV_PARSE_ERROR: Could not parse CSV file: {e}"
-        logger.error(f"[UPLOAD] {error_msg} page_id={page_id}")
-        system_log("upload_failed", page_id=str(page_id), reason="csv_parse_error", detail=str(e))
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=error_msg)
-
-    df = df.dropna(how="all").reset_index(drop=True)
-    column_map = {c.strip().lower(): c for c in df.columns}
-    missing = [col for col in ingest.REQUIRED_FIELDS if col not in column_map]
-    if missing:
-        error_msg = f"CSV_VALIDATION_ERROR: Missing required column(s): {', '.join(missing)}"
-        logger.warning(f"[UPLOAD] {error_msg} page_id={page_id}")
-        system_log("upload_failed", page_id=str(page_id), reason="missing_columns",
-                   detail=f"Missing: {missing}")
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=error_msg)
-
-    logger.info(f"[UPLOAD] ✓ CSV columns valid for page {page_id}")
-
-    validation = ingest.validate_rows(df)
-    if not validation["valid"]:
-        error_msg = f"ROW_VALIDATION_ERROR: {validation['invalid_row_count']} row(s) failed validation"
-        logger.warning(f"[UPLOAD] {error_msg} page_id={page_id} total_rows={validation['total_rows']}")
-        system_log("upload_failed", page_id=str(page_id), reason="row_validation_failed",
-                   detail=f"Invalid rows: {validation['invalid_row_count']}/{validation['total_rows']}")
-        return JSONResponse(status_code=status.HTTP_400_BAD_REQUEST, content=validation)
-
-    total = len(df)
-    logger.info(f"[UPLOAD] ✓ All {total} rows passed validation for page {page_id}")
-
-    # R2 — product slot check. Insert-only counter, deletes never refund.
-    from app.repositories import page_account_repo
-    from app.services_admin.page_account_service import refresh_status
-    acc = page_account_repo.get_or_create(db, page_id)
-    refresh_status(acc)
-
-    # Auto-enable server access for first upload if not already active
-    if acc.server_status != "active":
-        acc.server_status = "active"
-        acc.server_paid_until = datetime.utcnow() + timedelta(days=30)
-        db.commit()
-        logger.info(f"[UPLOAD] Auto-enabled server access for first upload, page_id={page_id}")
-
-    db.commit()
-
-    logger.info(f"[UPLOAD] Processing upload for page {page_id}")
-    # Update slots used for accounting
-    acc.product_slots_used += total
-    if acc.catalog_status == "new":
-        acc.catalog_status = "active"
-    db.commit()
-    logger.info(f"[UPLOAD] Reserved {total} slots for page {page_id}. "
-                f"Slots now: used={acc.product_slots_used}/{acc.product_slots_purchased}")
-
-    job = models.UploadJob(page_id=page_id,
-                           status="pending", total=total, processed=0, failed=0)
-    db.add(job)
-    db.commit()
-    db.refresh(job)
-    logger.info(f"[UPLOAD] Created UploadJob {job.id} for page {page_id} with {total} rows")
-
-    required_column_map = {col: column_map[col] for col in ingest.REQUIRED_FIELDS}
-    if "discount_price" in column_map:
-        required_column_map["discount_price"] = column_map["discount_price"]
-
-    logger.info(f"[UPLOAD] Queuing background task process_upload for job {job.id}")
-    background_tasks.add_task(process_upload, job.id, page_id,
-                              df.to_dict(orient="records"), required_column_map)
-
-    logger.info(f"[UPLOAD] ✓ SUCCESS: Upload initiated for page {page_id}. Job ID: {job.id}")
-    system_log("upload_started", page_id=str(page_id), job_id=str(job.id), total_rows=total)
-
-    return ok(
-        {"job_id": job.id, "total_rows": total, "page_id": page.id},
-        "Upload started. Track progress using the job ID.",
+    This endpoint has been removed. Use the new product upload workflow instead:
+    - Page owners: POST /page/uploads to submit products
+    - Admins: GET /admin/product-uploads/pending to review & approve
+    """
+    raise HTTPException(
+        status_code=status.HTTP_410_GONE,
+        detail="Admin product upload has been removed. Use the new workflow: Page owners submit via POST /page/uploads, admins review at GET /admin/product-uploads/pending"
     )
 
 
 @router.get("/upload-status/{job_id}")
 def admin_upload_status(job_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
                         db: Session = Depends(get_db)):
-    """DEPRECATED: Check legacy CSV upload job status. Use new /admin/product-uploads instead.
+    """REMOVED: Check legacy CSV upload job status.
 
-    This endpoint is for the deprecated CSV upload flow. Use the new product
-    upload workflow at /admin/product-uploads/pending instead.
-
-    Look up any upload job by ID (admin sees across all customers)."""
-    from app.repositories import upload_job_repo
-    job = upload_job_repo.get_by_id(db, job_id)
+    This endpoint has been removed. Use the new product upload workflow instead:
+    - GET /admin/product-uploads/pending to see pending uploads for review
+    - POST /admin/product-uploads/{id}/approve to approve uploads
+    """
+    raise HTTPException(
+        status_code=status.HTTP_410_GONE,
+        detail="Upload job status checking has been removed. Use the new workflow: GET /admin/product-uploads/pending to review pending submissions"
+    )
     if not job:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Upload job not found")
     skipped_note = job.error if job.error and job.error.startswith("skipped:") else None
