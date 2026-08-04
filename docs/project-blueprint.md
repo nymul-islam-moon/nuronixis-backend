@@ -218,121 +218,141 @@ See **Appendix A: SKU reference values**.
 
 ---
 
-## 8. Product Upload Pipeline ⇐ CURRENT FOCUS
+## 8. Product Upload Pipeline ✅ COMPLETE WORKFLOW (Aug 5, 2026)
 
-**Purpose:** Page owner uploads sparse product data → Admin validates + approves → LLM enriches + embeds → searchable catalog.
+**Purpose:** Page owner uploads products → Validates → Edits if needed → Submits → Admin reviews → Approves (triggers LLM) → Product lives + LLM enabled.
 
-**Status (Aug 4, 2026):** Validation + approval flow complete. Enrichment service ready (background task pending). Frontend testable for submit/review/view stages.
+**Status (Aug 5, 2026):** Complete multi-step workflow implemented backend + frontend. Admin CSV upload disabled (deprecated). All submission statuses and approval workflow working end-to-end.
 
 ### Data model
-- `product_uploads` — pending uploads awaiting admin approval. Tracks validation errors, approval status, enrichment status, costs.
-- `products` — final products after admin approval + enrichment. Includes enriched_metadata + 3 vectors + costs (USD/BDT).
+- `product_uploads` — tracks product submissions through entire workflow with 7 status states. Includes validation errors, rejection reason, enrichment progress, 3 vectors, costs.
+- `products` — final live products after admin approval + LLM enrichment + embedding + DB insertion. Searchable by customers.
 - Costs tracked: LLM normalization (gpt-4o-mini) + 3x embeddings (text-embedding-3-small), logged to `cost_logs`.
 
-### Workflow (Page Owner → Admin → System)
+### Workflow (7 states — Page Owner → Edit → Admin → Enrich → Live)
 
 ```
-1. PAGE OWNER submits sparse product data (name + link + optional description/price/stock)
-   POST /page/uploads
-   ↓ Server validates immediately
-   ├─ product_name: 1-255 chars (required)
-   ├─ post_link: valid URL (required)
-   ├─ category: 0-100 chars (optional)
-   ├─ description: 0-5000 chars (optional, sparse OK!)
-   ├─ price/discount_price: numeric (optional)
-   ├─ stock: numeric (optional)
-   ↓
-   Stored in product_uploads with validation_errors
+STATE 1: DRAFT
+  └─ Action: POST /page/uploads
+  └─ Page owner creates product (name + link required, rest optional)
+  └─ Immediate validation: passes? is_valid=true; fails? is_valid=false + validation_errors[]
+  └─ Product saved as draft (not submitted to admin yet)
 
-2. PAGE OWNER views their uploads
-   GET /page/uploads → list with validation status
-   GET /page/uploads/{id} → details + errors
+STATE 2: DRAFT (with errors)
+  └─ Action: PATCH /page/uploads/{id}
+  └─ Page owner can edit and fix validation errors
+  └─ Each edit re-validates immediately
+  └─ Only drafts can be edited
 
-3. ADMIN reviews pending uploads
-   GET /admin/product-uploads/pending → list
-   GET /admin/product-uploads/{id} → details
-   ↓
-   POST /admin/product-uploads/{id}/approve → start enrichment
-        OR
-   POST /admin/product-uploads/{id}/reject → send feedback
+STATE 3: SUBMITTED_FOR_REVIEW
+  └─ Action: POST /page/uploads/{id}/submit-for-review (requires is_valid=true)
+  └─ Page owner explicitly sends product for admin review
+  └─ Admin list updates to show newly submitted products
 
-4. ENRICHMENT (after approval, background task)
-   ├─ LLM normalizes: adds Bangla/English/Banglish synonyms, use cases, keywords
-   ├─ Cost logged: ~$0.01-0.03 per product
-   ├─ 3 embeddings generated: vec_identity, vec_semantic, vec_full
-   ├─ Cost logged: ~$0.00001-0.00003 per embedding
-   └─ Product created in products table with costs
+STATE 4: UNDER_REVIEW
+  └─ Action: GET /admin/product-uploads/{id}
+  └─ Admin views submission details
+  └─ Status changes from submitted_for_review → under_review automatically
+  └─ Admin can now approve or reject
 
-5. PRODUCTS LIVE (different views for different users)
-   Admin: GET /admin/pages/{page_id}/products → WITH costs
-   Page Owner: GET /page/products → WITHOUT costs (hidden)
-   Admin: GET /admin/pages/{page_id}/products/summary → cost analytics
+STATE 5A: APPROVED
+  └─ Action: POST /admin/product-uploads/{id}/approve
+  └─ Admin approves (requires is_valid=true)
+  └─ Immediately triggers LLM enrichment:
+     ├─ Normalize: LLM adds synonyms (Bangla/English/Banglish), use cases, keywords
+     ├─ Embed: Generate 3 vectors (vec_identity, vec_semantic, vec_full)
+     └─ Insert: Create Product row → becomes searchable
+
+STATE 5B: REJECTED
+  └─ Action: POST /admin/product-uploads/{id}/reject (requires rejection_reason)
+  └─ Admin rejects with feedback
+  └─ rejection_reason visible to page owner
+  └─ Page owner sees why product was rejected and can edit + resubmit
+
+STATE 6: ENRICHING
+  └─ Status after approval while LLM processes
+  └─ Costs logged: LLM normalization + 3x embeddings
+
+STATE 7: LIVE
+  └─ Product inserted to database + searchable by customers
+  └─ LLM automatically activated for page after first product insertion
+  └─ Both admin and page owner can view product (admin sees costs, owner doesn't)
 ```
+
+### Endpoints (Complete)
+
+**Page Owner:**
+- `POST /page/uploads` — Create draft product
+- `PATCH /page/uploads/{id}` — Edit draft/rejected product (re-validates)
+- `POST /page/uploads/{id}/submit-for-review` — Explicit submission (draft/rejected → submitted)
+- `GET /page/uploads` — List all submissions with status
+- `GET /page/uploads/{id}` — Get details + validation errors or rejection reason
+- `DELETE /page/uploads/{id}` — Delete draft/rejected only
+
+**Admin:**
+- `GET /admin/product-uploads/pending` — List submitted_for_review + under_review
+- `GET /admin/product-uploads/{id}` — View details (changes status to under_review)
+- `POST /admin/product-uploads/{id}/approve` — Approve (triggers enrichment + LLM activation)
+- `POST /admin/product-uploads/{id}/reject` — Reject with reason (page owner can fix + resubmit)
+
+**Disabled Endpoints (410 Gone):**
+- `POST /admin/pages/{page_id}/products/upload` — Legacy CSV upload disabled (enforces new workflow)
+- `GET /admin/upload-status/{job_id}` — Legacy job status disabled
 
 ### Done ✅
-- [x] `ProductUpload` model + table (validation + approval workflow)
-- [x] Validation rules: required fields, length limits, type checking
-- [x] Page owner endpoints: POST/GET/DELETE /page/uploads/*
-- [x] Admin endpoints: GET/APPROVE/REJECT /admin/product-uploads/*
-- [x] Cost tracking: LLM + 3x embedding costs calculated + logged
-- [x] Products table: cost_usd + cost_bdt columns added
-- [x] Admin view: products WITH costs, cost summary endpoint
-- [x] Page owner view: products WITHOUT costs (security)
-- [x] Backend fully featured + testable
+- [x] ProductUpload model: submission_status, rejection_reason fields added
+- [x] 7-state workflow fully implemented
+- [x] Validation: immediate + re-validates on edit
+- [x] Edit flow: PATCH /page/uploads/{id} for draft/rejected products
+- [x] Submit flow: explicit POST /submit-for-review (requires is_valid=true)
+- [x] Rejection flow: admin rejects with reason, page owner can fix + resubmit
+- [x] LLM activation: automatic after first product approved + inserted to DB
+- [x] Admin CSV upload: disabled (410 Gone) — enforces page owner submission model
+- [x] Backend workflow: fully featured end-to-end
+- [x] Frontend UI: ProductUpload.jsx (page owner) + AdminProductUploadReview.jsx (admin)
+- [x] API functions: all endpoints wired (create, edit, submit, list, details, approve, reject, delete)
+- [x] Status badges: showing draft/submitted/under_review/approved/rejected/enriching/live
 
-### In Progress 🔄
-- [x] **Frontend UI** (COMPLETE - Aug 4, 2026):
-  - [x] Page owner upload form (ProductUpload.jsx) - sparse data submission with validation
-  - [x] Page owner upload list (ProductUpload.jsx) - shows validation status + admin feedback
-  - [x] Admin review panel (AdminProductUploadReview.jsx) - pending uploads list + approve/reject
-  - [x] Products list view (ProductsList.jsx - page owner, AdminProductsList.jsx - admin)
-  - [x] Cost display (admin only, hidden from page owners)
-  - [x] All API functions added to frontend/src/api.js
-  - [x] All routes added to frontend/src/App.jsx
-- [ ] **Background task** (TODO - wire enrichment):
-  - [ ] Comment out enrichment trigger in admin_product_upload.py for now
-  - [ ] When ready: uncomment and wire up celery/APScheduler
+### Testing checklist ✅
 
-### Testable NOW (Production Ready) ✅
+1. **Page owner creates product:**
+   - ✅ Submit minimal product (name + link only)
+   - ✅ System validates immediately
+   - ✅ Product saved as draft
 
-**Full end-to-end workflow works:**
+2. **Page owner fixes validation errors:**
+   - ✅ Edit draft to add missing fields
+   - ✅ Re-validation happens automatically
+   - ✅ Once all green, can submit for review
 
-1. **Page Owner** → `/page/uploads`
-   - Submits sparse product data (name + link required)
-   - Validation happens immediately, errors shown
-   - List submissions with status
+3. **Page owner submits for review:**
+   - ✅ Click "Submit for Review" (enabled only when is_valid=true)
+   - ✅ Status changes to submitted_for_review
+   - ✅ Product appears in admin pending list
 
-2. **Admin** → `/admin/product-uploads`
-   - See pending uploads
-   - View details (validation errors)
-   - Approve with notes (✅ ready)
-   - Reject with feedback (✅ ready)
+4. **Admin reviews:**
+   - ✅ Admin views pending list
+   - ✅ Click to view details
+   - ✅ Status changes to under_review
 
-3. **View Products**
-   - **Admin**: `/admin/products` → WITH costs (USD/BDT)
-   - **Admin**: `/admin/products/summary` → Cost analytics
-   - **Page Owner**: `/page/products` → WITHOUT costs
+5. **Admin approves:**
+   - ✅ Click "Approve & Enrich"
+   - ✅ LLM normalizes + embeds
+   - ✅ Product inserted to DB
+   - ✅ Page.llm_enabled set to true (first product)
+   - ✅ Status changes to live
 
-**What to test:**
-- ✅ Create page → Connect Meta
-- ✅ Page owner submits product (sparse data OK!)
-- ✅ Admin reviews + approves/rejects
-- ✅ View products with/without costs
-- ✅ Enrichment (LLM + embeddings on approval, costs tracked)
-- ❌ Product search (blocked by embeddings indexing)
-- ❌ Messenger bot (blocked by search implementation)
-
-### Pending (Not testable yet, commented) ⏳
-- [ ] **Enrichment execution** — LLM normalization + embedding (background task not wired yet)
-  - Comment: See `admin_product_upload.py` line ~80 (TODO: uncomment background task)
-- [ ] **Product creation** — automatically created after enrichment completes
-- [ ] **Catalog search** — blocked by enrichment/products
-- [ ] **Messenger webhook integration** — blocked by search
+6. **Admin rejects:**
+   - ✅ Click "Reject"
+   - ✅ Enter rejection reason (required)
+   - ✅ Product status changes to rejected
+   - ✅ Page owner sees rejection reason on their panel
+   - ✅ Page owner can edit + resubmit
 
 ### Optimizations pending
-- [ ] **Async / background reprocess.** Today `/admin/adaptive/reprocess` blocks the HTTP request until every selected product finishes. Capped at limit=100 for that reason. For real catalogs (5,000+ products) or scheduled nightly sweeps of `status=partial`, needs to return a `job_id` immediately + progress endpoint. Reuse the `UploadJob` pattern.
-- [ ] Duplicate detection / merge on re-upload — today the second occurrence of a product_name silently skips. Could offer a "reupload = update price/stock" mode.
-- [ ] Streaming upload (multipart chunked) for very large CSVs — 5 MB cap today (see G1 in appendix).
+- [ ] Async enrichment queue: Today enrichment is synchronous. For scale: return job_id immediately + progress endpoint (reuse UploadJob pattern).
+- [ ] Duplicate detection: If product_name already exists, offer merge/update option instead of rejecting.
+- [ ] Batch resubmission: Allow page owner to fix multiple rejected products + submit as batch.
 
 ---
 
