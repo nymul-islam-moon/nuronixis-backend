@@ -9,7 +9,10 @@ Workflow:
 6. On approval: system enriches + embeds + inserts to DB + enables LLM
 """
 import uuid
-from fastapi import APIRouter, Depends, HTTPException, status
+import io
+import csv
+import logging
+from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File
 from sqlalchemy.orm import Session
 from app.database import get_db
 from app.auth import get_current_page
@@ -17,6 +20,8 @@ from app import models, schemas
 from app.repositories import product_upload_repo
 from app.services_admin.product_upload_validation import validate_product_upload
 from app.api_response import ok
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/page/uploads", tags=["page-uploads"])
 
@@ -175,3 +180,72 @@ def delete_upload(upload_id: uuid.UUID, page: models.Page = Depends(get_current_
 
     product_upload_repo.delete(db, upload_id)
     return ok(None, "Upload deleted.")
+
+
+@router.post("/csv")
+async def upload_products_csv(
+    file: UploadFile = File(...),
+    page: models.Page = Depends(get_current_page),
+    db: Session = Depends(get_db)
+):
+    """Bulk upload products from CSV file.
+
+    CSV columns (first row is header): product_name, post_link, category, description, price, discount_price, stock
+    All rows are created as drafts (not submitted for review).
+    System validates each row immediately.
+    """
+    if not file.filename.endswith('.csv'):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="File must be CSV format")
+
+    try:
+        content = await file.read()
+        csv_reader = csv.DictReader(io.StringIO(content.decode('utf-8')))
+
+        if not csv_reader.fieldnames:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="CSV file is empty")
+
+        results = {"created": 0, "errors": []}
+
+        for row_num, row in enumerate(csv_reader, start=2):  # Start at 2 (header is row 1)
+            try:
+                # Clean up the data
+                product_data = {
+                    "product_name": row.get("product_name", "").strip(),
+                    "post_link": row.get("post_link", "").strip(),
+                    "category": row.get("category", "").strip() or None,
+                    "description": row.get("description", "").strip() or None,
+                    "price": float(row.get("price", 0)) if row.get("price", "").strip() else None,
+                    "discount_price": float(row.get("discount_price", 0)) if row.get("discount_price", "").strip() else None,
+                    "stock": int(row.get("stock", 0)) if row.get("stock", "").strip() else None,
+                }
+
+                # Validate
+                is_valid, errors = validate_product_upload(product_data)
+
+                # Create as draft
+                upload = product_upload_repo.create(db, page.id, {
+                    **product_data,
+                    "is_valid": is_valid,
+                    "validation_errors": errors,
+                    "submission_status": "draft"
+                })
+
+                results["created"] += 1
+                logger.info(f"CSV upload: created product '{product_data['product_name']}' for page {page.id}")
+
+            except ValueError as e:
+                results["errors"].append({
+                    "row": row_num,
+                    "message": f"Invalid data format: {str(e)}"
+                })
+            except Exception as e:
+                results["errors"].append({
+                    "row": row_num,
+                    "message": f"Error: {str(e)}"
+                })
+
+        return ok(results, f"Bulk upload complete. {results['created']} products created as drafts.")
+
+    except Exception as e:
+        logger.error(f"CSV upload failed: {str(e)}")
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Failed to process CSV: {str(e)}")
