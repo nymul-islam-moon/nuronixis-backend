@@ -547,3 +547,37 @@ class ProductUpload(Base):
     # Tracking
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class JobTracker(Base):
+    """Tracks bulk submission/approval jobs for real-time progress tracking via SSE.
+
+    Job types:
+    - page_submit: page owner submitting products for admin review
+    - admin_approve: admin approving products for enrichment + embedding
+
+    Status: pending → processing → completed (failed is also terminal)
+    """
+    __tablename__ = "job_trackers"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    job_type = Column(String, nullable=False, index=True)  # page_submit | admin_approve
+    page_id = Column(UUID(as_uuid=True), ForeignKey("pages.id", ondelete="CASCADE"),
+                     nullable=False, index=True)
+    admin_id = Column(UUID(as_uuid=True), ForeignKey("admins.id", ondelete="SET NULL"),
+                      nullable=True, index=True)
+
+    status = Column(String, default="pending", nullable=False, index=True)  # pending | processing | completed | failed
+    total_items = Column(Integer, nullable=False)
+    processed_items = Column(Integer, default=0, nullable=False)
+    failed_items = Column(Integer, default=0, nullable=False)
+
+    # Progress tracking per item: [{"upload_id": "...", "product_name": "...", "status": "pending|processing|completed|failed", "message": "..."}]
+    items_progress = Column(JSONB, default=list, nullable=False)
+
+    # Error details if job failed
+    error_message = Column(Text, nullable=True)
+
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    completed_at = Column(DateTime, nullable=True)

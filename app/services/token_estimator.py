@@ -84,12 +84,25 @@ Generate JSON output:
     cost_usd = float(Decimal(str(cost_usd)).quantize(Decimal('0.000001')))
     cost_bdt = float(Decimal(str(cost_usd * 130)).quantize(Decimal('0.0001')))
 
+    enrichment_cost_usd = float(Decimal(str((llm_input_tokens * 0.15 + llm_output_tokens * 0.60) / 1_000_000)).quantize(Decimal('0.000001')))
+    embeddings_cost_usd = float(Decimal(str((embeddings_tokens * 0.02) / 1_000_000)).quantize(Decimal('0.000001')))
+
     logger.info(f"[ESTIMATE] Tokens: {total_tokens} | Cost: ${cost_usd} USD / {cost_bdt} BDT")
 
     return {
         'estimated_tokens': total_tokens,
         'estimated_cost_usd': cost_usd,
-        'estimated_cost_bdt': cost_bdt
+        'estimated_cost_bdt': cost_bdt,
+        'tokens_breakdown': {
+            'enrichment_input': llm_input_tokens,
+            'enrichment_output': llm_output_tokens,
+            'embeddings': embeddings_tokens
+        },
+        'cost_breakdown': {
+            'enrichment_usd': enrichment_cost_usd,
+            'embeddings_usd': embeddings_cost_usd,
+            'total_usd': cost_usd
+        }
     }
 
 
@@ -142,10 +155,23 @@ Generate JSON output:
     cost_usd = float(Decimal(str(cost_usd)).quantize(Decimal('0.000001')))
     cost_bdt = float(Decimal(str(cost_usd * 130)).quantize(Decimal('0.0001')))
 
+    enrichment_cost_usd = float(Decimal(str((llm_input_tokens * 0.15 + llm_output_tokens * 0.60) / 1_000_000)).quantize(Decimal('0.000001')))
+    embeddings_cost_usd = float(Decimal(str((embeddings_tokens * 0.02) / 1_000_000)).quantize(Decimal('0.000001')))
+
     logger.info(f"[ESTIMATE] Tokens: {total_tokens} | Cost: ${cost_usd} USD / {cost_bdt} BDT (char-based)")
 
     return {
         'estimated_tokens': total_tokens,
         'estimated_cost_usd': cost_usd,
-        'estimated_cost_bdt': cost_bdt
+        'estimated_cost_bdt': cost_bdt,
+        'tokens_breakdown': {
+            'enrichment_input': llm_input_tokens,
+            'enrichment_output': llm_output_tokens,
+            'embeddings': embeddings_tokens
+        },
+        'cost_breakdown': {
+            'enrichment_usd': enrichment_cost_usd,
+            'embeddings_usd': embeddings_cost_usd,
+            'total_usd': cost_usd
+        }
     }

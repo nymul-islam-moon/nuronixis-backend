@@ -25,7 +25,7 @@ from app.services import ingest, intent, inventory
 from app.api_response import ApiErrorResponse, ErrorDetail, ok
 from app.services.messenger import process_messaging_event
 from app.meta_utils import _meta_error_message
-from app.routers import auth_routes, admin, page, admin_server_tier, admin_product_pack, admin_message_pack, admin_page_account, admin_failed_products, admin_adaptive, page_product_upload, admin_product_upload, admin_product_costs, page_products, page_business_profile
+from app.routers import auth_routes, admin, page, admin_server_tier, admin_product_pack, admin_message_pack, admin_page_account, admin_failed_products, admin_adaptive, page_product_upload, admin_product_upload, admin_product_costs, page_products, page_business_profile, job_tracking
 from app.system_log import SystemLogMiddleware, system_log  # SYSTEM_LOG
 
 load_dotenv()
@@ -84,6 +84,7 @@ app.include_router(page_product_upload.router)    # /api/page/uploads/* — page
 app.include_router(admin_product_upload.router)   # /api/admin/product-uploads/* — admin review & approval
 app.include_router(admin_product_costs.router)    # /api/admin/pages/{id}/products/* — products with costs (admin only)
 app.include_router(page_products.router)          # /api/page/products/* — products without costs (page owner view)
+app.include_router(job_tracking.router)          # /api/page/jobs/* and /api/admin/jobs/* — SSE job tracking
 
 
 CACHE_CLEANUP_INTERVAL_SECONDS = 24 * 60 * 60

@@ -19,6 +19,7 @@ from app.auth import get_current_page
 from app import models, schemas
 from app.repositories import product_upload_repo
 from app.services_admin.product_upload_validation import validate_product_upload
+from app.services import job_tracker_service
 from app.api_response import ok
 
 logger = logging.getLogger(__name__)
@@ -124,38 +125,67 @@ def submit_for_review(upload_id: uuid.UUID, page: models.Page = Depends(get_curr
     )
 
 
-def _bulk_submit_background(upload_ids: list, page_id: uuid.UUID):
+def _bulk_submit_background(job_id: uuid.UUID, upload_ids: list, page_id: uuid.UUID):
     """Background job: submit multiple products for review without blocking the request."""
     db = SessionLocal()
+    logger.info(f"[BULK SUBMIT] Job {job_id} started with {len(upload_ids)} uploads for page {page_id}")
+
     try:
-        submitted = 0
-        failed = 0
+        job_tracker_service.mark_job_processing(db, job_id)
+
         for upload_id in upload_ids:
             try:
+                logger.info(f"[BULK SUBMIT] Processing upload {upload_id}")
                 upload = product_upload_repo.get_by_id(db, upload_id)
+
                 if not upload or upload.page_id != page_id:
-                    failed += 1
+                    error_msg = "Upload not found or invalid"
+                    logger.warning(f"[BULK SUBMIT] {upload_id}: {error_msg}")
+                    job_tracker_service.update_item_status(
+                        db, job_id, str(upload_id), "failed", error_msg
+                    )
                     continue
 
                 if upload.submission_status not in ["draft", "rejected"]:
-                    failed += 1
+                    error_msg = f"Cannot submit from {upload.submission_status} status"
+                    logger.warning(f"[BULK SUBMIT] {upload_id}: {error_msg}")
+                    job_tracker_service.update_item_status(
+                        db, job_id, str(upload_id), "failed", error_msg
+                    )
                     continue
 
                 if not upload.is_valid:
-                    failed += 1
+                    error_msg = "Product has validation errors"
+                    logger.warning(f"[BULK SUBMIT] {upload_id}: {error_msg}")
+                    job_tracker_service.update_item_status(
+                        db, job_id, str(upload_id), "failed", error_msg
+                    )
                     continue
 
-                # Submit
+                logger.info(f"[BULK SUBMIT] Submitting {upload_id}: {upload.product_name}")
+                job_tracker_service.update_item_status(db, job_id, str(upload_id), "processing", "Submitting...")
+
                 upload.submission_status = "submitted_for_review"
                 upload.rejection_reason = None
                 db.commit()
-                submitted += 1
-                logger.info(f"[BULK SUBMIT] Submitted upload {upload_id}")
-            except Exception as e:
-                logger.error(f"[BULK SUBMIT ERROR] Failed to submit {upload_id}: {e}")
-                failed += 1
 
-        logger.info(f"[BULK SUBMIT DONE] Submitted {submitted}/{len(upload_ids)} products (failed: {failed})")
+                job_tracker_service.update_item_status(
+                    db, job_id, str(upload_id), "completed", "Submitted for admin review"
+                )
+                logger.info(f"[BULK SUBMIT] Successfully submitted {upload_id}")
+            except Exception as e:
+                error_msg = f"{type(e).__name__}: {str(e)}"
+                logger.error(f"[BULK SUBMIT ERROR] Failed to submit {upload_id}: {error_msg}", exc_info=True)
+                job_tracker_service.update_item_status(
+                    db, job_id, str(upload_id), "failed", error_msg
+                )
+
+        job_tracker_service.mark_job_completed(db, job_id)
+        logger.info(f"[BULK SUBMIT DONE] Job {job_id} completed successfully")
+    except Exception as e:
+        error_msg = f"{type(e).__name__}: {str(e)}"
+        logger.error(f"[BULK SUBMIT FATAL] Job {job_id} failed: {error_msg}", exc_info=True)
+        job_tracker_service.mark_job_failed(db, job_id, error_msg)
     finally:
         db.close()
 
@@ -167,7 +197,7 @@ def bulk_submit_for_review(payload: dict, background_tasks: BackgroundTasks,
     """Bulk submit multiple products for review WITHOUT blocking the request.
 
     The submission happens in the background, allowing the user to continue working.
-    Returns immediately with confirmation.
+    Returns immediately with job tracking ID for SSE updates.
 
     Request body: { "upload_ids": ["id1", "id2", "id3"] }
     """
@@ -188,14 +218,20 @@ def bulk_submit_for_review(payload: dict, background_tasks: BackgroundTasks,
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
                           detail=f"{invalid_count} uploads not found or don't belong to your page")
 
-    # Start background job
-    background_tasks.add_task(_bulk_submit_background, upload_ids, page.id)
+    # Create job tracker
+    job = job_tracker_service.create_job(db, "page_submit", page.id, upload_ids)
 
-    logger.info(f"[BULK SUBMIT STARTED] Page {page.id} starting bulk submit of {len(upload_ids)} products")
+    # Start background job
+    background_tasks.add_task(_bulk_submit_background, job.id, upload_ids, page.id)
+
+    logger.info(f"[BULK SUBMIT STARTED] Page {page.id} starting job {job.id} with {len(upload_ids)} products")
 
     return ok(
-        {"submitted_count": len(upload_ids)},
-        f"✅ Bulk submission started! {len(upload_ids)} products are being submitted in the background. You can continue working."
+        {
+            "job_id": str(job.id),
+            "submitted_count": len(upload_ids)
+        },
+        f"✅ Bulk submission started! Track progress via SSE at /api/page/jobs/{job.id}/stream"
     )
 
 

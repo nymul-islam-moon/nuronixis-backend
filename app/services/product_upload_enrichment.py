@@ -7,6 +7,7 @@ Admin can see costs per product. Page owners cannot.
 """
 import json
 import logging
+import os
 from decimal import Decimal
 from openai import OpenAI
 from sqlalchemy.orm import Session
@@ -16,7 +17,11 @@ from app.cost_logger import log_cost
 
 logger = logging.getLogger(__name__)
 
-client = OpenAI()
+api_key = os.getenv("OPEN_AI_API_KEY")
+if not api_key:
+    raise RuntimeError("OPEN_AI_API_KEY environment variable not set")
+
+client = OpenAI(api_key=api_key)
 
 
 def enrich_product_upload(db: Session, upload_id) -> models.Product | None:
