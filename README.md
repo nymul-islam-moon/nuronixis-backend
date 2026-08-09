@@ -40,27 +40,27 @@ docker compose logs -f
 
 **View only backend logs:**
 ```bash
-docker compose logs -f cuebee-backend
+docker compose logs -f backend
 ```
 
 **View only database logs:**
 ```bash
-docker compose logs -f cuebee-postgres
+docker compose logs -f postgres
 ```
 
 **View last 100 lines:**
 ```bash
-docker compose logs --tail 100 cuebee-backend
+docker compose logs --tail 100 backend
 ```
 
 **Search for errors in logs:**
 ```bash
-docker compose logs cuebee-backend | grep ERROR
+docker compose logs backend | grep ERROR
 ```
 
 **Follow logs in real-time with timestamps:**
 ```bash
-docker compose logs -f --timestamps cuebee-backend
+docker compose logs -f --timestamps backend
 ```
 
 ### 4. Stop the Backend
@@ -267,7 +267,7 @@ PostgreSQL schema is auto-created on first startup via SQLAlchemy `create_all()`
 docker ps
 
 # Check logs for errors
-docker compose logs cuebee-backend | tail -50
+docker compose logs backend | tail -50
 
 # Restart container
 docker compose restart cuebee-backend
