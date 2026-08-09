@@ -541,6 +541,8 @@ class ProductUpload(Base):
     # Cost tracking (LLM normalization + embeddings)
     cost_usd = Column(Numeric(12, 6), nullable=True, default=0)
     cost_bdt = Column(Numeric(12, 4), nullable=True, default=0)
+    tokens_input = Column(Integer, nullable=True, default=0)  # LLM input tokens
+    tokens_output = Column(Integer, nullable=True, default=0)  # LLM output tokens
 
     # Tracking
     created_at = Column(DateTime, default=datetime.utcnow, index=True)

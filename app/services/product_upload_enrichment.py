@@ -37,16 +37,20 @@ def enrich_product_upload(db: Session, upload_id) -> models.Product | None:
 
     total_cost_usd = Decimal("0")
     total_cost_bdt = Decimal("0")
+    total_input_tokens = 0
+    total_output_tokens = 0
 
     try:
         # Mark as processing
         product_upload_repo.update_enrichment_status(db, upload_id, "processing")
 
         # Step 1: NORMALIZE via LLM
-        enriched_metadata, llm_cost_usd, llm_cost_bdt = _normalize(db, upload)
+        enriched_metadata, llm_cost_usd, llm_cost_bdt, llm_input_tokens, llm_output_tokens = _normalize(db, upload)
         total_cost_usd += llm_cost_usd
         total_cost_bdt += llm_cost_bdt
-        logger.info(f"[ENRICH] Normalized upload {upload_id}: cost ${llm_cost_usd} USD")
+        total_input_tokens += llm_input_tokens
+        total_output_tokens += llm_output_tokens
+        logger.info(f"[ENRICH] Normalized upload {upload_id}: cost ${llm_cost_usd} USD | {llm_input_tokens} input tokens")
 
         # Step 2: EMBED via OpenAI (3 embeddings)
         vec_identity, emb1_cost_usd, emb1_cost_bdt = _embed_text(db, upload, f"{upload.product_name} {upload.category}")
@@ -63,11 +67,13 @@ def enrich_product_upload(db: Session, upload_id) -> models.Product | None:
         total_cost_bdt += emb1_cost_bdt + emb2_cost_bdt + emb3_cost_bdt
         logger.info(f"[ENRICH] Generated 3 embeddings for upload {upload_id}: cost ${total_cost_usd} USD total")
 
-        # Step 3: SAVE enrichment results with costs
+        # Step 3: SAVE enrichment results with costs and tokens
         product_upload_repo.save_enrichment(db, upload_id, enriched_metadata,
                                            vec_identity, vec_semantic, vec_full)
         upload.cost_usd = total_cost_usd
         upload.cost_bdt = total_cost_bdt
+        upload.tokens_input = total_input_tokens
+        upload.tokens_output = total_output_tokens
         db.commit()
 
         # Step 4: CREATE Product row with costs
@@ -106,11 +112,11 @@ def enrich_product_upload(db: Session, upload_id) -> models.Product | None:
         return None
 
 
-def _normalize(db: Session, upload: models.ProductUpload) -> tuple[dict, Decimal, Decimal]:
+def _normalize(db: Session, upload: models.ProductUpload) -> tuple[dict, Decimal, Decimal, int, int]:
     """Use LLM to normalize product data: add synonyms, use cases, keywords.
 
     Input: sparse product_name, category, description
-    Output: (enriched_metadata, cost_usd, cost_bdt)
+    Output: (enriched_metadata, cost_usd, cost_bdt, input_tokens, output_tokens)
     """
     prompt = f"""
 Enrich this product data with multilingual synonyms and use cases.
@@ -170,7 +176,7 @@ Generate JSON output:
     try:
         content = response.choices[0].message.content
         metadata = json.loads(content)
-        return metadata, cost_usd, cost_bdt
+        return metadata, cost_usd, cost_bdt, input_tokens, output_tokens
     except (json.JSONDecodeError, AttributeError, IndexError) as e:
         logger.error(f"Failed to parse LLM response: {e}")
         # Return minimal enrichment if LLM fails
@@ -180,7 +186,7 @@ Generate JSON output:
             "synonyms_banglish": [],
             "use_cases": [],
             "keywords": []
-        }, cost_usd, cost_bdt
+        }, cost_usd, cost_bdt, input_tokens, output_tokens
 
 
 def _embed_text(db: Session, upload: models.ProductUpload, text: str) -> tuple[list, Decimal, Decimal]:
