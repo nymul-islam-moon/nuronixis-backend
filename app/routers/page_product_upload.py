@@ -12,9 +12,9 @@ import uuid
 import io
 import csv
 import logging
-from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File
+from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, BackgroundTasks
 from sqlalchemy.orm import Session
-from app.database import get_db
+from app.database import get_db, SessionLocal
 from app.auth import get_current_page
 from app import models, schemas
 from app.repositories import product_upload_repo
@@ -121,6 +121,81 @@ def submit_for_review(upload_id: uuid.UUID, page: models.Page = Depends(get_curr
     return ok(
         schemas.ProductUploadResponse.model_validate(upload),
         "✅ Submitted for admin review. You'll be notified of the result soon."
+    )
+
+
+def _bulk_submit_background(upload_ids: list, page_id: uuid.UUID):
+    """Background job: submit multiple products for review without blocking the request."""
+    db = SessionLocal()
+    try:
+        submitted = 0
+        failed = 0
+        for upload_id in upload_ids:
+            try:
+                upload = product_upload_repo.get_by_id(db, upload_id)
+                if not upload or upload.page_id != page_id:
+                    failed += 1
+                    continue
+
+                if upload.submission_status not in ["draft", "rejected"]:
+                    failed += 1
+                    continue
+
+                if not upload.is_valid:
+                    failed += 1
+                    continue
+
+                # Submit
+                upload.submission_status = "submitted_for_review"
+                upload.rejection_reason = None
+                db.commit()
+                submitted += 1
+                logger.info(f"[BULK SUBMIT] Submitted upload {upload_id}")
+            except Exception as e:
+                logger.error(f"[BULK SUBMIT ERROR] Failed to submit {upload_id}: {e}")
+                failed += 1
+
+        logger.info(f"[BULK SUBMIT DONE] Submitted {submitted}/{len(upload_ids)} products (failed: {failed})")
+    finally:
+        db.close()
+
+
+@router.post("/bulk-submit")
+def bulk_submit_for_review(payload: dict, background_tasks: BackgroundTasks,
+                          page: models.Page = Depends(get_current_page),
+                          db: Session = Depends(get_db)):
+    """Bulk submit multiple products for review WITHOUT blocking the request.
+
+    The submission happens in the background, allowing the user to continue working.
+    Returns immediately with confirmation.
+
+    Request body: { "upload_ids": ["id1", "id2", "id3"] }
+    """
+    upload_ids = payload.get("upload_ids", [])
+    if not upload_ids:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No upload IDs provided")
+
+    # Convert string IDs to UUIDs
+    try:
+        upload_ids = [uuid.UUID(id) for id in upload_ids]
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid upload ID format")
+
+    # Quick validation: check if uploads exist and belong to this page
+    uploads = [product_upload_repo.get_by_id(db, uid) for uid in upload_ids]
+    invalid_count = sum(1 for u in uploads if not u or u.page_id != page.id)
+    if invalid_count > 0:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                          detail=f"{invalid_count} uploads not found or don't belong to your page")
+
+    # Start background job
+    background_tasks.add_task(_bulk_submit_background, upload_ids, page.id)
+
+    logger.info(f"[BULK SUBMIT STARTED] Page {page.id} starting bulk submit of {len(upload_ids)} products")
+
+    return ok(
+        {"submitted_count": len(upload_ids)},
+        f"✅ Bulk submission started! {len(upload_ids)} products are being submitted in the background. You can continue working."
     )
 
 
