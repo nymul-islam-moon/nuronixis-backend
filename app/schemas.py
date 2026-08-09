@@ -247,6 +247,10 @@ class ProductUploadResponse(BaseModel):
     rejection_reason: Optional[str] = None  # Why admin rejected
     admin_notes: Optional[str] = None
     enrichment_status: str  # pending | processing | done | failed
+    cost_usd: Optional[float] = 0  # LLM + embedding cost in USD
+    cost_bdt: Optional[float] = 0  # LLM + embedding cost in BDT
+    tokens_input: Optional[int] = 0  # LLM input tokens
+    tokens_output: Optional[int] = 0  # LLM output tokens
     created_at: datetime
     updated_at: datetime
 
