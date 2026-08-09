@@ -26,19 +26,42 @@ router = APIRouter(prefix="/api/admin/product-uploads", tags=["admin-uploads"])
 @router.get("/pending")
 def list_pending_submissions(offset: int = 0, limit: int = 20, admin: models.Admin = Depends(get_current_admin),
                              db: Session = Depends(get_db)):
-    """List product submissions waiting for admin review.
+    """List product submissions waiting for admin review with estimated tokens/costs.
 
     Only shows: submitted_for_review, under_review (opened by other admins)
+    Includes estimated token counts and costs for each product.
     """
     from sqlalchemy import and_
+    from app.services.token_estimator import estimate_product_tokens
+
     submissions = db.query(models.ProductUpload).filter(
         and_(
             models.ProductUpload.submission_status.in_(["submitted_for_review", "under_review"]),
         )
     ).order_by(models.ProductUpload.created_at.desc()).offset(offset).limit(limit).all()
 
+    results = []
+    for u in submissions:
+        response_data = schemas.ProductUploadResponse.model_validate(u)
+
+        # Calculate estimated tokens/costs if not yet approved
+        if u.submission_status in ["submitted_for_review", "under_review"]:
+            try:
+                estimate = estimate_product_tokens(
+                    u.product_name or "",
+                    u.category or "",
+                    u.description or ""
+                )
+                response_data.estimated_tokens = estimate['estimated_tokens']
+                response_data.estimated_cost_usd = estimate['estimated_cost_usd']
+                response_data.estimated_cost_bdt = estimate['estimated_cost_bdt']
+            except Exception as e:
+                logger.warning(f"Failed to estimate tokens for upload {u.id}: {e}")
+
+        results.append(response_data)
+
     return ok(
-        [schemas.ProductUploadResponse.model_validate(u) for u in submissions],
+        results,
         f"Found {len(submissions)} submissions pending review."
     )
 
