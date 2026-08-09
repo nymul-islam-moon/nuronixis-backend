@@ -23,7 +23,7 @@ from app.api_response import ok
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/page/uploads", tags=["page-uploads"])
+router = APIRouter(prefix="/api/page/uploads", tags=["page-uploads"])
 
 
 @router.post("")

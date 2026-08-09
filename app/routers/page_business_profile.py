@@ -11,7 +11,7 @@ from app import models, schemas
 from app.services import business_profile_service
 from app.api_response import ok
 
-router = APIRouter(prefix="/page/business-info", tags=["page-business-info"])
+router = APIRouter(prefix="/api/page/business-info", tags=["page-business-info"])
 
 
 @router.get("")

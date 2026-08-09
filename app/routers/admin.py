@@ -32,23 +32,10 @@ from app.api_response import ApiResponse, ok, paginated
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/admin", tags=["admin"])
-
+router = APIRouter(prefix="/api/admin", tags=["admin"])
 
 
 # ==================== AUTH ====================
-@router.post("/login")
-def admin_login(credentials: schemas.AdminLogin, db: Session = Depends(get_db)):
-    try:
-        admin = auth_service.admin_login(db, credentials.email, credentials.password)
-    except Exception as exc:
-        system_log("admin_login", result="fail", email=credentials.email, error=str(exc))  # SYSTEM_LOG
-        raise
-    token = auth.create_access_token({"email": admin.email, "type": "admin"})
-    system_log("admin_login", result="success", email=admin.email)  # SYSTEM_LOG
-    return ok({"access_token": token, "token_type": "bearer"}, "Login successful.")
-
-
 @router.get("/me")
 def admin_me(admin: models.Admin = Depends(auth.get_current_admin)):
     return ok({"id": str(admin.id), "email": admin.email, "full_name": admin.full_name}, "Admin profile retrieved.")

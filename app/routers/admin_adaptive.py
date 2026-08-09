@@ -20,7 +20,7 @@ from app.repositories import adaptive_repo
 from app.services.adaptive import admin_service
 from app.system_log import system_log
 
-router = APIRouter(prefix="/admin/adaptive", tags=["admin:adaptive"])
+router = APIRouter(prefix="/api/admin/adaptive", tags=["admin:adaptive"])
 _ADMIN = auth.get_current_admin
 
 

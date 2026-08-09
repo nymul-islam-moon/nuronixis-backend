@@ -13,7 +13,7 @@ from pydantic import BaseModel
 from typing import Optional
 from decimal import Decimal
 
-router = APIRouter(prefix="/page/products", tags=["page-products"])
+router = APIRouter(prefix="/api/page/products", tags=["page-products"])
 
 
 class ProductResponse(BaseModel):

@@ -15,7 +15,7 @@ from pydantic import BaseModel
 from typing import Optional
 from decimal import Decimal
 
-router = APIRouter(prefix="/admin/pages/{page_id}/products", tags=["admin-products"])
+router = APIRouter(prefix="/api/admin/pages/{page_id}/products", tags=["admin-products"])
 
 
 class ProductWithCostResponse(BaseModel):

@@ -20,7 +20,7 @@ from app.api_response import ok
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/admin/product-uploads", tags=["admin-uploads"])
+router = APIRouter(prefix="/api/admin/product-uploads", tags=["admin-uploads"])
 
 
 @router.get("/pending")

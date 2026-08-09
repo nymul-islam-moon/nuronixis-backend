@@ -25,7 +25,7 @@ from app.api_response import ApiResponse, ok, paginated
 from app.repositories import page_operator_repo
 
 
-router = APIRouter(prefix="/page", tags=["page"])
+router = APIRouter(prefix="/api/page", tags=["page"])
 
 
 ORDER_CONFIRMED_REPLY = (
@@ -64,18 +64,6 @@ def _business_info_payload(bp: models.BusinessProfile) -> dict:
 
 
 # ==================== AUTH ====================
-@router.post("/login")
-def page_login(credentials: schemas.PageLogin, db: Session = Depends(get_db)):
-    page = page_operator_repo.get_page_by_username(db, credentials.page_username)
-    if not page or not auth.verify_password(credentials.page_password, page.page_password_hash):
-        system_log("page_login", result="fail", page_username=credentials.page_username, reason="bad_credentials")  # SYSTEM_LOG
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid username or password.")
-    cache.clear_page_cache(str(page.id))
-    access_token = auth.create_access_token({"page_id": str(page.id), "type": "page"})
-    system_log("page_login", result="success", page_id=str(page.id), page_username=page.page_username)  # SYSTEM_LOG
-    return ok({"access_token": access_token, "token_type": "bearer"}, "Login successful.")
-
-
 @router.get("/me")
 def page_me(page: models.Page = Depends(auth.get_current_page)):
     return ok(

@@ -13,7 +13,7 @@ from app.repositories import cost_log_repo
 from app.api_response import ApiResponse, ok, paginated
 from app.system_log import system_log
 
-router = APIRouter(prefix="/admin/pages", tags=["admin:page-accounts"])
+router = APIRouter(prefix="/api/admin/pages", tags=["admin:page-accounts"])
 _ADMIN = auth.get_current_admin
 
 

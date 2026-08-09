@@ -25,7 +25,7 @@ from app.services import ingest, intent, inventory
 from app.api_response import ApiErrorResponse, ErrorDetail, ok
 from app.services.messenger import process_messaging_event
 from app.meta_utils import _meta_error_message
-from app.routers import admin, page, admin_server_tier, admin_product_pack, admin_message_pack, admin_page_account, admin_failed_products, admin_adaptive, page_product_upload, admin_product_upload, admin_product_costs, page_products, page_business_profile
+from app.routers import auth_routes, admin, page, admin_server_tier, admin_product_pack, admin_message_pack, admin_page_account, admin_failed_products, admin_adaptive, page_product_upload, admin_product_upload, admin_product_costs, page_products, page_business_profile
 from app.system_log import SystemLogMiddleware, system_log  # SYSTEM_LOG
 
 load_dotenv()
@@ -70,19 +70,20 @@ app.state.limiter = rate_limiting.limiter
 app.add_exception_handler(RateLimitExceeded, rate_limiting.custom_rate_limit_exceeded_handler)
 
 # Include routers
-app.include_router(admin.router)              # /admin/* — admin endpoints
-app.include_router(admin_server_tier.router)  # /admin/server-access-tiers/*
-app.include_router(admin_product_pack.router) # /admin/product-packs/*
-app.include_router(admin_message_pack.router) # /admin/message-packs/*
-app.include_router(admin_page_account.router) # /admin/pages/{id}/account, /purchases, /costs
-app.include_router(admin_failed_products.router) # /admin/pages/{id}/failed-products
-app.include_router(admin_adaptive.router)     # /admin/adaptive/* — tier/status/reprocess
-app.include_router(page.router)                    # /page/* — per-page operator endpoints
-app.include_router(page_business_profile.router)  # /page/business-info/* — business profile management
-app.include_router(page_product_upload.router)    # /page/uploads/* — page owner product submission
-app.include_router(admin_product_upload.router)   # /admin/product-uploads/* — admin review & approval
-app.include_router(admin_product_costs.router)    # /admin/pages/{id}/products/* — products with costs (admin only)
-app.include_router(page_products.router)          # /page/products/* — products without costs (page owner view)
+app.include_router(auth_routes.router)        # /api/auth/* — authentication (admin & page login)
+app.include_router(admin.router)              # /api/admin/* — admin endpoints
+app.include_router(admin_server_tier.router)  # /api/admin/server-access-tiers/*
+app.include_router(admin_product_pack.router) # /api/admin/product-packs/*
+app.include_router(admin_message_pack.router) # /api/admin/message-packs/*
+app.include_router(admin_page_account.router) # /api/admin/pages/{id}/account, /purchases, /costs
+app.include_router(admin_failed_products.router) # /api/admin/pages/{id}/failed-products
+app.include_router(admin_adaptive.router)     # /api/admin/adaptive/* — tier/status/reprocess
+app.include_router(page.router)               # /api/page/* — per-page operator endpoints
+app.include_router(page_business_profile.router)  # /api/page/business-info/* — business profile management
+app.include_router(page_product_upload.router)    # /api/page/uploads/* — page owner product submission
+app.include_router(admin_product_upload.router)   # /api/admin/product-uploads/* — admin review & approval
+app.include_router(admin_product_costs.router)    # /api/admin/pages/{id}/products/* — products with costs (admin only)
+app.include_router(page_products.router)          # /api/page/products/* — products without costs (page owner view)
 
 
 CACHE_CLEANUP_INTERVAL_SECONDS = 24 * 60 * 60

@@ -11,7 +11,7 @@ from app.services_admin import message_pack_service
 from app.api_response import ApiResponse, ok, paginated
 from app.system_log import system_log
 
-router = APIRouter(prefix="/admin/message-packs", tags=["admin:message-packs"])
+router = APIRouter(prefix="/api/admin/message-packs", tags=["admin:message-packs"])
 _ADMIN = auth.get_current_admin
 
 
