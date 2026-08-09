@@ -183,31 +183,6 @@ def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db: Sess
 
 
 # ==================== PRODUCT UPLOAD (admin uploads on behalf of a customer) ====================
-@router.get("/products/upload-template")
-def admin_product_upload_template(admin: models.Admin = Depends(_ADMIN)):
-    """Returns the CSV column contract for admin product uploads: which columns
-    are required, which are optional, and how extras are handled. Use this to
-    build/validate a CSV before calling POST /admin/pages/{page_id}/products/upload."""
-    return ok(
-        {
-            "description": "Required columns for admin product CSV upload",
-            "required_columns": list(ingest.REQUIRED_FIELDS),
-            "optional_columns": ["discount_price"],
-            "extra_columns": "Any additional columns will be stored in 'attributes' as-is",
-            "example": {
-                "product_name": "Samsung Galaxy A12",
-                "category": "Smartphones",
-                "price": "12000",
-                "stock": "50",
-                "description": "6.5 inch display, 48MP camera, 5000mAh battery",
-                "post_link": "https://facebook.com/post/123456",
-                "discount_price": "10999",
-            },
-        },
-        "Product upload template retrieved.",
-    )
-
-
 @router.post("/pages/{page_id}/products/upload")
 async def admin_upload_products(
     page_id: uuid.UUID,

@@ -289,32 +289,6 @@ def adjust_stock_manual(
 # Product list/delete/patch endpoints moved to /page/products* (see routers/page.py).
 
 
-@app.get("/api/product-schema-template")
-def get_product_schema_template():
-    """PUBLIC endpoint: Returns the required CSV columns for product uploads.
-
-    No authentication required — use this to see what columns are needed
-    before uploading your product CSV file.
-    """
-    return ok(
-        {
-            "required_columns": ["product_name", "category", "price", "stock", "description"],
-            "optional_columns": ["discount_price", "post_link"],
-            "extra_columns": "Any additional columns will be stored in 'attributes' as-is",
-            "example": {
-                "product_name": "Samsung Galaxy A12",
-                "category": "Smartphones",
-                "price": "12000",
-                "stock": "50",
-                "discount_price": "10999",
-                "description": "6.5 inch display, 48MP camera, 5000mAh battery",
-                "post_link": "https://facebook.com/post/123456",
-            },
-        },
-        "Product schema template retrieved.",
-    )
-
-
 # Cache endpoints moved to /page/cache/* (see routers/page.py).
 
 
