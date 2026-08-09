@@ -351,6 +351,11 @@ STATE 7: LIVE
    - ✅ Page owner sees rejection reason on their panel
    - ✅ Page owner can edit + resubmit
 
+### UI Enhancements (Aug 9, 2026)
+- [x] **Simplified page owner UX**: Removed token count display from upload form. Users now only see character limit hints (e.g., "200 characters max"). Backend token validation remains internal only.
+- [x] **Published Products section**: Added new tab in page owner panel showing live products in table format (Product Name, Category, Price, Stock, Status badge). Only displays products with `normalization_status="ok"`.
+- [x] **Admin cost breakdown**: Enhanced admin review panel to display cost per product (USD/BDT) inline. Added bulk selection summary showing total cost across selected products (e.g., "Total Cost: $12.345 USD | ৳1234 BDT").
+
 ### Optimizations pending
 - [ ] Async enrichment queue: Today enrichment is synchronous. For scale: return job_id immediately + progress endpoint (reuse UploadJob pattern).
 - [ ] Duplicate detection: If product_name already exists, offer merge/update option instead of rejecting.

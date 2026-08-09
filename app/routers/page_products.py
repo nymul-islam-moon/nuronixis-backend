@@ -43,7 +43,8 @@ def list_my_products(offset: int = 0, limit: int = 20,
     Returns products without cost information.
     """
     products = db.query(models.Product).filter(
-        models.Product.page_id == page.id
+        models.Product.page_id == page.id,
+        models.Product.normalization_status == "ok"
     ).order_by(models.Product.created_at.desc()).offset(offset).limit(limit).all()
 
     return ok(
