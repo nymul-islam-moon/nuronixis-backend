@@ -44,6 +44,7 @@ def list_pending_submissions(offset: int = 0, limit: int = 20, admin: models.Adm
     for u in submissions:
         # Build response data dict from model
         data = schemas.ProductUploadResponse.model_validate(u).model_dump()
+        print(f"[DEBUG] Processing {u.product_name}: status={u.submission_status}", flush=True)
 
         # Calculate estimated tokens/costs if not yet approved
         if u.submission_status in ["submitted_for_review", "under_review"]:
@@ -56,9 +57,11 @@ def list_pending_submissions(offset: int = 0, limit: int = 20, admin: models.Adm
                 data['estimated_tokens'] = estimate['estimated_tokens']
                 data['estimated_cost_usd'] = estimate['estimated_cost_usd']
                 data['estimated_cost_bdt'] = estimate['estimated_cost_bdt']
-                logger.info(f"[ESTIMATE] Upload {u.id}: {estimate['estimated_tokens']} tokens | ${estimate['estimated_cost_usd']:.6f} USD | {estimate['estimated_cost_bdt']:.2f} BDT")
+                print(f"[ESTIMATE OK] {u.product_name}: tokens={estimate['estimated_tokens']}, usd={estimate['estimated_cost_usd']}, bdt={estimate['estimated_cost_bdt']}", flush=True)
+                logger.info(f"[ESTIMATE] {u.product_name}: {estimate['estimated_tokens']} tokens | ${estimate['estimated_cost_usd']:.6f} USD | ৳{estimate['estimated_cost_bdt']:.2f}")
             except Exception as e:
-                logger.warning(f"Failed to estimate tokens for upload {u.id}: {e}")
+                print(f"[ESTIMATE ERROR] {u.id}: {e}", flush=True)
+                logger.error(f"Failed to estimate tokens for upload {u.id}: {e}")
 
         results.append(data)
 
