@@ -2,7 +2,8 @@
 import uuid
 import logging
 from datetime import datetime
-from sqlalchemy.orm import Session, flag_modified
+from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import flag_modified
 from app import models
 
 logger = logging.getLogger(__name__)
