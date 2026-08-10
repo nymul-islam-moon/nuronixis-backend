@@ -151,7 +151,7 @@ def _approve_background(job_id: uuid.UUID, upload_id: uuid.UUID, admin_id: uuid.
 def approve_upload(upload_id: uuid.UUID, req: schemas.ProductUploadApproveRequest,
                    admin: models.Admin = Depends(get_current_admin),
                    db: Session = Depends(get_db),
-                   background_tasks: BackgroundTasks = BackgroundTasks()):
+                   background_tasks: BackgroundTasks = Depends()):
     """Approve a submission for enrichment + embedding + insertion.
 
     Returns job_id for SSE progress tracking.
