@@ -2,7 +2,7 @@
 import uuid
 import logging
 from datetime import datetime
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, flag_modified
 from app import models
 
 logger = logging.getLogger(__name__)
@@ -56,6 +56,7 @@ def update_item_status(db: Session, job_id: uuid.UUID, upload_id: str, status: s
     elif status == "failed":
         job.failed_items += 1
 
+    flag_modified(job, "items_progress")
     db.commit()
     db.refresh(job)
 

@@ -97,19 +97,65 @@ def get_upload_details(upload_id: uuid.UUID, admin: models.Admin = Depends(get_c
     )
 
 
+def _approve_background(job_id: uuid.UUID, upload_id: uuid.UUID, admin_id: uuid.UUID):
+    """Background job: approve and enrich single product."""
+    print(f"[APPROVE BACKGROUND] Starting job {job_id}", flush=True)
+    logger.info(f"[APPROVE BACKGROUND] Starting job {job_id}")
+
+    db = SessionLocal()
+    try:
+        job_tracker_service.mark_job_processing(db, job_id)
+
+        logger.info(f"[APPROVE] Processing upload {upload_id}")
+        upload = product_upload_repo.get_by_id(db, upload_id)
+        if not upload:
+            job_tracker_service.update_item_status(db, job_id, str(upload_id), "failed", "Upload not found")
+            job_tracker_service.mark_job_failed(db, job_id, "Upload not found")
+            return
+
+        # Mark as approved
+        upload.submission_status = "approved"
+        upload.approval_status = "approved"
+        upload.admin_id = admin_id
+        upload.approved_at = datetime.utcnow()
+        db.commit()
+
+        # Start enrichment
+        job_tracker_service.update_item_status(db, job_id, str(upload_id), "processing", "⏳ LLM normalization in progress...")
+        from app.services.product_upload_enrichment import enrich_product_upload
+
+        product = enrich_product_upload(db, upload_id, job_id=job_id)
+
+        if product:
+            logger.info(f"[APPROVE] Enrichment successful for {upload_id}, product_id={product.id}")
+            upload.submission_status = "live"
+            db.commit()
+            job_tracker_service.update_item_status(db, job_id, str(upload_id), "completed", "✅ Enrichment complete & live!")
+            job_tracker_service.mark_job_completed(db, job_id)
+            logger.info(f"[APPROVE] Upload {upload_id} is now LIVE")
+        else:
+            error_msg = "Enrichment returned no product"
+            logger.error(f"[APPROVE] {upload_id}: {error_msg}")
+            job_tracker_service.update_item_status(db, job_id, str(upload_id), "failed", error_msg)
+            job_tracker_service.mark_job_failed(db, job_id, error_msg)
+    except Exception as e:
+        error_msg = f"{type(e).__name__}: {str(e)}"
+        logger.error(f"[APPROVE ERROR] Failed to approve {upload_id}: {error_msg}", exc_info=True)
+        job_tracker_service.update_item_status(db, job_id, str(upload_id), "failed", error_msg)
+        job_tracker_service.mark_job_failed(db, job_id, error_msg)
+    finally:
+        db.close()
+
+
 @router.post("/{upload_id}/approve")
 def approve_upload(upload_id: uuid.UUID, req: schemas.ProductUploadApproveRequest,
                    admin: models.Admin = Depends(get_current_admin),
-                   db: Session = Depends(get_db)):
+                   db: Session = Depends(get_db),
+                   background_tasks: BackgroundTasks = BackgroundTasks()):
     """Approve a submission for enrichment + embedding + insertion.
 
-    Workflow:
-    1. Normalize product (LLM: add synonyms, use cases, keywords)
-    2. Generate embeddings (3 vectors: identity, semantic, full)
-    3. Insert to Product table (product becomes searchable)
-    4. Activate LLM for the page (if first product inserted)
-
-    Status changes: under_review → approved → enriching → live
+    Returns job_id for SSE progress tracking.
+    Enrichment happens in background.
     """
     logger.info(f"[APPROVE] Starting approval for upload {upload_id} by admin {admin.email}")
 
@@ -124,49 +170,18 @@ def approve_upload(upload_id: uuid.UUID, req: schemas.ProductUploadApproveReques
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
                               detail=f"Cannot approve product in '{upload.submission_status}' status")
 
-        # Mark as approved
-        logger.info(f"[APPROVE] Marking {upload_id} as approved")
-        upload.submission_status = "approved"
-        upload.approval_status = "approved"
-        upload.admin_id = admin.id
-        upload.approved_at = datetime.utcnow()
-        db.commit()
-        db.refresh(upload)
+        # Create job tracker for single approval
+        job = job_tracker_service.create_job(db, "admin_approve", upload.page_id, [upload_id], admin.id)
 
-        # Start enrichment immediately
-        from app.services.product_upload_enrichment import enrich_product_upload
-        logger.info(f"[APPROVE] Starting enrichment for {upload_id}")
+        # Start background job
+        background_tasks.add_task(_approve_background, job.id, upload_id, admin.id)
 
-        try:
-            product = enrich_product_upload(db, upload_id)
+        logger.info(f"[APPROVE STARTED] Admin {admin.id} starting job {job.id} for upload {upload_id}")
 
-            if product:
-                logger.info(f"[APPROVE] Enrichment successful for {upload_id}, product_id={product.id}")
-
-                # Update upload status to live
-                upload.submission_status = "live"
-                db.commit()
-                db.refresh(upload)
-
-                logger.info(f"[APPROVE] Upload {upload_id} is now LIVE")
-                return ok(
-                    schemas.ProductUploadResponse.model_validate(upload),
-                    f"✅ Approved & enriched! Product is live and searchable."
-                )
-            else:
-                logger.error(f"[APPROVE] Enrichment returned None for upload {upload_id}")
-                return ok(
-                    schemas.ProductUploadResponse.model_validate(upload),
-                    "⚠️ Approved but enrichment failed. Check logs."
-                )
-        except Exception as e:
-            logger.error(f"[APPROVE] Enrichment error for upload {upload_id}: {type(e).__name__}: {e}", exc_info=True)
-            upload.submission_status = "approved"  # Stay approved, enrichment can retry
-            db.commit()
-            return ok(
-                schemas.ProductUploadResponse.model_validate(upload),
-                f"⚠️ Approved but enrichment failed: {str(e)}"
-            )
+        return ok(
+            {"job_id": str(job.id)},
+            f"✅ Approval started! Track progress via SSE."
+        )
     except HTTPException:
         raise
     except Exception as e:
