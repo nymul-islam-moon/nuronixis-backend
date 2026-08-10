@@ -11,82 +11,13 @@ class AdminLogin(BaseModel):
     password: str
 
 
-class CustomerLogin(BaseModel):
-    email: str
-    password: str
-
-
-class CustomerCreate(BaseModel):
-    email: str
-    password: str
-    name: str
-    phone: Optional[str] = None
-
-    @field_validator("email")
-    @classmethod
-    def _email(cls, v):
-        v = (v or "").strip()
-        if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", v):
-            raise ValueError("must be a valid email address")
-        return v
-
-    @field_validator("password")
-    @classmethod
-    def _password(cls, v):
-        if not v or len(v) < 6:
-            raise ValueError("must be at least 6 characters long")
-        return v
-
-    @field_validator("name")
-    @classmethod
-    def _name(cls, v):
-        if not v or not v.strip():
-            raise ValueError("name must not be empty")
-        return v.strip()
-
-
-class CustomerUpdate(BaseModel):
-    name: Optional[str] = None
-    email: Optional[str] = None
-    phone: Optional[str] = None
-
-    @field_validator("email")
-    @classmethod
-    def _email(cls, v):
-        if v is None:
-            return v
-        v = v.strip()
-        if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", v):
-            raise ValueError("must be a valid email address")
-        return v
-
-    @field_validator("name")
-    @classmethod
-    def _name(cls, v):
-        if v is None:
-            return v
-        if not v.strip():
-            raise ValueError("name must not be empty")
-        return v.strip()
-
-
 class PageCreate(BaseModel):
-    """Page registration — no Meta credentials required. Meta is connected
-    separately via PATCH /admin/pages/{id}/meta. page_name is auto-populated
-    from Meta on connection.
-
-    Both page_username and page_password are admin-supplied. Username must
-    be unique across all pages."""
+    """Page registration — admin-supplied credentials only.
+    Business profile is set separately by page owner after login.
+    Meta is connected separately via POST /admin/pages/{id}/meta.
+    page_name is auto-populated from Meta on connection."""
     page_username: str
     page_password: str
-    # Optional business profile fields — seeded into BusinessProfile at registration
-    business_address: Optional[str] = None
-    delivery_charge_default: Optional[float] = None
-    delivery_area_overrides: Optional[list] = None
-    max_delivery_days: Optional[int] = None
-    return_policy: Optional[str] = None
-    cod_enabled: Optional[bool] = None
-    accepted_payment_methods: Optional[list] = None
 
     @field_validator("page_username", "page_password")
     @classmethod
@@ -94,6 +25,32 @@ class PageCreate(BaseModel):
         if not v or not v.strip():
             raise ValueError("field must not be empty")
         return v.strip()
+
+
+class BusinessProfileUpdate(BaseModel):
+    """Page owner updates their business profile.
+    All fields are required for profile to be marked complete."""
+    business_address: str
+    delivery_charge_default: float
+    max_delivery_days: int
+    return_policy: str
+    cod_enabled: bool
+    accepted_payment_methods: list  # [{"method": "bkash", "number": "017..."}, ...]
+    delivery_area_overrides: Optional[list] = None  # Optional area-specific overrides
+
+    @field_validator("business_address", "return_policy")
+    @classmethod
+    def _not_blank(cls, v):
+        if not v or not str(v).strip():
+            raise ValueError("field must not be empty")
+        return v
+
+    @field_validator("delivery_charge_default", "max_delivery_days")
+    @classmethod
+    def _positive(cls, v):
+        if v <= 0:
+            raise ValueError("must be greater than 0")
+        return v
 
 
 class PageMetaConnect(BaseModel):
@@ -133,7 +90,7 @@ class SendMessage(BaseModel):
 
 class ProductResponse(BaseModel):
     id: uuid.UUID
-    customer_id: uuid.UUID
+    page_id: uuid.UUID
     product_name: str
     category: str
     price: Decimal
@@ -172,7 +129,7 @@ class PriceStockUpdate(BaseModel):
 
 class UploadJobResponse(BaseModel):
     id: uuid.UUID
-    customer_id: uuid.UUID
+    page_id: uuid.UUID
     status: str
     total: int
     processed: int
@@ -230,31 +187,6 @@ class UploadValidationErrorResponse(BaseModel):
     errors: list[RowError]
 
 
-# --- /api/settings — System/Service Control ---
-class SettingsUpdate(BaseModel):
-    system_active: Optional[bool] = None
-    timezone: Optional[str] = None
-    weekly_schedule: Optional[dict] = None  # {"monday": {"start": "09:00", "end": "21:00"}, ...}
-    enable_ai_responses: Optional[bool] = None
-    enable_webhook: Optional[bool] = None
-    response_timeout_seconds: Optional[int] = None
-    max_daily_messages_per_customer: Optional[int] = None
-    language_preference: Optional[str] = None
-
-
-class SettingsResponse(BaseModel):
-    system_active: bool
-    timezone: str
-    weekly_schedule: dict
-    enable_ai_responses: bool
-    enable_webhook: bool
-    response_timeout_seconds: int
-    max_daily_messages_per_customer: Optional[int] = None
-    language_preference: Optional[str] = None
-
-    model_config = {"from_attributes": True}
-
-
 # --- /page/business-info — single source of truth for anything a customer asks ---
 class BusinessInfoUpdate(BaseModel):
     """Operator-editable fields. Send only what you want to change.
@@ -283,3 +215,55 @@ class BusinessInfoResponse(BaseModel):
     catalog_summary_en: Optional[str] = None
 
     model_config = {"from_attributes": True}
+
+
+class ProductUploadCreate(BaseModel):
+    """Page owner submits sparse product data for validation."""
+    product_name: str  # required
+    post_link: str  # required
+    category: Optional[str] = None
+    description: Optional[str] = None
+    price: Optional[float] = None
+    discount_price: Optional[float] = None
+    stock: Optional[int] = None
+    attributes: Optional[dict] = None
+
+
+class ProductUploadResponse(BaseModel):
+    """Upload request status with validation results."""
+    id: uuid.UUID
+    page_id: uuid.UUID
+    product_name: str
+    category: Optional[str]
+    description: Optional[str]
+    price: Optional[float]
+    discount_price: Optional[float] = None
+    stock: Optional[int]
+    post_link: str
+    is_valid: bool
+    validation_errors: list = []
+    submission_status: str  # draft | submitted_for_review | under_review | approved | rejected | enriching | live
+    approval_status: str  # pending | approved | rejected
+    rejection_reason: Optional[str] = None  # Why admin rejected
+    enrichment_status: str  # pending | processing | done | failed
+    cost_usd: Optional[float] = 0  # Actual cost (after approval)
+    cost_bdt: Optional[float] = 0  # Actual cost in BDT (after approval)
+    tokens_input: Optional[int] = 0  # Actual input tokens (after approval)
+    tokens_output: Optional[int] = 0  # Actual output tokens (after approval)
+    estimated_tokens: Optional[int] = 0  # Estimated total tokens (before approval)
+    estimated_cost_usd: Optional[float] = 0  # Estimated cost in USD
+    estimated_cost_bdt: Optional[float] = 0  # Estimated cost in BDT
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class ProductUploadApproveRequest(BaseModel):
+    """Admin approves an upload for enrichment."""
+    pass
+
+
+class ProductUploadRejectRequest(BaseModel):
+    """Admin rejects an upload with feedback."""
+    rejection_reason: str

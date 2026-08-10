@@ -23,36 +23,10 @@ class Admin(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
-class Customer(Base):
-    __tablename__ = "customers"
-
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
-
-    # Authentication
-    email = Column(String, unique=True, index=True, nullable=False)
-    password = Column(String, nullable=False)
-
-    # Contact info — a customer is a person; business info lives on their pages
-    name = Column(String, nullable=False)
-    phone = Column(String, nullable=True)
-
-    # Admin can activate/deactivate — a deactivated customer cannot log in.
-    # NOTE: Because Base.metadata.create_all() only creates missing tables,
-    # adding this column to an existing customers table requires DROP TABLE
-    # customers CASCADE in dev (see CLAUDE.md).
-    is_active = Column(Boolean, default=True, nullable=False)
-
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
-
-    pages = relationship("Page", back_populates="customer")
-
-
 class Page(Base):
     __tablename__ = "pages"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
-    customer_id = Column(UUID(as_uuid=True), ForeignKey("customers.id"), nullable=False, index=True)
 
     # page_name is set from Meta on connect; null before that
     page_name = Column(String, nullable=True)
@@ -75,16 +49,12 @@ class Page(Base):
     is_meta_connected = Column(Boolean, default=False)
     meta_connection_verified_at = Column(DateTime, nullable=True)
 
-    # LLM status — toggled by admin and by the midnight sweep
-    llm_enabled = Column(Boolean, default=False, index=True)
-
-    # Page active status
-    is_active = Column(Boolean, default=True)
+    # LLM status — toggled by admin only
+    llm_enabled = Column(Boolean, default=True, index=True)
 
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
-    customer = relationship("Customer", back_populates="pages")
     business_profile = relationship("BusinessProfile", back_populates="page", uselist=False)
 
 
@@ -311,6 +281,10 @@ class Product(Base):
     # Optimistic locking for concurrent stock updates (replaces pessimistic locking)
     version = Column(Integer, default=0)                # incremented on each update
 
+    # Cost tracking (LLM enrichment + embeddings) — admin-only visibility
+    cost_usd = Column(Numeric(12, 6), nullable=True, default=0)  # LLM + embedding cost in USD
+    cost_bdt = Column(Numeric(12, 4), nullable=True, default=0)  # LLM + embedding cost in BDT
+
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -476,8 +450,7 @@ class OrderItem(Base):
 
 
 class UploadJob(Base):
-    """One row per CSV upload. Scoped to a Page — the owning customer is
-    reachable via page.customer_id and does not need to be denormalized here."""
+    """One row per CSV upload. Scoped to a Page."""
     __tablename__ = "upload_jobs"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
@@ -489,6 +462,8 @@ class UploadJob(Base):
     failed = Column(Integer, default=0)                 # rows sent to failed_products
     error = Column(Text, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
+
+    page = relationship("Page")
 
 
 class FailedProduct(Base):
@@ -511,3 +486,97 @@ class FailedProduct(Base):
     llm_model_attempted = Column(String, nullable=True)
 
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
+
+
+class ProductUpload(Base):
+    """Product upload request awaiting admin approval.
+
+    Workflow: page owner submits CSV with product data → server validates →
+    saved here → admin reviews → approves → triggers enrichment + embedding.
+    """
+    __tablename__ = "product_uploads"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    page_id = Column(UUID(as_uuid=True), ForeignKey("pages.id", ondelete="CASCADE"),
+                     nullable=False, index=True)
+
+    # Raw product data (sparse input from page owner)
+    product_name = Column(Text, nullable=False, index=True)
+    category = Column(Text, nullable=True)
+    description = Column(Text, nullable=True)
+    price = Column(Numeric, nullable=True)
+    discount_price = Column(Numeric, nullable=True)
+    stock = Column(Integer, nullable=True)
+    post_link = Column(Text, nullable=False)
+    attributes = Column(JSONB, default=dict)
+
+    # Validation status
+    validation_errors = Column(JSONB, default=list)  # [{field, error}]
+    is_valid = Column(Boolean, default=False, index=True)
+
+    # Submission workflow
+    submission_status = Column(String, default="draft", index=True)
+    # draft → submitted_for_review → under_review → (approved | rejected) → enriching → live
+    rejection_reason = Column(Text, nullable=True)  # Why admin rejected
+    rejected_at = Column(DateTime, nullable=True)
+
+    # Admin approval
+    approval_status = Column(String, default="pending", index=True)  # pending | approved | rejected
+    admin_id = Column(UUID(as_uuid=True), ForeignKey("admins.id"), nullable=True)
+    approved_at = Column(DateTime, nullable=True)
+
+    # Enrichment status (after approval)
+    enrichment_status = Column(String, default="pending", index=True)  # pending | processing | done | failed
+    enriched_metadata = Column(JSONB, nullable=True)  # {synonyms_bn, synonyms_en, synonyms_banglish, use_cases, keywords}
+
+    # Embeddings (after enrichment)
+    vec_identity = Column(Vector(EMBEDDING_DIM), nullable=True)
+    vec_semantic = Column(Vector(EMBEDDING_DIM), nullable=True)
+    vec_full = Column(Vector(EMBEDDING_DIM), nullable=True)
+
+    # Link to final product
+    final_product_id = Column(UUID(as_uuid=True), ForeignKey("products.id"), nullable=True)
+
+    # Cost tracking (LLM normalization + embeddings)
+    cost_usd = Column(Numeric(12, 6), nullable=True, default=0)
+    cost_bdt = Column(Numeric(12, 4), nullable=True, default=0)
+    tokens_input = Column(Integer, nullable=True, default=0)  # LLM input tokens
+    tokens_output = Column(Integer, nullable=True, default=0)  # LLM output tokens
+
+    # Tracking
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class JobTracker(Base):
+    """Tracks bulk submission/approval jobs for real-time progress tracking via SSE.
+
+    Job types:
+    - page_submit: page owner submitting products for admin review
+    - admin_approve: admin approving products for enrichment + embedding
+
+    Status: pending → processing → completed (failed is also terminal)
+    """
+    __tablename__ = "job_trackers"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    job_type = Column(String, nullable=False, index=True)  # page_submit | admin_approve
+    page_id = Column(UUID(as_uuid=True), ForeignKey("pages.id", ondelete="CASCADE"),
+                     nullable=False, index=True)
+    admin_id = Column(UUID(as_uuid=True), ForeignKey("admins.id", ondelete="SET NULL"),
+                      nullable=True, index=True)
+
+    status = Column(String, default="pending", nullable=False, index=True)  # pending | processing | completed | failed
+    total_items = Column(Integer, nullable=False)
+    processed_items = Column(Integer, default=0, nullable=False)
+    failed_items = Column(Integer, default=0, nullable=False)
+
+    # Progress tracking per item: [{"upload_id": "...", "product_name": "...", "status": "pending|processing|completed|failed", "message": "..."}]
+    items_progress = Column(JSONB, default=list, nullable=False)
+
+    # Error details if job failed
+    error_message = Column(Text, nullable=True)
+
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    completed_at = Column(DateTime, nullable=True)

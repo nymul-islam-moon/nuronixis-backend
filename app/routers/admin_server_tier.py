@@ -11,7 +11,7 @@ from app.services_admin import server_tier_service
 from app.api_response import ApiResponse, ok, paginated
 from app.system_log import system_log
 
-router = APIRouter(prefix="/admin/server-access-tiers", tags=["admin:server-access-tiers"])
+router = APIRouter(prefix="/api/admin/server-access-tiers", tags=["admin:server-access-tiers"])
 _ADMIN = auth.get_current_admin
 
 

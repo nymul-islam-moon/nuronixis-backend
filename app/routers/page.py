@@ -25,7 +25,7 @@ from app.api_response import ApiResponse, ok, paginated
 from app.repositories import page_operator_repo
 
 
-router = APIRouter(prefix="/page", tags=["page"])
+router = APIRouter(prefix="/api/page", tags=["page"])
 
 
 ORDER_CONFIRMED_REPLY = (
@@ -64,32 +64,15 @@ def _business_info_payload(bp: models.BusinessProfile) -> dict:
 
 
 # ==================== AUTH ====================
-@router.post("/login")
-def page_login(credentials: schemas.PageLogin, db: Session = Depends(get_db)):
-    page = page_operator_repo.get_page_by_username(db, credentials.page_username)
-    if not page or not auth.verify_password(credentials.page_password, page.page_password_hash):
-        system_log("page_login", result="fail", page_username=credentials.page_username, reason="bad_credentials")  # SYSTEM_LOG
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid username or password.")
-    if not page.is_active:
-        system_log("page_login", result="fail", page_username=credentials.page_username, reason="deactivated")  # SYSTEM_LOG
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Page is deactivated. Contact admin.")
-    cache.clear_page_cache(str(page.id))
-    access_token = auth.create_access_token({"page_id": str(page.id), "type": "page"})
-    system_log("page_login", result="success", page_id=str(page.id), page_username=page.page_username)  # SYSTEM_LOG
-    return ok({"access_token": access_token, "token_type": "bearer"}, "Login successful.")
-
-
 @router.get("/me")
 def page_me(page: models.Page = Depends(auth.get_current_page)):
     return ok(
         {
             "id": page.id,
-            "customer_id": page.customer_id,
             "page_name": page.page_name,
             "page_username": page.page_username,
             "meta_page_id": page.meta_page_id,
             "is_meta_connected": page.is_meta_connected,
-            "is_active": page.is_active,
             "llm_enabled": page.llm_enabled,
             "created_at": page.created_at,
         },
@@ -97,36 +80,19 @@ def page_me(page: models.Page = Depends(auth.get_current_page)):
     )
 
 
-# ==================== MY ACCOUNT (SKU balances + costs) ====================
+# ==================== MY ACCOUNT ====================
 @router.get("/me/account", response_model=ApiResponse)
 def my_account(page: models.Page = Depends(auth.get_current_page),
                db: Session = Depends(get_db)):
-    """Page-owner dashboard — server tier + product slots used/remaining +
-    message balance + catalog status. See blueprint section 7 (Page Account)."""
-    from app.services_admin import page_account_service
-    from app.repositories import cost_log_repo, purchase_repo
-    acc = page_account_service.get_or_ensure(db, page.id)
-    page_account_service.refresh_status(acc)
-    db.commit()
-    payload = page_account_service.as_out_dict(acc)
-    payload["server_tier"] = None
-    if acc.server_tier:
-        payload["server_tier"] = {
-            "id": acc.server_tier.id,
-            "code": acc.server_tier.code,
-            "display_name": acc.server_tier.display_name,
-            "catalog_max": acc.server_tier.catalog_max,
-            "price_cents": acc.server_tier.price_cents,
-        }
-    payload["costs"] = cost_log_repo.sum_for_page(db, page.id)
-    payload["recent_purchases"] = [
-        {"id": p.id, "sku_type": p.sku_type, "amount_paid_cents": p.amount_paid_cents,
-         "granted_product_slots": p.granted_product_slots,
-         "granted_messages": p.granted_messages,
-         "granted_server_days": p.granted_server_days,
-         "created_at": p.created_at}
-        for p in purchase_repo.list_for_page(db, page.id, 0, 10)
-    ]
+    """Page-owner account information."""
+    payload = {
+        "page_id": str(page.id),
+        "page_name": page.page_name,
+        "page_username": page.page_username,
+        "page_description": page.page_description,
+        "llm_enabled": page.llm_enabled,
+        "is_meta_connected": page.is_meta_connected,
+    }
     return ok(payload, "Account overview retrieved.")
 
 

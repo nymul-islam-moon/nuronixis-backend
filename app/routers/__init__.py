@@ -6,10 +6,9 @@ No business logic here, just:
 - Call service
 - Return HTTP response
 
-Three tiers of endpoints:
-- /admin/* — Admin operations (customer management, Meta verification, dev tools)
-- /admin-test/* — Testing & QA utilities (product testing, search validation)
-- /api/* — Customer/public endpoints (login, products, search, orders, etc.)
+Two tiers of endpoints:
+- /admin/* — Admin operations (Page management, Meta verification, product review, dev tools)
+- /page/* — Page operator endpoints (page dashboard, product submission, orders)
 """
 
 from .admin import router as admin_router

@@ -14,19 +14,13 @@ ALGORITHM = os.getenv("ALGORITHM", "HS256")
 ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", 1440))
 
 # Two SEPARATE bearer schemes so the Swagger docs (/docs) show two independent
-# "Authorize" slots — one for the admin token, one for the customer token.
-# Admin and customer are different tables / accounts / tokens.
+# "Authorize" slots — one for the admin token, one for the page token.
 admin_scheme = HTTPBearer(
     auto_error=False,
     scheme_name="AdminBearer",
     description="Admin JWT — get it from POST /authorize/login",
 )
-customer_scheme = HTTPBearer(
-    auto_error=False,
-    scheme_name="CustomerBearer",
-    description="Customer JWT — get it from POST /api/login",
-)
-# Third scheme: per-page operator login (issued by POST /page/login).
+# Page operator login (issued by POST /page/login).
 page_scheme = HTTPBearer(
     bearerFormat="JWT",
     scheme_name="PageBearer",
@@ -90,17 +84,6 @@ def get_current_admin(
     return admin
 
 
-def get_current_customer(
-    credentials: HTTPAuthorizationCredentials = Depends(customer_scheme),
-    db: Session = Depends(get_db),
-) -> models.Customer:
-    payload = _payload_from_credentials(credentials, "customer")
-    customer = db.query(models.Customer).filter(models.Customer.email == payload.get("email")).first()
-    if not customer:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Customer not found")
-    return customer
-
-
 def get_current_page(
     token: HTTPAuthorizationCredentials = Depends(page_scheme),
     db: Session = Depends(get_db),
@@ -116,6 +99,4 @@ def get_current_page(
     page = db.query(models.Page).filter(models.Page.id == page_uuid).first()
     if not page:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Page not found")
-    if not page.is_active:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Page is inactive")
     return page

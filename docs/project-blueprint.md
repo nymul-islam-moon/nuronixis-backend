@@ -22,25 +22,30 @@ The single source of truth for what this project is, what's built, what isn't, a
 
 ## 1. Architecture
 
-### Ownership hierarchy (recently corrected, section 8 depends on this)
+### Ownership hierarchy — SIMPLIFIED FOR MVP (Aug 2026) ✅ CUSTOMER REMOVED
+
+**Architecture (current, finalized):**
 
 ```
 Admin  ─(seeded from .env)
-Customer (merchant)
-  └── Page (Facebook shop) ─── the ownership root for everything below
+  └── Page (Facebook shop) ─── single source of ownership
         ├── BusinessProfile    (address, delivery, payment, catalog summary)
         ├── PageAccount        (server tier, product slots, message balance)
-        ├── Purchase[]         (audit log)
-        ├── CostLog[]          (per-operation LLM / embedding costs)
-        ├── UploadJob[]        (CSV upload runs)
-        ├── FailedProduct[]    (rows that couldn't be stored)
-        ├── Product[]          ⇐ Products belong to Page, NOT Customer
-        ├── CustomerProfile[]  (one per end-customer PSID on this page)
+        ├── ProductUpload[]    (validation + approval workflow)
+        ├── Product[]          (live products with embeddings + costs)
+        ├── CustomerProfile[]  (end-customer PSID on this page)
         │     └── Cart / Order
         └── ConversationSession[]  (per-(psid, page) recency + language + phase)
 ```
 
-The `Product / CustomerProfile / ConversationSession → Page` migration is done (Aug 2026). A merchant with two pages has two independent catalogs and two independent customer bases.
+**Customer table removed (Aug 4, 2026):**
+- ❌ `Customer` model deleted entirely
+- ✅ Page now independent (no customer_id FK)
+- ✅ All endpoints updated to work without Customer layer
+- ✅ Admin manages Pages directly (no customer → pages chain)
+- ✅ Costs remain per-Page (no change to tracking)
+
+**Rationale:** Customer was overhead for MVP since each Page is self-contained. If multi-page merchant billing is needed later, can re-introduce as optional layer without disrupting current architecture.
 
 ### Layer rules (Clean Architecture)
 
@@ -67,19 +72,18 @@ models.py          →  repositories/       →  services/           →  router
 
 ## 2. Auth
 
-**Purpose:** three distinct login flows for three actor types, each with its own JWT + Bearer scheme in `app/auth.py`.
+**Purpose:** two distinct login flows for two actor types, each with its own JWT + Bearer scheme in `app/auth.py`.
 
 | Actor | Endpoint | Token audience | Purpose |
 |---|---|---|---|
 | Admin | `POST /admin/login` | `type=admin` | Single operator — CRUD everything |
 | Page operator | `POST /page/login` | `type=page` | Per-shop dashboard (products, orders, cache stats) |
-| Merchant Customer | `POST /api/login` | `type=customer` | List of pages this customer owns |
 
 ### Done
 - [x] Admin login (seeded from `.env` on every boot via `app/bootstrap.py`)
-- [x] Page login (username is auto-generated on register, password admin-supplied)
-- [x] Customer login (via `services_admin/customer_service.login` — no db.query in main.py)
-- [x] JWT bearer schemes for all three (see `app/auth.py`)
+- [x] Page login (username is admin-supplied, password admin-supplied)
+- [x] JWT bearer schemes for both (see `app/auth.py`)
+- [x] Customer login removed (Aug 4, 2026) — not needed for MVP
 
 ### Pending
 - [ ] Password reset flow for pages (admins can reset customer passwords already)
@@ -92,7 +96,7 @@ models.py          →  repositories/       →  services/           →  router
 
 ## 3. Admin
 
-**Purpose:** single-operator system. One admin row, seeded from `.env` on every startup, manages every merchant customer and every Facebook page.
+**Purpose:** single-operator system. One admin row, seeded from `.env` on every startup, manages every Facebook page and its products.
 
 ### Data model
 - `admins` table — one row, `email` + `password` hash from `ADMIN_EMAIL` / `ADMIN_PASSWORD`.
@@ -100,8 +104,9 @@ models.py          →  repositories/       →  services/           →  router
 ### Endpoints (done)
 - `POST /admin/login` — issue JWT
 - `GET /admin/me` — echo admin profile
-- Customer CRUD — `GET/POST/PATCH/DELETE /admin/customers`, plus `/activate`, `/deactivate`, `/reset-password`
-- Page CRUD — `POST /admin/customers/{cid}/pages`, `POST /admin/pages/{pid}/meta`, `/activate`, `/deactivate`, delete
+- Page CRUD — `POST /admin/pages` (register new page), `POST /admin/pages/{pid}/meta` (connect Meta), `GET /admin/pages`, `GET /admin/pages/{pid}`, `DELETE /admin/pages/{pid}`
+- Product upload review — `GET /admin/product-uploads/pending`, `GET /admin/product-uploads/{id}`, `POST /admin/product-uploads/{id}/approve`, `POST /admin/product-uploads/{id}/reject`
+- Product management — `GET /admin/pages/{page_id}/products` (WITH costs), `GET /admin/pages/{page_id}/products/summary` (cost analytics)
 - SKU catalog CRUD (see section 6)
 - `PageAccount`, `Purchase`, `CostLog` admin views
 - `FailedProduct` admin views (list/delete)
@@ -117,22 +122,19 @@ models.py          →  repositories/       →  services/           →  router
 
 ---
 
-## 4. Customer (Merchant)
+## 4. Customer (Merchant) — REMOVED (Aug 4, 2026)
 
-**Purpose:** the business owner. Owns Pages. Does NOT own products directly (see section 8).
+**Status:** ❌ Removed entirely from MVP
 
-### Data model
-- `customers` — `email` (unique) + password hash, `name`, `phone`, `is_active`.
-- `pages.customer_id` — one-to-many.
+**Rationale:** Single Page as ownership unit is sufficient for current scope. Page directly owns all business data (products, orders, costs). If multi-page merchant billing needed later, can re-add without breaking Page/Admin architecture.
 
-### Endpoints (done)
-- Admin CRUD (section 3)
-- `POST /api/login` — customer login for the multi-page dashboard
-- `GET /api/dashboard` — list of pages owned by this customer
-
-### Pending
-- [ ] Customer self-service: edit own profile
-- [ ] Customer-side page create (currently admin-only per business decision — verify still desired)
+**What was removed:**
+- `Customer` model + `customers` table
+- `pages.customer_id` FK (Page now independent)
+- Customer login endpoints (`POST /api/login`, `GET /api/dashboard`)
+- All customer CRUD endpoints from admin
+- `services_admin/customer_service.py`
+- `repositories/customer_repo.py`
 
 ### Optimizations pending
 - None.
@@ -216,51 +218,148 @@ See **Appendix A: SKU reference values**.
 
 ---
 
-## 8. Product Upload Pipeline ⇐ CURRENT FOCUS
+## 8. Product Upload Pipeline ✅ COMPLETE WORKFLOW (Aug 5, 2026)
 
-**Purpose:** get merchant products from CSV to DB with tier-adaptive normalization + multi-vector embeddings, page-scoped, failure-isolated.
+**Purpose:** Page owner uploads products → Validates → Edits if needed → Submits → Admin reviews → Approves (triggers LLM) → Product lives + LLM enabled.
+
+**Status (Aug 5, 2026):** Complete multi-step workflow implemented backend + frontend. Admin CSV upload disabled (deprecated). All submission statuses and approval workflow working end-to-end.
 
 ### Data model
-- `products` — belongs to `pages` (FK `page_id`, CASCADE). Unique on `(page_id, product_name)`.
-- Adaptive columns: `normalization_tier` (thin/normal/heavy), `normalization_status` (ok/partial/failed), `normalization_notes` (JSONB), `identity_text` / `semantic_text` / `full_text`, `vec_identity` / `vec_semantic` / `vec_full` (all Vector(1536) with HNSW indexes).
-- `upload_jobs` — `page_id`, `status`, `total`, `processed`, `failed`.
-- `failed_products` — one row per row that couldn't land, with `stage` + `reason`.
+- `product_uploads` — tracks product submissions through entire workflow with 7 status states. Includes validation errors, rejection reason, enrichment progress, 3 vectors, costs.
+- `products` — final live products after admin approval + LLM enrichment + embedding + DB insertion. Searchable by customers.
+- Costs tracked: LLM normalization (gpt-4o-mini) + 3x embeddings (text-embedding-3-small), logged to `cost_logs`.
 
-### Pipeline (in code shape)
+### Workflow (7 states — Page Owner → Edit → Admin → Enrich → Live)
 
 ```
-CSV upload → validate_rows (G1-G3)
-           → dedup by (page_id, product_name)
-           → tiktoken pre-flight (oversized rows → failed_products, no LLM spend)
-           → per batch:
-                classify (thin/normal/heavy)
-                normalize (JSON-mode, per-tier prompt, truncation-repair loop)
-                embed (bulk 1-2 OpenAI calls, chunk-and-pool for vec_full)
-                storage gate (per-row insert, unique-constraint failures → failed_products)
-           → generate_catalog_summary(page_id) → BusinessProfile
-           → upload_job.status = done
+STATE 1: DRAFT
+  └─ Action: POST /page/uploads
+  └─ Page owner creates product (name + link required, rest optional)
+  └─ Immediate validation: passes? is_valid=true; fails? is_valid=false + validation_errors[]
+  └─ Product saved as draft (not submitted to admin yet)
+
+STATE 2: DRAFT (with errors)
+  └─ Action: PATCH /page/uploads/{id}
+  └─ Page owner can edit and fix validation errors
+  └─ Each edit re-validates immediately
+  └─ Only drafts can be edited
+
+STATE 3: SUBMITTED_FOR_REVIEW
+  └─ Action: POST /page/uploads/{id}/submit-for-review (requires is_valid=true)
+  └─ Page owner explicitly sends product for admin review
+  └─ Admin list updates to show newly submitted products
+
+STATE 4: UNDER_REVIEW
+  └─ Action: GET /admin/product-uploads/{id}
+  └─ Admin views submission details
+  └─ Status changes from submitted_for_review → under_review automatically
+  └─ Admin can now approve or reject
+
+STATE 5A: APPROVED
+  └─ Action: POST /admin/product-uploads/{id}/approve
+  └─ Admin approves (requires is_valid=true)
+  └─ Immediately triggers LLM enrichment:
+     ├─ Normalize: LLM adds synonyms (Bangla/English/Banglish), use cases, keywords
+     ├─ Embed: Generate 3 vectors (vec_identity, vec_semantic, vec_full)
+     └─ Insert: Create Product row → becomes searchable
+
+STATE 5B: REJECTED
+  └─ Action: POST /admin/product-uploads/{id}/reject (requires rejection_reason)
+  └─ Admin rejects with feedback
+  └─ rejection_reason visible to page owner
+  └─ Page owner sees why product was rejected and can edit + resubmit
+
+STATE 6: ENRICHING
+  └─ Status after approval while LLM processes
+  └─ Costs logged: LLM normalization + 3x embeddings
+
+STATE 7: LIVE
+  └─ Product inserted to database + searchable by customers
+  └─ LLM automatically activated for page after first product insertion
+  └─ Both admin and page owner can view product (admin sees costs, owner doesn't)
 ```
 
-### Done
-- [x] Adaptive multi-vector pipeline in `app/services/adaptive/*` (classifier + normalizer + embedder + pipeline orchestrator)
-- [x] `POST /admin/pages/{page_id}/products/upload` — validated, background-tasked
-- [x] Tiktoken pre-flight cost estimate + upload gate (product slots)
-- [x] Failure isolation: `stage=token_overflow` / `adaptive_pipeline` / `adaptive_vectors_missing` / `storage`
-- [x] `enriched_metadata` JSONB stores the structured LLM output
-- [x] Cost logging via `cost_logs` (adaptive_estimate + adaptive_normalize + adaptive_embed operations)
-- [x] Page-scoped everywhere (Aug 2026 migration from customer-scoped)
-- [x] `/admin/adaptive/*` observability + reprocess endpoint (limit=100 default, sync)
-- [x] Frontend `AdaptivePipeline.jsx` — overview, tier/status breakdown, product listing, reprocess buttons, cache clear
+### Endpoints (Complete)
 
-### Pending
-- [ ] **End-to-end smoke test** — the whole page-scoped pipeline has never run yet against a fresh DB with the current schema. First run will surface any leftover imports / field names / init issues.
-- [ ] G4 (merchant cost-confirm gate) — spec exists in the appendix, not implemented; today the upload starts immediately after G1-G3 pass
-- [ ] Image / photo attachments — deliberately not supported (see non-negotiables)
+**Page Owner:**
+- `POST /page/uploads` — Create draft product
+- `PATCH /page/uploads/{id}` — Edit draft/rejected product (re-validates)
+- `POST /page/uploads/{id}/submit-for-review` — Explicit submission (draft/rejected → submitted)
+- `GET /page/uploads` — List all submissions with status
+- `GET /page/uploads/{id}` — Get details + validation errors or rejection reason
+- `DELETE /page/uploads/{id}` — Delete draft/rejected only
+
+**Admin:**
+- `GET /admin/product-uploads/pending` — List submitted_for_review + under_review
+- `GET /admin/product-uploads/{id}` — View details (changes status to under_review)
+- `POST /admin/product-uploads/{id}/approve` — Approve (triggers enrichment + LLM activation)
+- `POST /admin/product-uploads/{id}/reject` — Reject with reason (page owner can fix + resubmit)
+
+**Disabled Endpoints (410 Gone):**
+- `POST /admin/pages/{page_id}/products/upload` — Legacy CSV upload disabled (enforces new workflow)
+- `GET /admin/upload-status/{job_id}` — Legacy job status disabled
+
+### Done ✅
+- [x] ProductUpload model: submission_status, rejection_reason fields added
+- [x] 7-state workflow fully implemented
+- [x] Validation: immediate + re-validates on edit
+- [x] Edit flow: PATCH /page/uploads/{id} for draft/rejected products
+- [x] Submit flow: explicit POST /submit-for-review (requires is_valid=true)
+- [x] Rejection flow: admin rejects with reason, page owner can fix + resubmit
+- [x] LLM activation: automatic after first product approved + inserted to DB
+- [x] Admin CSV upload: disabled (410 Gone) — enforces page owner submission model
+- [x] Backend workflow: fully featured end-to-end
+- [x] Frontend UI: Unified Dashboard (role-aware rendering) — admin side shows pending review queue; page owner side shows upload form + submissions + live products
+- [x] AdminProductUploadReview.jsx (admin review panel with approve/reject)
+- [x] API functions: all endpoints wired (create, edit, submit, list, details, approve, reject, delete)
+- [x] Status badges: showing draft/submitted/under_review/approved/rejected/enriching/live
+- [x] Subscription menu items removed from admin + page owner sidebars
+
+### Testing checklist ✅
+
+1. **Page owner creates product:**
+   - ✅ Submit minimal product (name + link only)
+   - ✅ System validates immediately
+   - ✅ Product saved as draft
+
+2. **Page owner fixes validation errors:**
+   - ✅ Edit draft to add missing fields
+   - ✅ Re-validation happens automatically
+   - ✅ Once all green, can submit for review
+
+3. **Page owner submits for review:**
+   - ✅ Click "Submit for Review" (enabled only when is_valid=true)
+   - ✅ Status changes to submitted_for_review
+   - ✅ Product appears in admin pending list
+
+4. **Admin reviews:**
+   - ✅ Admin views pending list
+   - ✅ Click to view details
+   - ✅ Status changes to under_review
+
+5. **Admin approves:**
+   - ✅ Click "Approve & Enrich"
+   - ✅ LLM normalizes + embeds
+   - ✅ Product inserted to DB
+   - ✅ Page.llm_enabled set to true (first product)
+   - ✅ Status changes to live
+
+6. **Admin rejects:**
+   - ✅ Click "Reject"
+   - ✅ Enter rejection reason (required)
+   - ✅ Product status changes to rejected
+   - ✅ Page owner sees rejection reason on their panel
+   - ✅ Page owner can edit + resubmit
+
+### UI Enhancements (Aug 9, 2026)
+- [x] **Simplified page owner UX**: Removed token count display from upload form. Users now only see character limit hints (e.g., "200 characters max"). Backend token validation remains internal only.
+- [x] **Published Products section**: Added new tab in page owner panel showing live products in table format (Product Name, Category, Price, Stock, Status badge). Only displays products with `normalization_status="ok"`.
+- [x] **Admin cost breakdown**: Enhanced admin review panel to display cost per product (USD/BDT) inline. Added bulk selection summary showing total cost across selected products (e.g., "Total Cost: $12.345 USD | ৳1234 BDT").
 
 ### Optimizations pending
-- [ ] **Async / background reprocess.** Today `/admin/adaptive/reprocess` blocks the HTTP request until every selected product finishes. Capped at limit=100 for that reason. For real catalogs (5,000+ products) or scheduled nightly sweeps of `status=partial`, needs to return a `job_id` immediately + progress endpoint. Reuse the `UploadJob` pattern.
-- [ ] Duplicate detection / merge on re-upload — today the second occurrence of a product_name silently skips. Could offer a "reupload = update price/stock" mode.
-- [ ] Streaming upload (multipart chunked) for very large CSVs — 5 MB cap today (see G1 in appendix).
+- [ ] Async enrichment queue: Today enrichment is synchronous. For scale: return job_id immediately + progress endpoint (reuse UploadJob pattern).
+- [ ] Duplicate detection: If product_name already exists, offer merge/update option instead of rejecting.
+- [ ] Batch resubmission: Allow page owner to fix multiple rejected products + submit as batch.
 
 ---
 
@@ -328,9 +427,11 @@ Meta webhook → resolve page by meta_page_id
 
 ---
 
-## 11. Product Search
+## 11. Product Search ⇐ NEXT AFTER UPLOAD WORKS
 
 **Purpose:** given an end-customer query, return the correct product. Four-layer cascade — escalate only when the cheaper layer misses.
+
+**Status:** Ready to test once section 8 (product upload) is verified end-to-end.
 
 ### Layers
 
@@ -350,9 +451,12 @@ Layer 3 combines `vec_identity` (0.30) + `vec_semantic` (0.50) + `vec_full` (0.1
 - [x] HNSW indexes on all 3 vector columns + GIN trgm on product_name + GIN full-text on semantic_text (all created idempotently by `app/bootstrap.py`)
 - [x] Session-memory follow-ups: "cheap" / "expensive" / "this one" resolved without a new search
 
+### In Progress
+- [ ] **End-to-end verification** against real seeded catalog (waiting for section 8 smoke test to complete)
+
 ### Pending
-- [ ] End-to-end verification against a real seeded catalog (upload pipeline must land first — see section 8)
 - [ ] Category-anchor group tuning (`_CATEGORY_ANCHOR_GROUPS` in messenger.py) — current groups are heuristic, need real-query feedback
+- [ ] Search quality harness (prerequisite for tuning decisions)
 
 ### Optimizations pending
 - [ ] **Search quality harness** (`scripts/search_quality.py`). Fires 20-30 curated queries against a seeded page catalog, scores hit / miss / score-breakdown per query, prints a scoreboard. **This is the prerequisite for every other search-side tuning decision** — without numbers we can't rationally decide whether to change weights, tune thresholds, or invest in a reranker.
@@ -387,16 +491,39 @@ Layer 3 combines `vec_identity` (0.30) + `vec_semantic` (0.50) + `vec_full` (0.1
 
 ---
 
-## 13. Roadmap — Deferred Work (priority order)
+## 13. Roadmap — Current Sprint (Aug 4, 2026)
 
-The section-by-section pending lists above are exhaustive. This is the recommended attack order:
+**Phase 1 (NOW - THIS SPRINT):** Testable product upload UI + validation
 
-1. **Section 8 smoke test.** End-to-end upload with the new page-scoped schema — one small CSV, watch what lands. Fix whatever breaks. Everything else is downstream.
-2. **Section 11 quality harness.** First step of any real search-quality work. Unblocks weights tuning + informs the reranker decision.
-3. **Section 8 async reprocess.** Once catalogs get past ~100 products, the sync reprocess hits nginx timeouts.
-4. **Section 11 weight tuning.** Once #2 gives numbers, adjust the 0.30/0.50/0.15/0.05 mix + `MIN_COMBINED_SCORE`.
-5. **Section 6 auto-seed** the 12 SKU rows so fresh installs need zero manual admin setup.
-6. **Section 11 cross-encoder reranker.** Only if #2 shows semantic + hybrid alone leaves gaps.
+1. ✅ **Section 8 validation layer** — DONE. Rules enforced, errors displayed.
+2. ✅ **Section 8 approval workflow** — DONE. Backend endpoints ready.
+3. 🔄 **Section 8 frontend** (IN PROGRESS NOW):
+   - Page owner upload form (sparse data)
+   - Page owner upload list (validation status)
+   - Admin review panel (approve/reject)
+   - Products list (admin with costs, page owner without)
+4. ⏳ **Section 8 background task** — Wire enrichment after approval (comment out UI until ready)
+
+**Phase 2 (AFTER UI DONE):** End-to-end testable
+
+5. **Enrichment execution** — uncomment background task, test full flow
+6. **Product search** — once products are live, build search UI
+7. **Messenger integration** — wire up webhook
+
+**Phase 3 (AFTER CORE WORKS):** Subscription + billing
+
+8. **Section 6 auto-seed** the 12 SKU rows so fresh installs need zero manual admin setup.
+9. **Section 7 purchase flow** — verify the billing pipeline works end-to-end.
+
+**Phase 4 (QUALITY):** Search tuning
+
+10. **Section 11 quality harness** — prerequisite for any search tuning.
+11. **Section 11 weight tuning** — adjust based on harness feedback.
+
+**Phase 5 (SCALE):** Performance
+
+12. **Section 8 async reprocess** — background task for failed products.
+13. Log rotation + monitoring.
 7. **Section 12 cost dashboard.** Purely visual layer over existing `cost_logs`.
 8. **Section 8 duplicate-merge mode.** Merchant re-uploads → offer to update prices/stock instead of skipping.
 

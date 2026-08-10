@@ -11,7 +11,7 @@ from app.services_admin import product_pack_service
 from app.api_response import ApiResponse, ok, paginated
 from app.system_log import system_log
 
-router = APIRouter(prefix="/admin/product-packs", tags=["admin:product-packs"])
+router = APIRouter(prefix="/api/admin/product-packs", tags=["admin:product-packs"])
 _ADMIN = auth.get_current_admin
 
 

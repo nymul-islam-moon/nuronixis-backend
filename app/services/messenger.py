@@ -10,11 +10,10 @@ from openai import OpenAI
 
 from app.database import SessionLocal
 from app import models, convo_log
-from app.services import search, intent, orders
+from app.services import search, intent, orders, llm_activation_service
 
-# Canned Bangla reply used when the LLM pre-flight gate blocks a page (page
-# inactive, customer inactive, subscription expired/suspended, no products
-# uploaded yet, etc.). Matches the tone of other in-app apology messages.
+# Canned Bangla reply used when the LLM pre-flight gate blocks a page (LLM disabled,
+# no products uploaded yet, etc.). Matches the tone of other in-app apology messages.
 GATED_REPLY_BN = "দুঃখিত, এই মুহূর্তে আমরা আপনার বার্তার উত্তর দিতে পারছি না। শীঘ্রই আবার চেষ্টা করুন।"
 
 
@@ -65,37 +64,10 @@ def _detect_target_category(db, page_id, query_text: str) -> str | None:
 
 
 def _llm_gate_check(db, page: models.Page) -> tuple[bool, str]:
-    """Return (ok, reason). Runs BEFORE any LLM/embedding call in the webhook
-    to prevent spending tokens on messages we can't or shouldn't answer.
-    Fail order: customer_inactive → page_inactive → llm_disabled → no_products
-    → server_lapsed (R1) → messages_depleted (R3)."""
-    customer = page.customer
-    if customer is None or not customer.is_active:
-        return False, "customer_inactive"
-    if not page.is_active:
-        return False, "page_inactive"
-    if not page.llm_enabled:
+    """Return (ok, reason). Runs BEFORE any LLM/embedding call in the webhook.
+    LLM is active if admin has enabled it."""
+    if not llm_activation_service.is_llm_active(db, page.id):
         return False, "llm_disabled"
-
-    product_count = (
-        db.query(models.Product)
-        .filter(models.Product.page_id == page.id)
-        .count()
-    )
-    if product_count == 0:
-        return False, "no_products"
-
-    # Rules R1 + R3 — server access must be current AND messages must remain.
-    from app.repositories import page_account_repo
-    from app.services_admin.page_account_service import refresh_status
-    acc = page_account_repo.get_by_page_id(db, page.id)
-    if acc is None:
-        return False, "no_page_account"
-    refresh_status(acc)
-    if acc.server_status != "active":
-        return False, "server_lapsed"
-    if acc.messages_remaining <= 0:
-        return False, "messages_depleted"
 
     return True, "ok"
 
@@ -146,7 +118,7 @@ Customer Question: {user_question}"""
             temperature=0.3,
         )
         reply = response.choices[0].message.content.strip()
-        print(f"[BUSINESS_INFO] LLM answered page_id={page.id} customer_id={page.customer_id} question={user_question[:50]!r}", flush=True)
+        print(f"[BUSINESS_INFO] LLM answered page_id={page.id} question={user_question[:50]!r}", flush=True)
         return reply
     except Exception as e:
         print(f"[BUSINESS_INFO] LLM call failed: {e}", flush=True)
@@ -483,22 +455,20 @@ async def process_messaging_event(event: dict, page_id: str):
     try:
         page = db.query(models.Page).filter(models.Page.meta_page_id == page_id).first()
         if not page:
-            print(f"[WEBHOOK] Unregistered page_id={page_id} — no matching customer, message dropped", flush=True)
+            print(f"[WEBHOOK] Unregistered page_id={page_id} — message dropped", flush=True)
             return
-        customer_id = page.customer_id
         access_token = page.meta_page_access_token
 
         convo_log.start_event(
-            customer_id=customer_id,
+            customer_id=None,
             page_id=page_id,
             psid=sender_psid,
             inbound_text=message.get("text"),
             mid=message.get("mid"),
         )
 
-        # LLM pre-flight gate: check customer/page/subscription/product-count
-        # before spending any LLM tokens. On fail, send a single canned Bangla
-        # apology and stop — no intent classify, no embedding, no product search.
+        # LLM pre-flight gate: check if LLM is enabled for this page.
+        # If not, send a single canned Bangla apology and stop.
         gate_ok, gate_reason = _llm_gate_check(db, page)
         if not gate_ok:
             print(f"[GATE BLOCKED] page={page_id} psid={sender_psid} reason={gate_reason}", flush=True)
@@ -506,14 +476,6 @@ async def process_messaging_event(event: dict, page_id: str):
             await send_text_message(sender_psid, GATED_REPLY_BN, page_id, access_token)
             return
 
-        # R3 — decrement message balance now that we've committed to processing.
-        # If any downstream LLM call fails, we've still "spent" the message
-        # (that's the honest accounting per the pay-per-use model).
-        try:
-            from app.repositories import page_account_repo
-            page_account_repo.decrement_message(db, page.id)
-        except Exception as exc:
-            print(f"[MSG DECREMENT] failed for page={page_id}: {exc}", flush=True)
 
         # Log the anchor per-message cost (0.051 BDT). Fine-grained per-call
         # instrumentation is added later; this gives admin the per-page total.
