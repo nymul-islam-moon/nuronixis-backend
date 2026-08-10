@@ -4,10 +4,13 @@ Sparse input → Normalize (LLM) → Embed (OpenAI) → Create Product row
 
 Cost tracking: LLM call + 3 embedding calls logged to cost_logs table.
 Admin can see costs per product. Page owners cannot.
+
+Optional: Pass job_id to report progress via SSE.
 """
 import json
 import logging
 import os
+import uuid
 from decimal import Decimal
 from openai import OpenAI
 from sqlalchemy.orm import Session
@@ -24,10 +27,15 @@ if not api_key:
 client = OpenAI(api_key=api_key)
 
 
-def enrich_product_upload(db: Session, upload_id) -> models.Product | None:
+def enrich_product_upload(db: Session, upload_id, job_id: uuid.UUID = None) -> models.Product | None:
     """Enrich a product upload: normalize + embed + create Product row.
 
     Logs all costs to cost_logs. Admin can see costs; page owners cannot.
+
+    Args:
+        db: Database session
+        upload_id: ProductUpload ID to enrich
+        job_id: Optional JobTracker ID for progress updates via SSE
 
     Returns created Product or None if failed.
     """
@@ -48,9 +56,16 @@ def enrich_product_upload(db: Session, upload_id) -> models.Product | None:
     total_output_tokens = 0
 
     try:
+        # Helper to update job progress
+        def _update_progress(status_msg: str):
+            if job_id:
+                from app.services import job_tracker_service
+                job_tracker_service.update_item_status(db, job_id, str(upload_id), "processing", status_msg)
+
         # Mark as processing
         print(f"[ENRICH] Marking {upload_id} as processing", flush=True)
         product_upload_repo.update_enrichment_status(db, upload_id, "processing")
+        _update_progress("⏳ LLM normalization in progress...")
 
         # Step 1: NORMALIZE via LLM
         print(f"[ENRICH] Starting LLM normalization for {upload_id}", flush=True)
@@ -61,6 +76,7 @@ def enrich_product_upload(db: Session, upload_id) -> models.Product | None:
         total_input_tokens += llm_input_tokens
         total_output_tokens += llm_output_tokens
         logger.info(f"[ENRICH] Normalized upload {upload_id}: cost ${llm_cost_usd} USD | {llm_input_tokens} input tokens")
+        _update_progress("📊 Generating embeddings...")
 
         # Step 2: EMBED via OpenAI (3 embeddings)
         vec_identity, emb1_cost_usd, emb1_cost_bdt = _embed_text(db, upload, f"{upload.product_name} {upload.category}")
@@ -76,6 +92,7 @@ def enrich_product_upload(db: Session, upload_id) -> models.Product | None:
         total_cost_usd += emb1_cost_usd + emb2_cost_usd + emb3_cost_usd
         total_cost_bdt += emb1_cost_bdt + emb2_cost_bdt + emb3_cost_bdt
         logger.info(f"[ENRICH] Generated 3 embeddings for upload {upload_id}: cost ${total_cost_usd} USD total")
+        _update_progress("💾 Saving enrichment data...")
 
         # Step 3: SAVE enrichment results with costs and tokens
         product_upload_repo.save_enrichment(db, upload_id, enriched_metadata,
@@ -85,6 +102,7 @@ def enrich_product_upload(db: Session, upload_id) -> models.Product | None:
         upload.tokens_input = total_input_tokens
         upload.tokens_output = total_output_tokens
         db.commit()
+        _update_progress("🎯 Creating product record...")
 
         # Step 4: CREATE Product row with costs
         product = models.Product(
@@ -113,6 +131,7 @@ def enrich_product_upload(db: Session, upload_id) -> models.Product | None:
         upload.final_product_id = product.id
         db.commit()
         logger.info(f"[ENRICH] Created product {product.id} from upload {upload_id}. Total cost: ${total_cost_usd} USD / {total_cost_bdt} BDT")
+        _update_progress("✅ Enrichment complete & live!")
 
         return product
 

@@ -45,7 +45,7 @@ def event_stream(job_id: uuid.UUID, page_id: uuid.UUID = None, admin_id: str = N
                 if job.status in ["completed", "failed"]:
                     break
 
-                time.sleep(0.5)  # Check every 500ms
+                time.sleep(0.2)  # Check every 200ms for smoother progress updates
             except Exception as e:
                 logger.error(f"Error in SSE stream: {e}")
                 yield f"data: {json.dumps({'error': str(e)})}\n\n"

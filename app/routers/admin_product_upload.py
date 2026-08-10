@@ -264,7 +264,7 @@ def _bulk_approve_background(job_id: uuid.UUID, upload_ids: list, admin_id: uuid
                     # Start enrichment
                     logger.info(f"[BULK APPROVE] Starting enrichment for {upload.id}")
                     from app.services.product_upload_enrichment import enrich_product_upload
-                    product = enrich_product_upload(db, upload.id)
+                    product = enrich_product_upload(db, upload.id, job_id=job_id)
 
                     if product:
                         logger.info(f"[BULK APPROVE] Enrichment successful for {upload.id}, product_id={product.id}")
