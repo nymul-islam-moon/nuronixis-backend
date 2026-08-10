@@ -308,9 +308,6 @@ def process_upload(job_id: uuid.UUID, page_id, rows: list[dict], column_map: dic
         if not new_rows:
             job.status = "done"
             job.error = f"skipped:{skipped}"
-            page = db.query(models.Page).filter(models.Page.id == page_id).first()
-            if page:
-                page.llm_enabled = True
             db.commit()
             system_log("upload", stage="complete", job_id=str(job_id), result="success",  # SYSTEM_LOG
                        processed=0, total=len(rows), skipped=skipped,
@@ -498,9 +495,6 @@ def process_upload(job_id: uuid.UUID, page_id, rows: list[dict], column_map: dic
         system_log("upload", stage="catalog_summary_start", job_id=str(job_id))  # SYSTEM_LOG
         intent.generate_catalog_summary(db, page_id)
         job.status = "done"
-        page = db.query(models.Page).filter(models.Page.id == page_id).first()
-        if page:
-            page.llm_enabled = True
         db.commit()
         system_log("upload", stage="complete", job_id=str(job_id), result="success",  # SYSTEM_LOG
                    processed=job.processed, total=job.total,

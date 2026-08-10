@@ -49,8 +49,8 @@ class Page(Base):
     is_meta_connected = Column(Boolean, default=False)
     meta_connection_verified_at = Column(DateTime, nullable=True)
 
-    # LLM status — toggled by admin and by the midnight sweep
-    llm_enabled = Column(Boolean, default=False, index=True)
+    # LLM status — toggled by admin only
+    llm_enabled = Column(Boolean, default=True, index=True)
 
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)

@@ -203,6 +203,29 @@ async def admin_upload_products(
     )
 
 
+# ==================== LLM ====================
+@router.post("/pages/{page_id}/llm/toggle")
+def toggle_page_llm(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
+                    db: Session = Depends(get_db)):
+    """Toggle LLM on/off for a page.
+
+    Admin can enable or disable LLM for this page.
+    """
+    page = db.query(models.Page).filter(models.Page.id == page_id).first()
+    if not page:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
+
+    page.llm_enabled = not page.llm_enabled
+    db.commit()
+    db.refresh(page)
+
+    status_text = "enabled" if page.llm_enabled else "disabled"
+    return ok(
+        {"page_id": str(page.id), "llm_enabled": page.llm_enabled},
+        f"LLM {status_text} for this page."
+    )
+
+
 @router.get("/upload-status/{job_id}")
 def admin_upload_status(job_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
                         db: Session = Depends(get_db)):

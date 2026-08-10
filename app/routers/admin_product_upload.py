@@ -140,14 +140,8 @@ def approve_upload(upload_id: uuid.UUID, req: schemas.ProductUploadApproveReques
         try:
             product = enrich_product_upload(db, upload_id)
 
-            # After product insertion, activate LLM for the page
             if product:
                 logger.info(f"[APPROVE] Enrichment successful for {upload_id}, product_id={product.id}")
-                page = db.query(models.Page).filter(models.Page.id == upload.page_id).first()
-                if page and not page.llm_enabled:
-                    page.llm_enabled = True
-                    db.commit()
-                    logger.info(f"[APPROVE] LLM activated for page {page.id}")
 
                 # Update upload status to live
                 upload.submission_status = "live"
@@ -274,12 +268,6 @@ def _bulk_approve_background(job_id: uuid.UUID, upload_ids: list, admin_id: uuid
 
                     if product:
                         logger.info(f"[BULK APPROVE] Enrichment successful for {upload.id}, product_id={product.id}")
-                        # Activate LLM if needed
-                        page = db.query(models.Page).filter(models.Page.id == upload.page_id).first()
-                        if page and not page.llm_enabled:
-                            page.llm_enabled = True
-                            db.commit()
-                            logger.info(f"[BULK APPROVE] LLM activated for page {page.id}")
 
                         # Mark as live
                         upload.submission_status = "live"

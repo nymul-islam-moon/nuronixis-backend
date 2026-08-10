@@ -31,6 +31,8 @@ def enrich_product_upload(db: Session, upload_id) -> models.Product | None:
 
     Returns created Product or None if failed.
     """
+    print(f"[ENRICH] Starting enrichment for upload {upload_id}", flush=True)
+    logger.info(f"[ENRICH] Starting enrichment for upload {upload_id}")
     upload = product_upload_repo.get_by_id(db, upload_id)
     if not upload:
         logger.error(f"Upload {upload_id} not found")
@@ -47,10 +49,13 @@ def enrich_product_upload(db: Session, upload_id) -> models.Product | None:
 
     try:
         # Mark as processing
+        print(f"[ENRICH] Marking {upload_id} as processing", flush=True)
         product_upload_repo.update_enrichment_status(db, upload_id, "processing")
 
         # Step 1: NORMALIZE via LLM
+        print(f"[ENRICH] Starting LLM normalization for {upload_id}", flush=True)
         enriched_metadata, llm_cost_usd, llm_cost_bdt, llm_input_tokens, llm_output_tokens = _normalize(db, upload)
+        print(f"[ENRICH] LLM normalization complete for {upload_id}", flush=True)
         total_cost_usd += llm_cost_usd
         total_cost_bdt += llm_cost_bdt
         total_input_tokens += llm_input_tokens
@@ -142,22 +147,32 @@ Generate JSON output:
 }}
 """
 
-    response = client.chat.completions.create(
-        model="gpt-4o-mini",
-        response_format={"type": "json_object"},
-        messages=[
-            {
-                "role": "system",
-                "content": "You are a product enrichment AI. Generate multilingual product metadata in valid JSON."
-            },
-            {
-                "role": "user",
-                "content": prompt
-            }
-        ],
-        max_tokens=300,
-        temperature=0.3
-    )
+    print(f"[NORMALIZE] Calling OpenAI for normalization...", flush=True)
+    logger.info(f"[NORMALIZE] Calling OpenAI for normalization")
+
+    try:
+        response = client.chat.completions.create(
+            model="gpt-4o-mini",
+            response_format={"type": "json_object"},
+            messages=[
+                {
+                    "role": "system",
+                    "content": "You are a product enrichment AI. Generate multilingual product metadata in valid JSON."
+                },
+                {
+                    "role": "user",
+                    "content": prompt
+                }
+            ],
+            max_tokens=300,
+            temperature=0.3,
+            timeout=30
+        )
+        print(f"[NORMALIZE] OpenAI response received", flush=True)
+    except Exception as e:
+        print(f"[NORMALIZE ERROR] OpenAI call failed: {type(e).__name__}: {str(e)}", flush=True)
+        logger.error(f"[NORMALIZE ERROR] OpenAI call failed: {type(e).__name__}: {str(e)}")
+        raise
 
     # Calculate cost (gpt-4o-mini pricing: $0.15 per 1M input tokens, $0.60 per 1M output tokens)
     input_tokens = response.usage.prompt_tokens

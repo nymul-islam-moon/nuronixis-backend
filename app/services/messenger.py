@@ -10,7 +10,7 @@ from openai import OpenAI
 
 from app.database import SessionLocal
 from app import models, convo_log
-from app.services import search, intent, orders
+from app.services import search, intent, orders, llm_activation_service
 
 # Canned Bangla reply used when the LLM pre-flight gate blocks a page (page
 # inactive, customer inactive, subscription expired/suspended, no products
@@ -68,7 +68,7 @@ def _llm_gate_check(db, page: models.Page) -> tuple[bool, str]:
     """Return (ok, reason). Runs BEFORE any LLM/embedding call in the webhook
     to prevent spending tokens on messages we can't or shouldn't answer.
     Fail order: llm_disabled → no_products → server_lapsed (R1) → messages_depleted (R3)."""
-    if not page.llm_enabled:
+    if not llm_activation_service.is_llm_active(db, page.id):
         return False, "llm_disabled"
 
     product_count = (
