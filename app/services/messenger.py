@@ -64,19 +64,10 @@ def _detect_target_category(db, page_id, query_text: str) -> str | None:
 
 
 def _llm_gate_check(db, page: models.Page) -> tuple[bool, str]:
-    """Return (ok, reason). Runs BEFORE any LLM/embedding call in the webhook
-    to prevent spending tokens on messages we can't or shouldn't answer.
-    Fail order: llm_disabled → no_products."""
+    """Return (ok, reason). Runs BEFORE any LLM/embedding call in the webhook.
+    LLM is active if admin has enabled it."""
     if not llm_activation_service.is_llm_active(db, page.id):
         return False, "llm_disabled"
-
-    product_count = (
-        db.query(models.Product)
-        .filter(models.Product.page_id == page.id)
-        .count()
-    )
-    if product_count == 0:
-        return False, "no_products"
 
     return True, "ok"
 
@@ -476,9 +467,8 @@ async def process_messaging_event(event: dict, page_id: str):
             mid=message.get("mid"),
         )
 
-        # LLM pre-flight gate: check customer/page/subscription/product-count
-        # before spending any LLM tokens. On fail, send a single canned Bangla
-        # apology and stop — no intent classify, no embedding, no product search.
+        # LLM pre-flight gate: check if LLM is enabled for this page.
+        # If not, send a single canned Bangla apology and stop.
         gate_ok, gate_reason = _llm_gate_check(db, page)
         if not gate_ok:
             print(f"[GATE BLOCKED] page={page_id} psid={sender_psid} reason={gate_reason}", flush=True)
@@ -486,14 +476,6 @@ async def process_messaging_event(event: dict, page_id: str):
             await send_text_message(sender_psid, GATED_REPLY_BN, page_id, access_token)
             return
 
-        # R3 — decrement message balance now that we've committed to processing.
-        # If any downstream LLM call fails, we've still "spent" the message
-        # (that's the honest accounting per the pay-per-use model).
-        try:
-            from app.repositories import page_account_repo
-            page_account_repo.decrement_message(db, page.id)
-        except Exception as exc:
-            print(f"[MSG DECREMENT] failed for page={page_id}: {exc}", flush=True)
 
         # Log the anchor per-message cost (0.051 BDT). Fine-grained per-call
         # instrumentation is added later; this gives admin the per-page total.
