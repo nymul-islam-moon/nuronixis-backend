@@ -1,12 +1,9 @@
-"""SSE endpoint for real-time job tracking (bulk submissions/approvals)."""
+"""Job status polling endpoint for tracking bulk submissions/approvals."""
 import uuid
 import logging
-import json
-import asyncio
 from fastapi import APIRouter, Depends, HTTPException, status, Query
-from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
-from app.database import get_db, SessionLocal
+from app.database import get_db
 from app.auth import get_current_page, get_current_admin, verify_token
 from app import models
 from app.services import job_tracker_service
@@ -16,52 +13,38 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["job-tracking"])
 
 
-def event_stream(job_id: uuid.UUID, page_id: uuid.UUID = None, admin_id: str = None):
-    """Stream job progress updates as Server-Sent Events."""
-    db = SessionLocal()
-    try:
-        import time
-        while True:
-            try:
-                job = job_tracker_service.get_job(db, job_id)
-                if not job:
-                    yield f"data: {json.dumps({'error': 'Job not found'})}\n\n"
-                    break
+def get_job_status(job_id: uuid.UUID, db: Session):
+    """Get current job status for polling - always fresh from DB."""
+    # Expire all cached objects to force fresh query
+    db.expire_all()
 
-                # Send current state
-                data = {
-                    "job_id": str(job.id),
-                    "status": job.status,
-                    "total_items": job.total_items,
-                    "processed_items": job.processed_items,
-                    "failed_items": job.failed_items,
-                    "progress_percent": round((job.processed_items + job.failed_items) / job.total_items * 100) if job.total_items > 0 else 0,
-                    "items_progress": job.items_progress,
-                    "error_message": job.error_message
-                }
-                yield f"data: {json.dumps(data)}\n\n"
+    job = job_tracker_service.get_job(db, job_id)
+    if not job:
+        logger.warning(f"[JOB STATUS] Job {job_id} not found")
+        return None
 
-                # If job is done, close the stream
-                if job.status in ["completed", "failed"]:
-                    break
-
-                time.sleep(0.2)  # Check every 200ms for smoother progress updates
-            except Exception as e:
-                logger.error(f"Error in SSE stream: {e}")
-                yield f"data: {json.dumps({'error': str(e)})}\n\n"
-                break
-    finally:
-        db.close()
+    return {
+        "job_id": str(job.id),
+        "status": job.status,
+        "total_items": job.total_items,
+        "processed_items": job.processed_items,
+        "failed_items": job.failed_items,
+        "progress_percent": round((job.processed_items + job.failed_items) / job.total_items * 100) if job.total_items > 0 else 0,
+        "items_progress": job.items_progress,
+        "error_message": job.error_message
+    }
 
 
-@router.get("/page/jobs/{job_id}/stream")
-def stream_page_job_progress(job_id: uuid.UUID, token: str = Query(None),
-                             db: Session = Depends(get_db)):
-    """Stream progress of page owner's bulk submission job via SSE.
+@router.get("/page/jobs/{job_id}")
+def get_page_job_status(job_id: uuid.UUID, token: str = Query(None),
+                       db: Session = Depends(get_db)):
+    """Get status of page owner's job.
 
-    Accepts auth via query param (token) for EventSource compatibility.
+    Accepts auth via query param (token) for client compatibility.
+    Frontend should poll this every 2 seconds.
     """
-    # Verify token
+    logger.info(f"[PAGE JOB STATUS] Poll request for job {job_id}")
+
     if token:
         payload = verify_token(token)
         if not payload or payload.get("type") != "page":
@@ -76,47 +59,49 @@ def stream_page_job_progress(job_id: uuid.UUID, token: str = Query(None),
     else:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token required")
 
-    # Verify job belongs to page
-    job = job_tracker_service.get_job(db, job_id)
-    if not job:
+    # Check job exists and belongs to page
+    temp_job = job_tracker_service.get_job(db, job_id)
+    if not temp_job:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
-    if job.page_id != page_id:
+    if temp_job.page_id != page_id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not your job")
 
-    return StreamingResponse(
-        event_stream(job_id, page_id=page_id),
-        media_type="text/event-stream"
-    )
+    status_data = get_job_status(job_id, db)
+    if not status_data:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
+
+    logger.info(f"[PAGE JOB STATUS] Returning: status={status_data['status']}, processed={status_data['processed_items']}")
+    return status_data
 
 
-@router.get("/admin/jobs/{job_id}/stream")
-def stream_admin_job_progress(job_id: uuid.UUID, token: str = Query(None),
-                              db: Session = Depends(get_db)):
-    """Stream progress of admin's bulk approval job via SSE.
+@router.get("/admin/jobs/{job_id}")
+def get_admin_job_status(job_id: uuid.UUID, token: str = Query(None),
+                        db: Session = Depends(get_db)):
+    """Get status of admin's job. Admin can view any job.
 
-    Accepts auth via query param (token) for EventSource compatibility.
-    Admin can view any job (not restricted to their own).
+    Frontend should poll this every 2 seconds.
     """
-    # Verify token
+    logger.info(f"[JOB STATUS] Poll request for job {job_id}")
+
     if token:
         payload = verify_token(token)
         if not payload or payload.get("type") != "admin":
+            logger.warning(f"[JOB STATUS] Invalid token")
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
         admin_email = payload.get("email")
         if not admin_email:
+            logger.warning(f"[JOB STATUS] Admin not in token")
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Admin not found in token")
     else:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token required")
 
-    # Verify job exists
-    job = job_tracker_service.get_job(db, job_id)
-    if not job:
+    status_data = get_job_status(job_id, db)
+    if not status_data:
+        logger.error(f"[JOB STATUS] Job {job_id} not found")
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
 
-    return StreamingResponse(
-        event_stream(job_id, admin_id=admin_email),
-        media_type="text/event-stream"
-    )
+    logger.info(f"[JOB STATUS] Returning: status={status_data['status']}, processed={status_data['processed_items']}, failed={status_data['failed_items']}")
+    return status_data
 
 
 @router.get("/page/jobs/latest")

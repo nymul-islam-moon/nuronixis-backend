@@ -41,25 +41,37 @@ def get_job(db: Session, job_id: uuid.UUID) -> models.JobTracker:
 
 def update_item_status(db: Session, job_id: uuid.UUID, upload_id: str, status: str, message: str = ""):
     """Update status of a single item in the job."""
-    job = get_job(db, job_id)
+    print(f"[UPDATE_ITEM_STATUS] Updating {upload_id} to {status}", flush=True)
+    logger.info(f"[UPDATE_ITEM_STATUS] Updating {upload_id} to {status}")
+
+    job = db.query(models.JobTracker).filter(models.JobTracker.id == job_id).first()
     if not job:
+        print(f"[UPDATE_ITEM_STATUS] Job {job_id} not found", flush=True)
+        logger.warning(f"[UPDATE_ITEM_STATUS] Job {job_id} not found")
         return
 
+    print(f"[UPDATE_ITEM_STATUS] Found job, updating items_progress", flush=True)
     for item in job.items_progress:
         if item["upload_id"] == upload_id:
             item["status"] = status
             if message:
                 item["message"] = message
+            print(f"[UPDATE_ITEM_STATUS] Updated item: {item}", flush=True)
             break
 
     if status == "completed":
         job.processed_items += 1
+        print(f"[UPDATE_ITEM_STATUS] Incremented processed_items to {job.processed_items}", flush=True)
     elif status == "failed":
         job.failed_items += 1
+        print(f"[UPDATE_ITEM_STATUS] Incremented failed_items to {job.failed_items}", flush=True)
 
     flag_modified(job, "items_progress")
+    print(f"[UPDATE_ITEM_STATUS] Committing to DB", flush=True)
     db.commit()
+    print(f"[UPDATE_ITEM_STATUS] Refreshing job", flush=True)
     db.refresh(job)
+    print(f"[UPDATE_ITEM_STATUS] Done. Job state: processed={job.processed_items}, failed={job.failed_items}", flush=True)
 
 
 def mark_job_processing(db: Session, job_id: uuid.UUID):

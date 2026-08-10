@@ -99,16 +99,15 @@ def get_upload_details(upload_id: uuid.UUID, admin: models.Admin = Depends(get_c
 
 def _approve_background(job_id: uuid.UUID, upload_id: uuid.UUID, admin_id: uuid.UUID):
     """Background job: approve and enrich single product."""
-    print(f"[APPROVE BACKGROUND] Starting job {job_id}", flush=True)
-    logger.info(f"[APPROVE BACKGROUND] Starting job {job_id}")
+    logger.info(f"[APPROVE] Background job {job_id} started for upload {upload_id}")
 
     db = SessionLocal()
     try:
         job_tracker_service.mark_job_processing(db, job_id)
 
-        logger.info(f"[APPROVE] Processing upload {upload_id}")
         upload = product_upload_repo.get_by_id(db, upload_id)
         if not upload:
+            logger.error(f"[APPROVE] Upload {upload_id} not found")
             job_tracker_service.update_item_status(db, job_id, str(upload_id), "failed", "Upload not found")
             job_tracker_service.mark_job_failed(db, job_id, "Upload not found")
             return
@@ -120,19 +119,23 @@ def _approve_background(job_id: uuid.UUID, upload_id: uuid.UUID, admin_id: uuid.
         upload.approved_at = datetime.utcnow()
         db.commit()
 
-        # Start enrichment
-        job_tracker_service.update_item_status(db, job_id, str(upload_id), "processing", "⏳ LLM normalization in progress...")
+        # Step 1: Enrichment (LLM normalization)
+        job_tracker_service.update_item_status(db, job_id, str(upload_id), "processing", "⏳ Enriching with LLM...")
         from app.services.product_upload_enrichment import enrich_product_upload
 
         product = enrich_product_upload(db, upload_id, job_id=job_id)
 
         if product:
             logger.info(f"[APPROVE] Enrichment successful for {upload_id}, product_id={product.id}")
+
+            # Step 2: Embedding complete
+            job_tracker_service.update_item_status(db, job_id, str(upload_id), "processing", "⏳ Generating embeddings...")
+
+            # Step 3: Done
             upload.submission_status = "live"
             db.commit()
-            job_tracker_service.update_item_status(db, job_id, str(upload_id), "completed", "✅ Enrichment complete & live!")
+            job_tracker_service.update_item_status(db, job_id, str(upload_id), "completed", "✅ Live & Published!")
             job_tracker_service.mark_job_completed(db, job_id)
-            logger.info(f"[APPROVE] Upload {upload_id} is now LIVE")
         else:
             error_msg = "Enrichment returned no product"
             logger.error(f"[APPROVE] {upload_id}: {error_msg}")
@@ -140,7 +143,7 @@ def _approve_background(job_id: uuid.UUID, upload_id: uuid.UUID, admin_id: uuid.
             job_tracker_service.mark_job_failed(db, job_id, error_msg)
     except Exception as e:
         error_msg = f"{type(e).__name__}: {str(e)}"
-        logger.error(f"[APPROVE ERROR] Failed to approve {upload_id}: {error_msg}", exc_info=True)
+        logger.error(f"[APPROVE] Error: {error_msg}", exc_info=True)
         job_tracker_service.update_item_status(db, job_id, str(upload_id), "failed", error_msg)
         job_tracker_service.mark_job_failed(db, job_id, error_msg)
     finally:
@@ -149,13 +152,13 @@ def _approve_background(job_id: uuid.UUID, upload_id: uuid.UUID, admin_id: uuid.
 
 @router.post("/{upload_id}/approve")
 def approve_upload(upload_id: uuid.UUID, req: schemas.ProductUploadApproveRequest,
+                   background_tasks: BackgroundTasks,
                    admin: models.Admin = Depends(get_current_admin),
-                   db: Session = Depends(get_db),
-                   background_tasks: BackgroundTasks):
+                   db: Session = Depends(get_db)):
     """Approve a submission for enrichment + embedding + insertion.
 
-    Returns job_id for SSE progress tracking.
-    Enrichment happens in background.
+    Returns job_id for progress polling.
+    Enrichment happens in background. Frontend should poll /admin/jobs/{job_id} every 2s.
     """
     logger.info(f"[APPROVE] Starting approval for upload {upload_id} by admin {admin.email}")
 
@@ -172,15 +175,15 @@ def approve_upload(upload_id: uuid.UUID, req: schemas.ProductUploadApproveReques
 
         # Create job tracker for single approval
         job = job_tracker_service.create_job(db, "admin_approve", upload.page_id, [upload_id], admin.id)
+        logger.info(f"[APPROVE] Job {job.id} created for upload {upload_id}")
 
         # Start background job
         background_tasks.add_task(_approve_background, job.id, upload_id, admin.id)
-
-        logger.info(f"[APPROVE STARTED] Admin {admin.id} starting job {job.id} for upload {upload_id}")
+        logger.info(f"[APPROVE] Background task started for job {job.id}")
 
         return ok(
             {"job_id": str(job.id)},
-            f"✅ Approval started! Track progress via SSE."
+            f"✅ Approval started! Track progress via polling at /api/admin/jobs/{job.id}"
         )
     except HTTPException:
         raise
@@ -227,16 +230,11 @@ def reject_upload(upload_id: uuid.UUID, req: schemas.ProductUploadRejectRequest,
 
 def _bulk_approve_background(job_id: uuid.UUID, upload_ids: list, admin_id: uuid.UUID):
     """Background job: approve and enrich multiple products sequentially with intelligent batching."""
-    print(f"[BACKGROUND TASK] Starting job {job_id}", flush=True)
-    logger.info(f"[BACKGROUND TASK] Starting job {job_id}")
+    logger.info(f"[BULK APPROVE] Job {job_id} started with {len(upload_ids)} uploads")
 
     db = SessionLocal()
-    logger.info(f"[BULK APPROVE] Job {job_id} started with {len(upload_ids)} uploads by admin {admin_id}")
-    print(f"[BULK APPROVE] Job {job_id} started with {len(upload_ids)} uploads", flush=True)
-
     try:
         job_tracker_service.mark_job_processing(db, job_id)
-        print(f"[BULK APPROVE] Marked job as processing", flush=True)
 
         # Fetch all uploads
         logger.info(f"[BULK APPROVE] Fetching {len(upload_ids)} uploads")
@@ -322,7 +320,7 @@ def bulk_approve_uploads(payload: dict, background_tasks: BackgroundTasks,
     """Bulk approve multiple products for enrichment + embedding sequentially.
 
     Uses intelligent batching to avoid token limit errors.
-    Process happens in background with SSE tracking.
+    Process happens in background. Frontend should poll /api/admin/jobs/{job_id} every 2s.
 
     Request body: { "upload_ids": ["id1", "id2", "id3"] }
     """
