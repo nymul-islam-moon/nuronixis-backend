@@ -523,7 +523,6 @@ class ProductUpload(Base):
     # Admin approval
     approval_status = Column(String, default="pending", index=True)  # pending | approved | rejected
     admin_id = Column(UUID(as_uuid=True), ForeignKey("admins.id"), nullable=True)
-    admin_notes = Column(Text, nullable=True)  # General admin notes
     approved_at = Column(DateTime, nullable=True)
 
     # Enrichment status (after approval)

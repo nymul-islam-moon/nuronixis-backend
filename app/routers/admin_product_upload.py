@@ -129,7 +129,6 @@ def approve_upload(upload_id: uuid.UUID, req: schemas.ProductUploadApproveReques
         upload.submission_status = "approved"
         upload.approval_status = "approved"
         upload.admin_id = admin.id
-        upload.admin_notes = req.admin_notes
         upload.approved_at = datetime.utcnow()
         db.commit()
         db.refresh(upload)
@@ -219,11 +218,16 @@ def reject_upload(upload_id: uuid.UUID, req: schemas.ProductUploadRejectRequest,
 
 def _bulk_approve_background(job_id: uuid.UUID, upload_ids: list, admin_id: uuid.UUID):
     """Background job: approve and enrich multiple products sequentially with intelligent batching."""
+    print(f"[BACKGROUND TASK] Starting job {job_id}", flush=True)
+    logger.info(f"[BACKGROUND TASK] Starting job {job_id}")
+
     db = SessionLocal()
     logger.info(f"[BULK APPROVE] Job {job_id} started with {len(upload_ids)} uploads by admin {admin_id}")
+    print(f"[BULK APPROVE] Job {job_id} started with {len(upload_ids)} uploads", flush=True)
 
     try:
         job_tracker_service.mark_job_processing(db, job_id)
+        print(f"[BULK APPROVE] Marked job as processing", flush=True)
 
         # Fetch all uploads
         logger.info(f"[BULK APPROVE] Fetching {len(upload_ids)} uploads")

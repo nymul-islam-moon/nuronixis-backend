@@ -57,13 +57,12 @@ def update_validation(db: Session, upload_id: uuid.UUID, is_valid: bool, errors:
     return upload
 
 
-def approve(db: Session, upload_id: uuid.UUID, admin_id: uuid.UUID, notes: str | None = None) -> models.ProductUpload:
+def approve(db: Session, upload_id: uuid.UUID, admin_id: uuid.UUID) -> models.ProductUpload:
     """Mark upload as approved by admin."""
     upload = get_by_id(db, upload_id)
     if upload:
         upload.approval_status = "approved"
         upload.admin_id = admin_id
-        upload.admin_notes = notes
         upload.approved_at = __import__("datetime").datetime.utcnow()
         upload.enrichment_status = "pending"
         db.commit()
@@ -77,7 +76,7 @@ def reject(db: Session, upload_id: uuid.UUID, admin_id: uuid.UUID, reason: str) 
     if upload:
         upload.approval_status = "rejected"
         upload.admin_id = admin_id
-        upload.admin_notes = reason
+        upload.rejection_reason = reason
         db.commit()
         db.refresh(upload)
     return upload

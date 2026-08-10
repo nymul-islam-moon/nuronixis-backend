@@ -245,7 +245,6 @@ class ProductUploadResponse(BaseModel):
     submission_status: str  # draft | submitted_for_review | under_review | approved | rejected | enriching | live
     approval_status: str  # pending | approved | rejected
     rejection_reason: Optional[str] = None  # Why admin rejected
-    admin_notes: Optional[str] = None
     enrichment_status: str  # pending | processing | done | failed
     cost_usd: Optional[float] = 0  # Actual cost (after approval)
     cost_bdt: Optional[float] = 0  # Actual cost in BDT (after approval)
@@ -262,7 +261,7 @@ class ProductUploadResponse(BaseModel):
 
 class ProductUploadApproveRequest(BaseModel):
     """Admin approves an upload for enrichment."""
-    admin_notes: Optional[str] = None
+    pass
 
 
 class ProductUploadRejectRequest(BaseModel):
