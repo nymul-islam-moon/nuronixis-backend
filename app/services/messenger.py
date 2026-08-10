@@ -12,9 +12,8 @@ from app.database import SessionLocal
 from app import models, convo_log
 from app.services import search, intent, orders, llm_activation_service
 
-# Canned Bangla reply used when the LLM pre-flight gate blocks a page (page
-# inactive, customer inactive, subscription expired/suspended, no products
-# uploaded yet, etc.). Matches the tone of other in-app apology messages.
+# Canned Bangla reply used when the LLM pre-flight gate blocks a page (LLM disabled,
+# no products uploaded yet, etc.). Matches the tone of other in-app apology messages.
 GATED_REPLY_BN = "দুঃখিত, এই মুহূর্তে আমরা আপনার বার্তার উত্তর দিতে পারছি না। শীঘ্রই আবার চেষ্টা করুন।"
 
 
@@ -67,7 +66,7 @@ def _detect_target_category(db, page_id, query_text: str) -> str | None:
 def _llm_gate_check(db, page: models.Page) -> tuple[bool, str]:
     """Return (ok, reason). Runs BEFORE any LLM/embedding call in the webhook
     to prevent spending tokens on messages we can't or shouldn't answer.
-    Fail order: llm_disabled → no_products → server_lapsed (R1) → messages_depleted (R3)."""
+    Fail order: llm_disabled → no_products."""
     if not llm_activation_service.is_llm_active(db, page.id):
         return False, "llm_disabled"
 
@@ -78,18 +77,6 @@ def _llm_gate_check(db, page: models.Page) -> tuple[bool, str]:
     )
     if product_count == 0:
         return False, "no_products"
-
-    # Rules R1 + R3 — server access must be current AND messages must remain.
-    from app.repositories import page_account_repo
-    from app.services_admin.page_account_service import refresh_status
-    acc = page_account_repo.get_by_page_id(db, page.id)
-    if acc is None:
-        return False, "no_page_account"
-    refresh_status(acc)
-    if acc.server_status != "active":
-        return False, "server_lapsed"
-    if acc.messages_remaining <= 0:
-        return False, "messages_depleted"
 
     return True, "ok"
 
