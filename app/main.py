@@ -382,11 +382,11 @@ async def webhook_receive(request: Request, background_tasks: BackgroundTasks, d
 
 @app.post("/webhook/test-message")
 def webhook_test_message(
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
     page_id: str = Query(...),
     psid: str = Query(...),
     text: str = Query(...),
-    background_tasks: BackgroundTasks,
-    db: Session = Depends(get_db),
 ):
     """Development endpoint to simulate webhook messages without Meta integration.
 
