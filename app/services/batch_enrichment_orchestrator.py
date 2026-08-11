@@ -16,7 +16,8 @@ from decimal import Decimal
 
 from sqlalchemy.orm import Session
 from app import models
-from app.repositories import product_upload_repo, failed_product_repo, job_tracker_service
+from app.repositories import product_upload_repo, failed_product_repo
+from app.services import job_tracker_service
 from app.services.cost_calculator import calculate_actual_costs, get_cost_breakdown
 from app.services.error_classifier import ErrorType, ErrorStage, classify_error, get_error_details
 from app.services.job_queue_manager import get_job_queue_manager
