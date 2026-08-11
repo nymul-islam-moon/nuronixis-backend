@@ -2,10 +2,13 @@
 
 Sparse input → Normalize (LLM) → Embed (OpenAI) → Create Product row
 
-Cost tracking: LLM call + 3 embedding calls logged to cost_logs table.
-Admin can see costs per product. Page owners cannot.
+Cost tracking:
+- ESTIMATED: set at submission time (token estimator)
+- ACTUAL: captured from LLM/embedding responses after enrichment
+- Both logged to cost_logs table for audit trail
+- Admin can see costs; page owners cannot
 
-Optional: Pass job_id to report progress via SSE.
+Supports: job_id for SSE progress tracking
 """
 import json
 import logging
@@ -17,6 +20,7 @@ from sqlalchemy.orm import Session
 from app import models
 from app.repositories import product_upload_repo
 from app.cost_logger import log_cost
+from app.services.cost_calculator import calculate_actual_costs
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +58,7 @@ def enrich_product_upload(db: Session, upload_id, job_id: uuid.UUID = None) -> m
     total_cost_bdt = Decimal("0")
     total_input_tokens = 0
     total_output_tokens = 0
+    total_embedding_tokens = 0
 
     try:
         # Helper to update job progress
@@ -79,29 +84,35 @@ def enrich_product_upload(db: Session, upload_id, job_id: uuid.UUID = None) -> m
         _update_progress("📊 Generating embeddings...")
 
         # Step 2: EMBED via OpenAI (3 embeddings)
-        vec_identity, emb1_cost_usd, emb1_cost_bdt = _embed_text(db, upload, f"{upload.product_name} {upload.category}")
-        vec_semantic, emb2_cost_usd, emb2_cost_bdt = _embed_text(db, upload,
+        vec_identity, emb1_cost_usd, emb1_cost_bdt, emb1_tokens = _embed_text(db, upload, f"{upload.product_name} {upload.category}")
+        vec_semantic, emb2_cost_usd, emb2_cost_bdt, emb2_tokens = _embed_text(db, upload,
             f"{upload.description}. " +
             f"Synonyms: {', '.join(enriched_metadata.get('synonyms_en', []))}. " +
             f"Use cases: {', '.join(enriched_metadata.get('use_cases', []))}"
         )
-        vec_full, emb3_cost_usd, emb3_cost_bdt = _embed_text(db, upload,
+        vec_full, emb3_cost_usd, emb3_cost_bdt, emb3_tokens = _embed_text(db, upload,
             f"{upload.product_name} {upload.category} {upload.description} " +
             json.dumps(enriched_metadata, ensure_ascii=False)
         )
         total_cost_usd += emb1_cost_usd + emb2_cost_usd + emb3_cost_usd
         total_cost_bdt += emb1_cost_bdt + emb2_cost_bdt + emb3_cost_bdt
+        total_embedding_tokens += emb1_tokens + emb2_tokens + emb3_tokens
         logger.info(f"[ENRICH] Generated 3 embeddings for upload {upload_id}: cost ${total_cost_usd} USD total")
         _update_progress("💾 Saving enrichment data...")
 
-        # Step 3: SAVE enrichment results with costs and tokens
-        product_upload_repo.save_enrichment(db, upload_id, enriched_metadata,
-                                           vec_identity, vec_semantic, vec_full)
-        upload.cost_usd = total_cost_usd
-        upload.cost_bdt = total_cost_bdt
-        upload.tokens_input = total_input_tokens
-        upload.tokens_output = total_output_tokens
-        db.commit()
+        # Step 3: SAVE enrichment results with ACTUAL costs and tokens
+        product_upload_repo.save_enrichment(
+            db,
+            upload_id,
+            enriched_metadata,
+            vec_identity,
+            vec_semantic,
+            vec_full,
+            actual_tokens_input=total_input_tokens,
+            actual_tokens_output=total_output_tokens,
+            actual_cost_usd=float(total_cost_usd),
+            actual_cost_bdt=float(total_cost_bdt)
+        )
         _update_progress("🎯 Creating product record...")
 
         # Step 4: CREATE Product row with costs
@@ -193,11 +204,10 @@ Generate JSON output:
         logger.error(f"[NORMALIZE ERROR] OpenAI call failed: {type(e).__name__}: {str(e)}")
         raise
 
-    # Calculate cost (gpt-4o-mini pricing: $0.15 per 1M input tokens, $0.60 per 1M output tokens)
+    # Calculate cost (gpt-4o-mini pricing: $0.15 per 1M input, $0.60 per 1M output)
     input_tokens = response.usage.prompt_tokens
     output_tokens = response.usage.completion_tokens
-    cost_usd = Decimal(str((input_tokens * 0.15 + output_tokens * 0.60) / 1_000_000))
-    cost_bdt = cost_usd * Decimal("130")  # ~130 BDT per USD
+    cost_usd, cost_bdt = calculate_actual_costs(input_tokens, output_tokens, 0)  # 0 embedding tokens
 
     # Log cost
     log_cost(
@@ -228,10 +238,10 @@ Generate JSON output:
         }, cost_usd, cost_bdt, input_tokens, output_tokens
 
 
-def _embed_text(db: Session, upload: models.ProductUpload, text: str) -> tuple[list, Decimal, Decimal]:
+def _embed_text(db: Session, upload: models.ProductUpload, text: str) -> tuple[list, Decimal, Decimal, int]:
     """Generate 1536-dim embedding via OpenAI text-embedding-3-small.
 
-    Returns: (embedding_vector, cost_usd, cost_bdt)
+    Returns: (embedding_vector, cost_usd, cost_bdt, tokens_used)
     """
     response = client.embeddings.create(
         model="text-embedding-3-small",
@@ -241,8 +251,7 @@ def _embed_text(db: Session, upload: models.ProductUpload, text: str) -> tuple[l
 
     # Calculate cost (text-embedding-3-small: $0.02 per 1M tokens)
     tokens = response.usage.prompt_tokens
-    cost_usd = Decimal(str((tokens * 0.02) / 1_000_000))
-    cost_bdt = cost_usd * Decimal("130")
+    cost_usd, cost_bdt = calculate_actual_costs(0, 0, tokens)  # 0 LLM tokens, all embedding tokens
 
     # Log cost
     log_cost(
@@ -256,4 +265,4 @@ def _embed_text(db: Session, upload: models.ProductUpload, text: str) -> tuple[l
         cost_bdt=float(cost_bdt)
     )
 
-    return response.data[0].embedding, cost_usd, cost_bdt
+    return response.data[0].embedding, cost_usd, cost_bdt, tokens
