@@ -475,17 +475,29 @@ class FailedProduct(Base):
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
     page_id = Column(UUID(as_uuid=True), ForeignKey("pages.id", ondelete="CASCADE"),
                      nullable=False, index=True)
-    upload_job_id = Column(UUID(as_uuid=True), ForeignKey("upload_jobs.id"), nullable=True, index=True)
+    upload_id = Column(UUID(as_uuid=True), ForeignKey("product_uploads.id", ondelete="CASCADE"),
+                       nullable=True, index=True)  # Link to source ProductUpload
+    upload_job_id = Column(UUID(as_uuid=True), ForeignKey("job_trackers.id", ondelete="SET NULL"),
+                           nullable=True, index=True)  # Which job failed it
 
     product_name = Column(Text, nullable=True)
     category = Column(Text, nullable=True)
     raw_row = Column(JSONB, default=dict)    # the merchant's original CSV row, verbatim
 
+    # Error classification
     stage = Column(String, nullable=False, index=True)    # validation | enrichment | embedding | storage
     reason = Column(Text, nullable=False)                  # human-readable explanation
+    error_type = Column(String, default="transient", index=True)  # transient | permanent | system
+    error_details = Column(JSONB, nullable=True)  # {traceback, response_status, error_code, ...}
     llm_model_attempted = Column(String, nullable=True)
 
+    # Retry tracking
+    retry_count = Column(Integer, default=0)  # How many times we've retried
+    can_retry = Column(Boolean, default=True)  # False if permanent error
+    last_retry_at = Column(DateTime, nullable=True)  # When we last attempted to retry
+
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
+    soft_deleted_at = Column(DateTime, nullable=True)  # Soft-delete for old records
 
 
 class ProductUpload(Base):
@@ -519,6 +531,7 @@ class ProductUpload(Base):
     # draft → submitted_for_review → under_review → (approved | rejected) → enriching → live
     rejection_reason = Column(Text, nullable=True)  # Why admin rejected
     rejected_at = Column(DateTime, nullable=True)
+    soft_deleted_at = Column(DateTime, nullable=True)  # Soft-delete timestamp
 
     # Admin approval
     approval_status = Column(String, default="pending", index=True)  # pending | approved | rejected
@@ -537,11 +550,16 @@ class ProductUpload(Base):
     # Link to final product
     final_product_id = Column(UUID(as_uuid=True), ForeignKey("products.id"), nullable=True)
 
-    # Cost tracking (LLM normalization + embeddings)
-    cost_usd = Column(Numeric(12, 6), nullable=True, default=0)
-    cost_bdt = Column(Numeric(12, 4), nullable=True, default=0)
-    tokens_input = Column(Integer, nullable=True, default=0)  # LLM input tokens
-    tokens_output = Column(Integer, nullable=True, default=0)  # LLM output tokens
+    # Cost tracking: ESTIMATED (at submission time)
+    estimated_tokens = Column(Integer, nullable=True)  # Estimated total tokens
+    estimated_cost_usd = Column(Numeric(12, 6), nullable=True, default=0)
+    estimated_cost_bdt = Column(Numeric(12, 4), nullable=True, default=0)
+
+    # Cost tracking: ACTUAL (after enrichment completes)
+    actual_tokens_input = Column(Integer, nullable=True, default=0)  # Real LLM input tokens
+    actual_tokens_output = Column(Integer, nullable=True, default=0)  # Real LLM output tokens
+    actual_cost_usd = Column(Numeric(12, 6), nullable=True, default=0)  # Real cost in USD
+    actual_cost_bdt = Column(Numeric(12, 4), nullable=True, default=0)  # Real cost in BDT
 
     # Tracking
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
@@ -580,3 +598,28 @@ class JobTracker(Base):
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
     completed_at = Column(DateTime, nullable=True)
+    soft_deleted_at = Column(DateTime, nullable=True)  # Soft-delete for old jobs
+
+
+class WebhookEvent(Base):
+    """Track webhook events for debugging and monitoring."""
+    __tablename__ = "webhook_events"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    page_id = Column(String, nullable=False, index=True)  # Meta page_id
+    event_type = Column(String, nullable=False)  # message | postback | delivery | read | etc
+    sender_psid = Column(String, nullable=True)  # Customer PSID
+    message_text = Column(Text, nullable=True)
+    status = Column(String, nullable=False)  # received | processing | processed | failed
+    error_message = Column(Text, nullable=True)
+    error_details = Column(JSONB, nullable=True)
+
+    # Signature validation
+    signature_valid = Column(Boolean, nullable=True)
+
+    # Response tracking
+    response_sent = Column(Boolean, default=False)
+    response_text = Column(Text, nullable=True)
+
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+    processed_at = Column(DateTime, nullable=True)

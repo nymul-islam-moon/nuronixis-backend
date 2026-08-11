@@ -6,9 +6,16 @@ Workflow:
 3. Admin reviews product data
 4. Admin approves (triggers enrichment + embedding + DB insertion + LLM activation)
    OR rejects with reason (page owner can fix and resubmit)
+
+Background enrichment uses batch orchestrator with:
+- Concurrency control (max 4 parallel)
+- Rate limiting (10 LLM calls/min)
+- Error classification (transient vs permanent)
+- Auto-rejection on permanent errors
 """
 import uuid
 import logging
+import asyncio
 from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks
 from sqlalchemy.orm import Session
@@ -19,6 +26,7 @@ from app.repositories import product_upload_repo
 from app.api_response import ok
 from app.services import job_tracker_service
 from app.services.intelligent_batch_processor import split_into_optimal_batches
+from app.services.batch_enrichment_orchestrator import get_orchestrator
 
 logger = logging.getLogger(__name__)
 
@@ -98,13 +106,15 @@ def get_upload_details(upload_id: uuid.UUID, admin: models.Admin = Depends(get_c
 
 
 def _approve_background(job_id: uuid.UUID, upload_id: uuid.UUID, admin_id: uuid.UUID):
-    """Background job: approve and enrich single product."""
+    """Background job: approve and enrich single product using batch orchestrator."""
     logger.info(f"[APPROVE] Background job {job_id} started for upload {upload_id}")
 
     db = SessionLocal()
     try:
+        # Mark job as processing
         job_tracker_service.mark_job_processing(db, job_id)
 
+        # Fetch and validate upload
         upload = product_upload_repo.get_by_id(db, upload_id)
         if not upload:
             logger.error(f"[APPROVE] Upload {upload_id} not found")
@@ -112,39 +122,37 @@ def _approve_background(job_id: uuid.UUID, upload_id: uuid.UUID, admin_id: uuid.
             job_tracker_service.mark_job_failed(db, job_id, "Upload not found")
             return
 
-        # Mark as approved
+        # Mark as approved (before enrichment)
         upload.submission_status = "approved"
         upload.approval_status = "approved"
         upload.admin_id = admin_id
         upload.approved_at = datetime.utcnow()
         db.commit()
+        logger.info(f"[APPROVE] Marked {upload_id} as approved")
 
-        # Step 1: Enrichment (LLM normalization)
-        job_tracker_service.update_item_status(db, job_id, str(upload_id), "processing", "⏳ Enriching with LLM...")
-        from app.services.product_upload_enrichment import enrich_product_upload
+        # Run enrichment via orchestrator (single product = one batch)
+        orchestrator = get_orchestrator(db)
 
-        product = enrich_product_upload(db, upload_id, job_id=job_id)
+        # Run async orchestrator in sync context
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        try:
+            stats = loop.run_until_complete(
+                orchestrator.enrich_batch([upload], job_id, batch_index=0)
+            )
+            logger.info(f"[APPROVE] Enrichment complete: {stats}")
 
-        if product:
-            logger.info(f"[APPROVE] Enrichment successful for {upload_id}, product_id={product.id}")
+            # Mark job as completed (orchestrator handles per-item status)
+            if stats["failed"] == 0:
+                job_tracker_service.mark_job_completed(db, job_id)
+            else:
+                job_tracker_service.mark_job_failed(db, job_id, "Enrichment failed")
+        finally:
+            loop.close()
 
-            # Step 2: Embedding complete
-            job_tracker_service.update_item_status(db, job_id, str(upload_id), "processing", "⏳ Generating embeddings...")
-
-            # Step 3: Done
-            upload.submission_status = "live"
-            db.commit()
-            job_tracker_service.update_item_status(db, job_id, str(upload_id), "completed", "✅ Live & Published!")
-            job_tracker_service.mark_job_completed(db, job_id)
-        else:
-            error_msg = "Enrichment returned no product"
-            logger.error(f"[APPROVE] {upload_id}: {error_msg}")
-            job_tracker_service.update_item_status(db, job_id, str(upload_id), "failed", error_msg)
-            job_tracker_service.mark_job_failed(db, job_id, error_msg)
     except Exception as e:
         error_msg = f"{type(e).__name__}: {str(e)}"
-        logger.error(f"[APPROVE] Error: {error_msg}", exc_info=True)
-        job_tracker_service.update_item_status(db, job_id, str(upload_id), "failed", error_msg)
+        logger.error(f"[APPROVE] Fatal error: {error_msg}", exc_info=True)
         job_tracker_service.mark_job_failed(db, job_id, error_msg)
     finally:
         db.close()
@@ -229,85 +237,66 @@ def reject_upload(upload_id: uuid.UUID, req: schemas.ProductUploadRejectRequest,
 
 
 def _bulk_approve_background(job_id: uuid.UUID, upload_ids: list, admin_id: uuid.UUID):
-    """Background job: approve and enrich multiple products sequentially with intelligent batching."""
+    """Background job: approve and enrich multiple products with intelligent batching & orchestrator."""
     logger.info(f"[BULK APPROVE] Job {job_id} started with {len(upload_ids)} uploads")
 
     db = SessionLocal()
     try:
+        # Mark job as processing
         job_tracker_service.mark_job_processing(db, job_id)
 
-        # Fetch all uploads
+        # Fetch and validate uploads
         logger.info(f"[BULK APPROVE] Fetching {len(upload_ids)} uploads")
         uploads = [product_upload_repo.get_by_id(db, uid) for uid in upload_ids]
         uploads = [u for u in uploads if u]  # Filter out None values
-        logger.info(f"[BULK APPROVE] Found {len(uploads)} uploads (some may have been not found)")
+        logger.info(f"[BULK APPROVE] Found {len(uploads)} uploads")
 
-        # Split into intelligent batches
+        if not uploads:
+            job_tracker_service.mark_job_failed(db, job_id, "No valid uploads found")
+            return
+
+        # Validate all uploads can be approved
+        invalid = [u for u in uploads if u.submission_status not in ["under_review", "submitted_for_review"]]
+        if invalid:
+            error_msg = f"{len(invalid)} uploads in invalid status"
+            logger.error(f"[BULK APPROVE] {error_msg}")
+            for u in invalid:
+                job_tracker_service.update_item_status(db, job_id, str(u.id), "failed", error_msg)
+            uploads = [u for u in uploads if u not in invalid]
+
+        # Mark all uploads as approved (before enrichment)
+        for upload in uploads:
+            upload.submission_status = "approved"
+            upload.approval_status = "approved"
+            upload.admin_id = admin_id
+            upload.approved_at = datetime.utcnow()
+        db.commit()
+        logger.info(f"[BULK APPROVE] Marked {len(uploads)} uploads as approved")
+
+        # Split into intelligent batches (token-aware)
         batches = split_into_optimal_batches(uploads)
         logger.info(f"[BULK APPROVE] Split into {len(batches)} batches")
 
-        for batch_idx, batch in enumerate(batches):
-            logger.info(f"[BULK APPROVE] Processing batch {batch_idx + 1}/{len(batches)} with {len(batch)} products")
+        # Run enrichment via orchestrator (async)
+        orchestrator = get_orchestrator(db)
 
-            for upload in batch:
-                try:
-                    logger.info(f"[BULK APPROVE] Processing upload {upload.id}: {upload.product_name} (status={upload.submission_status})")
-                    job_tracker_service.update_item_status(
-                        db, job_id, str(upload.id), "processing", "Enriching + embedding..."
-                    )
+        # Run async orchestrator in sync context
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        try:
+            stats = loop.run_until_complete(
+                orchestrator.enrich_multiple_batches(batches, job_id, max_retries=3)
+            )
+            logger.info(f"[BULK APPROVE] Enrichment complete: {stats}")
 
-                    # Check status before approval
-                    if upload.submission_status not in ["under_review", "submitted_for_review"]:
-                        error_msg = f"Cannot approve from {upload.submission_status} status"
-                        logger.warning(f"[BULK APPROVE] {upload.id}: {error_msg}")
-                        job_tracker_service.update_item_status(
-                            db, job_id, str(upload.id), "failed", error_msg
-                        )
-                        continue
+            # Mark job as completed (orchestrator handles per-item status)
+            job_tracker_service.mark_job_completed(db, job_id)
+        finally:
+            loop.close()
 
-                    # Mark as approved
-                    logger.info(f"[BULK APPROVE] Marking {upload.id} as approved")
-                    upload.submission_status = "approved"
-                    upload.approval_status = "approved"
-                    upload.admin_id = admin_id
-                    upload.approved_at = datetime.utcnow()
-                    db.commit()
-                    db.refresh(upload)
-
-                    # Start enrichment
-                    logger.info(f"[BULK APPROVE] Starting enrichment for {upload.id}")
-                    from app.services.product_upload_enrichment import enrich_product_upload
-                    product = enrich_product_upload(db, upload.id, job_id=job_id)
-
-                    if product:
-                        logger.info(f"[BULK APPROVE] Enrichment successful for {upload.id}, product_id={product.id}")
-
-                        # Mark as live
-                        upload.submission_status = "live"
-                        db.commit()
-
-                        job_tracker_service.update_item_status(
-                            db, job_id, str(upload.id), "completed", "Enriched & live"
-                        )
-                        logger.info(f"[BULK APPROVE] Completed {upload.id}: {upload.product_name}")
-                    else:
-                        error_msg = "Enrichment returned no product"
-                        logger.error(f"[BULK APPROVE] {upload.id}: {error_msg}")
-                        job_tracker_service.update_item_status(
-                            db, job_id, str(upload.id), "failed", error_msg
-                        )
-                except Exception as e:
-                    error_msg = f"{type(e).__name__}: {str(e)}"
-                    logger.error(f"[BULK APPROVE ERROR] Failed to approve {upload.id}: {error_msg}", exc_info=True)
-                    job_tracker_service.update_item_status(
-                        db, job_id, str(upload.id), "failed", error_msg
-                    )
-
-        job_tracker_service.mark_job_completed(db, job_id)
-        logger.info(f"[BULK APPROVE DONE] Job {job_id} completed successfully")
     except Exception as e:
         error_msg = f"{type(e).__name__}: {str(e)}"
-        logger.error(f"[BULK APPROVE FATAL] Job {job_id} failed: {error_msg}", exc_info=True)
+        logger.error(f"[BULK APPROVE FATAL] {error_msg}", exc_info=True)
         job_tracker_service.mark_job_failed(db, job_id, error_msg)
     finally:
         db.close()

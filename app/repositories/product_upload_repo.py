@@ -92,9 +92,25 @@ def update_enrichment_status(db: Session, upload_id: uuid.UUID, status: str) -> 
     return upload
 
 
+def set_estimated_cost(db: Session, upload_id: uuid.UUID,
+                       estimated_tokens: int, estimated_cost_usd: float,
+                       estimated_cost_bdt: float) -> models.ProductUpload:
+    """Set estimated cost (at submission time)."""
+    upload = get_by_id(db, upload_id)
+    if upload:
+        upload.estimated_tokens = estimated_tokens
+        upload.estimated_cost_usd = estimated_cost_usd
+        upload.estimated_cost_bdt = estimated_cost_bdt
+        db.commit()
+        db.refresh(upload)
+    return upload
+
+
 def save_enrichment(db: Session, upload_id: uuid.UUID, enriched_metadata: dict,
-                    vec_identity, vec_semantic, vec_full) -> models.ProductUpload:
-    """Save enrichment results (embeddings + metadata)."""
+                    vec_identity, vec_semantic, vec_full,
+                    actual_tokens_input: int = 0, actual_tokens_output: int = 0,
+                    actual_cost_usd: float = 0, actual_cost_bdt: float = 0) -> models.ProductUpload:
+    """Save enrichment results (embeddings + metadata + actual costs)."""
     upload = get_by_id(db, upload_id)
     if upload:
         upload.enriched_metadata = enriched_metadata
@@ -102,6 +118,13 @@ def save_enrichment(db: Session, upload_id: uuid.UUID, enriched_metadata: dict,
         upload.vec_semantic = vec_semantic
         upload.vec_full = vec_full
         upload.enrichment_status = "done"
+
+        # Save actual costs captured from API responses
+        upload.actual_tokens_input = actual_tokens_input
+        upload.actual_tokens_output = actual_tokens_output
+        upload.actual_cost_usd = actual_cost_usd
+        upload.actual_cost_bdt = actual_cost_bdt
+
         db.commit()
         db.refresh(upload)
     return upload

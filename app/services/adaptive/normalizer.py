@@ -67,8 +67,13 @@ Return a strict JSON object with exactly these keys:
   - bengali_terms: array of Bengali translations of key terms
   - english_terms: array of English translations of key terms
   - banglish_variants: array of phonetic/Banglish spellings
-  - keywords: array of searchable keywords (both languages, includes parent-type
-    words like "laptop" for "MacBook Air", "phone" for "iPhone 15", "টিভি" for "QLED")
+  - keywords: array of searchable keywords — MUST include the parent category
+    word in BOTH English and Bengali. Examples:
+    "White Moonlight Tea" → keywords MUST include ["tea", "চা", "beverage", "পানীয়"]
+    "MacBook Air M3" → keywords MUST include ["laptop", "computer", "ল্যাপটপ"]
+    "iPhone 15 Pro" → keywords MUST include ["phone", "smartphone", "ফোন", "মোবাইল"]
+    "Gaming Chair" → keywords MUST include ["chair", "furniture", "চেয়ার"]
+    Always include the simplest parent word a customer would search for.
   - use_cases: array of common use-case phrases customers use
   - category_aliases: array of alternative category names
 
@@ -78,12 +83,24 @@ parse as a single JSON object."""
 _THIN_HINT = """This row is SPARSE — only the product name (and maybe a category) is present.
 Be MORE generous with inference: from the name alone, expand into likely
 synonyms, use-cases, and parent-type words that a customer might search for
-INDIRECTLY. Do NOT invent facts (price, brand, dosage, exact weight) that
-were not given — only expand linguistic/semantic coverage."""
+INDIRECTLY.
+
+CRITICAL: The keywords array MUST include the simplest parent-category word in both
+English and Bengali. For example:
+  "Green Jasmine Tea" → keywords: ["tea", "চা", "green tea", "herbal", "drink", "পানীয়"]
+  "Arabica Coffee Beans" → keywords: ["coffee", "কফি", "beans", "drink", "পানীয়"]
+  "Basmati Rice" → keywords: ["rice", "চাল", "food", "grain", "শস্য"]
+
+Do NOT invent facts (price, brand, dosage, exact weight) —
+only expand linguistic and semantic coverage."""
 
 _NORMAL_HINT = """This row is well-formed with a full description. Enrich normally: extract
 keywords from the description, translate key terms, and add parent-type words
-so indirect queries can find this product."""
+so indirect queries can find this product.
+
+CRITICAL: The keywords array MUST include the simplest parent-category word in both
+English and Bengali (e.g., "tea"+"চা" for any tea product, "phone"+"ফোন" for any
+phone product). A customer typing just the parent word must be able to find this product."""
 
 _HEAVY_CHUNK_HINT = """You are enriching ONE CHUNK of a longer product row. Focus on the terms
 present in this chunk. Duplicate entries across chunks will be merged

@@ -1,6 +1,7 @@
 services:
   backend:
     build: .
+    image: cuebee-backend:latest
     container_name: cuebee-backend
     restart: unless-stopped
     ports:

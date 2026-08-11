@@ -246,13 +246,18 @@ class ProductUploadResponse(BaseModel):
     approval_status: str  # pending | approved | rejected
     rejection_reason: Optional[str] = None  # Why admin rejected
     enrichment_status: str  # pending | processing | done | failed
-    cost_usd: Optional[float] = 0  # Actual cost (after approval)
-    cost_bdt: Optional[float] = 0  # Actual cost in BDT (after approval)
-    tokens_input: Optional[int] = 0  # Actual input tokens (after approval)
-    tokens_output: Optional[int] = 0  # Actual output tokens (after approval)
-    estimated_tokens: Optional[int] = 0  # Estimated total tokens (before approval)
+
+    # ESTIMATED (at submission time)
+    estimated_tokens: Optional[int] = None  # Estimated total tokens
     estimated_cost_usd: Optional[float] = 0  # Estimated cost in USD
     estimated_cost_bdt: Optional[float] = 0  # Estimated cost in BDT
+
+    # ACTUAL (after enrichment completes)
+    actual_tokens_input: Optional[int] = 0  # Real LLM input tokens used
+    actual_tokens_output: Optional[int] = 0  # Real LLM output tokens generated
+    actual_cost_usd: Optional[float] = 0  # Real cost in USD (after approval)
+    actual_cost_bdt: Optional[float] = 0  # Real cost in BDT (after approval)
+
     created_at: datetime
     updated_at: datetime
 
