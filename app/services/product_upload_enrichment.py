@@ -140,6 +140,7 @@ def enrich_product_upload(db: Session, upload_id, job_id: uuid.UUID = None) -> m
         )
         db.add(product)
         upload.final_product_id = product.id
+        upload.submission_status = "live"
         db.commit()
         logger.info(f"[ENRICH] Created product {product.id} from upload {upload_id}. Total cost: ${total_cost_usd} USD / {total_cost_bdt} BDT")
         _update_progress("✅ Enrichment complete & live!")

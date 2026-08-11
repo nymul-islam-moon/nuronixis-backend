@@ -33,9 +33,10 @@ def get_by_id(db: Session, upload_id: uuid.UUID) -> models.ProductUpload | None:
 
 
 def get_by_page_id(db: Session, page_id: uuid.UUID, offset: int = 0, limit: int = 20) -> list[models.ProductUpload]:
-    """Get uploads for a page."""
+    """Get uploads for a page — excludes live products (they appear in the product catalog instead)."""
     return db.query(models.ProductUpload).filter(
-        models.ProductUpload.page_id == page_id
+        models.ProductUpload.page_id == page_id,
+        models.ProductUpload.submission_status != "live",
     ).order_by(models.ProductUpload.created_at.desc()).offset(offset).limit(limit).all()
 
 
