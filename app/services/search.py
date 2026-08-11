@@ -103,6 +103,8 @@ def _resolve_multi_vector_hits(hits: list[adaptive_search.SearchHit], limit: int
 
 async def search_products(db, page_id, query: str, category: str | None = None, limit: int = 5) -> dict:
     normalized = query.strip().lower()
+    # Extract individual meaningful words (≥3 chars) for keyword matching
+    query_words = [w for w in normalized.split() if len(w) >= 3 and w not in ("the", "are", "you", "have", "want", "sell", "selling", "looking", "for", "any", "what", "can", "get", "give")]
 
     # ---- Layer 1: EXACT ----
     exact_matches = (
@@ -114,6 +116,28 @@ async def search_products(db, page_id, query: str, category: str | None = None, 
     if exact_matches:
         scored = [(p, 1.0) for p in exact_matches]
         return _resolve_tier(scored, "exact", "found", limit)
+
+    # ---- Layer 1.5: KEYWORD CONTAINS — catches parent-category queries ----
+    # e.g. "tea" matches "White Moonlight Tea", "Herbal Chamomile Tea"
+    # e.g. "chair" matches "Gaming Chair", "Office Chair"
+    # Uses OR across all query words so "green tea" matches products with either word.
+    if query_words:
+        from sqlalchemy import or_
+        keyword_filters = []
+        for word in query_words:
+            keyword_filters.append(func.lower(models.Product.product_name).contains(word))
+            keyword_filters.append(func.lower(models.Product.category).contains(word))
+
+        keyword_matches = (
+            _base_query(db, page_id, category)
+            .filter(or_(*keyword_filters))
+            .order_by(models.Product.stock.desc(), models.Product.id)
+            .limit(limit)
+            .all()
+        )
+        if keyword_matches:
+            scored = [(p, 0.85) for p in keyword_matches]
+            return _resolve_tier(scored, "keyword_contains", "found", limit)
 
     # ---- Layer 2: FUZZY (pg_trgm) ----
     similarity = func.similarity(models.Product.product_name, normalized)

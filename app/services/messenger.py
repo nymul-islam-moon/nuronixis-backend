@@ -881,13 +881,16 @@ async def process_messaging_event(event: dict, page_id: str):
                                    + (f":cat={target_category}" if target_category else ""))
 
                 if result["tier"] == "choose":
+                    # Multiple products match — user asked for a parent/category concept
+                    # (e.g. "tea" → White Moonlight Tea, Herbal Chamomile Tea, etc.)
+                    # Say YES we have it, then list the options
                     names = "\n".join(
                         f"- {p['product_name']} (৳{format_currency(p['price'])})" for p in result["results"]
                     )
                     reply = _t(
                         lang,
-                        f"আমাদের কাছে এই ধরনের কয়েকটি আছে:\n{names}\n\nকোনটা চান, বা আপনার বাজেট বলুন?",
-                        f"We have a few options like this:\n{names}\n\nWhich one would you like, or tell us your budget?",
+                        f"হ্যাঁ, আমাদের কাছে আছে! 😊 এই মুহূর্তে পাওয়া যাচ্ছে:\n{names}\n\nকোনটা চান, বা আপনার বাজেট বলুন?",
+                        f"Yes, we have it! 😊 Here's what's available:\n{names}\n\nWhich one would you like, or tell us your budget?",
                     )
                     intent.set_last_search_results(db, sender_psid, page.id, result["results"])
                 elif result["tier"] == "found":
@@ -896,11 +899,13 @@ async def process_messaging_event(event: dict, page_id: str):
                     reply = _build_product_reply(p, header, lang)
                     intent.set_last_search_results(db, sender_psid, page.id, result["results"])
                 elif result["tier"] == "similar":
+                    # Only show "not available" when the result is a genuine fallback —
+                    # nothing in the catalog actually matches the query
                     p = result["results"][0]
                     header = _t(
                         lang,
-                        "আপনি যেটা খুঁজছেন সেটা এই মুহূর্তে নেই, কিন্তু এটা আপনার পছন্দ হতে পারে:",
-                        "That exact item isn't available right now, but you might like this:",
+                        "এই মুহূর্তে ঠিক এটি নেই, তবে এটা আপনার পছন্দ হতে পারে:",
+                        "We don't have that exact item, but you might like this:",
                     )
                     reply = _build_product_reply(p, header, lang)
                     intent.set_last_search_results(db, sender_psid, page.id, result["results"])
