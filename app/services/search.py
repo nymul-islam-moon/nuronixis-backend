@@ -2,6 +2,7 @@
 when the cheaper one finds nothing.
 
     Layer 1    EXACT      — case-insensitive product_name equality (no LLM/embedding)
+    Layer 1.5  KEYWORD    — SQL ILIKE contains on product_name / category
     Layer 2    FUZZY      — pg_trgm trigram similarity on product_name
     Layer 2.5  FULLTEXT   — Postgres full-text search on semantic_text
     Layer 3    ADAPTIVE   — hybrid multi-vector (identity + semantic + full + keyword)
@@ -11,9 +12,16 @@ All layers are scoped by page_id — Products belong to a Page (a Facebook
 shop). A merchant customer with multiple pages gets a separate catalog per
 page, so search never leaks products across pages.
 
+Price constraints (min_price / max_price) are applied at every layer so
+"tea under 400 taka" never surfaces a ৳434 product.
+
 Entry point:
-    search_products(db, page_id, query, category=None, limit=5) -> dict
+    search_products(db, page_id, query, category=None, limit=5,
+                    min_price=None, max_price=None) -> dict
 """
+import re
+from decimal import Decimal
+
 from sqlalchemy import func
 
 from app import cache, convo_log, models
@@ -23,6 +31,16 @@ from app.services.adaptive import query_expansion
 FUZZY_THRESHOLD = 0.35
 SEMANTIC_SIMILAR_THRESHOLD = 0.30
 CLOSE_SCORE_MARGIN = 0.1
+
+# Words stripped from the query before keyword/fuzzy matching
+_STOP_WORDS = frozenset((
+    "the", "are", "you", "have", "want", "sell", "selling", "looking",
+    "for", "any", "what", "can", "get", "give", "do", "did", "is", "in",
+    "a", "an", "i", "we", "me", "my", "your", "their",
+    # price-related noise words — numbers are stripped separately
+    "taka", "tk", "under", "below", "within", "budget", "price",
+    "টাকা", "নিচে", "মধ্যে", "বাজেট",
+))
 
 
 def _serialize(product: models.Product, relevance_score: float, match_layer: str) -> dict:
@@ -65,6 +83,20 @@ def _base_query(db, page_id, category: str | None):
     return q
 
 
+def _apply_price_filter(q, min_price, max_price):
+    """Apply min/max price filters to a SQLAlchemy query using the effective price
+    (discount_price when set, otherwise price)."""
+    if min_price is None and max_price is None:
+        return q
+    # Effective price: use discount_price when it's set, otherwise price
+    effective = func.coalesce(models.Product.discount_price, models.Product.price)
+    if min_price is not None:
+        q = q.filter(effective >= Decimal(str(min_price)))
+    if max_price is not None:
+        q = q.filter(effective <= Decimal(str(max_price)))
+    return q
+
+
 def _resolve_tier(scored: list[tuple], layer: str, found_tier: str, limit: int) -> dict:
     """Given (product, score) pairs already sorted best-first, decide between a
     single clear winner (found_tier) and a disambiguation set (tier="choose")."""
@@ -92,7 +124,6 @@ def _resolve_multi_vector_hits(hits: list[adaptive_search.SearchHit], limit: int
             "tier": "choose",
         }
 
-    # Solo top hit: "found" if it's strong, "similar" if it's weak-ish
     outcome_tier = "found" if top >= 0.55 else "similar"
     return {
         "results": [_serialize_hit(hits[0], "adaptive")],
@@ -101,26 +132,37 @@ def _resolve_multi_vector_hits(hits: list[adaptive_search.SearchHit], limit: int
     }
 
 
-async def search_products(db, page_id, query: str, category: str | None = None, limit: int = 5) -> dict:
+async def search_products(
+    db,
+    page_id,
+    query: str,
+    category: str | None = None,
+    limit: int = 5,
+    min_price: float | None = None,
+    max_price: float | None = None,
+) -> dict:
     normalized = query.strip().lower()
-    # Extract individual meaningful words (≥3 chars) for keyword matching
-    query_words = [w for w in normalized.split() if len(w) >= 3 and w not in ("the", "are", "you", "have", "want", "sell", "selling", "looking", "for", "any", "what", "can", "get", "give")]
+
+    # Strip numeric tokens and price noise from keyword matching
+    query_words = [
+        w for w in normalized.split()
+        if len(w) >= 3
+        and w not in _STOP_WORDS
+        and not re.fullmatch(r"[\d,]+(?:\.\d+)?", w)  # skip pure numbers like "400"
+    ]
 
     # ---- Layer 1: EXACT ----
-    exact_matches = (
+    exact_q = _apply_price_filter(
         _base_query(db, page_id, category)
-        .filter(func.lower(models.Product.product_name) == normalized)
-        .limit(limit)
-        .all()
+        .filter(func.lower(models.Product.product_name) == normalized),
+        min_price, max_price,
     )
+    exact_matches = exact_q.limit(limit).all()
     if exact_matches:
         scored = [(p, 1.0) for p in exact_matches]
         return _resolve_tier(scored, "exact", "found", limit)
 
-    # ---- Layer 1.5: KEYWORD CONTAINS — catches parent-category queries ----
-    # e.g. "tea" matches "White Moonlight Tea", "Herbal Chamomile Tea"
-    # e.g. "chair" matches "Gaming Chair", "Office Chair"
-    # Uses OR across all query words so "green tea" matches products with either word.
+    # ---- Layer 1.5: KEYWORD CONTAINS ----
     if query_words:
         from sqlalchemy import or_
         keyword_filters = []
@@ -128,10 +170,13 @@ async def search_products(db, page_id, query: str, category: str | None = None, 
             keyword_filters.append(func.lower(models.Product.product_name).contains(word))
             keyword_filters.append(func.lower(models.Product.category).contains(word))
 
+        keyword_q = _apply_price_filter(
+            _base_query(db, page_id, category).filter(or_(*keyword_filters)),
+            min_price, max_price,
+        )
         keyword_matches = (
-            _base_query(db, page_id, category)
-            .filter(or_(*keyword_filters))
-            .order_by(models.Product.stock.desc(), models.Product.id)
+            keyword_q
+            .order_by(models.Product.stock.desc(), models.Product.price.asc(), models.Product.id)
             .limit(limit)
             .all()
         )
@@ -141,25 +186,27 @@ async def search_products(db, page_id, query: str, category: str | None = None, 
 
     # ---- Layer 2: FUZZY (pg_trgm) ----
     similarity = func.similarity(models.Product.product_name, normalized)
-    fuzzy_matches = (
+    fuzzy_q = _apply_price_filter(
         _base_query(db, page_id, category)
         .with_entities(models.Product, similarity.label("sim"))
         .filter(similarity > FUZZY_THRESHOLD)
-        .order_by(similarity.desc())
-        .limit(limit)
-        .all()
+        .order_by(similarity.desc()),
+        min_price, max_price,
     )
+    fuzzy_matches = fuzzy_q.limit(limit).all()
     if fuzzy_matches:
         scored = [(p, float(sim)) for p, sim in fuzzy_matches]
         return _resolve_tier(scored, "fuzzy", "found", limit)
 
     # ---- Layer 2.5: FULLTEXT SEARCH on semantic_text ----
     try:
-        q = _base_query(db, page_id, category)
         tsvector = func.to_tsvector("simple", models.Product.semantic_text)
         tsquery = func.plainto_tsquery("simple", normalized)
-        fulltext_matches = q.filter(tsvector.op("@@")(tsquery)).limit(limit).all()
-
+        fulltext_q = _apply_price_filter(
+            _base_query(db, page_id, category).filter(tsvector.op("@@")(tsquery)),
+            min_price, max_price,
+        )
+        fulltext_matches = fulltext_q.limit(limit).all()
         if fulltext_matches:
             scored = [(p, 0.75) for p in fulltext_matches]
             return _resolve_tier(scored, "fulltext", "found", limit)
@@ -167,10 +214,6 @@ async def search_products(db, page_id, query: str, category: str | None = None, 
         db.rollback()
 
     # ---- Layer 3: ADAPTIVE HYBRID MULTI-VECTOR ----
-    # Cache the query embedding so repeat queries skip the OpenAI call. The
-    # cache key includes the category so category-scoped queries don't clash
-    # with catalog-wide ones. Expansion itself is also cached (LRU + TTL) so
-    # only the first user to search a given phrase pays the expansion cost.
     expansion = query_expansion.expand_query_cached(query)
     expanded_text = expansion.get("expanded_text", query)
 
@@ -188,6 +231,20 @@ async def search_products(db, page_id, query: str, category: str | None = None, 
         limit=limit,
         query_vector=query_vector,
     )
+
+    # Apply price filter to adaptive hits in Python (vectors are pre-ranked)
+    if hits and (min_price is not None or max_price is not None):
+        def _within_budget(h):
+            effective = h.discount_price if h.discount_price else h.price
+            if effective is None:
+                return True
+            v = float(effective)
+            if min_price is not None and v < min_price:
+                return False
+            if max_price is not None and v > max_price:
+                return False
+            return True
+        hits = [h for h in hits if _within_budget(h)]
 
     if hits:
         return _resolve_multi_vector_hits(hits, limit)

@@ -11,6 +11,7 @@ from openai import OpenAI
 from app.database import SessionLocal
 from app import models, convo_log
 from app.services import search, intent, orders, llm_activation_service
+from app.services.price_extractor import extract_price_constraints
 
 # Canned Bangla reply used when the LLM pre-flight gate blocks a page (LLM disabled,
 # no products uploaded yet, etc.). Matches the tone of other in-app apology messages.
@@ -869,38 +870,72 @@ async def process_messaging_event(event: dict, page_id: str):
                 target_category = _detect_target_category(db, page.id, text)
                 if target_category:
                     print(f"[CATEGORY ANCHOR] query={text!r} -> filter category={target_category!r}", flush=True)
-                # Use pre-loaded search results if available (from Stage 1.5b), otherwise search again
-                if "search_results" in intent_result and intent_result["search_results"]:
+
+                # Extract price constraints from the raw user message
+                price_constraints = extract_price_constraints(text)
+                min_price = price_constraints["min_price"]
+                max_price = price_constraints["max_price"]
+                has_budget = min_price is not None or max_price is not None
+                if has_budget:
+                    print(f"[PRICE FILTER] min={min_price} max={max_price} query={text!r}", flush=True)
+
+                # Use pre-loaded search results if available (from Stage 1.5b), otherwise search
+                if "search_results" in intent_result and intent_result["search_results"] and not has_budget:
                     result = {"results": intent_result["search_results"], "tier": "found"}
                 else:
-                    result = await search.search_products(db, page.id, search_query, category=target_category, limit=3)
+                    result = await search.search_products(
+                        db, page.id, search_query,
+                        category=target_category, limit=5,
+                        min_price=min_price, max_price=max_price,
+                    )
 
-                # Refine the response_path with the actual search tier so the log
-                # distinguishes "found" from "similar" from "none" fallbacks.
-                convo_log.set_path(f"intent:product_search:tier={result['tier']}"
-                                   + (f":cat={target_category}" if target_category else ""))
+                convo_log.set_path(
+                    f"intent:product_search:tier={result['tier']}"
+                    + (f":cat={target_category}" if target_category else "")
+                    + (f":budget_max={max_price}" if max_price else "")
+                    + (f":budget_min={min_price}" if min_price else "")
+                )
+
+                # Build a budget label for messages (e.g. "under ৳400")
+                def _budget_label():
+                    if max_price and min_price:
+                        return f"৳{format_currency(min_price)}–৳{format_currency(max_price)}"
+                    if max_price:
+                        return f"৳{format_currency(max_price)}-এর মধ্যে" if lang != "en" else f"under ৳{format_currency(max_price)}"
+                    if min_price:
+                        return f"৳{format_currency(min_price)}-এর উপরে" if lang != "en" else f"above ৳{format_currency(min_price)}"
+                    return ""
 
                 if result["tier"] == "choose":
-                    # Multiple products match — user asked for a parent/category concept
-                    # (e.g. "tea" → White Moonlight Tea, Herbal Chamomile Tea, etc.)
-                    # Say YES we have it, then list the options
                     names = "\n".join(
                         f"- {p['product_name']} (৳{format_currency(p['price'])})" for p in result["results"]
                     )
-                    reply = _t(
-                        lang,
-                        f"হ্যাঁ, আমাদের কাছে আছে! 😊 এই মুহূর্তে পাওয়া যাচ্ছে:\n{names}\n\nকোনটা চান, বা আপনার বাজেট বলুন?",
-                        f"Yes, we have it! 😊 Here's what's available:\n{names}\n\nWhich one would you like, or tell us your budget?",
-                    )
+                    if has_budget:
+                        bl = _budget_label()
+                        reply = _t(
+                            lang,
+                            f"হ্যাঁ, {bl} আমাদের কাছে আছে! 😊\n{names}\n\nকোনটা নেবেন?",
+                            f"Yes! Here's what we have {bl}:\n{names}\n\nWhich one would you like?",
+                        )
+                    else:
+                        reply = _t(
+                            lang,
+                            f"হ্যাঁ, আমাদের কাছে আছে! 😊 এই মুহূর্তে পাওয়া যাচ্ছে:\n{names}\n\nকোনটা চান, বা আপনার বাজেট বলুন?",
+                            f"Yes, we have it! 😊 Here's what's available:\n{names}\n\nWhich one would you like, or tell us your budget?",
+                        )
                     intent.set_last_search_results(db, sender_psid, page.id, result["results"])
+
                 elif result["tier"] == "found":
                     p = result["results"][0]
-                    header = _t(lang, "হ্যাঁ! আমরা এটি পেয়েছি ✅", "Yes! We have this ✅")
+                    if has_budget:
+                        bl = _budget_label()
+                        header = _t(lang, f"{bl} পাওয়া গেছে ✅", f"Found within {bl} ✅")
+                    else:
+                        header = _t(lang, "হ্যাঁ! আমরা এটি পেয়েছি ✅", "Yes! We have this ✅")
                     reply = _build_product_reply(p, header, lang)
                     intent.set_last_search_results(db, sender_psid, page.id, result["results"])
+
                 elif result["tier"] == "similar":
-                    # Only show "not available" when the result is a genuine fallback —
-                    # nothing in the catalog actually matches the query
                     p = result["results"][0]
                     header = _t(
                         lang,
@@ -909,56 +944,75 @@ async def process_messaging_event(event: dict, page_id: str):
                     )
                     reply = _build_product_reply(p, header, lang)
                     intent.set_last_search_results(db, sender_psid, page.id, result["results"])
+
                 else:  # tier == "none"
-                    # If the query anchored to a category we have products in
-                    # (e.g. "gaming pc" → Computer Related), list a few top items
-                    # from that category instead of the generic catalog summary.
-                    # Turns "we don't have this" into a useful upsell — customer
-                    # asking for a pre-built gaming PC can see the components.
-                    category_items = []
-                    if target_category:
-                        category_items = (
-                            db.query(models.Product)
-                            .filter(
-                                models.Product.page_id == page.id,
-                                models.Product.category == target_category,
-                            )
-                            .order_by(models.Product.stock.desc(), models.Product.id)
-                            .limit(6)
-                            .all()
+                    # When a budget filter was active and returned nothing, check if the
+                    # product EXISTS outside the budget — then we can say "we have it but
+                    # not within your budget" instead of a generic "not found".
+                    budget_fallback_result = None
+                    if has_budget:
+                        budget_fallback_result = await search.search_products(
+                            db, page.id, search_query, category=target_category, limit=5
                         )
 
-                    if category_items:
-                        lines = "\n".join(
-                            f"- {p.product_name} (৳{format_currency(p.price)})" for p in category_items
+                    if has_budget and budget_fallback_result and budget_fallback_result["tier"] != "none":
+                        # Product exists but not within budget — show what IS available
+                        bl = _budget_label()
+                        out_names = "\n".join(
+                            f"- {p['product_name']} (৳{format_currency(p['price'])})"
+                            for p in budget_fallback_result["results"]
                         )
-                        if lang == "en":
-                            reply = (
-                                f"We don't have that exact item, but here's what we have in {target_category}:\n"
-                                f"{lines}\n\n"
-                                f"Would any of these help?"
-                            )
-                        else:
-                            reply = (
-                                f"ঠিক এই পণ্যটি আমাদের কাছে নেই, তবে {target_category} ক্যাটাগরিতে আমাদের কাছে আছে:\n"
-                                f"{lines}\n\n"
-                                f"এর মধ্যে কিছু আপনার কাজে আসবে?"
-                            )
-                        convo_log.set_path(f"intent:product_search:tier=none:cat_upsell={target_category}")
+                        reply = _t(
+                            lang,
+                            f"দুঃখিত, {bl} কোনো পণ্য পাওয়া যাচ্ছে না। তবে আমাদের কাছে আছে:\n{out_names}\n\nবাজেট একটু বাড়ালে হয়তো হবে? 😊",
+                            f"Sorry, nothing found {bl}. But we do have:\n{out_names}\n\nWould a slightly higher budget work? 😊",
+                        )
+                        intent.set_last_search_results(db, sender_psid, page.id, budget_fallback_result["results"])
+                        convo_log.set_path(f"intent:product_search:tier=none:budget_exceeded")
                     else:
-                        catalog_summary = _get_catalog_summary(db, page.id, lang)
-                        if lang == "en":
-                            reply = (
-                                f"This exact item isn't available right now, but don't worry! 😊\n\n"
-                                f"{catalog_summary}\n\n"
-                                f"Looking for anything from this list? Let us know!"
+                        # No products at all — try category upsell then catalog summary
+                        category_items = []
+                        if target_category:
+                            category_items = (
+                                db.query(models.Product)
+                                .filter(
+                                    models.Product.page_id == page.id,
+                                    models.Product.category == target_category,
+                                )
+                                .order_by(models.Product.stock.desc(), models.Product.id)
+                                .limit(6)
+                                .all()
                             )
+
+                        if category_items:
+                            lines = "\n".join(
+                                f"- {p.product_name} (৳{format_currency(p.price)})" for p in category_items
+                            )
+                            if lang == "en":
+                                reply = (
+                                    f"We don't have that exact item, but here's what we have in {target_category}:\n"
+                                    f"{lines}\n\nWould any of these help?"
+                                )
+                            else:
+                                reply = (
+                                    f"ঠিক এই পণ্যটি আমাদের কাছে নেই, তবে {target_category} ক্যাটাগরিতে আমাদের কাছে আছে:\n"
+                                    f"{lines}\n\nএর মধ্যে কিছু আপনার কাজে আসবে?"
+                                )
+                            convo_log.set_path(f"intent:product_search:tier=none:cat_upsell={target_category}")
                         else:
-                            reply = (
-                                f"এই মুহূর্তে ঠিক এই পণ্যটি আমাদের কাছে নেই, তবে দুঃখিত হবেন না! 😊\n\n"
-                                f"{catalog_summary}\n\n"
-                                f"এর মধ্যে থেকে কিছু খুঁজছেন কি, বলুন সাহায্য করি!"
-                            )
+                            catalog_summary = _get_catalog_summary(db, page.id, lang)
+                            if lang == "en":
+                                reply = (
+                                    f"This exact item isn't available right now, but don't worry! 😊\n\n"
+                                    f"{catalog_summary}\n\n"
+                                    f"Looking for anything from this list? Let us know!"
+                                )
+                            else:
+                                reply = (
+                                    f"এই মুহূর্তে ঠিক এই পণ্যটি আমাদের কাছে নেই, তবে দুঃখিত হবেন না! 😊\n\n"
+                                    f"{catalog_summary}\n\n"
+                                    f"এর মধ্যে থেকে কিছু খুঁজছেন কি, বলুন সাহায্য করি!"
+                                )
 
             print(f"[REPLY] to={sender_psid} query={text!r} intent={intent_result['intent']} reply={reply!r}", flush=True)
             await send_text_message(sender_psid, reply, page_id, access_token)
