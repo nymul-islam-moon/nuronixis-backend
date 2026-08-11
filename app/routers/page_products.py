@@ -9,7 +9,7 @@ from app.database import get_db
 from app.auth import get_current_page
 from app import models
 from app.api_response import ok
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 from typing import Optional
 from decimal import Decimal
 
@@ -28,10 +28,17 @@ class ProductResponse(BaseModel):
     description: Optional[str]
     post_link: str
     normalization_status: Optional[str]
+    status: str = "live"
     enriched_metadata: Optional[dict]
     created_at: str
 
     model_config = {"from_attributes": True}
+
+    @model_validator(mode="after")
+    def compute_status(self) -> "ProductResponse":
+        mapping = {"ok": "live", "partial": "enriching", "failed": "rejected"}
+        self.status = mapping.get(self.normalization_status or "", "draft")
+        return self
 
 
 @router.get("")
