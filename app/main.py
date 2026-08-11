@@ -385,7 +385,7 @@ def webhook_test_message(
     page_id: str = Query(...),
     psid: str = Query(...),
     text: str = Query(...),
-    background_tasks: BackgroundTasks = Depends(),
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ):
     """Development endpoint to simulate webhook messages without Meta integration.
