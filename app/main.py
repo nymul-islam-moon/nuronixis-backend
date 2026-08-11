@@ -357,3 +357,43 @@ async def webhook_receive(request: Request, background_tasks: BackgroundTasks):
         traceback.print_exc()
 
     return {"status": "ok"}
+
+
+# ================= WEBHOOK TEST (Dev only) =================
+
+@app.post("/webhook/test-message")
+def webhook_test_message(page_id: str = Query(...), psid: str = Query(...), text: str = Query(...), background_tasks: BackgroundTasks = Depends()):
+    """Development endpoint to simulate webhook messages without Meta integration.
+
+    Usage: POST /webhook/test-message?page_id=12345&psid=67890&text=hello
+    """
+    if not os.getenv("DEV_MODE"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Dev endpoint not enabled")
+
+    print(f"[WEBHOOK TEST] Simulating message: page_id={page_id} psid={psid} text={text}", flush=True)
+
+    event = {
+        "sender": {"id": psid},
+        "message": {"text": text, "mid": f"test_{uuid.uuid4()}"}
+    }
+
+    record = {
+        "page_id": page_id,
+        "from_psid": psid,
+        "text": text,
+        "mid": event["message"]["mid"],
+        "received_at": datetime.utcnow().isoformat() + "Z",
+    }
+    RECENT_MESSAGES.append(record)
+    del RECENT_MESSAGES[:-MAX_RECENT]
+    print(f"[WEBHOOK TEST] Added to RECENT_MESSAGES (total: {len(RECENT_MESSAGES)})", flush=True)
+
+    background_tasks.add_task(process_messaging_event, event, page_id)
+
+    return {"status": "ok", "message": "Test message queued"}
+
+
+@app.get("/webhook/messages")
+def get_recent_messages():
+    """View recent messages received via webhook (last 200)."""
+    return {"messages": RECENT_MESSAGES, "count": len(RECENT_MESSAGES)}
