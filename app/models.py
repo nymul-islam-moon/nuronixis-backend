@@ -599,3 +599,27 @@ class JobTracker(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
     completed_at = Column(DateTime, nullable=True)
     soft_deleted_at = Column(DateTime, nullable=True)  # Soft-delete for old jobs
+
+
+class WebhookEvent(Base):
+    """Track webhook events for debugging and monitoring."""
+    __tablename__ = "webhook_events"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    page_id = Column(String, nullable=False, index=True)  # Meta page_id
+    event_type = Column(String, nullable=False)  # message | postback | delivery | read | etc
+    sender_psid = Column(String, nullable=True)  # Customer PSID
+    message_text = Column(Text, nullable=True)
+    status = Column(String, nullable=False)  # received | processing | processed | failed
+    error_message = Column(Text, nullable=True)
+    error_details = Column(JSONB, nullable=True)
+
+    # Signature validation
+    signature_valid = Column(Boolean, nullable=True)
+
+    # Response tracking
+    response_sent = Column(Boolean, default=False)
+    response_text = Column(Text, nullable=True)
+
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+    processed_at = Column(DateTime, nullable=True)

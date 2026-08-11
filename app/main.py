@@ -308,92 +308,197 @@ def webhook_verify(
 
 
 @app.post("/webhook")
-async def webhook_receive(request: Request, background_tasks: BackgroundTasks):
+async def webhook_receive(request: Request, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
+    from app.logger import webhook_logger, error_logger
+    from app.services.webhook_service import process_webhook_payload, WebhookProcessingError
+
     raw = await request.body()
-    print(f"[WEBHOOK RECEIVED] raw_size={len(raw)} signature={request.headers.get('X-Hub-Signature-256', 'NONE')[:20]}...", flush=True)
+    signature_header = request.headers.get("X-Hub-Signature-256", "")
+    signature_valid = _valid_webhook_signature(raw, signature_header)
 
-    if not _valid_webhook_signature(raw, request.headers.get("X-Hub-Signature-256", "")):
-        print(f"[WEBHOOK] Signature validation FAILED", flush=True)
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid signature")
+    webhook_logger.info(
+        f"Webhook received: size={len(raw)} bytes, signature_valid={signature_valid}"
+    )
 
-    print(f"[WEBHOOK] Signature validation PASSED", flush=True)
-
-    # Acknowledge Meta immediately; do the (network-bound) reply work in the
-    # background so a slow Graph API call can't trigger a Meta retry storm.
     try:
-        data = json.loads(raw or b"{}")
-        print(f"[WEBHOOK] Parsed JSON: object={data.get('object')}, entries={len(data.get('entry', []))}", flush=True)
+        # Process webhook payload
+        results = process_webhook_payload(db, raw, signature_valid)
 
-        if data.get("object") == "page":
-            for entry in data.get("entry", []):
-                page_id = str(entry.get("id"))
-                messages_in_entry = len(entry.get("messaging", []))
-                print(f"[WEBHOOK] Page {page_id}: {messages_in_entry} messaging events", flush=True)
+        webhook_logger.info(
+            f"Webhook processing complete: "
+            f"total={results['total_events']} "
+            f"processed={results['processed_events']} "
+            f"failed={results['failed_events']}"
+        )
 
-                for event in entry.get("messaging", []):
-                    sender = (event.get("sender") or {}).get("id")
-                    message = event.get("message") or {}
-                    text = message.get("text")
-                    is_echo = message.get("is_echo")
+        # Queue message processing in background
+        try:
+            data = json.loads(raw or b"{}")
+            if data.get("object") == "page":
+                for entry in data.get("entry", []):
+                    page_id = str(entry.get("id"))
+                    for event in entry.get("messaging", []):
+                        sender = (event.get("sender") or {}).get("id")
+                        message = event.get("message") or {}
+                        text = message.get("text")
 
-                    print(f"[WEBHOOK MESSAGE] page_id={page_id} sender={sender} text_len={len(text) if text else 0} is_echo={is_echo}", flush=True)
+                        # Only process valid messages (not echoes)
+                        if sender and text is not None and not message.get("is_echo"):
+                            record = {
+                                "page_id": page_id,
+                                "from_psid": sender,
+                                "text": text,
+                                "mid": message.get("mid"),
+                                "received_at": datetime.utcnow().isoformat() + "Z",
+                            }
+                            RECENT_MESSAGES.append(record)
+                            del RECENT_MESSAGES[:-MAX_RECENT]
 
-                    if sender and text is not None and not message.get("is_echo"):
-                        record = {
-                            "page_id": page_id,
-                            "from_psid": sender,
-                            "text": text,
-                            "mid": message.get("mid"),
-                            "received_at": datetime.utcnow().isoformat() + "Z",
-                        }
-                        RECENT_MESSAGES.append(record)
-                        del RECENT_MESSAGES[:-MAX_RECENT]
-                        print(f"[WEBHOOK] Added to RECENT_MESSAGES (total: {len(RECENT_MESSAGES)})", flush=True)
+                            # Queue async message processing
+                            background_tasks.add_task(process_messaging_event, event, page_id)
+                            webhook_logger.debug(
+                                f"Queued message processing: page={page_id} sender={sender}"
+                            )
+        except Exception as e:
+            error_logger.error(f"Error queueing message processing: {str(e)}", exc_info=True)
 
-                    background_tasks.add_task(process_messaging_event, event, page_id)
+        return {"status": "ok", "processed": results["processed_events"]}
+
+    except WebhookProcessingError as e:
+        webhook_logger.warning(f"Webhook processing error: {e.message} ({e.error_code})")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=e.message
+        )
     except Exception as e:
-        print(f"[WEBHOOK ERROR] {e}", flush=True)
-        import traceback
-        traceback.print_exc()
+        error_logger.error(f"Unexpected webhook error: {str(e)}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Webhook processing failed"
+        )
 
-    return {"status": "ok"}
 
-
-# ================= WEBHOOK TEST (Dev only) =================
+# ================= WEBHOOK TEST & DEBUG (Dev only) =================
 
 @app.post("/webhook/test-message")
-def webhook_test_message(page_id: str = Query(...), psid: str = Query(...), text: str = Query(...), background_tasks: BackgroundTasks = Depends()):
+def webhook_test_message(
+    page_id: str = Query(...),
+    psid: str = Query(...),
+    text: str = Query(...),
+    background_tasks: BackgroundTasks = Depends(),
+    db: Session = Depends(get_db),
+):
     """Development endpoint to simulate webhook messages without Meta integration.
 
     Usage: POST /webhook/test-message?page_id=12345&psid=67890&text=hello
     """
+    from app.logger import webhook_logger
+
     if not os.getenv("DEV_MODE"):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Dev endpoint not enabled")
 
-    print(f"[WEBHOOK TEST] Simulating message: page_id={page_id} psid={psid} text={text}", flush=True)
+    webhook_logger.info(f"Test message: page_id={page_id} psid={psid} text={text[:50]}")
 
-    event = {
-        "sender": {"id": psid},
-        "message": {"text": text, "mid": f"test_{uuid.uuid4()}"}
-    }
+    try:
+        # Verify page exists
+        page = db.query(models.Page).filter(models.Page.meta_page_id == page_id).first()
+        if not page:
+            webhook_logger.warning(f"Page {page_id} not found")
+            raise HTTPException(status_code=404, detail=f"Page {page_id} not found")
 
-    record = {
-        "page_id": page_id,
-        "from_psid": psid,
-        "text": text,
-        "mid": event["message"]["mid"],
-        "received_at": datetime.utcnow().isoformat() + "Z",
-    }
-    RECENT_MESSAGES.append(record)
-    del RECENT_MESSAGES[:-MAX_RECENT]
-    print(f"[WEBHOOK TEST] Added to RECENT_MESSAGES (total: {len(RECENT_MESSAGES)})", flush=True)
+        event = {
+            "sender": {"id": psid},
+            "message": {"text": text, "mid": f"test_{uuid.uuid4()}"}
+        }
 
-    background_tasks.add_task(process_messaging_event, event, page_id)
+        record = {
+            "page_id": page_id,
+            "from_psid": psid,
+            "text": text,
+            "mid": event["message"]["mid"],
+            "received_at": datetime.utcnow().isoformat() + "Z",
+        }
+        RECENT_MESSAGES.append(record)
+        del RECENT_MESSAGES[:-MAX_RECENT]
 
-    return {"status": "ok", "message": "Test message queued"}
+        background_tasks.add_task(process_messaging_event, event, page_id)
+        webhook_logger.info(f"Test message queued successfully")
+
+        return ok({"message_id": event["message"]["mid"]}, "Test message queued")
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        from app.logger import error_logger
+        error_logger.error(f"Test message error: {str(e)}", exc_info=True)
+        raise HTTPException(status_code=500, detail="Failed to queue test message")
 
 
 @app.get("/webhook/messages")
-def get_recent_messages():
-    """View recent messages received via webhook (last 200)."""
-    return {"messages": RECENT_MESSAGES, "count": len(RECENT_MESSAGES)}
+def get_recent_messages(limit: int = Query(200)):
+    """View recent messages received via webhook."""
+    from app.logger import webhook_logger
+    webhook_logger.debug(f"Fetching recent messages (limit={limit})")
+    return ok(
+        {
+            "messages": RECENT_MESSAGES[-limit:],
+            "count": len(RECENT_MESSAGES),
+        },
+        "Recent messages retrieved"
+    )
+
+
+@app.get("/admin/webhook/events")
+def get_webhook_events(
+    page_id: Optional[str] = Query(None),
+    status_filter: Optional[str] = Query(None),
+    limit: int = Query(50),
+    offset: int = Query(0),
+    db: Session = Depends(get_db),
+):
+    """Admin endpoint to view webhook event history."""
+    from app.logger import webhook_logger
+
+    webhook_logger.info(f"Fetching webhook events: page_id={page_id} status={status_filter}")
+
+    try:
+        query = db.query(models.WebhookEvent)
+
+        if page_id:
+            query = query.filter(models.WebhookEvent.page_id == page_id)
+        if status_filter:
+            query = query.filter(models.WebhookEvent.status == status_filter)
+
+        total = query.count()
+        events = query.order_by(models.WebhookEvent.created_at.desc()).offset(offset).limit(limit).all()
+
+        return ok(
+            {
+                "events": [
+                    {
+                        "id": str(e.id),
+                        "page_id": e.page_id,
+                        "event_type": e.event_type,
+                        "sender_psid": e.sender_psid,
+                        "message_text": e.message_text,
+                        "status": e.status,
+                        "signature_valid": e.signature_valid,
+                        "error_message": e.error_message,
+                        "created_at": e.created_at.isoformat() if e.created_at else None,
+                        "processed_at": e.processed_at.isoformat() if e.processed_at else None,
+                    }
+                    for e in events
+                ],
+                "pagination": {
+                    "total": total,
+                    "offset": offset,
+                    "limit": limit,
+                    "has_next": (offset + limit) < total,
+                },
+            },
+            "Webhook events retrieved"
+        )
+    except Exception as e:
+        from app.logger import error_logger
+        error_logger.error(f"Error fetching webhook events: {str(e)}", exc_info=True)
+        raise HTTPException(status_code=500, detail="Failed to fetch webhook events")
