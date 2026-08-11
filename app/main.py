@@ -310,20 +310,34 @@ def webhook_verify(
 @app.post("/webhook")
 async def webhook_receive(request: Request, background_tasks: BackgroundTasks):
     raw = await request.body()
+    print(f"[WEBHOOK RECEIVED] raw_size={len(raw)} signature={request.headers.get('X-Hub-Signature-256', 'NONE')[:20]}...", flush=True)
+
     if not _valid_webhook_signature(raw, request.headers.get("X-Hub-Signature-256", "")):
+        print(f"[WEBHOOK] Signature validation FAILED", flush=True)
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid signature")
+
+    print(f"[WEBHOOK] Signature validation PASSED", flush=True)
 
     # Acknowledge Meta immediately; do the (network-bound) reply work in the
     # background so a slow Graph API call can't trigger a Meta retry storm.
     try:
         data = json.loads(raw or b"{}")
+        print(f"[WEBHOOK] Parsed JSON: object={data.get('object')}, entries={len(data.get('entry', []))}", flush=True)
+
         if data.get("object") == "page":
             for entry in data.get("entry", []):
                 page_id = str(entry.get("id"))
+                messages_in_entry = len(entry.get("messaging", []))
+                print(f"[WEBHOOK] Page {page_id}: {messages_in_entry} messaging events", flush=True)
+
                 for event in entry.get("messaging", []):
                     sender = (event.get("sender") or {}).get("id")
                     message = event.get("message") or {}
                     text = message.get("text")
+                    is_echo = message.get("is_echo")
+
+                    print(f"[WEBHOOK MESSAGE] page_id={page_id} sender={sender} text_len={len(text) if text else 0} is_echo={is_echo}", flush=True)
+
                     if sender and text is not None and not message.get("is_echo"):
                         record = {
                             "page_id": page_id,
@@ -334,9 +348,12 @@ async def webhook_receive(request: Request, background_tasks: BackgroundTasks):
                         }
                         RECENT_MESSAGES.append(record)
                         del RECENT_MESSAGES[:-MAX_RECENT]
+                        print(f"[WEBHOOK] Added to RECENT_MESSAGES (total: {len(RECENT_MESSAGES)})", flush=True)
 
                     background_tasks.add_task(process_messaging_event, event, page_id)
     except Exception as e:
         print(f"[WEBHOOK ERROR] {e}", flush=True)
+        import traceback
+        traceback.print_exc()
 
     return {"status": "ok"}
