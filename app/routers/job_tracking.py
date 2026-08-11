@@ -17,9 +17,30 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["job-tracking"])
 
 
+def _build_job_data(job, final: bool = False) -> dict:
+    """Build full job status payload — same shape for polling, SSE updates, and SSE final event."""
+    percent = (
+        round((job.processed_items + job.failed_items) / job.total_items * 100)
+        if job.total_items > 0 else 0
+    )
+    data = {
+        "job_id": str(job.id),
+        "status": job.status,
+        "total_items": job.total_items,
+        "processed_items": job.processed_items,
+        "failed_items": job.failed_items,
+        "progress_percent": 100 if (final and job.status == "completed") else percent,
+        "items_progress": job.items_progress,
+        "error_message": job.error_message,
+    }
+    if final:
+        data["status"] = "done"
+        data["final_status"] = job.status
+    return data
+
+
 def get_job_status(job_id: uuid.UUID, db: Session):
     """Get current job status for polling - always fresh from DB."""
-    # Expire all cached objects to force fresh query
     db.expire_all()
 
     job = job_tracker_service.get_job(db, job_id)
@@ -27,16 +48,7 @@ def get_job_status(job_id: uuid.UUID, db: Session):
         logger.warning(f"[JOB STATUS] Job {job_id} not found")
         return None
 
-    return {
-        "job_id": str(job.id),
-        "status": job.status,
-        "total_items": job.total_items,
-        "processed_items": job.processed_items,
-        "failed_items": job.failed_items,
-        "progress_percent": round((job.processed_items + job.failed_items) / job.total_items * 100) if job.total_items > 0 else 0,
-        "items_progress": job.items_progress,
-        "error_message": job.error_message
-    }
+    return _build_job_data(job)
 
 
 @router.get("/page/jobs/{job_id}")
@@ -200,19 +212,23 @@ async def stream_page_job_progress(
                 else:
                     retry_count += 1
 
-                # Stop streaming when job is done
+                # Stop streaming when job is done — send full data so frontend has processed_items
                 if job.status in ["completed", "failed"]:
-                    yield f"data: {json.dumps({'status': 'done', 'final_status': job.status})}\n\n"
+                    final_payload = _build_job_data(job, final=True)
+                    logger.info(
+                        f"[SSE PAGE] Job {job_id} done: status={job.status} "
+                        f"processed={job.processed_items}/{job.total_items}"
+                    )
+                    yield f"data: {json.dumps(final_payload)}\n\n"
                     break
 
-                # Timeout if no updates for 5 minutes (safety check)
-                if retry_count > 600:  # 600 * 0.5s = 5 minutes
-                    logger.warning(f"[SSE] Job {job_id} timeout - no updates for 5 minutes")
+                if retry_count > 600:
+                    logger.warning(f"[SSE PAGE] Job {job_id} timeout after 5 minutes")
                     yield f"data: {json.dumps({'status': 'timeout'})}\n\n"
                     break
 
             except Exception as e:
-                logger.error(f"[SSE] Error streaming job {job_id}: {e}")
+                logger.error(f"[SSE PAGE] Error streaming job {job_id}: {e}")
                 yield f"data: {json.dumps({'status': 'error', 'message': str(e)})}\n\n"
                 break
 
@@ -222,7 +238,7 @@ async def stream_page_job_progress(
         headers={
             "Cache-Control": "no-cache",
             "Connection": "keep-alive",
-            "X-Accel-Buffering": "no",  # Disable nginx buffering
+            "X-Accel-Buffering": "no",
         }
     )
 
@@ -291,19 +307,23 @@ async def stream_admin_job_progress(
                 else:
                     retry_count += 1
 
-                # Stop streaming when job is done
+                # Stop streaming when job is done — send full data so frontend has processed_items
                 if job.status in ["completed", "failed"]:
-                    yield f"data: {json.dumps({'status': 'done', 'final_status': job.status})}\n\n"
+                    final_payload = _build_job_data(job, final=True)
+                    logger.info(
+                        f"[SSE ADMIN] Job {job_id} done: status={job.status} "
+                        f"processed={job.processed_items}/{job.total_items}"
+                    )
+                    yield f"data: {json.dumps(final_payload)}\n\n"
                     break
 
-                # Timeout if no updates for 5 minutes (safety check)
-                if retry_count > 600:  # 600 * 0.5s = 5 minutes
-                    logger.warning(f"[SSE] Job {job_id} timeout - no updates for 5 minutes")
+                if retry_count > 600:
+                    logger.warning(f"[SSE ADMIN] Job {job_id} timeout after 5 minutes")
                     yield f"data: {json.dumps({'status': 'timeout'})}\n\n"
                     break
 
             except Exception as e:
-                logger.error(f"[SSE] Error streaming job {job_id}: {e}")
+                logger.error(f"[SSE ADMIN] Error streaming job {job_id}: {e}")
                 yield f"data: {json.dumps({'status': 'error', 'message': str(e)})}\n\n"
                 break
 
@@ -313,6 +333,6 @@ async def stream_admin_job_progress(
         headers={
             "Cache-Control": "no-cache",
             "Connection": "keep-alive",
-            "X-Accel-Buffering": "no",  # Disable nginx buffering
+            "X-Accel-Buffering": "no",
         }
     )

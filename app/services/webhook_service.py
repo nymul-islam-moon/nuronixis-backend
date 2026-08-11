@@ -185,19 +185,21 @@ def process_webhook_payload(
             f"Processing page {page_id}: {len(messaging_events)} messaging events"
         )
 
-        # Verify page exists in database
+        # Verify page exists in database — log warning but don't block the webhook.
+        # process_messaging_event handles the page-not-found case gracefully.
         try:
             page = db.query(models.Page).filter(
                 models.Page.meta_page_id == page_id
             ).first()
 
             if not page:
-                webhook_logger.warning(f"Page {page_id} not found in database")
-                raise PageNotFoundError(page_id)
+                webhook_logger.warning(
+                    f"[WEBHOOK] Page meta_page_id={page_id} not registered in DB — "
+                    f"events will be dropped by messenger service"
+                )
         except SQLAlchemyError as e:
             database_logger.error(f"Database error checking page {page_id}: {str(e)}")
             db.rollback()
-            raise
 
         # Process each message event
         for event_data in messaging_events:
