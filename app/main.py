@@ -1,4 +1,5 @@
 from fastapi import FastAPI, Depends, HTTPException, status, Request, Query, BackgroundTasks
+import logging
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse
@@ -225,6 +226,39 @@ def _valid_webhook_signature(raw: bytes, signature_header: str) -> bool:
 @app.get("/health")
 def health_check():
     return ok(None, "Service is healthy.")
+
+
+# ================= FRONTEND LOG RELAY =================
+
+_frontend_logger = logging.getLogger("frontend")
+
+
+@app.post("/api/log/frontend")
+async def log_frontend(request: Request):
+    """Relay frontend log entries to Python's logging module so they appear in docker logs.
+
+    Accepts JSON body: {"level": "info|warn|error", "message": "...", "context": {...}}
+    No auth required — this is a logging sink only.
+    """
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+
+    level = str(body.get("level", "info")).lower()
+    message = str(body.get("message", ""))
+    context = body.get("context", {})
+
+    log_line = f"[FRONTEND] {message} {context}" if context else f"[FRONTEND] {message}"
+
+    if level == "error":
+        _frontend_logger.error(log_line)
+    elif level in ("warn", "warning"):
+        _frontend_logger.warning(log_line)
+    else:
+        _frontend_logger.info(log_line)
+
+    return {"ok": True}
 
 
 # ================= CACHE STATS (Admin) =================
