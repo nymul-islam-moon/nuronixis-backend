@@ -145,6 +145,14 @@ def enrich_product_upload(db: Session, upload_id, job_id: uuid.UUID = None) -> m
         logger.info(f"[ENRICH] Created product {product.id} from upload {upload_id}. Total cost: ${total_cost_usd} USD / {total_cost_bdt} BDT")
         _update_progress("✅ Enrichment complete & live!")
 
+        # Regenerate catalog summary so "what do you sell?" answers stay current
+        try:
+            from app.services import intent as intent_svc
+            intent_svc.generate_catalog_summary(db, upload.page_id)
+            logger.info(f"[ENRICH] Catalog summary regenerated for page {upload.page_id}")
+        except Exception as cs_err:
+            logger.warning(f"[ENRICH] Catalog summary regeneration failed (non-fatal): {cs_err}")
+
         return product
 
     except Exception as e:

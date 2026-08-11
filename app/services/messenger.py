@@ -85,11 +85,12 @@ async def _answer_business_info_query(page: models.Page, user_question: str, lan
 
     business_info = {
         "business_address": bp.business_address,
-        "delivery_charge_inside": float(bp.delivery_charge_inside) if bp.delivery_charge_inside else None,
-        "delivery_charge_outside": float(bp.delivery_charge_outside) if bp.delivery_charge_outside else None,
+        "delivery_charge_default": float(bp.delivery_charge_default) if bp.delivery_charge_default else None,
+        "delivery_area_overrides": bp.delivery_area_overrides or [],
         "max_delivery_days": bp.max_delivery_days,
         "return_policy": bp.return_policy,
-        "accepted_payment_methods": bp.accepted_payment_methods or {},
+        "cod_enabled": bp.cod_enabled,
+        "accepted_payment_methods": bp.accepted_payment_methods or [],
         "catalog_summary_bn": bp.catalog_summary_bn,
         "catalog_summary_en": bp.catalog_summary_en,
     }
@@ -234,10 +235,11 @@ def _load_business_settings(db, page_id: str) -> dict:
     bp = page.business_profile
     return {
         "business_address": bp.business_address,
-        "delivery_charge_inside": bp.delivery_charge_inside,
-        "delivery_charge_outside": bp.delivery_charge_outside,
+        "delivery_charge_default": bp.delivery_charge_default,
+        "delivery_area_overrides": bp.delivery_area_overrides or [],
         "max_delivery_days": bp.max_delivery_days,
-        "accepted_payment_methods": bp.accepted_payment_methods or {},
+        "cod_enabled": bp.cod_enabled,
+        "accepted_payment_methods": bp.accepted_payment_methods or [],
     }
 
 
@@ -363,10 +365,13 @@ async def _handle_checkout_flow(db, profile, session_row, active_draft, sender_p
                 profile.address = parsed["address"]
 
             zone = orders.determine_delivery_zone(biz.get("business_address"), effective_address)
-            if zone == "inside":
-                charge = biz.get("delivery_charge_inside")
-            else:
-                charge = biz.get("delivery_charge_outside")
+            # Resolve delivery charge: check area overrides first, fall back to default
+            charge = biz.get("delivery_charge_default")
+            for override in (biz.get("delivery_area_overrides") or []):
+                area = (override.get("area") or "").lower()
+                if area and area in (effective_address or "").lower():
+                    charge = override.get("charge", charge)
+                    break
 
             active_draft.transaction_id = effective_txn
             active_draft.delivery_zone = zone
