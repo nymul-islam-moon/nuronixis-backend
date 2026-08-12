@@ -1,14 +1,7 @@
 """Product enrichment via LLM + embeddings after admin approval.
 
-Sparse input → Normalize (LLM) → Embed (OpenAI) → Create Product row
-
-Cost tracking:
-- ESTIMATED: set at submission time (token estimator)
-- ACTUAL: captured from LLM/embedding responses after enrichment
-- Both logged to cost_logs table for audit trail
-- Admin can see costs; page owners cannot
-
-Supports: job_id for SSE progress tracking
+Flow: approve → normalize (LLM) → embed (OpenAI) → create Product row → delete ProductUpload row
+On failure: mark ProductUpload as processing_failed + log to failed_products (admin only)
 """
 import json
 import logging
@@ -18,7 +11,7 @@ from decimal import Decimal
 from openai import OpenAI
 from sqlalchemy.orm import Session
 from app import models
-from app.repositories import product_upload_repo
+from app.repositories import product_upload_repo, failed_product_repo
 from app.cost_logger import log_cost
 from app.services.cost_calculator import calculate_actual_costs
 
@@ -32,18 +25,12 @@ client = OpenAI(api_key=api_key)
 
 
 def enrich_product_upload(db: Session, upload_id, job_id: uuid.UUID = None) -> models.Product | None:
-    """Enrich a product upload: normalize + embed + create Product row.
+    """Enrich a product upload: normalize → embed → create Product row → delete upload row.
 
-    Logs all costs to cost_logs. Admin can see costs; page owners cannot.
-
-    Args:
-        db: Database session
-        upload_id: ProductUpload ID to enrich
-        job_id: Optional JobTracker ID for progress updates via SSE
-
-    Returns created Product or None if failed.
+    On success: ProductUpload row is deleted. Product lives in products table only.
+    On failure: ProductUpload row stays with submission_status=processing_failed.
+                FailedProduct row created for admin visibility with technical details.
     """
-    print(f"[ENRICH] Starting enrichment for upload {upload_id}", flush=True)
     logger.info(f"[ENRICH] Starting enrichment for upload {upload_id}")
     upload = product_upload_repo.get_by_id(db, upload_id)
     if not upload:
@@ -60,62 +47,51 @@ def enrich_product_upload(db: Session, upload_id, job_id: uuid.UUID = None) -> m
     total_output_tokens = 0
     total_embedding_tokens = 0
 
+    # Snapshot product data before any DB changes (used in except block if upload row is gone)
+    product_name = upload.product_name
+    category = upload.category
+    page_id = upload.page_id
+
+    def _update_progress(status_msg: str):
+        if job_id:
+            from app.services import job_tracker_service
+            job_tracker_service.update_item_status(db, job_id, str(upload_id), "processing", status_msg)
+
     try:
-        # Helper to update job progress
-        def _update_progress(status_msg: str):
-            if job_id:
-                from app.services import job_tracker_service
-                job_tracker_service.update_item_status(db, job_id, str(upload_id), "processing", status_msg)
-
-        # Mark as processing
-        print(f"[ENRICH] Marking {upload_id} as processing", flush=True)
         product_upload_repo.update_enrichment_status(db, upload_id, "processing")
-        _update_progress("⏳ LLM normalization in progress...")
+        _update_progress("LLM normalization in progress...")
 
-        # Step 1: NORMALIZE via LLM
-        print(f"[ENRICH] Starting LLM normalization for {upload_id}", flush=True)
+        # Step 1: Normalize via LLM
         enriched_metadata, llm_cost_usd, llm_cost_bdt, llm_input_tokens, llm_output_tokens = _normalize(db, upload)
-        print(f"[ENRICH] LLM normalization complete for {upload_id}", flush=True)
         total_cost_usd += llm_cost_usd
         total_cost_bdt += llm_cost_bdt
         total_input_tokens += llm_input_tokens
         total_output_tokens += llm_output_tokens
-        logger.info(f"[ENRICH] Normalized upload {upload_id}: cost ${llm_cost_usd} USD | {llm_input_tokens} input tokens")
-        _update_progress("📊 Generating embeddings...")
+        logger.info(f"[ENRICH] Normalized {upload_id}")
+        _update_progress("Generating embeddings...")
 
-        # Step 2: EMBED via OpenAI (3 embeddings)
-        vec_identity, emb1_cost_usd, emb1_cost_bdt, emb1_tokens = _embed_text(db, upload, f"{upload.product_name} {upload.category}")
-        vec_semantic, emb2_cost_usd, emb2_cost_bdt, emb2_tokens = _embed_text(db, upload,
-            f"{upload.description}. " +
-            f"Synonyms: {', '.join(enriched_metadata.get('synonyms_en', []))}. " +
+        # Step 2: Generate 3 embeddings in memory
+        vec_identity, emb1_cost_usd, emb1_cost_bdt, emb1_tokens = _embed_text(
+            db, upload, f"{upload.product_name} {upload.category}"
+        )
+        vec_semantic, emb2_cost_usd, emb2_cost_bdt, emb2_tokens = _embed_text(
+            db, upload,
+            f"{upload.description}. "
+            f"Synonyms: {', '.join(enriched_metadata.get('synonyms_en', []))}. "
             f"Use cases: {', '.join(enriched_metadata.get('use_cases', []))}"
         )
-        vec_full, emb3_cost_usd, emb3_cost_bdt, emb3_tokens = _embed_text(db, upload,
-            f"{upload.product_name} {upload.category} {upload.description} " +
-            json.dumps(enriched_metadata, ensure_ascii=False)
+        vec_full, emb3_cost_usd, emb3_cost_bdt, emb3_tokens = _embed_text(
+            db, upload,
+            f"{upload.product_name} {upload.category} {upload.description} "
+            + json.dumps(enriched_metadata, ensure_ascii=False)
         )
         total_cost_usd += emb1_cost_usd + emb2_cost_usd + emb3_cost_usd
         total_cost_bdt += emb1_cost_bdt + emb2_cost_bdt + emb3_cost_bdt
         total_embedding_tokens += emb1_tokens + emb2_tokens + emb3_tokens
-        logger.info(f"[ENRICH] Generated 3 embeddings for upload {upload_id}: cost ${total_cost_usd} USD total")
-        _update_progress("💾 Saving enrichment data...")
+        logger.info(f"[ENRICH] Embeddings generated for {upload_id}")
+        _update_progress("Creating product record...")
 
-        # Step 3: SAVE enrichment results with ACTUAL costs and tokens
-        product_upload_repo.save_enrichment(
-            db,
-            upload_id,
-            enriched_metadata,
-            vec_identity,
-            vec_semantic,
-            vec_full,
-            actual_tokens_input=total_input_tokens,
-            actual_tokens_output=total_output_tokens,
-            actual_cost_usd=float(total_cost_usd),
-            actual_cost_bdt=float(total_cost_bdt)
-        )
-        _update_progress("🎯 Creating product record...")
-
-        # Step 4: CREATE Product row with costs
+        # Step 3: Create Product row — vectors go directly here, never to product_uploads
         product = models.Product(
             page_id=upload.page_id,
             product_name=upload.product_name,
@@ -139,36 +115,54 @@ def enrich_product_upload(db: Session, upload_id, job_id: uuid.UUID = None) -> m
             cost_bdt=total_cost_bdt
         )
         db.add(product)
-        upload.final_product_id = product.id
-        upload.submission_status = "live"
-        db.commit()
-        logger.info(f"[ENRICH] Created product {product.id} from upload {upload_id}. Total cost: ${total_cost_usd} USD / {total_cost_bdt} BDT")
-        _update_progress("✅ Enrichment complete & live!")
+        db.flush()  # get product.id before deleting the upload row
 
-        # Regenerate catalog summary so "what do you sell?" answers stay current
-        try:
-            from app.services import intent as intent_svc
-            intent_svc.generate_catalog_summary(db, upload.page_id)
-            logger.info(f"[ENRICH] Catalog summary regenerated for page {upload.page_id}")
-        except Exception as cs_err:
-            logger.warning(f"[ENRICH] Catalog summary regeneration failed (non-fatal): {cs_err}")
+        # Step 4: Save actual costs then delete the upload row — product is the single source of truth
+        product_upload_repo.save_actual_costs(
+            db, upload_id,
+            actual_tokens_input=total_input_tokens,
+            actual_tokens_output=total_output_tokens,
+            actual_cost_usd=float(total_cost_usd),
+            actual_cost_bdt=float(total_cost_bdt)
+        )
+        db.commit()
+
+        product_upload_repo.delete(db, upload_id)
+        logger.info(f"[ENRICH] Product {product.id} created. Upload {upload_id} deleted.")
+        _update_progress("Done!")
 
         return product
 
     except Exception as e:
-        logger.error(f"[ENRICH] Failed to enrich upload {upload_id}: {e}")
-        product_upload_repo.update_enrichment_status(db, upload_id, "failed")
+        logger.error(f"[ENRICH] Failed for upload {upload_id}: {e}")
+        db.rollback()
+
+        # Mark the upload row so page owner sees it as "not published"
+        product_upload_repo.mark_processing_failed(db, upload_id)
+
+        # Log full technical details for admin only
+        failed_product_repo.create(
+            db,
+            page_id=page_id,
+            upload_id=upload_id,
+            product_name=product_name,
+            category=category,
+            stage="enrichment",
+            reason=str(e),
+            error_type="transient",
+            error_details={"exception": type(e).__name__, "message": str(e)},
+            upload_job_id=job_id,
+        )
+
+        if job_id:
+            from app.services import job_tracker_service
+            job_tracker_service.update_item_status(db, job_id, str(upload_id), "failed", str(e))
+
         return None
 
 
 def _normalize(db: Session, upload: models.ProductUpload) -> tuple[dict, Decimal, Decimal, int, int]:
-    """Use LLM to normalize product data: add synonyms, use cases, keywords.
-
-    Input: sparse product_name, category, description
-    Output: (enriched_metadata, cost_usd, cost_bdt, input_tokens, output_tokens)
-    """
-    prompt = f"""
-Enrich this product data with multilingual synonyms and use cases.
+    prompt = f"""Enrich this product data with multilingual synonyms and use cases.
 
 Product: {upload.product_name}
 Category: {upload.category}
@@ -183,95 +177,51 @@ Generate JSON output:
   "keywords": ["keyword1", "keyword2"],
   "material": "material if applicable",
   "season": "applicable season"
-}}
-"""
+}}"""
 
-    print(f"[NORMALIZE] Calling OpenAI for normalization...", flush=True)
-    logger.info(f"[NORMALIZE] Calling OpenAI for normalization")
-
-    try:
-        response = client.chat.completions.create(
-            model="gpt-4o-mini",
-            response_format={"type": "json_object"},
-            messages=[
-                {
-                    "role": "system",
-                    "content": "You are a product enrichment AI. Generate multilingual product metadata in valid JSON."
-                },
-                {
-                    "role": "user",
-                    "content": prompt
-                }
-            ],
-            max_tokens=300,
-            temperature=0.3,
-            timeout=30
-        )
-        print(f"[NORMALIZE] OpenAI response received", flush=True)
-    except Exception as e:
-        print(f"[NORMALIZE ERROR] OpenAI call failed: {type(e).__name__}: {str(e)}", flush=True)
-        logger.error(f"[NORMALIZE ERROR] OpenAI call failed: {type(e).__name__}: {str(e)}")
-        raise
-
-    # Calculate cost (gpt-4o-mini pricing: $0.15 per 1M input, $0.60 per 1M output)
-    input_tokens = response.usage.prompt_tokens
-    output_tokens = response.usage.completion_tokens
-    cost_usd, cost_bdt = calculate_actual_costs(input_tokens, output_tokens, 0)  # 0 embedding tokens
-
-    # Log cost
-    log_cost(
-        db=db,
-        page_id=upload.page_id,
-        operation="product_enrich_normalize",
+    response = client.chat.completions.create(
         model="gpt-4o-mini",
-        tokens_input=input_tokens,
-        tokens_output=output_tokens,
-        cost_usd=float(cost_usd),
-        cost_bdt=float(cost_bdt)
+        response_format={"type": "json_object"},
+        messages=[
+            {"role": "system", "content": "You are a product enrichment AI. Generate multilingual product metadata in valid JSON."},
+            {"role": "user", "content": prompt}
+        ],
+        max_tokens=300,
+        temperature=0.3,
+        timeout=30
     )
 
-    # Parse JSON response
+    input_tokens = response.usage.prompt_tokens
+    output_tokens = response.usage.completion_tokens
+    cost_usd, cost_bdt = calculate_actual_costs(input_tokens, output_tokens, 0)
+
+    log_cost(db=db, page_id=upload.page_id, operation="product_enrich_normalize",
+             model="gpt-4o-mini", tokens_input=input_tokens, tokens_output=output_tokens,
+             cost_usd=float(cost_usd), cost_bdt=float(cost_bdt))
+
     try:
-        content = response.choices[0].message.content
-        metadata = json.loads(content)
+        metadata = json.loads(response.choices[0].message.content)
         return metadata, cost_usd, cost_bdt, input_tokens, output_tokens
-    except (json.JSONDecodeError, AttributeError, IndexError) as e:
-        logger.error(f"Failed to parse LLM response: {e}")
-        # Return minimal enrichment if LLM fails
+    except (json.JSONDecodeError, AttributeError, IndexError):
         return {
             "synonyms_english": [upload.product_name],
-            "synonyms_bangla": [],
-            "synonyms_banglish": [],
-            "use_cases": [],
-            "keywords": []
+            "synonyms_bangla": [], "synonyms_banglish": [],
+            "use_cases": [], "keywords": []
         }, cost_usd, cost_bdt, input_tokens, output_tokens
 
 
 def _embed_text(db: Session, upload: models.ProductUpload, text: str) -> tuple[list, Decimal, Decimal, int]:
-    """Generate 1536-dim embedding via OpenAI text-embedding-3-small.
-
-    Returns: (embedding_vector, cost_usd, cost_bdt, tokens_used)
-    """
     response = client.embeddings.create(
         model="text-embedding-3-small",
         input=text,
         dimensions=1536
     )
 
-    # Calculate cost (text-embedding-3-small: $0.02 per 1M tokens)
     tokens = response.usage.prompt_tokens
-    cost_usd, cost_bdt = calculate_actual_costs(0, 0, tokens)  # 0 LLM tokens, all embedding tokens
+    cost_usd, cost_bdt = calculate_actual_costs(0, 0, tokens)
 
-    # Log cost
-    log_cost(
-        db=db,
-        page_id=upload.page_id,
-        operation="product_embed_vector",
-        model="text-embedding-3-small",
-        tokens_input=tokens,
-        tokens_output=0,
-        cost_usd=float(cost_usd),
-        cost_bdt=float(cost_bdt)
-    )
+    log_cost(db=db, page_id=upload.page_id, operation="product_embed_vector",
+             model="text-embedding-3-small", tokens_input=tokens, tokens_output=0,
+             cost_usd=float(cost_usd), cost_bdt=float(cost_bdt))
 
     return response.data[0].embedding, cost_usd, cost_bdt, tokens
