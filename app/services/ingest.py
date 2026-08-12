@@ -492,8 +492,6 @@ def process_upload(job_id: uuid.UUID, page_id, rows: list[dict], column_map: dic
 
         system_log("upload", stage="embed_and_insert_done", job_id=str(job_id),  # SYSTEM_LOG
                    processed=job.processed, total=job.total)
-        system_log("upload", stage="catalog_summary_start", job_id=str(job_id))  # SYSTEM_LOG
-        intent.generate_catalog_summary(db, page_id)
         job.status = "done"
         db.commit()
         system_log("upload", stage="complete", job_id=str(job_id), result="success",  # SYSTEM_LOG
