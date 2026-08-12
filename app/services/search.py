@@ -38,8 +38,10 @@ _STOP_WORDS = frozenset((
     "for", "any", "what", "can", "get", "give", "do", "did", "is", "in",
     "a", "an", "i", "we", "me", "my", "your", "their",
     # price-related noise words — numbers are stripped separately
-    "taka", "tk", "under", "below", "within", "budget", "price",
-    "টাকা", "নিচে", "মধ্যে", "বাজেট",
+    "taka", "tk", "under", "below", "within", "budget", "price", "range",
+    "above", "over", "between", "theke", "to",
+    "around", "about", "approximately", "roughly", "nearly", "kachakachi",
+    "টাকা", "নিচে", "মধ্যে", "বাজেট", "থেকে", "উপরে", "বেশি", "কাছাকাছি", "প্রায়",
 ))
 
 

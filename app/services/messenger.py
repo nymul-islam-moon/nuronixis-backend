@@ -12,6 +12,7 @@ from app.database import SessionLocal
 from app import models, convo_log
 from app.services import search, intent, orders, llm_activation_service
 from app.services.price_extractor import extract_price_constraints
+from app.services.business_types import build_description
 
 # Canned Bangla reply used when the LLM pre-flight gate blocks a page (LLM disabled,
 # no products uploaded yet, etc.). Matches the tone of other in-app apology messages.
@@ -81,7 +82,7 @@ async def _answer_business_info_query(page: models.Page, user_question: str, lan
     """
     bp = page.business_profile
     if not bp:
-        return "We haven't set up business information yet. Please contact us directly." if lang == "en" else "আমরা এখনও ব্যবসায়িক তথ্য সেট করিনি। সরাসরি যোগাযোগ করুন।"
+        return "আমরা এখনও ব্যবসায়িক তথ্য সেট করিনি। সরাসরি যোগাযোগ করুন।"
 
     business_info = {
         "business_address": bp.business_address,
@@ -91,17 +92,15 @@ async def _answer_business_info_query(page: models.Page, user_question: str, lan
         "return_policy": bp.return_policy,
         "cod_enabled": bp.cod_enabled,
         "accepted_payment_methods": bp.accepted_payment_methods or [],
-        "catalog_summary_bn": bp.catalog_summary_bn,
-        "catalog_summary_en": bp.catalog_summary_en,
+        "business_types": bp.business_types or [],
+        "business_description": build_description(bp.business_types or [], "bn"),
     }
 
-    system_prompt = """You are a friendly shop assistant answering questions about a business.
-Use ONLY the business information provided below. Do NOT guess, improvise, or add information.
+    system_prompt = """আপনি একটি বাংলাদেশী অনলাইন শপের বিনয়ী সহকারী। সর্বদা বাংলায় উত্তর দিন।
+নিচের ব্যবসায়িক তথ্য ব্যবহার করুন। অনুমান করবেন না বা বাড়তি তথ্য যোগ করবেন না।
 
-If the customer asks about something not in the data (field is null/empty), respond honestly:
-"We haven't set up that information yet" or similar — do NOT fall back to generic greetings.
-
-Reply in the same language the customer used (Bangla or English)."""
+যদি কোনো ক্ষেত্র ফাঁকা বা null থাকে, সৎভাবে বলুন: "এই তথ্যটি এখনও সেট করা হয়নি।"
+গ্রাহক যে ভাষায়ই লিখুক না কেন, সর্বদা বাংলায় উত্তর দিন।"""
 
     user_message = f"""Business Information:
 {json.dumps(business_info, indent=2, ensure_ascii=False)}
@@ -124,10 +123,7 @@ Customer Question: {user_question}"""
         return reply
     except Exception as e:
         print(f"[BUSINESS_INFO] LLM call failed: {e}", flush=True)
-        if lang == "en":
-            return "I apologize, I couldn't get that information right now. Please try again."
-        else:
-            return "দুঃখিত, এখন এই তথ্যটি পেতে পারছি না। আবার চেষ্টা করুন।"
+        return "দুঃখিত, এখন এই তথ্যটি পেতে পারছি না। আবার চেষ্টা করুন।"
 
 
 # Affirmative / negative shortlists for the cancel-confirmation prompt in the
@@ -188,23 +184,19 @@ def format_currency(value) -> str:
 
 
 def _t(lang: str | None, bn: str, en: str) -> str:
-    """Pick the Bangla or English version of a reply template. lang is a
-    ConversationSession.preferred_language value — None/anything but "en" means
-    Bangla (the default)."""
-    return en if lang == "en" else bn
+    """Always returns the Bangla version — system responds in Bangla only."""
+    return bn
+
+
+def _price_line(p: dict) -> str:
+    """Return a single-line price display for a product in a list.
+    Shows discounted price with strikethrough of original when a discount exists."""
+    if p.get("discount_price"):
+        return f"৳{format_currency(p['discount_price'])} ~~৳{format_currency(p['price'])}~~ 🎉"
+    return f"৳{format_currency(p['price'])}"
 
 
 def _build_product_reply(p: dict, header: str, lang: str | None = None) -> str:
-    if lang == "en":
-        reply = f"{header}\n{p['product_name']}\nPrice: ৳{format_currency(p['price'])}"
-        if p.get("discount_price"):
-            reply += (
-                f"\n\n🎉 Good news! You got a special discount — now only ৳{format_currency(p['discount_price'])}!"
-                f"\nLimited time offer, order fast! 🔥"
-            )
-        reply += f"\n\n{'In stock (' + str(p['stock']) + ' pcs)' if p['stock'] > 0 else 'Currently out of stock, but more coming soon!'}"
-        return reply
-
     reply = f"{header}\n{p['product_name']}\nমূল দাম: ৳{format_currency(p['price'])}"
     if p.get("discount_price"):
         reply += (
@@ -243,17 +235,12 @@ def _load_business_settings(db, page_id: str) -> dict:
     }
 
 
-def _get_catalog_summary(db, page_id, lang: str | None) -> str:
-    """Get catalog summary for a specific Page by reading its BusinessProfile."""
+def _get_catalog_summary(db, page_id, lang: str | None = None) -> str:
+    """Build a catalog summary from the page owner's selected business types."""
     page = db.query(models.Page).filter(models.Page.id == page_id).first()
-    if page and page.business_profile:
-        bp = page.business_profile
-        if lang == "en":
-            return bp.catalog_summary_en or "We sell a variety of products!"
-        else:
-            return bp.catalog_summary_bn or "আমরা বিভিন্ন পণ্য বিক্রি করি!"
-
-    return "We sell a variety of products!" if lang == "en" else "আমরা বিভিন্ন পণ্য বিক্রি করি!"
+    if page and page.business_profile and page.business_profile.business_types:
+        return build_description(page.business_profile.business_types, "bn")
+    return "আমরা বিভিন্ন পণ্য বিক্রি করি!"
 
 
 def _format_charge(value) -> str:
@@ -591,6 +578,71 @@ async def process_messaging_event(event: dict, page_id: str):
                 await send_text_message(sender_psid, reply, page_id, access_token)
                 return
 
+            # Budget follow-up: customer replies with ONLY a price/budget after seeing products.
+            # E.g. "my budget is 400 taka" or "400 taka" after seeing a product list.
+            # Skip if the message has product keywords (e.g. "tea between 400 to 500") —
+            # those are fresh product searches and must go through normal intent classification.
+            _price_followup = extract_price_constraints(text)
+            _has_price = _price_followup["min_price"] is not None or _price_followup["max_price"] is not None
+            _PRICE_NOISE = frozenset({
+                "my", "our", "is", "are", "the", "i", "can", "a", "an", "do", "have",
+                "budget", "price", "range", "taka", "tk", "টাকা", "বাজেট",
+                "under", "below", "above", "over", "between", "around", "about",
+                "within", "theke", "to", "and", "er", "থেকে", "নিচে", "মধ্যে", "উপরে",
+            })
+            _product_words = [
+                w for w in re.sub(r"[^\w\s]", " ", text.lower()).split()
+                if w not in _PRICE_NOISE
+                and not re.fullmatch(r"[\d,]+(?:\.\d+)?", w)
+                and len(w) > 2
+            ]
+            _is_pure_price_message = _has_price and not _product_words
+            if _is_pure_price_message:
+                _session_row_check = (
+                    db.query(models.ConversationSession)
+                    .filter_by(psid=sender_psid, page_id=page.id)
+                    .first()
+                )
+                _last_shown = _session_row_check.last_search_results if _session_row_check else None
+                if _last_shown:
+                    # Re-search using a query derived from the last shown product names
+                    _last_names = " ".join(p["product_name"] for p in _last_shown[:3])
+                    _min_p = _price_followup["min_price"]
+                    _max_p = _price_followup["max_price"]
+                    print(f"[BUDGET FOLLOWUP] re-searching derived_query={_last_names!r} min={_min_p} max={_max_p}", flush=True)
+                    _budget_result = await search.search_products(
+                        db, page.id, _last_names, limit=5,
+                        min_price=_min_p, max_price=_max_p,
+                    )
+                    session_info = intent.get_or_update_session(db, sender_psid, page.id, "product_search")
+                    lang = session_info.get("preferred_language")
+
+                    def _bl():
+                        if _max_p and _min_p:
+                            return f"৳{format_currency(_min_p)}–৳{format_currency(_max_p)}"
+                        if _max_p:
+                            return f"৳{format_currency(_max_p)}-এর মধ্যে"
+                        return f"৳{format_currency(_min_p)}-এর উপরে"
+
+                    bl = _bl()
+                    if _budget_result["tier"] in ("found", "choose", "similar"):
+                        if _budget_result["tier"] == "choose":
+                            names = "\n".join(
+                                f"- {p['product_name']} ({_price_line(p)})" for p in _budget_result["results"]
+                            )
+                            reply = f"হ্যাঁ, {bl} আমাদের কাছে আছে! 😊\n{names}\n\nকোনটা নেবেন?"
+                            intent.set_last_search_results(db, sender_psid, page.id, _budget_result["results"])
+                        else:
+                            p = _budget_result["results"][0]
+                            reply = _build_product_reply(p, f"{bl} পাওয়া গেছে ✅", lang)
+                            intent.set_last_search_results(db, sender_psid, page.id, _budget_result["results"])
+                    else:
+                        reply = f"দুঃখিত, {bl} এই মুহূর্তে কোনো পণ্য পাওয়া যাচ্ছে না। বাজেট একটু বাড়ালে আরও অপশন দেখাতে পারব! 😊"
+
+                    print(f"[REPLY] to={sender_psid} query={text!r} intent=budget_followup reply={reply!r}", flush=True)
+                    await send_text_message(sender_psid, reply, page_id, access_token)
+                    return
+
             intent_result = await intent.classify_intent(db, text)
             convo_log.set_path(f"intent:{intent_result['intent']}")
             session_info = intent.get_or_update_session(
@@ -602,47 +654,31 @@ async def process_messaging_event(event: dict, page_id: str):
 
             if intent_result["intent"] == "greeting":
                 if session_info["is_new_session"]:
-                    catalog_summary = _get_catalog_summary(db, page.id, lang)
-                    if lang == "en":
-                        reply = f"Hello! {catalog_summary}\n\nWhat are you looking for today?"
-                    else:
-                        opener = intent_result.get("cached_reply") or "স্বাগতম!"
-                        reply = f"{opener} {catalog_summary}\n\nআজ কী খুঁজছেন?"
+                    catalog_summary = _get_catalog_summary(db, page.id)
+                    opener = intent_result.get("cached_reply") or "স্বাগতম!"
+                    reply = f"{opener} {catalog_summary}\n\nআজ কী খুঁজছেন?"
                 else:
-                    reply = _t(lang, "হ্যাঁ বলুন, আর কিছু খুঁজছেন? 😊", "Yes, tell me — anything else you're looking for? 😊")
+                    reply = "হ্যাঁ বলুন, আর কিছু খুঁজছেন? 😊"
 
             elif intent_result["intent"] == "switch_to_english":
-                # Always English — this IS the confirmation of the switch itself.
-                reply = intent_result.get("cached_reply") or "Sure! I'll continue in English from now."
+                reply = intent_result.get("cached_reply") or "আমরা বাংলায় কথা বলি! 😊 কী খুঁজছেন বলুন?"
 
             elif intent_result["intent"] == "identity_probe":
-                if lang == "en":
-                    reply = "We're always here to help! 😊 What are you looking for today?"
-                else:
-                    reply = intent_result.get("cached_reply") or "আমরা সবসময় আপনার সেবায় আছি! 😊 আজ কী খুঁজছেন বলুন, সাহায্য করি!"
+                reply = intent_result.get("cached_reply") or "আমরা সবসময় আপনার সেবায় আছি! 😊 আজ কী খুঁজছেন বলুন, সাহায্য করি!"
 
             elif intent_result["intent"] == "business_info":
                 reply = await _answer_business_info_query(page, text, lang)
 
             elif intent_result["intent"] == "catalog_overview":
-                catalog_summary = _get_catalog_summary(db, page.id, lang)
-                if lang == "en":
-                    reply = f"{catalog_summary}\n\nWhat would you like to know more about?"
-                else:
-                    reply = f"{catalog_summary}\n\nকোনটা সম্পর্কে আরও জানতে চান?"
+                catalog_summary = _get_catalog_summary(db, page.id)
+                reply = f"{catalog_summary}\n\nকোনটা সম্পর্কে আরও জানতে চান?"
 
             elif intent_result["intent"] == "off_topic":
-                if lang == "en":
-                    reply = "We're mainly here to help you find products! Looking for something?"
-                else:
-                    reply = intent_result.get("cached_reply") or "আমরা মূলত পণ্য বিক্রি নিয়ে সাহায্য করি! কিছু খুঁজছেন কি?"
+                reply = intent_result.get("cached_reply") or "আমরা মূলত পণ্য বিক্রি নিয়ে সাহায্য করি! কিছু খুঁজছেন কি?"
 
             elif intent_result["intent"] == "unrecognized":
-                catalog_summary = _get_catalog_summary(db, page.id, lang)
-                if lang == "en":
-                    reply = f"I couldn't quite understand that. 😊\n\n{catalog_summary}\n\nLet us know what you're looking for!"
-                else:
-                    reply = f"আমি ঠিক বুঝতে পারলাম না। 😊\n\n{catalog_summary}\n\nকী খুঁজছেন বলুন!"
+                catalog_summary = _get_catalog_summary(db, page.id)
+                reply = f"আমি ঠিক বুঝতে পারলাম না। 😊\n\n{catalog_summary}\n\nকী খুঁজছেন বলুন!"
 
             elif intent_result["intent"] == "order_intent":
                 # Resolve which product from session memory. session_row was set above the
@@ -679,7 +715,7 @@ async def process_messaging_event(event: dict, page_id: str):
                     if len(last_products) > 1:
                         # Ambiguous — ask which one instead of guessing.
                         names = "\n".join(
-                            f"- {p['product_name']} (৳{format_currency(p['price'])})" for p in last_products
+                            f"- {p['product_name']} ({_price_line(p)})" for p in last_products
                         )
                         reply = _t(
                             lang,
@@ -906,14 +942,14 @@ async def process_messaging_event(event: dict, page_id: str):
                     if max_price and min_price:
                         return f"৳{format_currency(min_price)}–৳{format_currency(max_price)}"
                     if max_price:
-                        return f"৳{format_currency(max_price)}-এর মধ্যে" if lang != "en" else f"under ৳{format_currency(max_price)}"
+                        return f"৳{format_currency(max_price)}-এর মধ্যে"
                     if min_price:
-                        return f"৳{format_currency(min_price)}-এর উপরে" if lang != "en" else f"above ৳{format_currency(min_price)}"
+                        return f"৳{format_currency(min_price)}-এর উপরে"
                     return ""
 
                 if result["tier"] == "choose":
                     names = "\n".join(
-                        f"- {p['product_name']} (৳{format_currency(p['price'])})" for p in result["results"]
+                        f"- {p['product_name']} ({_price_line(p)})" for p in result["results"]
                     )
                     if has_budget:
                         bl = _budget_label()
@@ -964,7 +1000,7 @@ async def process_messaging_event(event: dict, page_id: str):
                         # Product exists but not within budget — show what IS available
                         bl = _budget_label()
                         out_names = "\n".join(
-                            f"- {p['product_name']} (৳{format_currency(p['price'])})"
+                            f"- {p['product_name']} ({_price_line(p)})"
                             for p in budget_fallback_result["results"]
                         )
                         reply = _t(
@@ -991,33 +1027,20 @@ async def process_messaging_event(event: dict, page_id: str):
 
                         if category_items:
                             lines = "\n".join(
-                                f"- {p.product_name} (৳{format_currency(p.price)})" for p in category_items
+                                f"- {p.product_name} (৳{format_currency(p.discount_price if p.discount_price else p.price)})" + (" 🎉" if p.discount_price else "") for p in category_items
                             )
-                            if lang == "en":
-                                reply = (
-                                    f"We don't have that exact item, but here's what we have in {target_category}:\n"
-                                    f"{lines}\n\nWould any of these help?"
-                                )
-                            else:
-                                reply = (
-                                    f"ঠিক এই পণ্যটি আমাদের কাছে নেই, তবে {target_category} ক্যাটাগরিতে আমাদের কাছে আছে:\n"
-                                    f"{lines}\n\nএর মধ্যে কিছু আপনার কাজে আসবে?"
-                                )
+                            reply = (
+                                f"ঠিক এই পণ্যটি আমাদের কাছে নেই, তবে {target_category} ক্যাটাগরিতে আমাদের কাছে আছে:\n"
+                                f"{lines}\n\nএর মধ্যে কিছু আপনার কাজে আসবে?"
+                            )
                             convo_log.set_path(f"intent:product_search:tier=none:cat_upsell={target_category}")
                         else:
-                            catalog_summary = _get_catalog_summary(db, page.id, lang)
-                            if lang == "en":
-                                reply = (
-                                    f"This exact item isn't available right now, but don't worry! 😊\n\n"
-                                    f"{catalog_summary}\n\n"
-                                    f"Looking for anything from this list? Let us know!"
-                                )
-                            else:
-                                reply = (
-                                    f"এই মুহূর্তে ঠিক এই পণ্যটি আমাদের কাছে নেই, তবে দুঃখিত হবেন না! 😊\n\n"
-                                    f"{catalog_summary}\n\n"
-                                    f"এর মধ্যে থেকে কিছু খুঁজছেন কি, বলুন সাহায্য করি!"
-                                )
+                            catalog_summary = _get_catalog_summary(db, page.id)
+                            reply = (
+                                f"এই মুহূর্তে ঠিক এই পণ্যটি আমাদের কাছে নেই, তবে দুঃখিত হবেন না! 😊\n\n"
+                                f"{catalog_summary}\n\n"
+                                f"এর মধ্যে থেকে কিছু খুঁজছেন কি, বলুন সাহায্য করি!"
+                            )
 
             print(f"[REPLY] to={sender_psid} query={text!r} intent={intent_result['intent']} reply={reply!r}", flush=True)
             await send_text_message(sender_psid, reply, page_id, access_token)
