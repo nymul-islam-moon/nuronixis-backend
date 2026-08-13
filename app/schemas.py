@@ -37,6 +37,7 @@ class BusinessProfileUpdate(BaseModel):
     cod_enabled: bool
     accepted_payment_methods: list  # [{"method": "bkash", "number": "017..."}, ...]
     delivery_area_overrides: Optional[list] = None  # Optional area-specific overrides
+    business_types: Optional[list] = None  # e.g. ["clothing_fashion", "electronics"]
 
     @field_validator("business_address", "return_policy")
     @classmethod
@@ -191,7 +192,8 @@ class UploadValidationErrorResponse(BaseModel):
 class BusinessInfoUpdate(BaseModel):
     """Operator-editable fields. Send only what you want to change.
     accepted_payment_methods is a list like [{"method":"bkash","number":"017..."}].
-    delivery_area_overrides is a list like [{"area":"Dhaka","charge":60}]."""
+    delivery_area_overrides is a list like [{"area":"Dhaka","charge":60}].
+    business_types is a list of type keys e.g. ["clothing_fashion","electronics"]."""
     business_address: Optional[str] = None
     delivery_charge_default: Optional[float] = None
     delivery_area_overrides: Optional[list] = None
@@ -199,11 +201,11 @@ class BusinessInfoUpdate(BaseModel):
     return_policy: Optional[str] = None
     cod_enabled: Optional[bool] = None
     accepted_payment_methods: Optional[list] = None
+    business_types: Optional[list] = None
 
 
 class BusinessInfoResponse(BaseModel):
-    """Everything the bot / dashboard needs to answer end-customer questions.
-    catalog_summary_bn/en are auto-generated per product upload — read-only."""
+    """Everything the bot / dashboard needs to answer end-customer questions."""
     business_address: Optional[str] = None
     delivery_charge_default: Optional[float] = None
     delivery_area_overrides: list = []
@@ -211,8 +213,7 @@ class BusinessInfoResponse(BaseModel):
     return_policy: Optional[str] = None
     cod_enabled: bool = False
     accepted_payment_methods: list = []
-    catalog_summary_bn: Optional[str] = None
-    catalog_summary_en: Optional[str] = None
+    business_types: list = []
 
     model_config = {"from_attributes": True}
 
