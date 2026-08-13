@@ -20,7 +20,7 @@ from app.repositories import product_upload_repo, failed_product_repo
 from app.services import job_tracker_service
 from app.services.cost_calculator import calculate_actual_costs, get_cost_breakdown
 from app.services.error_classifier import ErrorType, ErrorStage, classify_error, get_error_details
-from app.services.job_queue_manager import get_job_queue_manager
+from app.services.job_queue_manager import JobQueueManager
 from app.services.product_upload_enrichment import enrich_product_upload
 
 logger = logging.getLogger(__name__)
@@ -37,7 +37,7 @@ class BatchEnrichmentOrchestrator:
 
     def __init__(self, db: Session):
         self.db = db
-        self.queue_manager = get_job_queue_manager()
+        self.queue_manager = JobQueueManager()  # fresh per-job — avoids shared asyncio.Lock across event loops
         self.stats = {
             "total": 0,
             "completed": 0,
@@ -168,6 +168,11 @@ class BatchEnrichmentOrchestrator:
                         await asyncio.sleep(wait_time)
                         retry_count += 1
                         continue
+
+                    elif error_type == ErrorType.TRANSIENT:
+                        # TRANSIENT but retries exhausted — break to max-retries-exhausted block
+                        logger.warning(f"[ENRICH] {upload.product_name}: transient error, retries exhausted")
+                        break
 
                     elif error_type == ErrorType.PERMANENT:
                         # Create FailedProduct record

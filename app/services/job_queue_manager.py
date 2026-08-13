@@ -142,22 +142,20 @@ class RateLimiter:
 
     async def acquire(self):
         """Wait until we can make another call (async)."""
-        async with self.lock:
-            now = time.time()
-            # Remove calls outside the window
-            self.calls = [t for t in self.calls if now - t < self.period]
-
-            if len(self.calls) >= self.max_calls:
-                # Wait for oldest call to exit the window
+        while True:
+            async with self.lock:
+                now = time.time()
+                self.calls = [t for t in self.calls if now - t < self.period]
+                if len(self.calls) < self.max_calls:
+                    self.calls.append(now)
+                    return
+                # Release lock before sleeping to avoid holding it during the wait
                 sleep_time = self.calls[0] + self.period - now
-                logger.debug(
-                    f"[RATE_LIMITER] {self.name}: at limit, sleeping {sleep_time:.1f}s"
-                )
-                await asyncio.sleep(sleep_time)
-                # Retry recursively to ensure we acquire
-                await self.acquire()
-            else:
-                self.calls.append(now)
+
+            logger.debug(
+                f"[RATE_LIMITER] {self.name}: at limit, sleeping {sleep_time:.1f}s"
+            )
+            await asyncio.sleep(sleep_time)
 
     def acquire_sync(self):
         """Wait until we can make another call (sync version)."""

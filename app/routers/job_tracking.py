@@ -90,6 +90,46 @@ def get_page_job_status(job_id: uuid.UUID, token: str = Query(None),
     return status_data
 
 
+@router.get("/admin/jobs/active")
+def get_active_admin_jobs(
+    page_id: str = Query(None),
+    admin: models.Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    """Return all pending/processing jobs, optionally filtered by page_id.
+
+    Used by the frontend to restore progress bars after navigation or page refresh.
+    """
+    query = db.query(models.JobTracker).filter(
+        models.JobTracker.status.in_(["pending", "processing"])
+    )
+    if page_id:
+        try:
+            query = query.filter(models.JobTracker.page_id == uuid.UUID(page_id))
+        except ValueError:
+            pass
+    jobs = query.order_by(models.JobTracker.created_at.desc()).limit(10).all()
+    return [_build_job_data(j) for j in jobs]
+
+
+@router.delete("/admin/jobs/{job_id}")
+def delete_admin_job(
+    job_id: uuid.UUID,
+    admin: models.Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    """Delete a completed or failed job record (cleanup after dismiss)."""
+    from app.api_response import ok
+    job = job_tracker_service.get_job(db, job_id)
+    if not job:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
+    if job.status in ("pending", "processing"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot delete an active job")
+    db.delete(job)
+    db.commit()
+    return ok(None, "Job record deleted")
+
+
 @router.get("/admin/jobs/{job_id}")
 def get_admin_job_status(job_id: uuid.UUID, token: str = Query(None),
                         db: Session = Depends(get_db)):

@@ -87,6 +87,8 @@ def multi_vector_search(
     category: str | None = None,
     limit: int = 5,
     query_vector: list[float] | None = None,
+    min_price: float | None = None,
+    max_price: float | None = None,
 ) -> list[SearchHit]:
     """Score every product in the page's catalog against the query on
     all three vectors + keyword, return the top `limit` by combined score
@@ -104,6 +106,25 @@ def multi_vector_search(
 
     # ef_search only applies to HNSW-indexed columns and must be set per session.
     db.execute(sql_text(f"SET LOCAL hnsw.ef_search = {HNSW_EF_SEARCH}"))
+
+    params: dict[str, Any] = {
+        "page_id": str(page_id),
+        "query_raw": query,
+        # Over-fetch so we can rerank by combined score, not just semantic.
+        "fetch_limit": max(limit * 4, 20),
+    }
+    if category:
+        params["category"] = category
+
+    # Build price clause using effective price (discount_price when set, else price).
+    # Done in SQL so the LIMIT doesn't silently cut off in-budget products.
+    price_clause = ""
+    if min_price is not None:
+        price_clause += "\n          AND COALESCE(p.discount_price, p.price) >= :min_price"
+        params["min_price"] = min_price
+    if max_price is not None:
+        price_clause += "\n          AND COALESCE(p.discount_price, p.price) <= :max_price"
+        params["max_price"] = max_price
 
     # We COALESCE(1 - dist, 0) so a NULL vector (e.g. vec_full missing on a
     # partial row) doesn't NULL-out the whole combined score.
@@ -126,18 +147,10 @@ def multi_vector_search(
         FROM products p
         WHERE p.page_id = :page_id
           AND p.vec_semantic IS NOT NULL
-          {"AND lower(p.category) = lower(:category)" if category else ""}
+          {"AND lower(p.category) = lower(:category)" if category else ""}{price_clause}
         ORDER BY p.vec_semantic <=> '{qvec_literal}'::vector
         LIMIT :fetch_limit
     """
-    params: dict[str, Any] = {
-        "page_id": str(page_id),
-        "query_raw": query,
-        # Over-fetch so we can rerank by combined score, not just semantic.
-        "fetch_limit": max(limit * 4, 20),
-    }
-    if category:
-        params["category"] = category
 
     rows = db.execute(sql_text(sql), params).mappings().all()
 
