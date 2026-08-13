@@ -109,7 +109,12 @@ def get_active_admin_jobs(
         except ValueError:
             pass
     jobs = query.order_by(models.JobTracker.created_at.desc()).limit(10).all()
-    return [_build_job_data(j) for j in jobs]
+    result = []
+    for j in jobs:
+        d = _build_job_data(j)
+        d["page_id"] = str(j.page_id)
+        result.append(d)
+    return result
 
 
 @router.delete("/admin/jobs/{job_id}")
