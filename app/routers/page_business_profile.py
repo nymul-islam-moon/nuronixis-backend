@@ -1,14 +1,11 @@
-"""Business profile router — HTTP endpoints (thin layer).
-
-Page owners manage their business profile (address, delivery, payment methods).
-Business logic is in services/business_profile_service.py
-"""
+"""Business profile router — HTTP endpoints (thin layer)."""
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 from app.database import get_db
 from app.auth import get_current_page
 from app import models, schemas
 from app.services import business_profile_service
+from app.services.business_types import BUSINESS_TYPES
 from app.api_response import ok
 
 router = APIRouter(prefix="/api/page/business-info", tags=["page-business-info"])
@@ -41,6 +38,12 @@ def create_or_update_business_profile(data: schemas.BusinessProfileUpdate,
     """
     result = business_profile_service.update_business_profile(db, page, data)
     return ok(result, "Business profile saved.")
+
+
+@router.get("/types")
+def list_business_types():
+    """Predefined business type catalogue for the multi-select UI (no auth needed)."""
+    return ok(BUSINESS_TYPES, "Business types retrieved.")
 
 
 @router.get("/status")

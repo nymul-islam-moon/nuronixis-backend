@@ -282,11 +282,11 @@ def delete_upload(upload_id: uuid.UUID, page: models.Page = Depends(get_current_
     if upload.page_id != page.id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not your upload")
 
-    # Only allow deletion of draft or rejected products
-    if upload.submission_status not in ["draft", "rejected"]:
+    # Allow deletion of draft, rejected, and processing_failed products
+    if upload.submission_status not in ["draft", "rejected", "processing_failed"]:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Cannot delete product in '{upload.submission_status}' status. Only draft or rejected products can be deleted."
+            detail=f"Cannot delete product in '{upload.submission_status}' status."
         )
 
     product_upload_repo.delete(db, upload_id)

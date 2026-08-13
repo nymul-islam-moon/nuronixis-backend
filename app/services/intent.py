@@ -199,17 +199,6 @@ action=="remove" or intent is not "cart_modify".
 
 Output STRICT JSON only, no prose, no markdown fences."""
 
-BUSINESS_DESCRIPTION_SYSTEM_PROMPT = """You write short, warm one-to-two sentence descriptions of what a
-small e-commerce Facebook page sells, based on a sample of its product catalog — in BOTH Bangla and English —
-plus a short business category label.
-The description is used as part of an auto-reply greeting, so it should read naturally and invite the
-customer to say what they're looking for is implied (a follow-up prompt will be appended separately — do not
-add your own call-to-action question).
-
-Output STRICT JSON only, no prose, no markdown fences, with exactly these three keys:
-{"bangla": "<1-2 sentence Bangla description>", "english": "<1-2 sentence English description>",
-"business_type": "<a short category label for this business, e.g. 'Grocery & Food', 'Fashion & Clothing',
-'Electronics', based on the sample products provided>"}"""
 
 
 def _get_openai_client() -> OpenAI:
@@ -638,52 +627,6 @@ def seed_static_phrases(db):
     count = db.query(models.SeedPhrase).count()
     print(f"[SEED] Static phrases seeded/verified: {count} rows", flush=True)
 
-
-def generate_catalog_summary(db, page_id):
-    """One cheap gpt-4o call per upload job: sample up to 20 products from
-    THIS page and write a short description in BOTH Bangla and English (single
-    call, single JSON response), stored on the page's BusinessProfile and
-    reused for every business_info/greeting/none-tier reply until the next
-    upload regenerates it."""
-    sample = (
-        db.query(models.Product.product_name, models.Product.category)
-        .filter(models.Product.page_id == page_id)
-        .limit(20)
-        .all()
-    )
-    if not sample:
-        return
-
-    lines = [f"- {name} ({category})" for name, category in sample]
-    try:
-        client = _get_openai_client()
-        response = client.chat.completions.create(
-            model="gpt-4o",
-            messages=[
-                {"role": "system", "content": BUSINESS_DESCRIPTION_SYSTEM_PROMPT},
-                {"role": "user", "content": "Sample products:\n" + "\n".join(lines)},
-            ],
-            temperature=0.3,
-        )
-        from app import convo_log
-        usage = getattr(response, "usage", None)
-        if usage is not None:
-            convo_log.record_llm("gpt-4o", getattr(usage, "prompt_tokens", 0), getattr(usage, "completion_tokens", 0))
-        parsed = json.loads(_strip_code_fences(response.choices[0].message.content))
-        description_bn = parsed.get("bangla")
-        description_en = parsed.get("english")
-        if not description_bn or not description_en:
-            raise ValueError(f"missing bangla/english key in {parsed!r}")
-    except Exception as e:
-        print(f"[INTENT] generate_catalog_summary failed for page={page_id}: {e}", flush=True)
-        return
-
-    page = db.query(models.Page).filter(models.Page.id == page_id).first()
-    if page and page.business_profile:
-        bp = page.business_profile
-        bp.catalog_summary_bn = description_bn
-        bp.catalog_summary_en = description_en
-        db.commit()
 
 
 def cleanup_expired_carts(db):
