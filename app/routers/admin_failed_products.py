@@ -4,11 +4,12 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
-from app import auth, models
-from app.database import get_db
+from app import models
+from app.core import auth
+from app.core.database import get_db
 from app.schemas_admin import FailedProductOut
 from app.repositories import failed_product_repo
-from app.api_response import ApiResponse, ok, paginated
+from app.core.api_response import ApiResponse, ok, paginated
 from app.system_log import system_log
 
 router = APIRouter(prefix="/api/admin/pages", tags=["admin:failed-products"])

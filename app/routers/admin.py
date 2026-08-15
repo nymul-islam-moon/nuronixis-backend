@@ -21,14 +21,15 @@ from sqlalchemy.orm import Session
 
 from app.services import ingest
 
-from app import auth, models, schemas
-from app.database import get_db
-from app.meta_utils import fetch_meta_page, debug_token as meta_debug_token
+from app import models, schemas
+from app.core import auth
+from app.core.database import get_db
+from app.shared.meta_utils import fetch_meta_page, debug_token as meta_debug_token
 from app.services_admin import (
     auth_service,
     page_service,
 )
-from app.api_response import ApiResponse, ok, paginated
+from app.core.api_response import ApiResponse, ok, paginated
 
 logger = logging.getLogger(__name__)
 

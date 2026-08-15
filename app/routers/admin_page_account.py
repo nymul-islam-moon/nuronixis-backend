@@ -5,12 +5,13 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
-from app import auth, models
-from app.database import get_db
+from app import models
+from app.core import auth
+from app.core.database import get_db
 from app.schemas_admin import PurchaseCreate, PurchaseOut, PageAccountOut, CostLogOut
 from app.services_admin import page_account_service, purchase_service
 from app.repositories import cost_log_repo
-from app.api_response import ApiResponse, ok, paginated
+from app.core.api_response import ApiResponse, ok, paginated
 from app.system_log import system_log
 
 router = APIRouter(prefix="/api/admin/pages", tags=["admin:page-accounts"])

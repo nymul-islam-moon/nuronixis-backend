@@ -1,12 +1,12 @@
 """Business profile router — HTTP endpoints (thin layer)."""
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
-from app.database import get_db
-from app.auth import get_current_page
+from app.core.database import get_db
+from app.core.auth import get_current_page
 from app import models, schemas
 from app.services import business_profile_service
 from app.services.business_types import BUSINESS_TYPES
-from app.api_response import ok
+from app.core.api_response import ok
 
 router = APIRouter(prefix="/api/page/business-info", tags=["page-business-info"])
 

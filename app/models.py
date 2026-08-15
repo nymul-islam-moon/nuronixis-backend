@@ -4,7 +4,7 @@ from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import relationship
 from datetime import datetime
 from pgvector.sqlalchemy import Vector
-from app.database import Base
+from app.core.database import Base
 
 # text-embedding-3-small — used for every product vector and every query
 # vector in the adaptive multi-vector pipeline. 1536 dims, ~$0.02 per 1M

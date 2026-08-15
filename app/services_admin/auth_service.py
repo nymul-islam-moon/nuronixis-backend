@@ -1,6 +1,6 @@
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
-from app import auth
+from app.core import auth
 from app.repositories import admin_repo
 
 

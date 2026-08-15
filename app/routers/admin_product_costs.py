@@ -6,11 +6,11 @@ Only admins can view products with enrichment costs per product.
 import uuid
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
-from app.database import get_db
-from app.auth import get_current_admin
+from app.core.database import get_db
+from app.core.auth import get_current_admin
 from app import models, schemas
 from app.repositories import page_repo, product_repo
-from app.api_response import ok
+from app.core.api_response import ok
 from pydantic import BaseModel
 from typing import Optional
 from decimal import Decimal

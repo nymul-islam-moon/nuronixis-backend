@@ -7,8 +7,8 @@ import time
 from fastapi import APIRouter, Depends, HTTPException, status, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
-from app.database import get_db
-from app.auth import get_current_page, get_current_admin, verify_token
+from app.core.database import get_db
+from app.core.auth import get_current_page, get_current_admin, verify_token
 from app import models
 from app.services import job_tracker_service
 
@@ -124,7 +124,7 @@ def delete_admin_job(
     db: Session = Depends(get_db),
 ):
     """Delete a completed or failed job record (cleanup after dismiss)."""
-    from app.api_response import ok
+    from app.core.api_response import ok
     job = job_tracker_service.get_job(db, job_id)
     if not job:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")

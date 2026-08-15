@@ -21,7 +21,8 @@ from sqlalchemy import text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
-from app import auth, models
+from app import models
+from app.core import auth
 
 
 # ---------------------------------------------------------------------------
