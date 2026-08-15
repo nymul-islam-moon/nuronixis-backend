@@ -33,7 +33,7 @@ import os
 from dataclasses import dataclass, field
 from typing import Iterable
 
-from openai import OpenAI
+from app.integrations.openai_client import get_client
 
 from app.models import EMBEDDING_DIM
 from app.shared.token_estimator import count_tokens
@@ -60,8 +60,6 @@ class ProductVectors:
         return all(v is not None for v in (self.vec_identity, self.vec_semantic, self.vec_full))
 
 
-def _client() -> OpenAI:
-    return OpenAI(api_key=os.getenv("OPEN_AI_API_KEY"))
 
 
 def _chunk_for_full(text: str) -> list[str]:
@@ -128,7 +126,7 @@ def _embed_batch(texts: list[str]) -> tuple[list[list[float]], int]:
     Raises on API errors — callers wrap this."""
     if not texts:
         return [], 0
-    response = _client().embeddings.create(model=EMBEDDING_MODEL, input=texts)
+    response = get_client().embeddings.create(model=EMBEDDING_MODEL, input=texts)
     vectors = [d.embedding for d in response.data]
     usage = getattr(response, "usage", None)
     tokens = int(getattr(usage, "total_tokens", 0)) if usage is not None else 0

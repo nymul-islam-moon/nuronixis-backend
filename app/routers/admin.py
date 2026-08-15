@@ -24,7 +24,7 @@ from app.services import ingest
 from app import models, schemas
 from app.core import auth
 from app.core.database import get_db
-from app.shared.meta_utils import fetch_meta_page, debug_token as meta_debug_token
+from app.integrations.meta_graph import fetch_meta_page, debug_token as meta_debug_token
 from app.services_admin import (
     auth_service,
     page_service,

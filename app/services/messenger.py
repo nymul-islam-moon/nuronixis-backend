@@ -7,7 +7,7 @@ import uuid
 
 import httpx
 from sqlalchemy.exc import IntegrityError
-from openai import OpenAI
+from app.integrations.openai_client import get_client
 
 from app.core.database import SessionLocal
 from app import models, convo_log
@@ -109,7 +109,7 @@ async def _answer_business_info_query(page: models.Page, user_question: str, lan
 Customer Question: {user_question}"""
 
     try:
-        client = OpenAI(api_key=os.getenv("OPEN_AI_API_KEY"))
+        client = get_client()
 
         response = client.chat.completions.create(
             model="gpt-4o",

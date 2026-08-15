@@ -28,7 +28,7 @@ import re
 import json
 from datetime import datetime, timedelta
 
-from openai import OpenAI
+from app.integrations.openai_client import get_client
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 
@@ -201,8 +201,6 @@ Output STRICT JSON only, no prose, no markdown fences."""
 
 
 
-def _get_openai_client() -> OpenAI:
-    return OpenAI(api_key=os.getenv("OPEN_AI_API_KEY"))
 
 
 def _strip_code_fences(text: str) -> str:
@@ -224,7 +222,7 @@ def _light_clean_query(text: str) -> str:
 
 def _embed(text: str) -> list[float]:
     from app import convo_log
-    client = _get_openai_client()
+    client = get_client()
     response = client.embeddings.create(model=EMBEDDING_MODEL, input=[text], dimensions=EMBEDDING_DIM)
     usage = getattr(response, "usage", None)
     if usage is not None:
@@ -349,7 +347,7 @@ async def classify_intent(db, text: str) -> dict:
         print(f'[INTENT] single-word wrapped: "{normalized}" -> "{llm_input_text}"', flush=True)
 
     try:
-        client = _get_openai_client()
+        client = get_client()
         response = client.chat.completions.create(
             model="gpt-4o",
             messages=[

@@ -24,7 +24,7 @@ import os
 from dataclasses import dataclass, field
 from typing import Any
 
-from openai import OpenAI
+from app.integrations.openai_client import get_client
 
 from app.shared.token_estimator import count_tokens
 
@@ -122,8 +122,6 @@ class NormalizationResult:
     )
 
 
-def _client() -> OpenAI:
-    return OpenAI(api_key=os.getenv("OPEN_AI_API_KEY"))
 
 
 def _row_brand(row: dict[str, Any]) -> str | None:
@@ -280,7 +278,7 @@ def _call_llm(system_hint: str, payload: dict[str, Any], max_tokens: int) -> tup
     Never raises on OpenAI errors — returns (None, "error", zero-usage)."""
     usage_out = {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
     try:
-        response = _client().chat.completions.create(
+        response = get_client().chat.completions.create(
             model=LLM_MODEL,
             temperature=0.2,
             max_tokens=max_tokens,
