@@ -27,7 +27,7 @@ import os
 from dataclasses import dataclass, field
 from typing import Any
 
-from openai import OpenAI
+from app.integrations.openai_client import get_client
 from sqlalchemy import text as sql_text
 
 from app.services.adaptive.embedder import EMBEDDING_MODEL
@@ -62,13 +62,11 @@ class SearchHit:
     match_reason: str = field(default="")
 
 
-def _client() -> OpenAI:
-    return OpenAI(api_key=os.getenv("OPEN_AI_API_KEY"))
 
 
 def embed_query(query: str) -> list[float]:
     """Embed a single query with the same model used at ingest time."""
-    response = _client().embeddings.create(model=EMBEDDING_MODEL, input=[query])
+    response = get_client().embeddings.create(model=EMBEDDING_MODEL, input=[query])
     return response.data[0].embedding
 
 

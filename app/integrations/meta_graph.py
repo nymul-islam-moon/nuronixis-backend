@@ -1,4 +1,9 @@
-"""Meta (Facebook Graph API) utilities."""
+"""Meta (Facebook Graph API) integration.
+
+Every Meta Graph HTTP call should go through helpers in this module. Direct
+inline `graph.facebook.com` fetches elsewhere are legacy and will migrate
+into this file over time.
+"""
 
 import httpx
 from fastapi import HTTPException, status

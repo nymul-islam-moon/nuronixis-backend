@@ -20,7 +20,7 @@ import uuid
 from decimal import Decimal
 
 import pandas as pd
-from openai import OpenAI
+from app.integrations.openai_client import get_client
 from app.core.database import SessionLocal
 from app import models
 from app.system_log import system_log
@@ -139,8 +139,6 @@ def validate_rows(df: pd.DataFrame) -> dict:
     }
 
 
-def _get_openai_client() -> OpenAI:
-    return OpenAI(api_key=os.getenv("OPEN_AI_API_KEY"))
 
 
 def _strip_code_fences(text: str) -> str:
@@ -163,7 +161,7 @@ def expand_query(query: str) -> dict:
         }
 
     try:
-        client = _get_openai_client()
+        client = get_client()
 
         expand_prompt ="""Extract the key searchable terms and generate Bengali transliterations for this product query.
 

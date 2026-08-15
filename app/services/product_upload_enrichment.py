@@ -8,7 +8,7 @@ import logging
 import os
 import uuid
 from decimal import Decimal
-from openai import OpenAI
+from app.integrations.openai_client import get_client
 from sqlalchemy.orm import Session
 from app import models
 from app.repositories import product_upload_repo, failed_product_repo
@@ -21,7 +21,7 @@ api_key = os.getenv("OPEN_AI_API_KEY")
 if not api_key:
     raise RuntimeError("OPEN_AI_API_KEY environment variable not set")
 
-client = OpenAI(api_key=api_key)
+client = get_client()
 
 
 def enrich_product_upload(db: Session, upload_id, job_id: uuid.UUID = None) -> models.Product | None:
