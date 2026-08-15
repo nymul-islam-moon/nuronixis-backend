@@ -14,13 +14,13 @@ import csv
 import logging
 from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, BackgroundTasks
 from sqlalchemy.orm import Session
-from app.database import get_db, SessionLocal
-from app.auth import get_current_page
+from app.core.database import get_db, SessionLocal
+from app.core.auth import get_current_page
 from app import models, schemas
 from app.repositories import product_upload_repo
 from app.services_admin.product_upload_validation import validate_product_upload
 from app.services import job_tracker_service
-from app.api_response import ok
+from app.core.api_response import ok
 
 logger = logging.getLogger(__name__)
 

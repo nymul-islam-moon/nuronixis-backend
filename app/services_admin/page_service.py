@@ -2,8 +2,9 @@ import uuid
 from datetime import datetime
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
-from app import auth, models, schemas
-from app.meta_utils import fetch_meta_page, subscribe_page_to_webhook
+from app import models, schemas
+from app.core import auth
+from app.shared.meta_utils import fetch_meta_page, subscribe_page_to_webhook
 from app.repositories import page_repo, business_profile_repo
 
 

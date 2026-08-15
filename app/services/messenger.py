@@ -8,7 +8,7 @@ import httpx
 from sqlalchemy.exc import IntegrityError
 from openai import OpenAI
 
-from app.database import SessionLocal
+from app.core.database import SessionLocal
 from app import models, convo_log
 from app.services import search, intent, orders, llm_activation_service
 from app.services.price_extractor import extract_price_constraints
@@ -473,7 +473,7 @@ async def process_messaging_event(event: dict, page_id: str):
         # Log the anchor per-message cost (0.051 BDT). Fine-grained per-call
         # instrumentation is added later; this gives admin the per-page total.
         try:
-            from app.cost_logger import log_cost, ANCHOR_PER_MESSAGE_BDT
+            from app.shared.cost_logger import log_cost, ANCHOR_PER_MESSAGE_BDT
             log_cost(db, page_id=page.id, operation="webhook_message",
                      cost_bdt=ANCHOR_PER_MESSAGE_BDT,
                      endpoint="/webhook",

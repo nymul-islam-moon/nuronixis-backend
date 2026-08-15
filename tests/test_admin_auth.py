@@ -2,7 +2,7 @@
 
 import pytest
 from datetime import datetime, timedelta
-from app import auth
+from app.core import auth
 from tests.helpers import assert_error_response
 
 

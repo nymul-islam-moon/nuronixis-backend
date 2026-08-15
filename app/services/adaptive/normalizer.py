@@ -26,7 +26,7 @@ from typing import Any
 
 from openai import OpenAI
 
-from app.token_estimator import count_tokens
+from app.shared.token_estimator import count_tokens
 
 # gpt-4o-mini: the cost-quality sweet spot for structured product extraction.
 # Do not upgrade to gpt-4o without measuring — mini already passes the fixture

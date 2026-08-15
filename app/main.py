@@ -20,12 +20,13 @@ from datetime import datetime, timedelta
 from dotenv import load_dotenv
 from sqlalchemy import text
 from sqlalchemy.orm import Session
-from app.database import engine, get_db, Base, SessionLocal
-from app import models, auth, schemas, cache, rate_limiting
+from app.core.database import engine, get_db, Base, SessionLocal
+from app import models, schemas
+from app.core import auth, cache, rate_limiting
 from app.services import ingest, intent, inventory
-from app.api_response import ApiErrorResponse, ErrorDetail, ok
+from app.core.api_response import ApiErrorResponse, ErrorDetail, ok
 from app.services.messenger import process_messaging_event
-from app.meta_utils import _meta_error_message
+from app.shared.meta_utils import _meta_error_message
 from app.routers import auth_routes, admin, page, admin_server_tier, admin_product_pack, admin_message_pack, admin_page_account, admin_failed_products, admin_adaptive, page_product_upload, admin_product_upload, admin_product_costs, page_products, page_business_profile, job_tracking
 from app.system_log import SystemLogMiddleware, system_log  # SYSTEM_LOG
 
@@ -343,7 +344,7 @@ def webhook_verify(
 
 @app.post("/webhook")
 async def webhook_receive(request: Request, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
-    from app.logger import webhook_logger, error_logger
+    from app.core.logger import webhook_logger, error_logger
     from app.services.webhook_service import process_webhook_payload, WebhookProcessingError
 
     raw = await request.body()
@@ -426,7 +427,7 @@ def webhook_test_message(
 
     Usage: POST /webhook/test-message?page_id=12345&psid=67890&text=hello
     """
-    from app.logger import webhook_logger
+    from app.core.logger import webhook_logger
 
     if not os.getenv("DEV_MODE"):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Dev endpoint not enabled")
@@ -463,7 +464,7 @@ def webhook_test_message(
     except HTTPException:
         raise
     except Exception as e:
-        from app.logger import error_logger
+        from app.core.logger import error_logger
         error_logger.error(f"Test message error: {str(e)}", exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to queue test message")
 
@@ -471,7 +472,7 @@ def webhook_test_message(
 @app.get("/webhook/messages")
 def get_recent_messages(limit: int = Query(200)):
     """View recent messages received via webhook."""
-    from app.logger import webhook_logger
+    from app.core.logger import webhook_logger
     webhook_logger.debug(f"Fetching recent messages (limit={limit})")
     return ok(
         {
@@ -491,7 +492,7 @@ def get_webhook_events(
     db: Session = Depends(get_db),
 ):
     """Admin endpoint to view webhook event history."""
-    from app.logger import webhook_logger
+    from app.core.logger import webhook_logger
 
     webhook_logger.info(f"Fetching webhook events: page_id={page_id} status={status_filter}")
 
@@ -533,6 +534,6 @@ def get_webhook_events(
             "Webhook events retrieved"
         )
     except Exception as e:
-        from app.logger import error_logger
+        from app.core.logger import error_logger
         error_logger.error(f"Error fetching webhook events: {str(e)}", exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to fetch webhook events")

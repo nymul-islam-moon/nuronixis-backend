@@ -13,9 +13,10 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app import auth, models
-from app.api_response import ApiResponse, ok, paginated
-from app.database import get_db
+from app import models
+from app.core import auth
+from app.core.api_response import ApiResponse, ok, paginated
+from app.core.database import get_db
 from app.repositories import adaptive_repo
 from app.services.adaptive import admin_service
 from app.system_log import system_log

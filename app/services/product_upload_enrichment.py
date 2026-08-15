@@ -12,7 +12,7 @@ from openai import OpenAI
 from sqlalchemy.orm import Session
 from app import models
 from app.repositories import product_upload_repo, failed_product_repo
-from app.cost_logger import log_cost
+from app.shared.cost_logger import log_cost
 from app.services.cost_calculator import calculate_actual_costs
 
 logger = logging.getLogger(__name__)

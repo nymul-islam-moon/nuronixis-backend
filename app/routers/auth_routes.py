@@ -5,11 +5,12 @@ Handles both admin and page operator login endpoints.
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
-from app import auth, models, schemas, cache
-from app.database import get_db
+from app import models, schemas
+from app.core import auth, cache
+from app.core.database import get_db
 from app.services_admin import auth_service
 from app.repositories import page_operator_repo
-from app.api_response import ok
+from app.core.api_response import ok
 from app.system_log import system_log
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])

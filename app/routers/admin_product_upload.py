@@ -19,11 +19,11 @@ import asyncio
 from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks
 from sqlalchemy.orm import Session
-from app.database import get_db, SessionLocal
-from app.auth import get_current_admin
+from app.core.database import get_db, SessionLocal
+from app.core.auth import get_current_admin
 from app import models, schemas
 from app.repositories import product_upload_repo
-from app.api_response import ok
+from app.core.api_response import ok
 from app.services import job_tracker_service
 from app.services.intelligent_batch_processor import split_into_optimal_batches
 from app.services.batch_enrichment_orchestrator import get_orchestrator

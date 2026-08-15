@@ -18,7 +18,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Iterable
 
-from app.token_estimator import count_tokens
+from app.shared.token_estimator import count_tokens
 
 # Tier thresholds (tokens)
 THIN_MAX_TOKENS = 30          # <=  thin

@@ -36,7 +36,7 @@ from typing import Iterable
 from openai import OpenAI
 
 from app.models import EMBEDDING_DIM
-from app.token_estimator import count_tokens
+from app.shared.token_estimator import count_tokens
 
 EMBEDDING_MODEL = "text-embedding-3-small"   # 1536 dims, ~$0.02/1M tokens
 EMBED_TOKEN_LIMIT = 8000                      # safe cap under the model's 8192

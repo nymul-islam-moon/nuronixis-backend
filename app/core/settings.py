@@ -2,7 +2,7 @@
 
 All `.env`-backed values live here. Import as:
 
-    from app.settings import settings
+    from app.core.settings import settings
     settings.DATABASE_URL
 
 `.env` remains read-only (see CLAUDE.md). This module reads it, nothing more.

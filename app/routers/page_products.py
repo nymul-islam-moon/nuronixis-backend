@@ -6,10 +6,10 @@ import uuid
 import logging
 from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks
 from sqlalchemy.orm import Session
-from app.database import get_db
-from app.auth import get_current_page
+from app.core.database import get_db
+from app.core.auth import get_current_page
 from app import models
-from app.api_response import ok
+from app.core.api_response import ok
 from app.repositories import product_repo
 from app.services import job_tracker_service
 from pydantic import BaseModel, model_validator
@@ -79,7 +79,7 @@ def get_product(product_id: uuid.UUID, page: models.Page = Depends(get_current_p
 
 def _delete_product_background(job_id: uuid.UUID, product_id: uuid.UUID, page_id: uuid.UUID):
     """Background job: delete product and its linked ProductUpload record."""
-    from app.database import SessionLocal
+    from app.core.database import SessionLocal
     db = SessionLocal()
     try:
         job_tracker_service.mark_job_processing(db, job_id)

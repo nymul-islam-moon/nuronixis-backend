@@ -21,7 +21,7 @@ from decimal import Decimal
 
 import pandas as pd
 from openai import OpenAI
-from app.database import SessionLocal
+from app.core.database import SessionLocal
 from app import models
 from app.system_log import system_log
 
@@ -277,7 +277,7 @@ def process_upload(job_id: uuid.UUID, page_id, rows: list[dict], column_map: dic
     """
     # Lazy imports to avoid circular dependency: ingest ← search ← intent ← ingest
     from app.services import intent
-    from app.cost_logger import log_cost
+    from app.shared.cost_logger import log_cost
     _upload_started_at = time.perf_counter()  # SYSTEM_LOG
     system_log("upload", stage="received", job_id=str(job_id), page_id=str(page_id),  # SYSTEM_LOG
                rows=len(rows), columns_mapped=list(column_map.keys()))
@@ -340,7 +340,7 @@ def process_upload(job_id: uuid.UUID, page_id, rows: list[dict], column_map: dic
         # The adaptive pipeline also has per-tier truncation guards inside the
         # normalizer/embedder so oversized rows within the safe cap still
         # normalize successfully via chunk-and-merge for heavy tier.
-        from app.token_estimator import plan_enrichment_batches
+        from app.shared.token_estimator import plan_enrichment_batches
         plans = plan_enrichment_batches(all_prepared)
         system_log("upload", stage="tiktoken_preflight_done", job_id=str(job_id),
                    batches_planned=len(plans),

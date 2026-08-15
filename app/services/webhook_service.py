@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.exc import SQLAlchemyError
 
 from app import models
-from app.logger import webhook_logger, error_logger, database_logger
+from app.core.logger import webhook_logger, error_logger, database_logger
 from app.services.messenger import process_messaging_event
 
 

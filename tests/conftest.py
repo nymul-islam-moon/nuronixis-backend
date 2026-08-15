@@ -9,8 +9,9 @@ from sqlalchemy.orm import sessionmaker, Session
 from fastapi.testclient import TestClient
 
 from app.main import app
-from app.database import Base, get_db
-from app import models, auth
+from app.core.database import Base, get_db
+from app import models
+from app.core import auth
 
 
 # SQLite in-memory database for tests

@@ -19,7 +19,8 @@ Entry point:
 from decimal import Decimal
 from sqlalchemy import func
 
-from app import cache, convo_log, models
+from app import convo_log, models
+from app.core import cache
 from app.services.adaptive import search as adaptive_search
 from app.services.adaptive import query_expansion
 
