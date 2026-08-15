@@ -15,6 +15,7 @@ Single source of truth. Supersedes `project-blueprint.md` and folds in the learn
 
 ## Table of contents
 
+0. Progress ledger (updated on every merge)
 1. Non-negotiables
 2. Architecture
 3. Dead code inventory (delete before the replacement lands)
@@ -28,6 +29,47 @@ Single source of truth. Supersedes `project-blueprint.md` and folds in the learn
 11. What we deliberately do NOT do
 12. The three-source response router (products / business / unnecessary)
 13. Appendices
+
+---
+
+## 0. Progress ledger
+
+**Update rule (mandatory):** every merge to `develop` that closes a milestone or ships a fix records here in the same commit. This is the single source of truth for "what's done, what's next".
+
+### Currently active
+- **S0.M3** — modules/ skeleton (pending — biggest step of S0)
+
+### Completed milestones
+
+| ID | Title | Merged | Branch |
+|---|---|---|---|
+| S0.M1 | core/ + shared/ split | 2026-08-15 | `refactor/S0.M1-core-shared-split` |
+| S0.M2 | integrations/ folder + single OpenAI client | 2026-08-15 | `refactor/S0.M2-integrations-folder` |
+
+### Completed docs / chore
+
+| Date | Branch | Purpose |
+|---|---|---|
+| 2026-08-15 | `docs/S0-add-architecture-plan` | Added S0 + modular monolith spine to this plan |
+| 2026-08-15 | `chore/remove-superseded-blueprint` | Removed superseded `project-blueprint.md` |
+| 2026-08-15 | `docs/S0-progress-ledger` | Added this progress-ledger section |
+
+### Bug fixes discovered along the way
+
+| Date | Branch | Fix |
+|---|---|---|
+| 2026-08-15 | `fix/messenger-missing-re-import` | `messenger.py` was missing `import re` (pre-existing latent bug, surfaced when a webhook exercised the code path) |
+| 2026-08-15 | `fix/page-me-shared-query` | Page-owner dashboard: Meta-connected banner flashed on refresh; rapid Ctrl+Shift+R triggered spurious logout on any non-401 response. Fixed by shared `usePageMe()` query hook + guard now redirects only on `UNAUTHORIZED`. Cleaned up duplicate `checkMetaConnection()` and dead `hooks/usePageAuthGuard.js` file. |
+| 2026-08-15 | `fix/approval-progress-concurrent-jobs` | Admin product-review: approving product 2 while product 1 was still processing overwrote product 1's job in state (single-job-per-page context). Fixed by storing `Job[]` per page + aggregate progress bar summing across in-flight jobs. Scales to N concurrent approvals. |
+
+### Upcoming (immediate horizon)
+
+| Order | Milestone | Notes |
+|---|---|---|
+| 1 | S0.M3 | modules/ skeleton — moves every existing file into its bounded-context module (biggest S0 step) |
+| 2 | S0.M4 | architecture lint (pre-commit + CI) |
+| 3 | S1.M1 – S1.M7 | verification pass on existing state (can run in parallel with S0.M4) |
+| 4 | First real feature work — pick from S11.M3 / S11.M4 / S11.M5 dead-code removals OR S14.M7 HTTPS per Appendix E Month 1 | |
 
 ---
 
@@ -346,7 +388,8 @@ Handled by **gates first (deterministic, zero LLM cost), then the three-source r
 3. **Feature branch.** `git checkout develop && git pull && git checkout -b feature/<milestone-id>-<slug>`. Build the milestone. Small commits grouped by concern.
 4. **Test.** User runs `docker compose up -d` in their terminal (assistant does not touch Docker). Assistant verifies with `curl` and `docker ps`.
 5. **Merge.** Once user says "go for next", merge to `develop` with `--no-ff`. Never squash — history matters.
-6. **`main`** stays untouched until we're deploying to prod. That's S16 territory.
+6. **Update the ledger (section 0).** In the same session as the merge, add the milestone / fix to the appropriate table in section 0. Merging without updating the ledger leaves the plan lying about "what's done" — treat the ledger update as part of the merge, not a separate task.
+7. **`main`** stays untouched until we're deploying to prod. That's S16 territory.
 
 Branch naming (fixed):
 - `feature/S11.M5-llm-reply-generator` — features / additions
