@@ -47,6 +47,20 @@ def toggle_llm(db: Session, page_id: uuid.UUID) -> models.Page:
     return page
 
 
+# ── Password-reset pass-throughs so auth module doesn't reach page_repo directly (rule 2) ──
+
+def set_password_reset(db: Session, page: models.Page, token_hash: str, expires_at: datetime) -> models.Page:
+    return page_repo.set_password_reset(db, page, token_hash, expires_at)
+
+
+def get_page_by_valid_reset_token(db: Session, token_hash: str) -> Optional[models.Page]:
+    return page_repo.get_by_valid_reset_token(db, token_hash)
+
+
+def clear_reset_and_set_password(db: Session, page: models.Page, new_password_hash: str) -> models.Page:
+    return page_repo.clear_password_reset_and_set_password(db, page, new_password_hash)
+
+
 def register_page(db: Session, data: schemas.PageCreate,
                   admin: models.Admin) -> dict:
     """Register a page without Meta or business profile. Meta is connected separately via connect_meta().

@@ -52,6 +52,12 @@ class Page(Base):
     # LLM status — toggled by admin only
     llm_enabled = Column(Boolean, default=True, index=True)
 
+    # Password-reset flow (S2.M2): SHA-256 hex of the token we hand out;
+    # never store the plaintext. Expires 1 hour after issue; single-use
+    # (cleared once the reset succeeds).
+    password_reset_token_hash = Column(String, nullable=True, index=True)
+    password_reset_expires_at = Column(DateTime, nullable=True)
+
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
