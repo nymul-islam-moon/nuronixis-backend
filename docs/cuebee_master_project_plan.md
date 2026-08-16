@@ -37,7 +37,7 @@ Single source of truth. Supersedes `project-blueprint.md` and folds in the learn
 **Update rule (mandatory):** every merge to `develop` that closes a milestone or ships a fix records here in the same commit. This is the single source of truth for "what's done, what's next".
 
 ### Currently active
-- **S0.M4** — architecture lint (pre-commit + CI) — expanded per user directive to also fix every existing lint violation in one pass (~28 db.query calls outside repositories/, cross-module repo import in billing, main.py inline logic extraction). Branch: `refactor/S0.M4-arch-lint`.
+- S1 verification pass — next up.
 
 ### Completed milestones
 
@@ -46,6 +46,7 @@ Single source of truth. Supersedes `project-blueprint.md` and folds in the learn
 | S0.M1 | core/ + shared/ split | 2026-08-15 | `refactor/S0.M1-core-shared-split` |
 | S0.M2 | integrations/ folder + single OpenAI client | 2026-08-15 | `refactor/S0.M2-integrations-folder` |
 | S0.M3 | modules/ skeleton — every file relocated into its bounded-context module (auth, admin, pages, catalog, customers, bot, billing); old routers/, repositories/, services/, services_admin/, utils/, convo_log.py, system_log.py deleted after end-to-end verification | 2026-08-16 | `refactor/S0.M3-modules-skeleton` |
+| S0.M4 | Architecture lint + full compliance sweep — added `backend/scripts/arch_lint.py` (grep-based checks for the 4 module-boundary rules), pre-commit wiring, and runbook. Fixed every pre-existing violation in one pass: main.py extracted to wiring-only (webhook router / recent_messages / send_meta_message / schedulers / exception_handlers all moved into their owning modules); ~50 db.query calls relocated into new/extended repositories under modules/{customers,catalog,bot,pages}/repositories/; every cross-module read now goes through the target module's service (page_service, admin_service, product_service, cost_log_service, customer_service). Final state: `arch_lint: OK — 0 violations`. | 2026-08-16 | `refactor/S0.M4-arch-lint` |
 
 ### Completed docs / chore
 
