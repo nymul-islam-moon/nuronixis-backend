@@ -38,7 +38,7 @@ Single source of truth. Supersedes `project-blueprint.md` and folds in the learn
 
 ### Currently active
 - **Full-plan batch execution** (user directive Aug 2026): implementing remaining S2–S18 milestones back-to-back without per-milestone user testing. User will smoke-test at the end and open `fix/<slug>` branches for any regressions. S1 verification deferred into the end-of-batch smoke test.
-- **S2 + S3 + S4 (M5 partial) + S5 + S6.M1 complete** (2026-08-16). Next milestone: **S6.M2 — Grace-period notification email** (M-sized). S1 verification still deferred until user's end-of-batch smoke test.
+- **S2 + S3 + S4 (M5 partial) + S5 + S6.M1 complete** (2026-08-16). Next milestone: **S6.M3 — Merchant top-up request flow** (L-sized). S6.M2 (grace-period notification email) was removed from the plan on 2026-08-16 — this project has no SMTP infrastructure, admin-triggered + in-app patterns cover the notification need. S1 verification still deferred until user's end-of-batch smoke test.
 
 ### Next session — how to resume
 
@@ -54,15 +54,14 @@ Single source of truth. Supersedes `project-blueprint.md` and folds in the learn
 **Session-start phrase (any of these works):**
 - `continue the plan`
 - `start next milestone`
-- `start S6.M2`
+- `start S6.M3`
 
 **What the assistant does automatically:**
-- Reads this Currently-active line → S6.M2 is the target.
-- Loads S6.M2's row from the section-9 roadmap.
-- Cuts `feature/S6.M2-grace-notification` off `develop` and starts.
+- Reads this Currently-active line → S6.M3 is the target.
+- Loads S6.M3's row from the section-9 roadmap.
+- Cuts `feature/S6.M3-merchant-topup-request` off `develop` and starts.
 
 **Standing follow-ups (not blockers, tracked from earlier merges):**
-- S2.M2 SMTP delivery — not needed anymore under the admin-triggered pivot; can retire this follow-up.
 - S2.M3 `authedFetch` migration for legacy API call sites — pick up any time.
 - S3.M2 real `is_active` column on Product (currently mapped through stock) — deferred.
 - S4.M5 manual Meta App Review submission steps — need Meta account access.
@@ -381,7 +380,7 @@ That's the price of the LLM. Revenue at 100K merchants is orders of magnitude hi
 ### Cost cap (S9.M4) — daily USD > threshold triggers throttle
 
 - Daily OpenAI spend exceeds the configured cap → non-critical LLM calls (greeting / small_talk / off_topic reply generation) return a cached deterministic reply. Critical (business_info, order_intent, product_search classify) stays live.
-- Alert email + admin dashboard banner fires within 5 minutes of the crossover.
+- Admin dashboard banner fires within 5 minutes of the crossover. (No email — this project has no SMTP; notifications are in-app only.)
 - Cap can be raised in `.env` (`DAILY_LLM_USD_CAP`) and takes effect after container restart.
 
 ### Concurrency plan
@@ -629,7 +628,7 @@ If any S1 milestone fails, spin a fix branch immediately: `fix/S1.M<num>-<slug>`
 | ID | Purpose | Cleanup branch | Feature branch | Test | Size |
 |---|---|---|---|---|---|
 | S6.M1 | Daily cron for server_status transitions (`active → grace → lapsed`) | — | `feature/S6.M1-server-status-cron` | Test with fixed dates → transitions correct | M |
-| S6.M2 | Grace-period notification email | — | `feature/S6.M2-grace-notification` | Trigger grace → email sent | M |
+| S6.M2 | **REMOVED 2026-08-16** — was "grace-period notification email". No SMTP in this project; grace-period signalling is covered by the page-owner dashboard banner (implicit in S6.M1 sweep + existing account view) and the admin dashboard grace count. Not re-numbered — later IDs (M3–M5) keep their numbers to preserve git-branch / commit history. | — | — | — | — |
 | S6.M3 | Merchant-facing top-up request flow (admin confirms) | — | `feature/S6.M3-merchant-topup-request` | Page owner clicks "top up" → admin sees request | L |
 | S6.M4 | bKash / SSLCommerz sandbox integration (optional; defer until real demand) | — | `feature/S6.M4-payment-gateway` | Sandbox payment → account credited | L |
 | S6.M5 | Invoice PDF generation (weasyprint or reportlab) | — | `feature/S6.M5-invoice-pdf` | Purchase → downloadable invoice | M |
@@ -815,14 +814,14 @@ All on OpenAI (`gpt-4o-mini` for detection, embeddings via `text-embedding-3-sma
 | ID | Purpose | Cleanup branch | Feature branch | Test | Size |
 |---|---|---|---|---|---|
 | S15.M1 | Admin cost dashboard (Recharts line chart, per-op split, provider split) | — | `feature/S15.M1-cost-dashboard` | Chart, filter by page + op + provider | M |
-| S15.M2 | Alert thresholds (message balance < 1000, cost spike > 2× 7d avg) | — | `feature/S15.M2-alert-thresholds` | Email + dashboard banner triggered | M |
+| S15.M2 | Alert thresholds (message balance < 1000, cost spike > 2× 7d avg) | — | `feature/S15.M2-alert-thresholds` | Admin dashboard banner triggered (in-app only — no SMTP) | M |
 | S15.M3 | Log rotation for `logs/messages.jsonl` (nightly gzip, 30-day retention) | — | `feature/S15.M3-log-rotation` | Old logs archived, current file rotated | S |
 | S15.M5 | Loki (self-hosted) for log aggregation — optional, only past ~500 merchants | — | `feature/S15.M5-loki-aggregation` | Query logs by page + time range in Grafana | L |
 | S15.M6 | Per-page daily cost export CSV | — | `feature/S15.M6-cost-csv-export` | Downloadable per-page monthly CSV | S |
 | S15.M7 | Cache hit-rate metric surfaced (IntentCache exact + embedding, query embedding cache) | — | `feature/S15.M7-cache-hit-metrics` | `/admin/llm/stats` shows hit rates | S |
 | S15.M8 | Latency percentile dashboard (p50 / p95 / p99 per endpoint) | — | `feature/S15.M8-latency-dashboard` | Chart updates in near-real-time | M |
 | S15.M9 | A/B testing infrastructure for prompt variants (assign 50/50, log variant, compare on eval + real KPI) | — | `feature/S15.M9-prompt-ab-testing` | Two prompt variants live simultaneously; per-variant metrics visible in dashboard; winner promoted after significance | M |
-| S15.M10 | Webhook failure alert ("5 webhook errors in 10 minutes" → email + Sentry) | — | `feature/S15.M10-webhook-alert` | Force 5 errors → alert fires within 60s | S |
+| S15.M10 | Webhook failure alert ("5 webhook errors in 10 minutes" → Sentry + admin dashboard banner) | — | `feature/S15.M10-webhook-alert` | Force 5 errors → alert fires within 60s | S |
 | S15.M11 | Alternative — evaluate LangSmith or Braintrust for LLM observability (only if home-grown eval becomes unwieldy) | — | `feature/S15.M11-external-llm-obs` | Decision doc; adopt only if home-grown at S11.M6 + S15.M9 can't keep up | M |
 
 ---
