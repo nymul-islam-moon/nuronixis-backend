@@ -18,6 +18,18 @@ router = APIRouter(prefix="/api/admin/pages", tags=["admin:page-accounts"])
 _ADMIN = auth.get_current_admin
 
 
+@router.post("/server-status/sweep", response_model=ApiResponse)
+def sweep_server_statuses(admin: models.Admin = Depends(_ADMIN),
+                          db: Session = Depends(get_db)):
+    """S6.M1 — manual trigger for the daily server_status sweep. Recomputes
+    active | grace | lapsed for every page account and returns a transition
+    summary. Same code path as the daily scheduler; useful for testing with
+    fixed dates."""
+    summary = page_account_service.sweep_server_statuses(db)
+    system_log("server_status_sweep", trigger="admin", by_admin=admin.email, **summary)
+    return ok(summary, "Server-status sweep complete.")
+
+
 @router.get("/{page_id}/account", response_model=ApiResponse[PageAccountOut])
 def get_account(page_id: uuid.UUID,
                 admin: models.Admin = Depends(_ADMIN),

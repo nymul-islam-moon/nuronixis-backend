@@ -34,6 +34,41 @@ def refresh_status(acc: models.PageAccount) -> models.PageAccount:
     return acc
 
 
+def sweep_server_statuses(db: Session) -> dict:
+    """Recompute server_status for every PageAccount and commit transitions.
+
+    Runs from the daily billing scheduler (S6.M1) and from the admin manual-
+    trigger endpoint. Returns a summary of transitions for logging / test
+    assertions:
+
+        {
+            "scanned": int,
+            "transitions": {"active->grace": N, "grace->lapsed": N, ...},
+            "final_counts": {"active": N, "grace": N, "lapsed": N},
+        }
+    """
+    accounts = page_account_repo.list_all(db)
+    transitions: dict[str, int] = {}
+    final_counts = {"active": 0, "grace": 0, "lapsed": 0}
+    changed = False
+    for acc in accounts:
+        before = acc.server_status
+        refresh_status(acc)
+        after = acc.server_status
+        if before != after:
+            key = f"{before}->{after}"
+            transitions[key] = transitions.get(key, 0) + 1
+            changed = True
+        final_counts[after] = final_counts.get(after, 0) + 1
+    if changed:
+        db.commit()
+    return {
+        "scanned": len(accounts),
+        "transitions": transitions,
+        "final_counts": final_counts,
+    }
+
+
 def as_out_dict(acc: models.PageAccount) -> dict:
     """Enrich the ORM row with computed product_slots_remaining."""
     remaining = max(0, acc.product_slots_purchased - acc.product_slots_used)
