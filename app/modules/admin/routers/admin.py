@@ -29,6 +29,7 @@ from app.modules.auth.services import auth_service
 from app.modules.pages.services import page_service
 from app.modules.admin.services import activity_log_service
 from app.modules.catalog.services import product_service
+from app.modules.customers.services import customer_service
 from app.core.api_response import ApiResponse, ok, paginated
 
 logger = logging.getLogger(__name__)
@@ -274,6 +275,20 @@ def admin_upload_status(job_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN)
         },
         "Upload job retrieved.",
     )
+
+
+# ==================== CUSTOMER SEARCH (S3.M3) ====================
+@router.get("/customers/search")
+def admin_customer_search(
+    q: str = Query(..., min_length=1, description="Substring — PSID / name / phone / address."),
+    offset: int = Query(0, ge=0),
+    limit: int = Query(50, ge=1, le=200),
+    admin: models.Admin = Depends(_ADMIN),
+    db: Session = Depends(get_db),
+):
+    """Admin-only: search across every page's CustomerProfile rows."""
+    result = customer_service.search_customers_across_pages(db, q, offset, limit)
+    return ok(result, f"Found {result['total']} match(es).")
 
 
 # ==================== ACTIVITY LOG (S2.M4) ====================
