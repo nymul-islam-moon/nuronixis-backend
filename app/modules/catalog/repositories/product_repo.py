@@ -98,6 +98,35 @@ def list_by_category_for_page(
     )
 
 
+def get_by_id(db: Session, product_id: uuid.UUID) -> models.Product | None:
+    return db.query(models.Product).filter(models.Product.id == product_id).first()
+
+
+def set_stock(db: Session, product: models.Product, new_stock: int) -> models.Product:
+    product.stock = new_stock
+    db.commit()
+    db.refresh(product)
+    return product
+
+
+def delete_by_id(db: Session, product_id: uuid.UUID) -> str | None:
+    """Admin-side bulk-delete: no page-scope required. Returns product_name."""
+    product = db.query(models.Product).filter(models.Product.id == product_id).first()
+    if not product:
+        return None
+    name = product.product_name
+    upload = (
+        db.query(models.ProductUpload)
+        .filter(models.ProductUpload.final_product_id == product_id)
+        .first()
+    )
+    if upload:
+        db.delete(upload)
+    db.delete(product)
+    db.commit()
+    return name
+
+
 def delete_with_upload_cleanup(db: Session, product_id: uuid.UUID, page_id: uuid.UUID) -> str | None:
     """Delete a product and its linked ProductUpload record. Returns product_name or None if not found."""
     product = get_by_id_for_page(db, product_id, page_id)

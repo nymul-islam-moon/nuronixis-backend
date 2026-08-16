@@ -28,6 +28,7 @@ from app.integrations.meta_graph import fetch_meta_page, debug_token as meta_deb
 from app.modules.auth.services import auth_service
 from app.modules.pages.services import page_service
 from app.modules.admin.services import activity_log_service
+from app.modules.catalog.services import product_service
 from app.core.api_response import ApiResponse, ok, paginated
 
 logger = logging.getLogger(__name__)
@@ -123,6 +124,20 @@ def bulk_page_action(payload: schemas.BulkPageAction,
     the UI can render partial results."""
     result = page_service.bulk_action(db, payload.action, payload.page_ids, admin)
     system_log("admin_pages_bulk", action=result["action"],
+               succeeded=result["succeeded_count"], failed=result["failed_count"],
+               by_admin=admin.email)
+    return ok(result, f"{result['succeeded_count']} succeeded, {result['failed_count']} failed.")
+
+
+@router.post("/products/bulk")
+def bulk_product_action(payload: schemas.BulkProductAction,
+                        admin: models.Admin = Depends(_ADMIN),
+                        db: Session = Depends(get_db)):
+    """S3.M2 — bulk delete / activate (stock=1) / deactivate (stock=0)
+    across N product ids. Same per-id success/failure reporting shape as
+    /pages/bulk."""
+    result = product_service.bulk_action(db, payload.action, payload.product_ids)
+    system_log("admin_products_bulk", action=result["action"],
                succeeded=result["succeeded_count"], failed=result["failed_count"],
                by_admin=admin.email)
     return ok(result, f"{result['succeeded_count']} succeeded, {result['failed_count']} failed.")
