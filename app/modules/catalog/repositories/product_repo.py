@@ -102,6 +102,24 @@ def get_by_id(db: Session, product_id: uuid.UUID) -> models.Product | None:
     return db.query(models.Product).filter(models.Product.id == product_id).first()
 
 
+def first_created_at_by_page(db: Session, page_ids: list[uuid.UUID]) -> dict:
+    """S3.M6 — returns {page_id: earliest_product_created_at} for the given
+    pages. Pages with no products are omitted. One aggregation query."""
+    from sqlalchemy import func
+    if not page_ids:
+        return {}
+    rows = (
+        db.query(
+            models.Product.page_id,
+            func.min(models.Product.created_at).label("first_at"),
+        )
+        .filter(models.Product.page_id.in_(page_ids))
+        .group_by(models.Product.page_id)
+        .all()
+    )
+    return {r.page_id: r.first_at for r in rows}
+
+
 def set_stock(db: Session, product: models.Product, new_stock: int) -> models.Product:
     product.stock = new_stock
     db.commit()

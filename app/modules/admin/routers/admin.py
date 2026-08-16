@@ -31,6 +31,7 @@ from app.modules.admin.services import activity_log_service
 from app.modules.catalog.services import product_service
 from app.modules.customers.services import customer_service
 from app.modules.admin.services import llm_stats_service
+from app.modules.admin.services import ttfv_service
 from app.core.api_response import ApiResponse, ok, paginated
 
 logger = logging.getLogger(__name__)
@@ -276,6 +277,15 @@ def admin_upload_status(job_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN)
         },
         "Upload job retrieved.",
     )
+
+
+# ==================== TIME-TO-FIRST-VALUE (S3.M6) ====================
+@router.get("/metrics/ttfv")
+def admin_ttfv(admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
+    """Time-to-first-value — for each page, how long between page.created_at
+    and the earliest product row on that page. Returns median/mean +
+    per-page breakdown + activation rate."""
+    return ok(ttfv_service.compute_ttfv(db), "TTFV computed.")
 
 
 # ==================== LLM STATS (S3.M4) ====================
