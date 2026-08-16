@@ -13,7 +13,8 @@ from app.core.database import SessionLocal
 from app import models
 from app.shared import convo_log
 from app.modules.catalog.services.search import cascade as search
-from app.services import intent, orders
+from app.services import intent
+from app.modules.customers.services import orders
 from app.modules.pages.services import llm_activation_service
 from app.modules.catalog.services.price_extractor import extract_price_constraints
 from app.modules.pages.services.business_types import build_description
@@ -782,7 +783,7 @@ async def process_messaging_event(event: dict, page_id: str):
                 return
 
             elif intent_result["intent"] == "cart_modify":
-                from app.services.orders import resolve_cart_item
+                from app.modules.customers.services.orders import resolve_cart_item
 
                 # Get the active cart (reuse same expired-check logic as GET /api/cart)
                 cart = db.query(models.Cart).filter(models.Cart.customer_profile_id == profile.id).first()

@@ -24,7 +24,8 @@ from app.core.database import engine, get_db, Base, SessionLocal
 from app import models, schemas
 from app.core import auth, cache, rate_limiting
 from app.modules.catalog.services import ingest
-from app.services import intent, inventory
+from app.services import intent
+from app.modules.customers.services import inventory
 from app.core.api_response import ApiErrorResponse, ErrorDetail, ok
 from app.services.messenger import process_messaging_event
 from app.integrations.meta_graph import _meta_error_message
