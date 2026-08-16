@@ -87,6 +87,12 @@ class TokenRefreshRequest(BaseModel):
     refresh_token: str
 
 
+class BulkPageAction(BaseModel):
+    """S3.M1 — one action applied across N pages."""
+    action: str  # delete | enable_llm | disable_llm
+    page_ids: List[uuid.UUID]
+
+
 # BusinessProfile — flattened schemas moved below; see BusinessInfoUpdate/BusinessInfoResponse
 
 
