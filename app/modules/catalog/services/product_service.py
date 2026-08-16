@@ -40,6 +40,12 @@ def list_distinct_categories_for_page(
     return product_repo.list_distinct_categories_for_page(db, page_id)
 
 
+def first_product_created_at_by_page(db, page_ids):
+    """S3.M6 pass-through so admin metrics service can compute TTFV
+    without touching catalog.repositories directly (rule 2)."""
+    return product_repo.first_created_at_by_page(db, page_ids)
+
+
 def list_products_by_category(
     db: Session,
     page_id: uuid.UUID,
