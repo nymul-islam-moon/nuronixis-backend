@@ -27,9 +27,24 @@ def get_by_meta_page_id(db: Session, meta_page_id: str) -> Optional[models.Page]
     return db.query(models.Page).filter(models.Page.meta_page_id == meta_page_id).first()
 
 
+def set_llm_enabled(db: Session, page: models.Page, enabled: bool) -> models.Page:
+    page.llm_enabled = enabled
+    db.commit()
+    db.refresh(page)
+    return page
+
+
 def update_meta(db: Session, page: models.Page, changes: dict) -> models.Page:
     for k, v in changes.items():
         setattr(page, k, v)
     db.commit()
     db.refresh(page)
     return page
+
+
+def get_llm_enabled(db: Session, page_id: uuid.UUID) -> bool:
+    """Return True iff the page exists and has llm_enabled set."""
+    page = db.query(models.Page).filter(models.Page.id == page_id).first()
+    if not page:
+        return False
+    return bool(page.llm_enabled)

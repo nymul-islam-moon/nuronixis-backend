@@ -1,7 +1,7 @@
 """LLM activation service — simple on/off check per page."""
 import uuid
 from sqlalchemy.orm import Session
-from app import models
+from app.modules.pages.repositories import page_repo
 
 
 def is_llm_active(db: Session, page_id: uuid.UUID) -> bool:
@@ -9,7 +9,4 @@ def is_llm_active(db: Session, page_id: uuid.UUID) -> bool:
 
     Returns True if page.llm_enabled is True.
     """
-    page = db.query(models.Page).filter(models.Page.id == page_id).first()
-    if not page:
-        return False
-    return page.llm_enabled
+    return page_repo.get_llm_enabled(db, page_id)

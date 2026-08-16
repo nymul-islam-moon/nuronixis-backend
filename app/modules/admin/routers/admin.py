@@ -207,13 +207,7 @@ def toggle_page_llm(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
 
     Admin can enable or disable LLM for this page.
     """
-    page = db.query(models.Page).filter(models.Page.id == page_id).first()
-    if not page:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
-
-    page.llm_enabled = not page.llm_enabled
-    db.commit()
-    db.refresh(page)
+    page = page_service.toggle_llm(db, page_id)
 
     status_text = "enabled" if page.llm_enabled else "disabled"
     return ok(

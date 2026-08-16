@@ -10,7 +10,7 @@ from app.core.database import get_db
 from app.core.auth import get_current_admin
 from app import models, schemas
 from app.modules.pages.services import page_service
-from app.modules.catalog.repositories import product_repo
+from app.modules.catalog.services import product_service
 from app.core.api_response import ok
 from pydantic import BaseModel
 from typing import Optional
@@ -63,9 +63,7 @@ def list_products_admin(page_id: uuid.UUID, offset: int = 0, limit: int = 20,
     if not page:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
 
-    products = db.query(models.Product).filter(
-        models.Product.page_id == page_id
-    ).order_by(models.Product.created_at.desc()).offset(offset).limit(limit).all()
+    products = product_service.list_page_products(db, page_id, offset=offset, limit=limit)
 
     return ok(
         [ProductWithCostResponse.model_validate(p) for p in products],
@@ -84,9 +82,7 @@ def products_cost_summary(page_id: uuid.UUID, admin: models.Admin = Depends(get_
     if not page:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
 
-    products = db.query(models.Product).filter(
-        models.Product.page_id == page_id
-    ).all()
+    products = product_service.list_all_page_products(db, page_id)
 
     total_products = len(products)
     total_cost_usd = sum(p.cost_usd or Decimal("0") for p in products)

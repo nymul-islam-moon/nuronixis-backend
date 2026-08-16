@@ -14,8 +14,10 @@ from app import models
 from app.shared import convo_log
 from app.modules.catalog.services.search import cascade as search
 from app.modules.bot.services import intent
-from app.modules.customers.services import orders
-from app.modules.pages.services import llm_activation_service
+from app.modules.bot.repositories import cart_repo, conversation_session_repo
+from app.modules.customers.services import orders, customer_service
+from app.modules.pages.services import llm_activation_service, page_service
+from app.modules.catalog.services import product_service
 from app.modules.catalog.services.price_extractor import extract_price_constraints
 from app.modules.pages.services.business_types import build_description
 
@@ -54,14 +56,9 @@ def _detect_target_category(db, page_id, query_text: str) -> str | None:
             break
     if hit_group is None:
         return None
-    rows = (
-        db.query(models.Product.category)
-        .filter(models.Product.page_id == page_id)
-        .distinct()
-        .all()
-    )
+    categories = product_service.list_distinct_categories_for_page(db, page_id)
     matches = set()
-    for (cat,) in rows:
+    for cat in categories:
         cat_low = (cat or "").lower()
         if any(v in cat_low for v in hit_group):
             matches.add(cat)
@@ -216,17 +213,12 @@ def _get_active_draft_order(db, profile_id: uuid.UUID):
     """Return the most recent 'draft' Order for a CustomerProfile, or None. There
     should normally be at most one draft at a time — sorting by created_at desc
     is defensive against weird retry cases where two drafts co-exist."""
-    return (
-        db.query(models.Order)
-        .filter(models.Order.customer_profile_id == profile_id, models.Order.status == "draft")
-        .order_by(models.Order.created_at.desc())
-        .first()
-    )
+    return orders.get_active_draft_order(db, profile_id)
 
 
 def _load_business_settings(db, page_id: str) -> dict:
     """Read business settings from BusinessProfile for checkout form pre-fill."""
-    page = db.query(models.Page).filter(models.Page.meta_page_id == page_id).first()
+    page = page_service.get_page_by_meta_id(db, page_id)
     if not page or not page.business_profile:
         return {}
     bp = page.business_profile
@@ -242,7 +234,7 @@ def _load_business_settings(db, page_id: str) -> dict:
 
 def _get_catalog_summary(db, page_id, lang: str | None = None) -> str:
     """Build a catalog summary from the page owner's selected business types."""
-    page = db.query(models.Page).filter(models.Page.id == page_id).first()
+    page = page_service.get_page(db, page_id)
     if page and page.business_profile and page.business_profile.business_types:
         return build_description(page.business_profile.business_types, "bn")
     return "আমরা বিভিন্ন পণ্য বিক্রি করি!"
@@ -451,7 +443,7 @@ async def process_messaging_event(event: dict, page_id: str):
 
     db = SessionLocal()
     try:
-        page = db.query(models.Page).filter(models.Page.meta_page_id == page_id).first()
+        page = page_service.get_page_by_meta_id(db, page_id)
         if not page:
             print(f"[WEBHOOK] Unregistered page_id={page_id} — message dropped", flush=True)
             return
@@ -491,14 +483,7 @@ async def process_messaging_event(event: dict, page_id: str):
         # classification) so a muted psid never triggers a Send API call or an
         # LLM call. A new profile starts with bot_enabled=True, trust_score=0,
         # name/phone/address NULL — populated later by the checkout form flow.
-        profile = (
-            db.query(models.CustomerProfile)
-            .filter(
-                models.CustomerProfile.page_id == page.id,
-                models.CustomerProfile.psid == sender_psid,
-            )
-            .first()
-        )
+        profile = customer_service.get_profile_by_page_and_psid(db, page.id, sender_psid)
         if profile is None:
             try:
                 profile = models.CustomerProfile(
@@ -513,14 +498,7 @@ async def process_messaging_event(event: dict, page_id: str):
                 # A near-simultaneous first message from the same psid can race the
                 # UNIQUE(page_id, psid) constraint. Refetch and continue.
                 db.rollback()
-                profile = (
-                    db.query(models.CustomerProfile)
-                    .filter(
-                        models.CustomerProfile.page_id == page.id,
-                        models.CustomerProfile.psid == sender_psid,
-                    )
-                    .first()
-                )
+                profile = customer_service.get_profile_by_page_and_psid(db, page.id, sender_psid)
 
         if profile is not None and profile.bot_enabled is False:
             print(f"[TRUST] Bot disabled for psid={sender_psid} — message dropped, no reply sent", flush=True)
@@ -547,14 +525,7 @@ async def process_messaging_event(event: dict, page_id: str):
             # --- Checkout-lock guard (Block B Parts 5+6) ---
             # If the customer is mid-checkout with a draft order, form parsing
             # and cancel handling take priority over every intent branch below.
-            session_row = (
-                db.query(models.ConversationSession)
-                .filter(
-                    models.ConversationSession.psid == sender_psid,
-                    models.ConversationSession.page_id == page.id,
-                )
-                .first()
-            )
+            session_row = conversation_session_repo.get_for_psid(db, sender_psid, page.id)
             if session_row and session_row.phase == "checkout":
                 active_draft = _get_active_draft_order(db, profile.id)
                 if active_draft:
@@ -603,11 +574,7 @@ async def process_messaging_event(event: dict, page_id: str):
             ]
             _is_pure_price_message = _has_price and not _product_words
             if _is_pure_price_message:
-                _session_row_check = (
-                    db.query(models.ConversationSession)
-                    .filter_by(psid=sender_psid, page_id=page.id)
-                    .first()
-                )
+                _session_row_check = conversation_session_repo.get_for_psid(db, sender_psid, page.id)
                 _last_shown = _session_row_check.last_search_results if _session_row_check else None
                 if _last_shown:
                     # Re-search using a query derived from the last shown product names
@@ -688,14 +655,7 @@ async def process_messaging_event(event: dict, page_id: str):
             elif intent_result["intent"] == "order_intent":
                 # Resolve which product from session memory. session_row was set above the
                 # checkout-lock guard only when it existed — reload defensively.
-                session_row_now = (
-                    db.query(models.ConversationSession)
-                    .filter(
-                        models.ConversationSession.psid == sender_psid,
-                        models.ConversationSession.page_id == page.id,
-                    )
-                    .first()
-                )
+                session_row_now = conversation_session_repo.get_for_psid(db, sender_psid, page.id)
                 quantity = intent_result.get("quantity", 1)
 
                 # ---- PRODUCT MATCH FIX (Bug 2) ----
@@ -736,11 +696,7 @@ async def process_messaging_event(event: dict, page_id: str):
 
                 price_snapshot = chosen.get("discount_price") if chosen.get("discount_price") is not None else chosen.get("price")
 
-                cart = (
-                    db.query(models.Cart)
-                    .filter(models.Cart.customer_profile_id == profile.id)
-                    .first()
-                )
+                cart = cart_repo.get_by_profile_id(db, profile.id)
 
                 if cart is None:
                     cart = models.Cart(
@@ -764,7 +720,7 @@ async def process_messaging_event(event: dict, page_id: str):
                 db.add(cart_item)
                 db.commit()
 
-                all_items = db.query(models.CartItem).filter(models.CartItem.cart_id == cart.id).all()
+                all_items = cart_repo.list_items(db, cart.id)
                 item_lines = "\n".join(
                     f"- {i.product_name} x{i.quantity} (৳{format_currency(i.price)} each)" for i in all_items
                 )
@@ -786,7 +742,7 @@ async def process_messaging_event(event: dict, page_id: str):
                 from app.modules.customers.services.orders import resolve_cart_item
 
                 # Get the active cart (reuse same expired-check logic as GET /api/cart)
-                cart = db.query(models.Cart).filter(models.Cart.customer_profile_id == profile.id).first()
+                cart = cart_repo.get_by_profile_id(db, profile.id)
 
                 if cart is None or not cart.last_item_added_at:
                     reply = "আপনার cart এখন খালি। কিছু খুঁজে যোগ করুন!"
@@ -802,7 +758,7 @@ async def process_messaging_event(event: dict, page_id: str):
 
                         if matched_item is None:
                             # List current items for clarification
-                            all_items = db.query(models.CartItem).filter(models.CartItem.cart_id == cart.id).all()
+                            all_items = cart_repo.list_items(db, cart.id)
                             if not all_items:
                                 reply = "আপনার cart এখন খালি। কিছু খুঁজে যোগ করুন!"
                             else:
@@ -815,7 +771,7 @@ async def process_messaging_event(event: dict, page_id: str):
                             db.delete(matched_item)
 
                             # Check if cart is now empty
-                            remaining = db.query(models.CartItem).filter(models.CartItem.cart_id == cart.id).all()
+                            remaining = cart_repo.list_items(db, cart.id)
 
                             if not remaining:
                                 # Remove the cart too
@@ -848,7 +804,7 @@ async def process_messaging_event(event: dict, page_id: str):
                                 cart.last_item_added_at = datetime.utcnow()
                                 db.commit()
 
-                                all_items = db.query(models.CartItem).filter(models.CartItem.cart_id == cart.id).all()
+                                all_items = cart_repo.list_items(db, cart.id)
                                 item_lines = "\n".join(
                                     f"- {i.product_name} x{i.quantity} (৳{format_currency(i.price)} each)" for i in all_items
                                 )
@@ -869,7 +825,7 @@ async def process_messaging_event(event: dict, page_id: str):
 
             elif intent_result["intent"] == "checkout_intent":
                 # Get active cart
-                cart = db.query(models.Cart).filter(models.Cart.customer_profile_id == profile.id).first()
+                cart = cart_repo.get_by_profile_id(db, profile.id)
 
                 if cart is None or not cart.last_item_added_at:
                     reply = "আপনার cart খালি, আগে কিছু যোগ করুন।"
@@ -879,16 +835,13 @@ async def process_messaging_event(event: dict, page_id: str):
                     reply = "আপনার cart খালি, আগে কিছু যোগ করুন।"
                 else:
                     # Check for existing pending order
-                    pending = db.query(models.Order).filter(
-                        models.Order.customer_profile_id == profile.id,
-                        models.Order.status.in_(["draft", "pending"])
-                    ).first()
+                    pending = orders.get_order_by_status(db, profile.id, ["draft", "pending"])
 
                     if pending:
                         reply = "আপনার আগের অর্ডার এখনো confirm হয়নি, দয়া করে অপেক্ষা করুন।"
                     else:
                         # Show cart and ask confirm
-                        all_items = db.query(models.CartItem).filter(models.CartItem.cart_id == cart.id).all()
+                        all_items = cart_repo.list_items(db, cart.id)
                         item_lines = "\n".join(f"- {i.product_name} x{i.quantity} (৳{format_currency(i.price)} each)" for i in all_items)
                         total = sum(Decimal(str(i.price)) * i.quantity for i in all_items)
 
@@ -900,9 +853,7 @@ async def process_messaging_event(event: dict, page_id: str):
                         )
 
                         # Set session to await confirmation
-                        session_row = db.query(models.ConversationSession).filter_by(
-                            psid=sender_psid, page_id=page.id
-                        ).first()
+                        session_row = conversation_session_repo.get_for_psid(db, sender_psid, page.id)
                         if session_row:
                             session_row.phase = "checkout_confirm"
                             db.commit()
@@ -1019,15 +970,8 @@ async def process_messaging_event(event: dict, page_id: str):
                         # No products at all — try category upsell then catalog summary
                         category_items = []
                         if target_category:
-                            category_items = (
-                                db.query(models.Product)
-                                .filter(
-                                    models.Product.page_id == page.id,
-                                    models.Product.category == target_category,
-                                )
-                                .order_by(models.Product.stock.desc(), models.Product.id)
-                                .limit(6)
-                                .all()
+                            category_items = product_service.list_products_by_category(
+                                db, page.id, target_category, limit=6
                             )
 
                         if category_items:

@@ -1,8 +1,17 @@
 """Repository for WebhookEvent — admin views this to audit inbound
 webhook traffic. Bot ingest writes events; admin router reads them."""
+import uuid
 from typing import Optional
 from sqlalchemy.orm import Session
 from app import models
+
+
+def get_by_id(db: Session, event_id: uuid.UUID) -> Optional[models.WebhookEvent]:
+    return (
+        db.query(models.WebhookEvent)
+        .filter(models.WebhookEvent.id == event_id)
+        .first()
+    )
 
 
 def list_paginated(

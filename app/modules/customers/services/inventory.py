@@ -18,9 +18,9 @@ import random
 import time
 
 from sqlalchemy.orm import Session
-from sqlalchemy import func, text
 
 from app import models
+from app.modules.customers.repositories import inventory_repo
 
 
 def check_stock_availability(
@@ -33,11 +33,7 @@ def check_stock_availability(
     Returns: (is_available, current_stock, message)
     """
     try:
-        product = (
-            db.query(models.Product)
-            .filter(models.Product.id == product_id)
-            .first()
-        )
+        product = inventory_repo.get_product(db, product_id)
 
         if not product:
             return False, 0, f"Product {product_id} not found"
@@ -78,11 +74,7 @@ def validate_and_deduct_stock_optimistic(
     for attempt in range(max_retries):
         try:
             # Step 1: Read current stock and version (NO LOCK)
-            product = (
-                db.query(models.Product)
-                .filter(models.Product.id == product_id)
-                .first()
-            )
+            product = inventory_repo.get_product(db, product_id)
 
             if not product:
                 db.rollback()
@@ -104,16 +96,12 @@ def validate_and_deduct_stock_optimistic(
                 return False, msg, current_stock
 
             # Step 3: Attempt optimistic update with version check
-            rows_updated = (
-                db.query(models.Product)
-                .filter(
-                    models.Product.id == product_id,
-                    models.Product.version == current_version
-                )
-                .update({
-                    models.Product.stock: current_stock - order_quantity,
-                    models.Product.version: current_version + 1
-                })
+            rows_updated = inventory_repo.update_stock_with_version(
+                db,
+                product_id=product_id,
+                expected_version=current_version,
+                new_stock=current_stock - order_quantity,
+                new_version=current_version + 1,
             )
             db.commit()
 
@@ -175,11 +163,7 @@ def validate_and_deduct_batch_optimistic(
             product_data = {}
 
             for product_id, qty in sorted_items:
-                product = (
-                    db.query(models.Product)
-                    .filter(models.Product.id == product_id)
-                    .first()
-                )
+                product = inventory_repo.get_product(db, product_id)
 
                 if not product:
                     db.rollback()
@@ -212,16 +196,12 @@ def validate_and_deduct_batch_optimistic(
             all_succeeded = True
             for product_id, qty in sorted_items:
                 data = product_data[product_id]
-                rows_updated = (
-                    db.query(models.Product)
-                    .filter(
-                        models.Product.id == product_id,
-                        models.Product.version == data["current_version"]
-                    )
-                    .update({
-                        models.Product.stock: data["current_stock"] - qty,
-                        models.Product.version: data["current_version"] + 1
-                    })
+                rows_updated = inventory_repo.update_stock_with_version(
+                    db,
+                    product_id=product_id,
+                    expected_version=data["current_version"],
+                    new_stock=data["current_stock"] - qty,
+                    new_version=data["current_version"] + 1,
                 )
 
                 if rows_updated != 1:
@@ -292,12 +272,7 @@ def validate_and_deduct_stock(
         # Acquire exclusive row-level lock
         print(f"[INVENTORY] Acquiring lock for product {product_id}", flush=True)
 
-        locked_product = (
-            db.query(models.Product)
-            .filter(models.Product.id == product_id)
-            .with_for_update()  # Pessimistic locking: SELECT ... FOR UPDATE
-            .first()
-        )
+        locked_product = inventory_repo.get_product_for_update(db, product_id)
 
         if not locked_product:
             db.rollback()
@@ -363,12 +338,7 @@ def validate_and_deduct_batch(
 
         locked_products = {}
         for product_id, qty in sorted_items:
-            locked = (
-                db.query(models.Product)
-                .filter(models.Product.id == product_id)
-                .with_for_update()
-                .first()
-            )
+            locked = inventory_repo.get_product_for_update(db, product_id)
 
             if not locked:
                 db.rollback()
@@ -427,13 +397,7 @@ def get_inventory_snapshot(
 
     Returns list of products with current stock levels for this page.
     """
-    products = (
-        db.query(models.Product)
-        .filter(models.Product.page_id == page_id)
-        .order_by(models.Product.created_at.desc())
-        .limit(limit)
-        .all()
-    )
+    products = inventory_repo.list_products_by_page(db, page_id, limit=limit)
 
     return [
         {
@@ -463,12 +427,7 @@ def update_stock_manually(
     Returns: (success, message)
     """
     try:
-        product = (
-            db.query(models.Product)
-            .filter(models.Product.id == product_id)
-            .with_for_update()
-            .first()
-        )
+        product = inventory_repo.get_product_for_update(db, product_id)
 
         if not product:
             return False, f"Product {product_id} not found"

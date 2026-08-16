@@ -8,7 +8,9 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app import models
 from app.core.logger import webhook_logger, error_logger, database_logger
+from app.modules.bot.repositories import webhook_event_repo
 from app.modules.bot.services.messenger import process_messaging_event
+from app.modules.pages.services import page_service
 
 
 class WebhookProcessingError(Exception):
@@ -99,9 +101,7 @@ def update_webhook_event(
         response_text: Response text if sent
     """
     try:
-        event = db.query(models.WebhookEvent).filter(
-            models.WebhookEvent.id == event_id
-        ).first()
+        event = webhook_event_repo.get_by_id(db, event_id)
 
         if not event:
             webhook_logger.warning(f"WebhookEvent {event_id} not found for update")
@@ -188,9 +188,7 @@ def process_webhook_payload(
         # Verify page exists in database — log warning but don't block the webhook.
         # process_messaging_event handles the page-not-found case gracefully.
         try:
-            page = db.query(models.Page).filter(
-                models.Page.meta_page_id == page_id
-            ).first()
+            page = page_service.get_page_by_meta_id(db, page_id)
 
             if not page:
                 webhook_logger.warning(

@@ -1,3 +1,4 @@
+"""Repository for the UploadJob model — CSV upload pipeline state."""
 import uuid
 from typing import Optional
 from sqlalchemy.orm import Session

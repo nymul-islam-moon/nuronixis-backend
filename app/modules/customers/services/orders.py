@@ -2,15 +2,19 @@
 call) — form parsing is a strict field-prefix scan and delivery-zone detection
 is a case-insensitive substring test against the business's own address.
 
-Three entry points used by messenger:
+Entry points used by messenger:
     try_parse_order_form(text) -> dict         # extract Name/Phone/Address/Transaction ID lines
     determine_delivery_zone(biz_addr, cust_addr) -> "inside" | "outside"
     resolve_cart_item(db, cart_id, product_reference) -> CartItem | None  # match product name in cart
+    get_active_draft_order(db, profile_id) -> Order | None
+    get_order_by_status(db, profile_id, statuses) -> Order | None
 """
 import re
 import uuid
-from sqlalchemy import func
+from typing import Iterable, Optional
+from sqlalchemy.orm import Session
 from app import models
+from app.modules.customers.repositories import orders_repo
 
 
 # Case-insensitive prefixes recognized in a customer's form reply. Each maps to
@@ -94,7 +98,7 @@ def resolve_cart_item(db, cart_id: uuid.UUID, product_reference: str) -> models.
     normalized = product_reference.strip().lower()
 
     # Get all items in this cart
-    items = db.query(models.CartItem).filter(models.CartItem.cart_id == cart_id).all()
+    items = orders_repo.list_cart_items(db, cart_id)
     if not items:
         return None
 
@@ -108,7 +112,7 @@ def resolve_cart_item(db, cart_id: uuid.UUID, product_reference: str) -> models.
     # Try fuzzy match using pg_trgm similarity
     similarity_scores = []
     for item in items:
-        sim = db.query(func.similarity(item.product_name, normalized)).scalar()
+        sim = orders_repo.similarity_score(db, item.product_name, normalized)
         if sim and sim > 0.35:  # Reuse search.py's fuzzy threshold
             similarity_scores.append((item, sim))
 
@@ -120,3 +124,20 @@ def resolve_cart_item(db, cart_id: uuid.UUID, product_reference: str) -> models.
         return None
 
     return None
+
+
+def get_active_draft_order(
+    db: Session, profile_id: uuid.UUID
+) -> Optional[models.Order]:
+    """Return the most recent 'draft' Order for a CustomerProfile, or None.
+    Thin cross-module wrapper — the bot module reads this instead of importing
+    orders_repo directly."""
+    return orders_repo.get_active_draft_order(db, profile_id)
+
+
+def get_order_by_status(
+    db: Session, profile_id: uuid.UUID, statuses: Iterable[str]
+) -> Optional[models.Order]:
+    """Return the first Order matching any of the given statuses for a
+    customer profile, or None."""
+    return orders_repo.get_order_by_status(db, profile_id, statuses)

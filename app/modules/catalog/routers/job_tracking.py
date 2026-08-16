@@ -100,15 +100,13 @@ def get_active_admin_jobs(
 
     Used by the frontend to restore progress bars after navigation or page refresh.
     """
-    query = db.query(models.JobTracker).filter(
-        models.JobTracker.status.in_(["pending", "processing"])
-    )
+    scoped_page_id: uuid.UUID | None = None
     if page_id:
         try:
-            query = query.filter(models.JobTracker.page_id == uuid.UUID(page_id))
+            scoped_page_id = uuid.UUID(page_id)
         except ValueError:
-            pass
-    jobs = query.order_by(models.JobTracker.created_at.desc()).limit(10).all()
+            scoped_page_id = None
+    jobs = job_tracker_service.list_active_jobs(db, page_id=scoped_page_id, limit=10)
     result = []
     for j in jobs:
         d = _build_job_data(j)
@@ -130,8 +128,7 @@ def delete_admin_job(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
     if job.status in ("pending", "processing"):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot delete an active job")
-    db.delete(job)
-    db.commit()
+    job_tracker_service.delete_job(db, job)
     return ok(None, "Job record deleted")
 
 

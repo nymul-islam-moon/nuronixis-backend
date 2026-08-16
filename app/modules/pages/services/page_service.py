@@ -38,6 +38,15 @@ def get_page_by_meta_id(db: Session, meta_page_id: str) -> Optional[models.Page]
     return page_repo.get_by_meta_page_id(db, meta_page_id)
 
 
+def toggle_llm(db: Session, page_id: uuid.UUID) -> models.Page:
+    """Flip llm_enabled on a page. 404 if the page doesn't exist."""
+    page = page_repo.get_by_id(db, page_id)
+    if not page:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
+    page_repo.set_llm_enabled(db, page, not page.llm_enabled)
+    return page
+
+
 def register_page(db: Session, data: schemas.PageCreate,
                   admin: models.Admin) -> dict:
     """Register a page without Meta or business profile. Meta is connected separately via connect_meta().

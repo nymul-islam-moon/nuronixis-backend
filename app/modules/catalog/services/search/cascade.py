@@ -16,12 +16,10 @@ Entry point:
     search_products(db, page_id, query, category=None, limit=5,
                     min_price=None, max_price=None) -> dict
 """
-from decimal import Decimal
-from sqlalchemy import func
-
 from app import models
 from app.shared import convo_log
 from app.core import cache
+from app.modules.catalog.repositories import product_search_repo
 from app.modules.catalog.services.search.adaptive import search as adaptive_search
 from app.modules.catalog.services.search.adaptive import query_expansion
 
@@ -61,25 +59,6 @@ def _serialize_hit(hit: adaptive_search.SearchHit, layer: str) -> dict:
         },
         "match_reason": hit.match_reason,
     }
-
-
-def _base_query(db, page_id, category: str | None):
-    q = db.query(models.Product).filter(models.Product.page_id == page_id)
-    if category:
-        q = q.filter(func.lower(models.Product.category) == category.strip().lower())
-    return q
-
-
-def _apply_price_filter(q, min_price, max_price):
-    """Apply min/max price filters using effective price (discount_price when set, else price)."""
-    if min_price is None and max_price is None:
-        return q
-    effective = func.coalesce(models.Product.discount_price, models.Product.price)
-    if min_price is not None:
-        q = q.filter(effective >= Decimal(str(min_price)))
-    if max_price is not None:
-        q = q.filter(effective <= Decimal(str(max_price)))
-    return q
 
 
 def _count_keyword_hits(product: models.Product, words: list[str]) -> int:
@@ -145,11 +124,8 @@ async def search_products(
     ]
 
     # ---- Layer 1: EXACT ----
-    exact_matches = (
-        _apply_price_filter(_base_query(db, page_id, category), min_price, max_price)
-        .filter(func.lower(models.Product.product_name) == normalized)
-        .limit(limit)
-        .all()
+    exact_matches = product_search_repo.find_exact(
+        db, page_id, normalized, category, min_price, max_price, limit
     )
     if exact_matches:
         scored = [(p, 1.0) for p in exact_matches]
@@ -159,19 +135,10 @@ async def search_products(
     # Searches product_name, category, AND semantic_text so Bengali/Banglish queries
     # can match LLM-enriched synonyms without falling all the way through to Layer 3.
     if query_words:
-        from sqlalchemy import or_
-        keyword_filters = []
-        for word in query_words:
-            keyword_filters.append(func.lower(models.Product.product_name).contains(word))
-            keyword_filters.append(func.lower(models.Product.category).contains(word))
-            keyword_filters.append(func.lower(models.Product.semantic_text).contains(word))
-
-        keyword_q = _apply_price_filter(
-            _base_query(db, page_id, category).filter(or_(*keyword_filters)),
-            min_price, max_price,
+        # Over-fetch (repo returns limit * 3) so we can rerank by keyword hit ratio, then take the top `limit`.
+        keyword_matches = product_search_repo.find_keyword_contains(
+            db, page_id, query_words, category, min_price, max_price, limit
         )
-        # Over-fetch so we can rerank by keyword hit ratio, then take the top `limit`.
-        keyword_matches = keyword_q.limit(limit * 3).all()
         if keyword_matches:
             total_words = len(query_words)
             scored = sorted(
@@ -185,14 +152,8 @@ async def search_products(
             return _resolve_tier(scored, "keyword_contains", "found", limit)
 
     # ---- Layer 2: FUZZY (pg_trgm) ----
-    similarity = func.similarity(models.Product.product_name, normalized)
-    fuzzy_matches = (
-        _apply_price_filter(_base_query(db, page_id, category), min_price, max_price)
-        .with_entities(models.Product, similarity.label("sim"))
-        .filter(similarity > FUZZY_THRESHOLD)
-        .order_by(similarity.desc())
-        .limit(limit)
-        .all()
+    fuzzy_matches = product_search_repo.find_fuzzy(
+        db, page_id, normalized, category, min_price, max_price, FUZZY_THRESHOLD, limit
     )
     if fuzzy_matches:
         scored = [(p, float(sim)) for p, sim in fuzzy_matches]
@@ -200,10 +161,9 @@ async def search_products(
 
     # ---- Layer 2.5: FULLTEXT SEARCH on semantic_text ----
     try:
-        q = _apply_price_filter(_base_query(db, page_id, category), min_price, max_price)
-        tsvector = func.to_tsvector("simple", models.Product.semantic_text)
-        tsquery = func.plainto_tsquery("simple", normalized)
-        fulltext_matches = q.filter(tsvector.op("@@")(tsquery)).limit(limit).all()
+        fulltext_matches = product_search_repo.find_fulltext(
+            db, page_id, normalized, category, min_price, max_price, limit
+        )
 
         if fulltext_matches:
             scored = [(p, 0.75) for p in fulltext_matches]
