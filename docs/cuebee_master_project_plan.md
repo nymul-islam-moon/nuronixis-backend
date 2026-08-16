@@ -38,7 +38,7 @@ Single source of truth. Supersedes `project-blueprint.md` and folds in the learn
 
 ### Currently active
 - **Full-plan batch execution** (user directive Aug 2026): implementing remaining S2–S18 milestones back-to-back without per-milestone user testing. User will smoke-test at the end and open `fix/<slug>` branches for any regressions. S1 verification deferred into the end-of-batch smoke test.
-- **S2 + S3 + S4 (M5 partial) + S5 complete** (2026-08-16). Next milestone: **S6.M1 — Daily cron for server_status transitions (`active → grace → lapsed`)** (M-sized). S1 verification still deferred until user's end-of-batch smoke test.
+- **S2 + S3 + S4 (M5 partial) + S5 + S6.M1 complete** (2026-08-16). Next milestone: **S6.M2 — Grace-period notification email** (M-sized). S1 verification still deferred until user's end-of-batch smoke test.
 
 ### Next session — how to resume
 
@@ -54,12 +54,12 @@ Single source of truth. Supersedes `project-blueprint.md` and folds in the learn
 **Session-start phrase (any of these works):**
 - `continue the plan`
 - `start next milestone`
-- `start S6.M1`
+- `start S6.M2`
 
 **What the assistant does automatically:**
-- Reads this Currently-active line → S6.M1 is the target.
-- Loads S6.M1's row from the section-9 roadmap.
-- Cuts `feature/S6.M1-server-status-cron` off `develop` and starts.
+- Reads this Currently-active line → S6.M2 is the target.
+- Loads S6.M2's row from the section-9 roadmap.
+- Cuts `feature/S6.M2-grace-notification` off `develop` and starts.
 
 **Standing follow-ups (not blockers, tracked from earlier merges):**
 - S2.M2 SMTP delivery — not needed anymore under the admin-triggered pivot; can retire this follow-up.
@@ -97,6 +97,7 @@ Single source of truth. Supersedes `project-blueprint.md` and folds in the learn
 | S5.M1 | Auto-seed 12 reference SKU rows on fresh install. `bootstrap._seed_sku_rows()` inserts 4 ServerAccessTier (Basic / Growth / Pro / Enterprise), 4 ProductPack (50 / 200 / 1k / 5k), 4 MessagePack (Starter 5k / Growth 20k / Pro 100k / Enterprise 500k). Idempotent — inserts only when `code` doesn't already exist; admin edits after boot are preserved on restart. Prices are placeholder BDT-cents; admin edits via existing SKU UIs. | 2026-08-16 | `feature/S5.M1-sku-autoseed` |
 | S5.M2 | Historical SKU price change log. New `sku_price_history` table (requires DB reset) with sku_type / sku_id / sku_code / old_price_cents / new_price_cents / changed_by_admin_id / changed_at. Write path hooked into each SKU update service (server_tier / product_pack / message_pack) — inserts only when price_cents actually changed. Read: `GET /api/admin/skus/price-history?sku_type=&sku_id=&offset=&limit=` (newest-first, delta_cents precomputed). Rule 2 clean via new `sku_price_history_service.list_history` pass-through. Router-side `changed_by_admin_id` threading is a follow-up (records with None until then). | 2026-08-16 | `feature/S5.M2-sku-price-history` |
 | S5.M3 | Admin SKU UI: sort + active filter. Applied inside the shared `CatalogPage.jsx` so all three SKU pages (ServerAccessTiers / ProductPacks / MessagePacks) get the improvement at once. New "Only active" checkbox + sort dropdown (Newest / Oldest / Price ↑ / Price ↓ / Name A→Z / Name Z→A) applied client-side over the current paginated slice. | 2026-08-16 | `feature/S5.M3-sku-admin-ux` |
+| S6.M1 | Daily cron for server_status transitions (`active → grace → lapsed`). New `page_account_service.sweep_server_statuses(db)` iterates every PageAccount via a new `page_account_repo.list_all()`, calls the existing `refresh_status()` per row, commits once, and returns `{scanned, transitions, final_counts}`. New `modules/billing/services/schedulers.py` runs the sweep on a 24 h asyncio loop (same pattern as bot schedulers); wired from main.py startup. Manual trigger: `POST /api/admin/pages/server-status/sweep` (admin-only) invokes the same code path and returns the summary — used for the plan's "test with fixed dates → transitions correct" check. `system_log` records `server_status_sweep` events with `trigger=scheduler\|admin`. arch_lint rule 4 allowlist generalised from bot-only to any `modules.*.services.schedulers` (kept narrow — must literally be a `schedulers` module). | 2026-08-16 | `feature/S6.M1-server-status-cron` |
 
 ### Completed docs / chore
 
