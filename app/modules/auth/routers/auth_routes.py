@@ -9,7 +9,7 @@ from app import models, schemas
 from app.core import auth, cache
 from app.core.database import get_db
 from app.modules.auth.services import auth_service
-from app.repositories import page_operator_repo
+from app.modules.pages.repositories import page_operator_repo
 from app.core.api_response import ok
 from app.shared.system_log import system_log
 

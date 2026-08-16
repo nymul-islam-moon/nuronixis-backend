@@ -26,9 +26,7 @@ from app.core import auth
 from app.core.database import get_db
 from app.integrations.meta_graph import fetch_meta_page, debug_token as meta_debug_token
 from app.modules.auth.services import auth_service
-from app.services_admin import (
-    page_service,
-)
+from app.modules.pages.services import page_service
 from app.core.api_response import ApiResponse, ok, paginated
 
 logger = logging.getLogger(__name__)
@@ -93,7 +91,7 @@ def connect_page_meta(page_id: uuid.UUID, data: schemas.PageMetaConnect,
 
 @router.get("/pages")
 def list_pages(admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
-    from app.repositories import page_repo
+    from app.modules.pages.repositories import page_repo
     pages = page_repo.list_all(db)
     items = [
         {
@@ -123,7 +121,7 @@ def verify_page_meta(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
     """Diagnostic — call Meta Graph with this page's stored credentials to check
     whether its connection is still healthy. Used when a customer reports their
     page isn't responding. Read-only, does not update the page row."""
-    from app.repositories import page_repo
+    from app.modules.pages.repositories import page_repo
     p = page_repo.get_by_id(db, page_id)
     if not p:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
@@ -150,7 +148,7 @@ def page_token_info(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
                     db: Session = Depends(get_db)):
     """Read-only: inspect the stored Meta access token via Meta's debug_token API.
     Returns token type, validity, and whether it is permanent (never-expiring)."""
-    from app.repositories import page_repo
+    from app.modules.pages.repositories import page_repo
     p = page_repo.get_by_id(db, page_id)
     if not p:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
@@ -163,7 +161,8 @@ def page_token_info(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
 
 @router.get("/pages/{page_id}")
 def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
-    from app.repositories import page_repo, product_repo
+    from app.modules.pages.repositories import page_repo
+    from app.repositories import product_repo
     p = page_repo.get_by_id(db, page_id)
     if not p:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")

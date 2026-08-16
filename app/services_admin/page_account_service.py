@@ -5,7 +5,8 @@ from typing import Optional
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 from app import models
-from app.repositories import page_account_repo, page_repo
+from app.repositories import page_account_repo
+from app.modules.pages.repositories import page_repo
 
 
 def get_or_ensure(db: Session, page_id: uuid.UUID) -> models.PageAccount:
