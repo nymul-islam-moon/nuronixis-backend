@@ -13,3 +13,4 @@ pandas
 pgvector
 python-multipart
 slowapi
+reportlab

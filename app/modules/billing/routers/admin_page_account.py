@@ -3,13 +3,14 @@ Master plan section 12."""
 import uuid
 from typing import Optional
 from fastapi import APIRouter, Depends, Query
+from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from app import models
 from app.core import auth
 from app.core.database import get_db
 from app.schemas_admin import PurchaseCreate, PurchaseOut, PageAccountOut, CostLogOut
-from app.modules.billing.services import page_account_service, purchase_service
+from app.modules.billing.services import page_account_service, purchase_service, invoice_service
 from app.modules.billing.repositories import cost_log_repo
 from app.core.api_response import ApiResponse, ok, paginated
 from app.shared.system_log import system_log
@@ -61,6 +62,19 @@ def list_purchases(page_id: uuid.UUID,
     items, total = purchase_service.list_purchases(db, page_id, offset, limit)
     out = [PurchaseOut.model_validate(p).model_dump() for p in items]
     return paginated(out, total, offset, limit, "Purchases retrieved.")
+
+
+@router.get("/{page_id}/purchases/{purchase_id}/invoice.pdf")
+def download_invoice_pdf(page_id: uuid.UUID, purchase_id: uuid.UUID,
+                         admin: models.Admin = Depends(_ADMIN),
+                         db: Session = Depends(get_db)):
+    """S6.M5 — admin download of a PDF invoice for any page's purchase."""
+    pdf_bytes, filename = invoice_service.render_invoice_pdf(db, page_id, purchase_id)
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @router.get("/{page_id}/costs", response_model=ApiResponse)

@@ -5,6 +5,14 @@ from sqlalchemy.orm import Session
 from app import models
 
 
+def get_for_page(db: Session, page_id: uuid.UUID,
+                 purchase_id: uuid.UUID) -> Optional[models.Purchase]:
+    return (db.query(models.Purchase)
+            .filter(models.Purchase.id == purchase_id,
+                    models.Purchase.page_id == page_id)
+            .first())
+
+
 def create(db: Session, purchase: models.Purchase) -> models.Purchase:
     db.add(purchase)
     db.commit()
