@@ -5,7 +5,7 @@ from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 from app import models, schemas
 from app.core import auth
-from app.integrations.meta_graph import fetch_meta_page, subscribe_page_to_webhook
+from app.integrations.meta_graph import fetch_meta_page, subscribe_page_to_webhook, get_subscribed_apps
 from app.modules.pages.repositories import page_repo, page_operator_repo, business_profile_repo
 
 
@@ -196,6 +196,48 @@ def connect_meta(db: Session, page_id: uuid.UUID, data: schemas.PageMetaConnect,
         "is_meta_connected": True,
         "webhook_subscribed": webhook_subscribed,
         "webhook_note": webhook_note,
+    }
+
+
+def webhook_health(db: Session, page_id: uuid.UUID) -> dict:
+    """S4.M2 — check whether the page is currently subscribed to Meta's
+    'messages' webhook. If the page isn't Meta-connected yet, returns
+    status="not_connected" without calling Graph."""
+    page = page_repo.get_by_id(db, page_id)
+    if not page:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
+    if not page.is_meta_connected or not page.meta_page_access_token or not page.meta_page_id:
+        return {
+            "page_id": str(page.id),
+            "status": "not_connected",
+            "message": "Meta is not connected yet. Use POST /admin/pages/{id}/meta first.",
+        }
+    result = get_subscribed_apps(page.meta_page_id, page.meta_page_access_token)
+    if result.get("error"):
+        return {
+            "page_id": str(page.id),
+            "meta_page_id": page.meta_page_id,
+            "status": "error",
+            "message": result["error"],
+        }
+    subscribed = result["subscribed"]
+    has_messages = "messages" in result["subscribed_fields"]
+    if subscribed and has_messages:
+        status_key = "healthy"
+        message = "Subscribed to 'messages' — webhook flow is live."
+    elif subscribed and not has_messages:
+        status_key = "missing_messages_field"
+        message = "App is subscribed but not on the 'messages' field. Re-run Connect/Reconnect Meta."
+    else:
+        status_key = "not_subscribed"
+        message = "Page is not subscribed to any webhook. Re-run Connect/Reconnect Meta."
+    return {
+        "page_id": str(page.id),
+        "meta_page_id": page.meta_page_id,
+        "status": status_key,
+        "message": message,
+        "subscribed_fields": result["subscribed_fields"],
+        "apps": result["apps"],
     }
 
 

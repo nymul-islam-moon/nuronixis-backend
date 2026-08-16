@@ -118,6 +118,42 @@ def debug_token(access_token: str, app_id: str, app_secret: str) -> dict:
     }
 
 
+def get_subscribed_apps(page_id: str, access_token: str) -> dict:
+    """S4.M2 — read the Meta subscribed_apps endpoint for a page.
+
+    Returns:
+      subscribed        — bool (any app row present)
+      subscribed_fields — list[str] (union across all subscribed apps)
+      apps              — raw list from Meta for admin inspection
+      error             — present only on failure
+    """
+    url = f"https://graph.facebook.com/v25.0/{page_id}/subscribed_apps"
+    params = {"access_token": access_token}
+    try:
+        with httpx.Client(timeout=15) as client:
+            resp = client.get(url, params=params)
+    except Exception as e:
+        return {"subscribed": False, "subscribed_fields": [], "apps": [], "error": str(e)}
+    body = resp.json() if resp.content else {}
+    if resp.status_code != 200:
+        return {
+            "subscribed": False,
+            "subscribed_fields": [],
+            "apps": [],
+            "error": _meta_error_message(resp),
+        }
+    apps = body.get("data", []) or []
+    fields: set[str] = set()
+    for a in apps:
+        for f in a.get("subscribed_fields") or []:
+            fields.add(f)
+    return {
+        "subscribed": bool(apps),
+        "subscribed_fields": sorted(fields),
+        "apps": apps,
+    }
+
+
 def subscribe_page_to_webhook(page_id: str, access_token: str):
     """Best-effort: subscribe the page to the app's 'messages' webhook field.
 
