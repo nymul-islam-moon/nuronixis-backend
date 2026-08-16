@@ -6,12 +6,12 @@ from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 from app import models
 from app.modules.billing.repositories import page_account_repo
-from app.modules.pages.repositories import page_repo
+from app.modules.pages.services import page_service
 
 
 def get_or_ensure(db: Session, page_id: uuid.UUID) -> models.PageAccount:
     """Ensure a page has an account row (created empty at first access)."""
-    if not page_repo.get_by_id(db, page_id):
+    if not page_service.get_page(db, page_id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
     return page_account_repo.get_or_create(db, page_id)
 

@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.auth import get_current_admin
 from app import models, schemas
-from app.modules.pages.repositories import page_repo
+from app.modules.pages.services import page_service
 from app.modules.catalog.repositories import product_repo
 from app.core.api_response import ok
 from pydantic import BaseModel
@@ -59,7 +59,7 @@ def list_products_admin(page_id: uuid.UUID, offset: int = 0, limit: int = 20,
 
     Only admin can see cost_usd and cost_bdt columns.
     """
-    page = page_repo.get_by_id(db, page_id)
+    page = page_service.get_page(db, page_id)
     if not page:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
 
@@ -80,7 +80,7 @@ def products_cost_summary(page_id: uuid.UUID, admin: models.Admin = Depends(get_
 
     Total products, total cost (USD + BDT), average cost per product.
     """
-    page = page_repo.get_by_id(db, page_id)
+    page = page_service.get_page(db, page_id)
     if not page:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
 

@@ -1,11 +1,36 @@
 import uuid
 from datetime import datetime
+from typing import Optional
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 from app import models, schemas
 from app.core import auth
 from app.integrations.meta_graph import fetch_meta_page, subscribe_page_to_webhook
-from app.modules.pages.repositories import page_repo, business_profile_repo
+from app.modules.pages.repositories import page_repo, page_operator_repo, business_profile_repo
+
+
+# ── Cross-module read helpers (module-boundary rule 2) ─────────────────────
+# Other modules import from here instead of reaching into
+# modules.pages.repositories.* directly. Keep these thin — just pass through.
+
+def get_page(db: Session, page_id: uuid.UUID) -> Optional[models.Page]:
+    return page_repo.get_by_id(db, page_id)
+
+
+def get_page_or_404(db: Session, page_id: uuid.UUID) -> models.Page:
+    p = page_repo.get_by_id(db, page_id)
+    if not p:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
+    return p
+
+
+def list_pages(db: Session) -> list[models.Page]:
+    return page_repo.list_all(db)
+
+
+def get_page_by_username(db: Session, page_username: str) -> Optional[models.Page]:
+    """Auth uses this for page-owner login."""
+    return page_operator_repo.get_page_by_username(db, page_username)
 
 
 def register_page(db: Session, data: schemas.PageCreate,
