@@ -38,7 +38,7 @@ Single source of truth. Supersedes `project-blueprint.md` and folds in the learn
 
 ### Currently active
 - **Full-plan batch execution** (user directive Aug 2026): implementing remaining S2–S18 milestones back-to-back without per-milestone user testing. User will smoke-test at the end and open `fix/<slug>` branches for any regressions. S1 verification deferred into the end-of-batch smoke test.
-- **S2 + S3 + S4 (M5 partial) + S5 + S6.M1 complete** (2026-08-16). Next milestone: **S6.M3 — Merchant top-up request flow** (L-sized). S6.M2 (grace-period notification email) was removed from the plan on 2026-08-16 — this project has no SMTP infrastructure, admin-triggered + in-app patterns cover the notification need. S1 verification still deferred until user's end-of-batch smoke test.
+- **S2 + S3 + S4 (M5 partial) + S5 + S6.M1 + S6.M3 complete** (2026-08-16). Next milestone: **S6.M4 — bKash / SSLCommerz sandbox integration** (L-sized, marked optional in the plan; if we skip it the next active item is S6.M5 — Invoice PDF generation). S6.M2 removed. S1 verification still deferred until user's end-of-batch smoke test.
 
 ### Next session — how to resume
 
@@ -48,18 +48,19 @@ Single source of truth. Supersedes `project-blueprint.md` and folds in the learn
    - dropped `pages.password_reset_token_hash` + `password_reset_expires_at` (S2.M2 pivot)
    - `customer_profiles.opted_in` + `opted_out_at` (S4.M6)
    - `sku_price_history` table (S5.M2)
+   - `top_up_requests` table (S6.M3)
    Bootstrap will also auto-seed the 12 SKU rows on that fresh boot (S5.M1).
 2. Frontend needs no restart beyond whatever normally serves it.
 
 **Session-start phrase (any of these works):**
 - `continue the plan`
 - `start next milestone`
-- `start S6.M3`
+- `start S6.M4` (or `skip S6.M4` to jump straight to S6.M5)
 
 **What the assistant does automatically:**
-- Reads this Currently-active line → S6.M3 is the target.
-- Loads S6.M3's row from the section-9 roadmap.
-- Cuts `feature/S6.M3-merchant-topup-request` off `develop` and starts.
+- Reads this Currently-active line → S6.M4 is the target (S6.M5 if skipped).
+- Loads that row from the section-9 roadmap.
+- Cuts the matching `feature/*` branch off `develop` and starts.
 
 **Standing follow-ups (not blockers, tracked from earlier merges):**
 - S2.M3 `authedFetch` migration for legacy API call sites — pick up any time.
@@ -97,6 +98,7 @@ Single source of truth. Supersedes `project-blueprint.md` and folds in the learn
 | S5.M2 | Historical SKU price change log. New `sku_price_history` table (requires DB reset) with sku_type / sku_id / sku_code / old_price_cents / new_price_cents / changed_by_admin_id / changed_at. Write path hooked into each SKU update service (server_tier / product_pack / message_pack) — inserts only when price_cents actually changed. Read: `GET /api/admin/skus/price-history?sku_type=&sku_id=&offset=&limit=` (newest-first, delta_cents precomputed). Rule 2 clean via new `sku_price_history_service.list_history` pass-through. Router-side `changed_by_admin_id` threading is a follow-up (records with None until then). | 2026-08-16 | `feature/S5.M2-sku-price-history` |
 | S5.M3 | Admin SKU UI: sort + active filter. Applied inside the shared `CatalogPage.jsx` so all three SKU pages (ServerAccessTiers / ProductPacks / MessagePacks) get the improvement at once. New "Only active" checkbox + sort dropdown (Newest / Oldest / Price ↑ / Price ↓ / Name A→Z / Name Z→A) applied client-side over the current paginated slice. | 2026-08-16 | `feature/S5.M3-sku-admin-ux` |
 | S6.M1 | Daily cron for server_status transitions (`active → grace → lapsed`). New `page_account_service.sweep_server_statuses(db)` iterates every PageAccount via a new `page_account_repo.list_all()`, calls the existing `refresh_status()` per row, commits once, and returns `{scanned, transitions, final_counts}`. New `modules/billing/services/schedulers.py` runs the sweep on a 24 h asyncio loop (same pattern as bot schedulers); wired from main.py startup. Manual trigger: `POST /api/admin/pages/server-status/sweep` (admin-only) invokes the same code path and returns the summary — used for the plan's "test with fixed dates → transitions correct" check. `system_log` records `server_status_sweep` events with `trigger=scheduler\|admin`. arch_lint rule 4 allowlist generalised from bot-only to any `modules.*.services.schedulers` (kept narrow — must literally be a `schedulers` module). | 2026-08-16 | `feature/S6.M1-server-status-cron` |
+| S6.M3 | Merchant-facing top-up request flow. New `top_up_requests` table (requires DB reset) with page_id / sku_type / sku_ref_id / amount_paid_cents / payment_method / payment_ref / payment_note / status (pending|approved|rejected|cancelled) / admin_note / reviewed_by_admin_id / reviewed_at / created_purchase_id. Page-owner endpoints (`POST /api/page/topup-requests`, `GET .../my-topup-requests`, `POST .../cancel`) + admin endpoints (`GET /api/admin/topup-requests` with status/page_id filters, `POST .../{id}/approve`, `POST .../{id}/reject`). Approve runs `purchase_service.record_purchase()` with the stored payload and threads the created `Purchase.id` back onto the request. Admin routers auth-gated via `get_current_admin`; page routers via `get_current_page`. New read-only page-owner catalog surface (`GET /api/page/catalog/server-access-tiers | product-packs | message-packs`) so the merchant UI can render SKU options for the request form (was previously admin-only). Frontend: `/page/topup` page for merchants (SKU-type chips + option dropdown + amount / method / ref / note + request list with cancel action) and `/admin/topup-requests` for admins (status + page filters + approve/reject modal with details preview + admin_note textarea). Sidebar links added under Manage (page owner) and Operations (admin). `system_log` records topup_request_created/cancelled/approved/rejected events. | 2026-08-16 | backend `feature/S6.M3-merchant-topup-request` + matching frontend branch |
 
 ### Completed docs / chore
 
