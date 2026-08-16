@@ -38,7 +38,7 @@ Single source of truth. Supersedes `project-blueprint.md` and folds in the learn
 
 ### Currently active
 - **Full-plan batch execution** (user directive Aug 2026): implementing remaining S2–S18 milestones back-to-back without per-milestone user testing. User will smoke-test at the end and open `fix/<slug>` branches for any regressions. S1 verification deferred into the end-of-batch smoke test.
-- **S2 complete + S3 complete** (2026-08-16). Next milestone: **S4.M1 — Reconnect Meta flow (expired access token)**. S1 verification still deferred until user's end-of-batch smoke test.
+- **S2 complete + S3 complete + S4.M1 shipped** (2026-08-16). Next milestone: **S4.M2 — Webhook subscription health-check endpoint** (S-sized). S1 verification still deferred until user's end-of-batch smoke test.
 
 ### Completed milestones
 
@@ -59,6 +59,7 @@ Single source of truth. Supersedes `project-blueprint.md` and folds in the learn
 | S3.M5 | LLM stats frontend — new `/admin/llm-stats` page. Two sections (IntentCache + UnrecognizedQuery) each showing Entries / Cumulative hits / Avg hits per entry / Last activity stat cards. Auto-refresh every 30 s via react-query refetchInterval + manual Refresh button. Sidebar link "LLM Stats" added after Customers. | 2026-08-16 | `feature/S3.M5-llm-stats-frontend` |
 | S3.M6 | Page-owner onboarding tour + TTFV metric. **Design deviation from plan**: no Shepherd.js / Intro.js dependency; built a minimal 4-step React banner component (`OnboardingTour.jsx`) with localStorage-persisted step + dismiss state. Rendered on page-owner Dashboard. TTFV computed from existing timestamps (page.created_at → earliest product.created_at), no schema change: `GET /api/admin/metrics/ttfv` returns median/mean + activation rate + per-page breakdown. Admin `/admin/ttfv` page shows 6 stat cards + per-page table. Sidebar link "TTFV Metric" after LLM Stats. Auto-refresh 60 s. | 2026-08-16 | `feature/S3.M6-onboarding-tour` |
 | S3.M7 | Empty-state UX. Added reusable `src/components/EmptyState.jsx` (icon + title + body + optional action link/button). Refactored the admin product-review empty state to the new pattern ("📥 Nothing to review — All caught up. New submissions from page owners will appear here for approval."). Existing empty states in Pages / PageProducts / PageAccounts that already had actionable copy ("Click Register Page…" etc.) were left unchanged to avoid churn. Orders list not surfaced as a frontend page today, so no empty state added there. | 2026-08-16 | `feature/S3.M7-empty-states` |
+| S4.M1 | Reconnect Meta flow (expired access token) — frontend-only. Admin can re-run the connect flow on an already-connected page to replace stored credentials. Row kebab menu adds a "Reconnect Meta" action for is_meta_connected pages; ConnectMetaModal swaps its title / subtitle / submit label based on `page.is_meta_connected`. Backend endpoint is idempotent (already re-runs verify + re-subscribes webhook), so no server change needed. | 2026-08-16 | `feature/S4.M1-meta-reconnect` |
 
 ### Completed docs / chore
 
