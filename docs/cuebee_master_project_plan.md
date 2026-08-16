@@ -37,7 +37,7 @@ Single source of truth. Supersedes `project-blueprint.md` and folds in the learn
 **Update rule (mandatory):** every merge to `develop` that closes a milestone or ships a fix records here in the same commit. This is the single source of truth for "what's done, what's next".
 
 ### Currently active
-- **S0.M4** — architecture lint (pre-commit + CI) — next up
+- **S0.M4** — architecture lint (pre-commit + CI) — expanded per user directive to also fix every existing lint violation in one pass (~28 db.query calls outside repositories/, cross-module repo import in billing, main.py inline logic extraction). Branch: `refactor/S0.M4-arch-lint`.
 
 ### Completed milestones
 
@@ -62,15 +62,15 @@ Single source of truth. Supersedes `project-blueprint.md` and folds in the learn
 | 2026-08-15 | `fix/messenger-missing-re-import` | `messenger.py` was missing `import re` (pre-existing latent bug, surfaced when a webhook exercised the code path) |
 | 2026-08-15 | `fix/page-me-shared-query` | Page-owner dashboard: Meta-connected banner flashed on refresh; rapid Ctrl+Shift+R triggered spurious logout on any non-401 response. Fixed by shared `usePageMe()` query hook + guard now redirects only on `UNAUTHORIZED`. Cleaned up duplicate `checkMetaConnection()` and dead `hooks/usePageAuthGuard.js` file. |
 | 2026-08-15 | `fix/approval-progress-concurrent-jobs` | Admin product-review: approving product 2 while product 1 was still processing overwrote product 1's job in state (single-job-per-page context). Fixed by storing `Job[]` per page + aggregate progress bar summing across in-flight jobs. Scales to N concurrent approvals. |
+| 2026-08-16 | `fix/approval-progress-duplicate-tick` (frontend) | ApprovalProgressBar per-item list rendered the status emoji twice because item.message from the SSE payload already carries a leading ✅/❌/⏳/⚠️/⬜; strip it in the component so only the component-controlled icon shows. |
+| 2026-08-16 | `fix/cost-bdt-precision` (frontend) | Admin product-review Cost BDT column used .toFixed(1); tiny gpt-4o-mini per-row costs (~৳0.013) rounded to ৳0.0. Moved to .toFixed(4) to match USD column precision. |
 
 ### Upcoming (immediate horizon)
 
 | Order | Milestone | Notes |
 |---|---|---|
-| 1 | S0.M4 | architecture lint (pre-commit + CI) |
-| 2 | S1.M1 – S1.M7 | verification pass on existing state (can run in parallel with S0.M4) |
-| 3 | `fix/cost-bdt-precision` | one-line frontend fix (`AdminProductUploadReview.jsx:510` `.toFixed(1)` → `.toFixed(4)`) — deferred from S0.M3 testing so BDT costs render as `৳0.0140` instead of `৳0.0` |
-| 4 | First real feature work — pick from S11.M3 / S11.M4 / S11.M5 dead-code removals OR S14.M7 HTTPS per Appendix E Month 1 | |
+| 1 | S1.M1 – S1.M7 | verification pass on existing state (after S0.M4 lands) |
+| 2 | First real feature work — pick from S11.M3 / S11.M4 / S11.M5 dead-code removals OR S14.M7 HTTPS per Appendix E Month 1 | |
 
 ---
 
