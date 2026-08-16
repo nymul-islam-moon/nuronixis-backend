@@ -37,8 +37,18 @@ Single source of truth. Supersedes `project-blueprint.md` and folds in the learn
 **Update rule (mandatory):** every merge to `develop` that closes a milestone or ships a fix records here in the same commit. This is the single source of truth for "what's done, what's next".
 
 ### Currently active
+- 🛑 **Development paused end-of-day 2026-08-16.** Resume via the "Next session — how to resume" block below. Do the docker rebuild step first, then say `continue the plan` or `start S7.M2`.
 - **Full-plan batch execution** (user directive Aug 2026): implementing remaining S2–S18 milestones back-to-back without per-milestone user testing. User will smoke-test at the end and open `fix/<slug>` branches for any regressions. S1 verification deferred into the end-of-batch smoke test.
 - **S6 fully closed + S7.M1 complete** (2026-08-16). Payment stays manual by design (see section 11 + removed S6.M4 row). Redis + ARQ landed as first-class infra for S7.M1 (approve → ARQ enqueue → arq-worker container → JobTracker + SSE unchanged); the same pool is what S9.M2 will later consume for the webhook queue. **Completed sections: S0, S2, S3, S4 (M5 partial), S5, S6, S7.M1.** Next milestone: **S7.M2 — Duplicate product detection (merge dialog)**. S1 verification still deferred until user's end-of-batch smoke test.
+
+### Session log — 2026-08-16 (end-of-day)
+
+Shipped today, merged to `develop`, not yet smoke-tested by user:
+- `feature/S6.M5-invoice-pdf` — reportlab-backed PDF invoice for any Purchase; admin + page-owner download endpoints; UI buttons on PageAccounts + approved TopUpRequests.
+- `docs/S6.M4-remove-payment-gateway` — locks payment as manual-only for the project lifetime (S6.M4 removed, section 11 non-goal added).
+- `feature/S7.M1-async-enrichment-queue` — replaces the BackgroundTasks + event-loop shim with real ARQ + Redis. Two new containers (`cuebee-redis`, `cuebee-arq-worker`); ~200 LOC of shim deleted; frontend contract unchanged.
+
+Uncommitted repo state on resume: clean (`develop` up-to-date locally; not pushed to origin).
 
 ### Next session — how to resume
 
