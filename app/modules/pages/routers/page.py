@@ -219,7 +219,23 @@ def list_messages(page: models.Page = Depends(auth.get_current_page)):
 def send_message(
     data: schemas.SendMessage,
     page: models.Page = Depends(auth.get_current_page),
+    db: Session = Depends(get_db),
 ):
+    # S4.M4 — Meta 24-hour messaging window. Only allow the send if the
+    # customer messaged this page in the last 24 h. Outside the window,
+    # Meta requires a message tag (see S4.M7); we block here until that
+    # tag classifier lands.
+    from app.modules.bot.services import intent as bot_intent
+    if not bot_intent.is_within_24h_window(db, data.recipient_psid, page.id):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "Outside Meta's 24-hour messaging window for this customer. "
+                "You can only send freeform text within 24 h of the customer's "
+                "last message to your page. Wait for the customer to message "
+                "you first, or use a message-tag sender when that lands."
+            ),
+        )
     result = send_text_from_page(page.meta_page_id, page.meta_page_access_token, data.recipient_psid, data.text)
     return ok({"sent_to": data.recipient_psid, "text": data.text, "meta_response": result}, "Message sent.")
 

@@ -533,6 +533,23 @@ def get_cache_stats(db) -> dict:
     return intent_cache_repo.stats(db)
 
 
+# ── Meta 24-hour messaging window (S4.M4) ─────────────────────────────────
+
+META_24H_WINDOW = timedelta(hours=24)
+
+
+def is_within_24h_window(db, psid: str, page_id) -> bool:
+    """True if the customer sent a message to this page within the last 24 h
+    (Meta's messaging window rule). Uses ConversationSession.last_message_at,
+    which is bumped on every INBOUND customer message and never on outbound.
+    Returns False if we have no record of the customer messaging yet."""
+    from app.modules.bot.repositories import conversation_session_repo
+    row = conversation_session_repo.get_for_psid(db, psid, page_id)
+    if not row or not row.last_message_at:
+        return False
+    return (datetime.utcnow() - row.last_message_at) <= META_24H_WINDOW
+
+
 def cleanup_intent_cache(db):
     """Bounded cache maintenance, meant to run once/day (see main.py's startup
     scheduler). Only deletes rows older than CACHE_CLEANUP_AGE_DAYS, least-used
