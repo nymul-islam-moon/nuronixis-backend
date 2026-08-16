@@ -38,7 +38,7 @@ Single source of truth. Supersedes `project-blueprint.md` and folds in the learn
 
 ### Currently active
 - **Full-plan batch execution** (user directive Aug 2026): implementing remaining S2–S18 milestones back-to-back without per-milestone user testing. User will smoke-test at the end and open `fix/<slug>` branches for any regressions. S1 verification deferred into the end-of-batch smoke test.
-- **S2 complete + S3.M1–M5 shipped** (2026-08-16). Next milestone: **S3.M6 — Page-owner onboarding tour + TTFV metric** (L-sized). S1 verification still deferred until user's end-of-batch smoke test.
+- **S2 complete + S3.M1–M6 shipped** (2026-08-16). Next milestone: **S3.M7 — Empty-state UX for every list view** (S-sized). S1 verification still deferred until user's end-of-batch smoke test.
 
 ### Completed milestones
 
@@ -57,6 +57,7 @@ Single source of truth. Supersedes `project-blueprint.md` and folds in the learn
 | S3.M3 | CustomerProfile search across pages — `GET /api/admin/customers/search?q=…&offset=…&limit=…`. Case-insensitive substring match on PSID / name / phone / address. Each hit enriched with owning page display via a bulk lookup (no N+1). Admin-only. Frontend: new `/admin/customers` page (search box + results table with trust/bot pills + pagination); sidebar link "Customers" added after Activity Log. | 2026-08-16 | `feature/S3.M3-customer-profile-search` |
 | S3.M4 | Admin `/llm/stats` endpoint — `GET /api/admin/llm/stats` returns aggregate cache stats for both IntentCache (exact + embedding match) and UnrecognizedQuery: row count, cumulative hit_count, avg hits/entry, most recent activity. Single aggregation query per table (no N+1). Cross-module wiring goes admin_service → bot_intent.get_cache_stats → intent_cache_repo.stats (rule 2 clean). No dead `/admin/local-llm/*` routes needed removal — that family was retired with the "no local LLM" shift in S0. Frontend page ships in S3.M5. | 2026-08-16 | `feature/S3.M4-llm-stats-endpoint` |
 | S3.M5 | LLM stats frontend — new `/admin/llm-stats` page. Two sections (IntentCache + UnrecognizedQuery) each showing Entries / Cumulative hits / Avg hits per entry / Last activity stat cards. Auto-refresh every 30 s via react-query refetchInterval + manual Refresh button. Sidebar link "LLM Stats" added after Customers. | 2026-08-16 | `feature/S3.M5-llm-stats-frontend` |
+| S3.M6 | Page-owner onboarding tour + TTFV metric. **Design deviation from plan**: no Shepherd.js / Intro.js dependency; built a minimal 4-step React banner component (`OnboardingTour.jsx`) with localStorage-persisted step + dismiss state. Rendered on page-owner Dashboard. TTFV computed from existing timestamps (page.created_at → earliest product.created_at), no schema change: `GET /api/admin/metrics/ttfv` returns median/mean + activation rate + per-page breakdown. Admin `/admin/ttfv` page shows 6 stat cards + per-page table. Sidebar link "TTFV Metric" after LLM Stats. Auto-refresh 60 s. | 2026-08-16 | `feature/S3.M6-onboarding-tour` |
 
 ### Completed docs / chore
 
