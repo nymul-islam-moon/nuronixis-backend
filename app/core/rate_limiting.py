@@ -25,6 +25,12 @@ logger = logging.getLogger(__name__)
 SEARCH_RATE_LIMIT_PER_CUSTOMER = os.getenv("SEARCH_RATE_LIMIT_PER_CUSTOMER", "60")  # per minute
 SEARCH_RATE_LIMIT_PER_IP = os.getenv("SEARCH_RATE_LIMIT_PER_IP", "120")  # per minute
 
+# Login rate limit — 5 attempts per 15 minutes per IP by default. Configurable
+# so ops can loosen or tighten without a code change. Format follows slowapi's
+# limit string grammar: "N/period" where period is second|minute|hour|day
+# (plural forms accepted) or a duration like "15minutes".
+LOGIN_RATE_LIMIT = os.getenv("LOGIN_RATE_LIMIT", "5/15minutes")
+
 # Initialize limiter
 limiter = Limiter(key_func=get_remote_address)
 
