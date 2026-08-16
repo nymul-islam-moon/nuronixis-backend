@@ -155,4 +155,10 @@ def get_current_page(
     page = page_service.get_page(db, page_uuid)
     if not page:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Page not found")
+    # S2.M2 (pivoted) — reject tokens issued before the last admin-triggered
+    # password reset (or any other epoch bump).
+    token_epoch = payload.get("session_epoch")
+    if token_epoch is None or int(token_epoch) != int(page.session_epoch or 0):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
+                            detail="Session invalidated. Please log in again.")
     return page
