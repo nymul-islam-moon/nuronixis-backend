@@ -1,0 +1,362 @@
+"""Product upload workflow for page owners (page login).
+
+Workflow:
+1. Page owner creates/edits products (saved as draft)
+2. System validates immediately
+3. Page owner submits for review when ready
+4. Admin reviews and approves OR rejects with feedback
+5. If rejected: page owner fixes and resubmits
+6. On approval: system enriches + embeds + inserts to DB + enables LLM
+"""
+import uuid
+import io
+import csv
+import logging
+from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, BackgroundTasks
+from sqlalchemy.orm import Session
+from app.core.database import get_db, SessionLocal
+from app.core.auth import get_current_page
+from app import models, schemas
+from app.modules.catalog.repositories import product_upload_repo
+from app.modules.catalog.services.product_upload_validation import validate_product_upload
+from app.modules.catalog.services import job_tracker_service
+from app.core.api_response import ok
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/api/page/uploads", tags=["page-uploads"])
+
+
+@router.post("")
+def create_product_draft(data: schemas.ProductUploadCreate, page: models.Page = Depends(get_current_page),
+                         db: Session = Depends(get_db)):
+    """Create a product draft. Validates immediately but doesn't submit for review yet.
+
+    Status: draft (page owner can edit or submit when ready)
+    Sparse data is OK! LLM will enrich it after admin approves.
+    """
+    # Validate
+    is_valid, errors = validate_product_upload(data.model_dump())
+
+    # Store as draft (submission_status = "draft")
+    upload = product_upload_repo.create(db, page.id, {
+        **data.model_dump(),
+        "is_valid": is_valid,
+        "validation_errors": errors,
+        "submission_status": "draft"  # Start as draft, not submitted
+    })
+
+    return ok(
+        schemas.ProductUploadResponse.model_validate(upload),
+        "Product saved as draft. Fix validation errors or submit for review when ready."
+    )
+
+
+@router.patch("/{upload_id}")
+def edit_product_draft(upload_id: uuid.UUID, data: schemas.ProductUploadCreate,
+                       page: models.Page = Depends(get_current_page),
+                       db: Session = Depends(get_db)):
+    """Edit a draft product. Re-validates immediately.
+
+    Only allowed for draft products. Once submitted for review, editing is not allowed.
+    """
+    upload = product_upload_repo.get_by_id(db, upload_id)
+    if not upload:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Upload not found")
+    if upload.page_id != page.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not your upload")
+    if upload.submission_status != "draft":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                          detail=f"Cannot edit product in '{upload.submission_status}' status. Only drafts can be edited.")
+
+    # Re-validate
+    is_valid, errors = validate_product_upload(data.model_dump())
+
+    # Update the product
+    for field, value in data.model_dump().items():
+        setattr(upload, field, value)
+    upload.is_valid = is_valid
+    upload.validation_errors = errors
+    db.commit()
+    db.refresh(upload)
+
+    return ok(
+        schemas.ProductUploadResponse.model_validate(upload),
+        "Product updated. Submit for review when all validation errors are fixed."
+    )
+
+
+@router.post("/{upload_id}/submit-for-review")
+def submit_for_review(upload_id: uuid.UUID, page: models.Page = Depends(get_current_page),
+                      db: Session = Depends(get_db)):
+    """Submit a product for admin review. Works for draft or rejected products.
+
+    Workflow:
+    - Draft: Fix validation errors, then submit
+    - Rejected: Fix per admin's rejection_reason, then resubmit
+
+    Requires: is_valid=true (no validation errors)
+    Status changes: draft/rejected → submitted_for_review → under_review (when admin opens)
+    """
+    upload = product_upload_repo.get_by_id(db, upload_id)
+    if not upload:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Upload not found")
+    if upload.page_id != page.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not your upload")
+
+    # Allow submission from draft or rejected status only
+    if upload.submission_status not in ["draft", "rejected"]:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                          detail=f"Cannot submit from '{upload.submission_status}' status. Must be draft or rejected.")
+
+    if not upload.is_valid:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                          detail="Cannot submit: product has validation errors. Fix them first.")
+
+    # Mark as submitted for review
+    upload.submission_status = "submitted_for_review"
+    upload.rejection_reason = None  # Clear rejection reason if resubmitting
+    db.commit()
+    db.refresh(upload)
+
+    return ok(
+        schemas.ProductUploadResponse.model_validate(upload),
+        "✅ Submitted for admin review. You'll be notified of the result soon."
+    )
+
+
+def _bulk_submit_background(job_id: uuid.UUID, upload_ids: list, page_id: uuid.UUID):
+    """Background job: submit multiple products for review without blocking the request."""
+    db = SessionLocal()
+    logger.info(f"[BULK SUBMIT] Job {job_id} started with {len(upload_ids)} uploads for page {page_id}")
+
+    try:
+        job_tracker_service.mark_job_processing(db, job_id)
+
+        for upload_id in upload_ids:
+            try:
+                logger.info(f"[BULK SUBMIT] Processing upload {upload_id}")
+                upload = product_upload_repo.get_by_id(db, upload_id)
+
+                if not upload or upload.page_id != page_id:
+                    error_msg = "Upload not found or invalid"
+                    logger.warning(f"[BULK SUBMIT] {upload_id}: {error_msg}")
+                    job_tracker_service.update_item_status(
+                        db, job_id, str(upload_id), "failed", error_msg
+                    )
+                    continue
+
+                if upload.submission_status not in ["draft", "rejected"]:
+                    error_msg = f"Cannot submit from {upload.submission_status} status"
+                    logger.warning(f"[BULK SUBMIT] {upload_id}: {error_msg}")
+                    job_tracker_service.update_item_status(
+                        db, job_id, str(upload_id), "failed", error_msg
+                    )
+                    continue
+
+                if not upload.is_valid:
+                    error_msg = "Product has validation errors"
+                    logger.warning(f"[BULK SUBMIT] {upload_id}: {error_msg}")
+                    job_tracker_service.update_item_status(
+                        db, job_id, str(upload_id), "failed", error_msg
+                    )
+                    continue
+
+                logger.info(f"[BULK SUBMIT] Submitting {upload_id}: {upload.product_name}")
+                job_tracker_service.update_item_status(db, job_id, str(upload_id), "processing", "Submitting...")
+
+                upload.submission_status = "submitted_for_review"
+                upload.rejection_reason = None
+                db.commit()
+
+                job_tracker_service.update_item_status(
+                    db, job_id, str(upload_id), "completed", "Submitted for admin review"
+                )
+                logger.info(f"[BULK SUBMIT] Successfully submitted {upload_id}")
+            except Exception as e:
+                error_msg = f"{type(e).__name__}: {str(e)}"
+                logger.error(f"[BULK SUBMIT ERROR] Failed to submit {upload_id}: {error_msg}", exc_info=True)
+                job_tracker_service.update_item_status(
+                    db, job_id, str(upload_id), "failed", error_msg
+                )
+
+        job_tracker_service.mark_job_completed(db, job_id)
+        logger.info(f"[BULK SUBMIT DONE] Job {job_id} completed successfully")
+    except Exception as e:
+        error_msg = f"{type(e).__name__}: {str(e)}"
+        logger.error(f"[BULK SUBMIT FATAL] Job {job_id} failed: {error_msg}", exc_info=True)
+        job_tracker_service.mark_job_failed(db, job_id, error_msg)
+    finally:
+        db.close()
+
+
+@router.post("/bulk-submit")
+def bulk_submit_for_review(payload: dict, background_tasks: BackgroundTasks,
+                          page: models.Page = Depends(get_current_page),
+                          db: Session = Depends(get_db)):
+    """Bulk submit multiple products for review WITHOUT blocking the request.
+
+    The submission happens in the background, allowing the user to continue working.
+    Returns immediately with job tracking ID for SSE updates.
+
+    Request body: { "upload_ids": ["id1", "id2", "id3"] }
+    """
+    upload_ids = payload.get("upload_ids", [])
+    if not upload_ids:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No upload IDs provided")
+
+    # Convert string IDs to UUIDs
+    try:
+        upload_ids = [uuid.UUID(id) for id in upload_ids]
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid upload ID format")
+
+    # Quick validation: check if uploads exist and belong to this page
+    uploads = [product_upload_repo.get_by_id(db, uid) for uid in upload_ids]
+    invalid_count = sum(1 for u in uploads if not u or u.page_id != page.id)
+    if invalid_count > 0:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                          detail=f"{invalid_count} uploads not found or don't belong to your page")
+
+    # Create job tracker
+    job = job_tracker_service.create_job(db, "page_submit", page.id, upload_ids)
+
+    # Start background job
+    background_tasks.add_task(_bulk_submit_background, job.id, upload_ids, page.id)
+
+    logger.info(f"[BULK SUBMIT STARTED] Page {page.id} starting job {job.id} with {len(upload_ids)} products")
+
+    return ok(
+        {
+            "job_id": str(job.id),
+            "submitted_count": len(upload_ids)
+        },
+        f"✅ Bulk submission started! Track progress via SSE at /api/page/jobs/{job.id}/stream"
+    )
+
+
+@router.get("")
+def list_uploads(offset: int = 0, limit: int = 20, page: models.Page = Depends(get_current_page),
+                 db: Session = Depends(get_db)):
+    """List all your product uploads with their current status.
+
+    Statuses: draft, submitted_for_review, under_review, approved, rejected, enriching, live
+    """
+    uploads = product_upload_repo.get_by_page_id(db, page.id, offset, limit)
+    return ok(
+        [schemas.ProductUploadResponse.model_validate(u) for u in uploads],
+        f"Found {len(uploads)} uploads."
+    )
+
+
+@router.get("/{upload_id}")
+def get_upload(upload_id: uuid.UUID, page: models.Page = Depends(get_current_page),
+               db: Session = Depends(get_db)):
+    """Get details of a product including validation errors or rejection reason.
+
+    If rejected: shows rejection_reason (reason why admin rejected)
+    If draft: shows validation_errors (if any)
+    """
+    upload = product_upload_repo.get_by_id(db, upload_id)
+    if not upload:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Upload not found")
+    if upload.page_id != page.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not your upload")
+
+    return ok(
+        schemas.ProductUploadResponse.model_validate(upload),
+        "Upload details retrieved."
+    )
+
+
+@router.delete("/{upload_id}")
+def delete_upload(upload_id: uuid.UUID, page: models.Page = Depends(get_current_page),
+                  db: Session = Depends(get_db)):
+    """Delete/archive an upload. Only allowed for draft or rejected products.
+
+    Cannot delete: submitted_for_review, under_review, approved, enriching, live
+    """
+    upload = product_upload_repo.get_by_id(db, upload_id)
+    if not upload:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Upload not found")
+    if upload.page_id != page.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not your upload")
+
+    # Allow deletion of draft, rejected, and processing_failed products
+    if upload.submission_status not in ["draft", "rejected", "processing_failed"]:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Cannot delete product in '{upload.submission_status}' status."
+        )
+
+    product_upload_repo.delete(db, upload_id)
+    return ok(None, "Upload deleted.")
+
+
+@router.post("/csv")
+async def upload_products_csv(
+    file: UploadFile = File(...),
+    page: models.Page = Depends(get_current_page),
+    db: Session = Depends(get_db)
+):
+    """Bulk upload products from CSV file.
+
+    CSV columns (first row is header): product_name, post_link, category, description, price, discount_price, stock
+    All rows are created as drafts (not submitted for review).
+    System validates each row immediately.
+    """
+    if not file.filename.endswith('.csv'):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="File must be CSV format")
+
+    try:
+        content = await file.read()
+        csv_reader = csv.DictReader(io.StringIO(content.decode('utf-8')))
+
+        if not csv_reader.fieldnames:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="CSV file is empty")
+
+        results = {"created": 0, "errors": []}
+
+        for row_num, row in enumerate(csv_reader, start=2):  # Start at 2 (header is row 1)
+            try:
+                # Clean up the data
+                product_data = {
+                    "product_name": row.get("product_name", "").strip(),
+                    "post_link": row.get("post_link", "").strip(),
+                    "category": row.get("category", "").strip() or None,
+                    "description": row.get("description", "").strip() or None,
+                    "price": float(row.get("price", 0)) if row.get("price", "").strip() else None,
+                    "discount_price": float(row.get("discount_price", 0)) if row.get("discount_price", "").strip() else None,
+                    "stock": int(row.get("stock", 0)) if row.get("stock", "").strip() else None,
+                }
+
+                # Validate
+                is_valid, errors = validate_product_upload(product_data)
+
+                # Create as draft
+                upload = product_upload_repo.create(db, page.id, {
+                    **product_data,
+                    "is_valid": is_valid,
+                    "validation_errors": errors,
+                    "submission_status": "draft"
+                })
+
+                results["created"] += 1
+                logger.info(f"CSV upload: created product '{product_data['product_name']}' for page {page.id}")
+
+            except ValueError as e:
+                results["errors"].append({
+                    "row": row_num,
+                    "message": f"Invalid data format: {str(e)}"
+                })
+            except Exception as e:
+                results["errors"].append({
+                    "row": row_num,
+                    "message": f"Error: {str(e)}"
+                })
+
+        return ok(results, f"Bulk upload complete. {results['created']} products created as drafts.")
+
+    except Exception as e:
+        logger.error(f"CSV upload failed: {str(e)}")
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Failed to process CSV: {str(e)}")
