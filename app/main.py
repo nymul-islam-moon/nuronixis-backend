@@ -85,6 +85,14 @@ async def _start_background_schedulers():
     billing_schedulers.start_all()
 
 
+@app.on_event("shutdown")
+async def _close_integrations():
+    # S7.M1 — release the ARQ enqueue pool if it was opened during this
+    # process's lifetime. Safe no-op if never used.
+    from app.integrations.arq_queue import close_arq_pool
+    await close_arq_pool()
+
+
 # ── Routers ───────────────────────────────────────────────────────────────
 
 app.include_router(auth_routes.router)          # /api/auth/*
