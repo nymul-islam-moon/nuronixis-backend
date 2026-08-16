@@ -1,0 +1,127 @@
+"""Repository for the product-search cascade (Layers 1 / 1.5 / 2 / 2.5).
+
+The service (`app.modules.catalog.services.search.cascade`) owns tier
+resolution, keyword-hit scoring, and cross-layer escalation. Everything in
+this module is pure data access — page/category scoping, price filter, and
+per-layer SQLAlchemy queries. Layer 3 (adaptive hybrid multi-vector) lives
+in `app.modules.catalog.services.search.adaptive` and has its own data-access
+seam via `adaptive_repo`.
+
+All queries are page-scoped — Products belong to a Page (a Facebook shop),
+so results never leak across pages.
+"""
+from __future__ import annotations
+
+from decimal import Decimal
+
+from sqlalchemy import func, or_
+
+from app import models
+
+
+def _base_query(db, page_id, category: str | None):
+    q = db.query(models.Product).filter(models.Product.page_id == page_id)
+    if category:
+        q = q.filter(func.lower(models.Product.category) == category.strip().lower())
+    return q
+
+
+def _apply_price_filter(q, min_price, max_price):
+    """Apply min/max price filters using effective price (discount_price when
+    set, else price)."""
+    if min_price is None and max_price is None:
+        return q
+    effective = func.coalesce(models.Product.discount_price, models.Product.price)
+    if min_price is not None:
+        q = q.filter(effective >= Decimal(str(min_price)))
+    if max_price is not None:
+        q = q.filter(effective <= Decimal(str(max_price)))
+    return q
+
+
+def find_exact(
+    db,
+    page_id,
+    normalized: str,
+    category: str | None,
+    min_price,
+    max_price,
+    limit: int,
+) -> list[models.Product]:
+    """Layer 1: case-insensitive product_name equality."""
+    return (
+        _apply_price_filter(_base_query(db, page_id, category), min_price, max_price)
+        .filter(func.lower(models.Product.product_name) == normalized)
+        .limit(limit)
+        .all()
+    )
+
+
+def find_keyword_contains(
+    db,
+    page_id,
+    query_words: list[str],
+    category: str | None,
+    min_price,
+    max_price,
+    limit: int,
+) -> list[models.Product]:
+    """Layer 1.5: ILIKE match on product_name + category + semantic_text.
+
+    Over-fetches (limit * 3) so the service can rerank by keyword-hit ratio."""
+    if not query_words:
+        return []
+
+    keyword_filters = []
+    for word in query_words:
+        keyword_filters.append(func.lower(models.Product.product_name).contains(word))
+        keyword_filters.append(func.lower(models.Product.category).contains(word))
+        keyword_filters.append(func.lower(models.Product.semantic_text).contains(word))
+
+    q = _apply_price_filter(
+        _base_query(db, page_id, category).filter(or_(*keyword_filters)),
+        min_price,
+        max_price,
+    )
+    return q.limit(limit * 3).all()
+
+
+def find_fuzzy(
+    db,
+    page_id,
+    normalized: str,
+    category: str | None,
+    min_price,
+    max_price,
+    threshold: float,
+    limit: int,
+) -> list[tuple[models.Product, float]]:
+    """Layer 2: pg_trgm similarity on product_name — returns (product, sim) pairs
+    ordered by similarity desc."""
+    similarity = func.similarity(models.Product.product_name, normalized)
+    return (
+        _apply_price_filter(_base_query(db, page_id, category), min_price, max_price)
+        .with_entities(models.Product, similarity.label("sim"))
+        .filter(similarity > threshold)
+        .order_by(similarity.desc())
+        .limit(limit)
+        .all()
+    )
+
+
+def find_fulltext(
+    db,
+    page_id,
+    normalized: str,
+    category: str | None,
+    min_price,
+    max_price,
+    limit: int,
+) -> list[models.Product]:
+    """Layer 2.5: Postgres full-text search on semantic_text.
+
+    Raises whatever the DB raises — the service catches and rolls back."""
+    q = _apply_price_filter(_base_query(db, page_id, category), min_price, max_price)
+    tsvector = func.to_tsvector("simple", models.Product.semantic_text)
+    tsquery = func.plainto_tsquery("simple", normalized)
+    return q.filter(tsvector.op("@@")(tsquery)).limit(limit).all()

@@ -275,13 +275,14 @@ def process_upload(job_id: uuid.UUID, page_id, rows: list[dict], column_map: dic
     """
     # Lazy imports to avoid circular dependency: ingest ← search ← intent ← ingest
     from app.modules.bot.services import intent
+    from app.modules.catalog.repositories import product_repo, upload_job_repo
     from app.shared.cost_logger import log_cost
     _upload_started_at = time.perf_counter()  # SYSTEM_LOG
     system_log("upload", stage="received", job_id=str(job_id), page_id=str(page_id),  # SYSTEM_LOG
                rows=len(rows), columns_mapped=list(column_map.keys()))
     db = SessionLocal()
     try:
-        job = db.query(models.UploadJob).filter(models.UploadJob.id == job_id).first()
+        job = upload_job_repo.get_by_id(db, job_id)
         job.status = "processing"
         db.commit()
 
@@ -289,12 +290,7 @@ def process_upload(job_id: uuid.UUID, page_id, rows: list[dict], column_map: dic
         # Build a set for O(1) lookups, then filter the entire row list before
         # any LLM or embedding work happens. Dedup is per-page (per business
         # constraint) — the same product_name can exist on two different pages.
-        existing_names = {
-            pname for (pname,) in
-            db.query(models.Product.product_name)
-            .filter(models.Product.page_id == page_id)
-            .all()
-        }
+        existing_names = set(product_repo.list_product_names_for_page(db, page_id))
         new_rows = [
             r for r in rows
             if str(r.get(column_map["product_name"]) or "").strip() not in existing_names
@@ -497,7 +493,7 @@ def process_upload(job_id: uuid.UUID, page_id, rows: list[dict], column_map: dic
                    total_ms=int((time.perf_counter() - _upload_started_at) * 1000))
     except Exception as e:
         db.rollback()
-        job = db.query(models.UploadJob).filter(models.UploadJob.id == job_id).first()
+        job = upload_job_repo.get_by_id(db, job_id)
         if job:
             job.status = "failed"
             job.error = str(e)

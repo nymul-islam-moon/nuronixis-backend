@@ -23,6 +23,8 @@ from app.modules.catalog.services.search import cascade as search
 from app.modules.customers.services import inventory
 from app.core.database import get_db
 from app.modules.bot.services.messenger import send_text_message
+from app.modules.bot.services import recent_messages
+from app.integrations.meta_graph import send_text_from_page
 from app.core.api_response import ApiResponse, ok, paginated
 from app.modules.pages.repositories import page_operator_repo
 
@@ -102,10 +104,10 @@ def my_costs(offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=500),
              page: models.Page = Depends(auth.get_current_page),
              db: Session = Depends(get_db)):
     """Page-owner sees their own cost logs."""
-    from app.modules.billing.repositories import cost_log_repo
+    from app.modules.billing.services import cost_log_service
     from app.schemas_admin import CostLogOut
-    items = cost_log_repo.list_for_page(db, page.id, offset, limit)
-    total = cost_log_repo.count_for_page(db, page.id)
+    items = cost_log_service.list_for_page(db, page.id, offset, limit)
+    total = cost_log_service.count_for_page(db, page.id)
     out = [CostLogOut.model_validate(c).model_dump() for c in items]
     return paginated(out, total, offset, limit, "Cost logs retrieved.")
 
@@ -209,8 +211,7 @@ def update_business_info(
 # ==================== MESSAGES (in-memory) ====================
 @router.get("/messages")
 def list_messages(page: models.Page = Depends(auth.get_current_page)):
-    from app import main as _main  # avoid circular import at module load
-    mine = [m for m in _main.RECENT_MESSAGES if m["page_id"] == page.meta_page_id]
+    mine = recent_messages.list_for_meta_page(page.meta_page_id)
     return ok({"count": len(mine), "messages": list(reversed(mine))}, "Messages retrieved.")
 
 
@@ -219,8 +220,7 @@ def send_message(
     data: schemas.SendMessage,
     page: models.Page = Depends(auth.get_current_page),
 ):
-    from app import main as _main
-    result = _main.send_meta_message(page.meta_page_id, page.meta_page_access_token, data.recipient_psid, data.text)
+    result = send_text_from_page(page.meta_page_id, page.meta_page_access_token, data.recipient_psid, data.text)
     return ok({"sent_to": data.recipient_psid, "text": data.text, "meta_response": result}, "Message sent.")
 
 

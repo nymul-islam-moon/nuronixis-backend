@@ -9,7 +9,7 @@ from app import models, schemas
 from app.core import auth, cache
 from app.core.database import get_db
 from app.modules.auth.services import auth_service
-from app.modules.pages.repositories import page_operator_repo
+from app.modules.pages.services import page_service
 from app.core.api_response import ok
 from app.shared.system_log import system_log
 
@@ -32,7 +32,7 @@ def admin_login(credentials: schemas.AdminLogin, db: Session = Depends(get_db)):
 # ==================== PAGE OWNER LOGIN ====================
 @router.post("/page/login")
 def page_login(credentials: schemas.PageLogin, db: Session = Depends(get_db)):
-    page = page_operator_repo.get_page_by_username(db, credentials.page_username)
+    page = page_service.get_page_by_username(db, credentials.page_username)
     if not page or not auth.verify_password(credentials.page_password, page.page_password_hash):
         system_log("page_login", result="fail", page_username=credentials.page_username, reason="bad_credentials")
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid username or password.")

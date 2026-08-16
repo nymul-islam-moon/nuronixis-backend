@@ -37,7 +37,7 @@ Single source of truth. Supersedes `project-blueprint.md` and folds in the learn
 **Update rule (mandatory):** every merge to `develop` that closes a milestone or ships a fix records here in the same commit. This is the single source of truth for "what's done, what's next".
 
 ### Currently active
-- **S0.M4** — architecture lint (pre-commit + CI) — next up
+- S1 verification pass — next up.
 
 ### Completed milestones
 
@@ -46,6 +46,7 @@ Single source of truth. Supersedes `project-blueprint.md` and folds in the learn
 | S0.M1 | core/ + shared/ split | 2026-08-15 | `refactor/S0.M1-core-shared-split` |
 | S0.M2 | integrations/ folder + single OpenAI client | 2026-08-15 | `refactor/S0.M2-integrations-folder` |
 | S0.M3 | modules/ skeleton — every file relocated into its bounded-context module (auth, admin, pages, catalog, customers, bot, billing); old routers/, repositories/, services/, services_admin/, utils/, convo_log.py, system_log.py deleted after end-to-end verification | 2026-08-16 | `refactor/S0.M3-modules-skeleton` |
+| S0.M4 | Architecture lint + full compliance sweep — added `backend/scripts/arch_lint.py` (grep-based checks for the 4 module-boundary rules), pre-commit wiring, and runbook. Fixed every pre-existing violation in one pass: main.py extracted to wiring-only (webhook router / recent_messages / send_meta_message / schedulers / exception_handlers all moved into their owning modules); ~50 db.query calls relocated into new/extended repositories under modules/{customers,catalog,bot,pages}/repositories/; every cross-module read now goes through the target module's service (page_service, admin_service, product_service, cost_log_service, customer_service). Final state: `arch_lint: OK — 0 violations`. | 2026-08-16 | `refactor/S0.M4-arch-lint` |
 
 ### Completed docs / chore
 
@@ -62,15 +63,15 @@ Single source of truth. Supersedes `project-blueprint.md` and folds in the learn
 | 2026-08-15 | `fix/messenger-missing-re-import` | `messenger.py` was missing `import re` (pre-existing latent bug, surfaced when a webhook exercised the code path) |
 | 2026-08-15 | `fix/page-me-shared-query` | Page-owner dashboard: Meta-connected banner flashed on refresh; rapid Ctrl+Shift+R triggered spurious logout on any non-401 response. Fixed by shared `usePageMe()` query hook + guard now redirects only on `UNAUTHORIZED`. Cleaned up duplicate `checkMetaConnection()` and dead `hooks/usePageAuthGuard.js` file. |
 | 2026-08-15 | `fix/approval-progress-concurrent-jobs` | Admin product-review: approving product 2 while product 1 was still processing overwrote product 1's job in state (single-job-per-page context). Fixed by storing `Job[]` per page + aggregate progress bar summing across in-flight jobs. Scales to N concurrent approvals. |
+| 2026-08-16 | `fix/approval-progress-duplicate-tick` (frontend) | ApprovalProgressBar per-item list rendered the status emoji twice because item.message from the SSE payload already carries a leading ✅/❌/⏳/⚠️/⬜; strip it in the component so only the component-controlled icon shows. |
+| 2026-08-16 | `fix/cost-bdt-precision` (frontend) | Admin product-review Cost BDT column used .toFixed(1); tiny gpt-4o-mini per-row costs (~৳0.013) rounded to ৳0.0. Moved to .toFixed(4) to match USD column precision. |
 
 ### Upcoming (immediate horizon)
 
 | Order | Milestone | Notes |
 |---|---|---|
-| 1 | S0.M4 | architecture lint (pre-commit + CI) |
-| 2 | S1.M1 – S1.M7 | verification pass on existing state (can run in parallel with S0.M4) |
-| 3 | `fix/cost-bdt-precision` | one-line frontend fix (`AdminProductUploadReview.jsx:510` `.toFixed(1)` → `.toFixed(4)`) — deferred from S0.M3 testing so BDT costs render as `৳0.0140` instead of `৳0.0` |
-| 4 | First real feature work — pick from S11.M3 / S11.M4 / S11.M5 dead-code removals OR S14.M7 HTTPS per Appendix E Month 1 | |
+| 1 | S1.M1 – S1.M7 | verification pass on existing state (after S0.M4 lands) |
+| 2 | First real feature work — pick from S11.M3 / S11.M4 / S11.M5 dead-code removals OR S14.M7 HTTPS per Appendix E Month 1 | |
 
 ---
 

@@ -24,7 +24,7 @@ from app.core.auth import get_current_admin
 from app import models, schemas
 from app.modules.catalog.repositories import product_upload_repo
 from app.core.api_response import ok
-from app.modules.catalog.services import job_tracker_service
+from app.modules.catalog.services import job_tracker_service, product_upload_service
 from app.modules.catalog.services.intelligent_batch_processor import split_into_optimal_batches
 from app.modules.catalog.services.batch_enrichment_orchestrator import get_orchestrator
 
@@ -41,14 +41,9 @@ def list_pending_submissions(offset: int = 0, limit: int = 20, admin: models.Adm
     Only shows: submitted_for_review, under_review (opened by other admins)
     Includes estimated token counts and costs for each product.
     """
-    from sqlalchemy import and_
     from app.modules.catalog.services.token_estimator import estimate_product_tokens
 
-    submissions = db.query(models.ProductUpload).filter(
-        and_(
-            models.ProductUpload.submission_status.in_(["submitted_for_review", "under_review"]),
-        )
-    ).order_by(models.ProductUpload.created_at.desc()).offset(offset).limit(limit).all()
+    submissions = product_upload_service.list_awaiting_review(db, offset=offset, limit=limit)
 
     results = []
     for u in submissions:

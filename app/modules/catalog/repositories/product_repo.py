@@ -28,6 +28,76 @@ def get_by_id_for_page(db: Session, product_id: uuid.UUID, page_id: uuid.UUID) -
     )
 
 
+def list_product_names_for_page(db: Session, page_id: uuid.UUID) -> list[str]:
+    """Return every product_name already stored for a page — used by the upload
+    pipeline to dedup rows before spending any LLM/embedding budget."""
+    return [
+        pname for (pname,) in
+        db.query(models.Product.product_name)
+        .filter(models.Product.page_id == page_id)
+        .all()
+    ]
+
+
+def list_for_page(
+    db: Session,
+    page_id: uuid.UUID,
+    offset: int = 0,
+    limit: int = 20,
+    only_ok: bool = False,
+) -> list[models.Product]:
+    """List products for a page, newest first. If only_ok, filter to
+    normalization_status == 'ok' (used by the page-owner view)."""
+    q = db.query(models.Product).filter(models.Product.page_id == page_id)
+    if only_ok:
+        q = q.filter(models.Product.normalization_status == "ok")
+    return q.order_by(models.Product.created_at.desc()).offset(offset).limit(limit).all()
+
+
+def list_all_for_page(db: Session, page_id: uuid.UUID) -> list[models.Product]:
+    """Return every product for a page (used by admin cost summary)."""
+    return (
+        db.query(models.Product)
+        .filter(models.Product.page_id == page_id)
+        .all()
+    )
+
+
+def list_distinct_categories_for_page(
+    db: Session, page_id: uuid.UUID
+) -> list[str | None]:
+    """Return each distinct category value present on a page's products.
+    Used by the bot's category-anchor detection to decide whether to filter."""
+    rows = (
+        db.query(models.Product.category)
+        .filter(models.Product.page_id == page_id)
+        .distinct()
+        .all()
+    )
+    return [cat for (cat,) in rows]
+
+
+def list_by_category_for_page(
+    db: Session,
+    page_id: uuid.UUID,
+    category: str,
+    limit: int = 6,
+) -> list[models.Product]:
+    """Return up to `limit` products in a specific category for a page,
+    highest-stock first (ties broken by id). Used by the bot's category
+    upsell when the exact-product search misses."""
+    return (
+        db.query(models.Product)
+        .filter(
+            models.Product.page_id == page_id,
+            models.Product.category == category,
+        )
+        .order_by(models.Product.stock.desc(), models.Product.id)
+        .limit(limit)
+        .all()
+    )
+
+
 def delete_with_upload_cleanup(db: Session, product_id: uuid.UUID, page_id: uuid.UUID) -> str | None:
     """Delete a product and its linked ProductUpload record. Returns product_name or None if not found."""
     product = get_by_id_for_page(db, product_id, page_id)

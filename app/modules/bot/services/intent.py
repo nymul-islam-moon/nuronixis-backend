@@ -29,10 +29,15 @@ import json
 from datetime import datetime, timedelta
 
 from app.integrations.openai_client import get_client
-from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 
 from app import models
+from app.modules.bot.repositories import (
+    cart_repo,
+    conversation_session_repo,
+    intent_cache_repo,
+    seed_phrase_repo,
+)
 from app.modules.catalog.services.search import cascade as search
 
 EMBEDDING_MODEL = "text-embedding-3-small"
@@ -238,13 +243,7 @@ async def classify_intent(db, text: str) -> dict:
     normalized = text.strip().lower()
 
     # ---- Stage -1: SEED TABLE fuzzy match (cheapest — no embedding/LLM call) ----
-    seed_similarity = func.similarity(models.SeedPhrase.phrase, normalized)
-    seed_match = (
-        db.query(models.SeedPhrase, seed_similarity.label("sim"))
-        .filter(seed_similarity > SEED_FUZZY_THRESHOLD)
-        .order_by(seed_similarity.desc())
-        .first()
-    )
+    seed_match = seed_phrase_repo.find_best_fuzzy_match(db, normalized, SEED_FUZZY_THRESHOLD)
     if seed_match:
         row, sim = seed_match
         _log("seed_table", row.intent, text)
@@ -256,11 +255,7 @@ async def classify_intent(db, text: str) -> dict:
         }
 
     # ---- Stage 0: exact normalized cache match (free) ----
-    exact_row = (
-        db.query(models.IntentCache)
-        .filter(models.IntentCache.query_text == normalized)
-        .first()
-    )
+    exact_row = intent_cache_repo.get_by_query_text(db, normalized)
     if exact_row:
         exact_row.hit_count = (exact_row.hit_count or 0) + 1
         exact_row.last_used_at = datetime.utcnow()
@@ -278,13 +273,7 @@ async def classify_intent(db, text: str) -> dict:
 
     # No vector index on IntentCache.query_embedding — same as products.embedding
     # elsewhere in this codebase, relies on sequential scan (table stays small).
-    distance = models.IntentCache.query_embedding.cosine_distance(query_vector)
-    candidate = (
-        db.query(models.IntentCache, distance.label("dist"))
-        .filter(models.IntentCache.intent != "product_search")
-        .order_by(distance.asc())
-        .first()
-    )
+    candidate = intent_cache_repo.find_closest_non_product(db, query_vector)
     if candidate:
         row, dist = candidate
         similarity = 1 - float(dist)
@@ -312,11 +301,7 @@ async def classify_intent(db, text: str) -> dict:
     # ---- Stage 1.5: UnrecognizedQuery early check (single-word garbage only, no LLM call) ----
     is_single_word = len(normalized.split()) == 1
     if is_single_word:
-        unrecognized_row = (
-            db.query(models.UnrecognizedQuery)
-            .filter(models.UnrecognizedQuery.query_text == normalized)
-            .first()
-        )
+        unrecognized_row = intent_cache_repo.get_unrecognized_by_query_text(db, normalized)
         if unrecognized_row:
             unrecognized_row.hit_count = (unrecognized_row.hit_count or 0) + 1
             unrecognized_row.last_seen_at = datetime.utcnow()
@@ -385,7 +370,7 @@ async def classify_intent(db, text: str) -> dict:
     if intent == "unrecognized":
         # Dedicated ignore table (Part 4), not IntentCache — same IntegrityError-safe
         # upsert pattern as IntentCache's insert below.
-        existing = db.query(models.UnrecognizedQuery).filter(models.UnrecognizedQuery.query_text == normalized).first()
+        existing = intent_cache_repo.get_unrecognized_by_query_text(db, normalized)
         if existing:
             existing.hit_count = (existing.hit_count or 0) + 1
             existing.last_seen_at = datetime.utcnow()
@@ -444,14 +429,7 @@ def get_or_update_session(db, psid: str, page_id, intent: str | None) -> dict:
     set to "en" — permanently, never re-evaluated or reset. Every other intent
     leaves it untouched. The (possibly just-written) value is returned so the
     caller can pick Bangla/English templates for every branch in one place."""
-    row = (
-        db.query(models.ConversationSession)
-        .filter(
-            models.ConversationSession.psid == psid,
-            models.ConversationSession.page_id == page_id,
-        )
-        .first()
-    )
+    row = conversation_session_repo.get_for_psid(db, psid, page_id)
     now = datetime.utcnow()
     is_new_session = not row or (now - row.last_message_at) > SESSION_TIMEOUT
 
@@ -468,7 +446,7 @@ def get_or_update_session(db, psid: str, page_id, intent: str | None) -> dict:
             last_intent=intent,
             preferred_language="en" if intent == "switch_to_english" else None,
         )
-        db.add(row)
+        conversation_session_repo.add(db, row)
     db.commit()
 
     return {"is_new_session": is_new_session, "preferred_language": row.preferred_language}
@@ -478,14 +456,7 @@ def get_preferred_language(db, psid: str, page_id) -> str | None:
     """Read-only lookup of a PSID's locked-in language preference, for callers
     that don't otherwise touch the session this turn (e.g. the attachment-
     redirect branch, which has no classified intent to record)."""
-    row = (
-        db.query(models.ConversationSession)
-        .filter(
-            models.ConversationSession.psid == psid,
-            models.ConversationSession.page_id == page_id,
-        )
-        .first()
-    )
+    row = conversation_session_repo.get_for_psid(db, psid, page_id)
     return row.preferred_language if row else None
 
 
@@ -495,14 +466,7 @@ def set_last_search_results(db, psid: str, page_id, products: list[dict]):
     back by try_resolve_followup() to answer "cheap"/"expensive"/"this one"
     style follow-ups without re-classifying or re-searching. Converts Decimal
     price fields to float so the list is JSONB-safe."""
-    row = (
-        db.query(models.ConversationSession)
-        .filter(
-            models.ConversationSession.psid == psid,
-            models.ConversationSession.page_id == page_id,
-        )
-        .first()
-    )
+    row = conversation_session_repo.get_for_psid(db, psid, page_id)
     if not row:
         return
 
@@ -529,14 +493,7 @@ async def try_resolve_followup(db, psid: str, page_id, text: str) -> dict | None
     (no DB table, no LLM call) — returns None whenever there's nothing to
     resolve against or the match is ambiguous, so the caller falls through to
     the normal cascade rather than risk a wrong guess."""
-    row = (
-        db.query(models.ConversationSession)
-        .filter(
-            models.ConversationSession.psid == psid,
-            models.ConversationSession.page_id == page_id,
-        )
-        .first()
-    )
+    row = conversation_session_repo.get_for_psid(db, psid, page_id)
     if not row or not row.last_search_results:
         return None
 
@@ -576,7 +533,7 @@ def cleanup_intent_cache(db):
     over CACHE_ROW_CAP. Never deletes rows younger than the age cutoff just to
     force the count down; if there aren't enough eligible old rows, it stops
     and warns instead."""
-    count = db.query(models.IntentCache).count()
+    count = intent_cache_repo.count(db)
     if count <= CACHE_ROW_CAP:
         print(f"[CACHE CLEANUP] {count} rows — under cap, no action", flush=True)
         return
@@ -585,19 +542,11 @@ def cleanup_intent_cache(db):
     removed = 0
 
     while count > CACHE_ROW_CAP:
-        batch_ids = [
-            row.id for row in (
-                db.query(models.IntentCache.id)
-                .filter(models.IntentCache.last_used_at < cutoff)
-                .order_by(models.IntentCache.hit_count.asc())
-                .limit(CACHE_CLEANUP_BATCH_SIZE)
-                .all()
-            )
-        ]
+        batch_ids = intent_cache_repo.list_stale_ids(db, cutoff, CACHE_CLEANUP_BATCH_SIZE)
         if not batch_ids:
             break
 
-        db.query(models.IntentCache).filter(models.IntentCache.id.in_(batch_ids)).delete(synchronize_session=False)
+        intent_cache_repo.delete_by_ids(db, batch_ids)
         db.commit()
         removed += len(batch_ids)
         count -= len(batch_ids)
@@ -617,12 +566,12 @@ def seed_static_phrases(db):
     container restart. Check-then-insert per phrase (SeedPhrase.phrase is
     unique), so re-running never creates duplicates."""
     for phrase, intent_label, reply in STATIC_SEED_PHRASES:
-        existing = db.query(models.SeedPhrase).filter(models.SeedPhrase.phrase == phrase).first()
+        existing = seed_phrase_repo.get_by_phrase(db, phrase)
         if not existing:
-            db.add(models.SeedPhrase(phrase=phrase, intent=intent_label, reply=reply))
+            seed_phrase_repo.add(db, models.SeedPhrase(phrase=phrase, intent=intent_label, reply=reply))
     db.commit()
 
-    count = db.query(models.SeedPhrase).count()
+    count = seed_phrase_repo.count(db)
     print(f"[SEED] Static phrases seeded/verified: {count} rows", flush=True)
 
 
@@ -630,35 +579,12 @@ def seed_static_phrases(db):
 def cleanup_expired_carts(db):
     """Remove carts where last_item_added_at is more than 12 hours in the past.
     Hard delete cart + all its items. Runs periodically (see main.py's scheduler)."""
-    from sqlalchemy import text
-
-    # Use raw SQL to avoid ORM state issues with mixed bulk/ORM deletes
-    cutoff = func.now() - timedelta(hours=12)
-
-    # Count expired carts before deletion
-    expired_count = db.query(func.count(models.Cart.id)).filter(
-        models.Cart.last_item_added_at < cutoff
-    ).scalar()
+    expired_count = cart_repo.count_expired(db, older_than_hours=12)
 
     if not expired_count:
         print(f"[CART CLEANUP] No expired carts found", flush=True)
         return
 
-    # Delete CartItems that reference expired carts
-    db.execute(text("""
-        DELETE FROM cart_items
-        WHERE cart_id IN (
-            SELECT id FROM carts
-            WHERE last_item_added_at < NOW() - INTERVAL '12 hours'
-        )
-    """))
-
-    # Delete expired Carts
-    db.execute(text("""
-        DELETE FROM carts
-        WHERE last_item_added_at < NOW() - INTERVAL '12 hours'
-    """))
-
-    db.commit()
+    cart_repo.delete_expired(db, older_than_hours=12)
 
     print(f"[CART CLEANUP] Removed {expired_count} expired carts", flush=True)

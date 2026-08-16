@@ -1,0 +1,219 @@
+"""Meta webhook routes — GET /webhook (verify), POST /webhook (receive),
+plus dev + admin helpers around the same bot ingest path."""
+import os
+import json
+import uuid
+from datetime import datetime
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException, status, Request, Query, BackgroundTasks
+from fastapi.responses import PlainTextResponse
+from sqlalchemy.orm import Session
+
+from app import models
+from app.core.database import get_db
+from app.core.api_response import ok
+from app.core.logger import webhook_logger, error_logger
+from app.integrations.meta_graph import valid_webhook_signature
+from app.modules.bot.services import recent_messages
+from app.modules.bot.services.messenger import process_messaging_event
+from app.modules.bot.services.webhook_service import (
+    process_webhook_payload,
+    WebhookProcessingError,
+)
+from app.modules.bot.repositories import webhook_event_repo
+from app.modules.pages.services import page_service
+
+
+router = APIRouter(tags=["webhook"])
+
+
+# ── Meta webhook activation ────────────────────────────────────────────────
+
+@router.get("/webhook")
+def webhook_verify(
+    hub_mode: str = Query(None, alias="hub.mode"),
+    hub_verify_token: str = Query(None, alias="hub.verify_token"),
+    hub_challenge: str = Query(None, alias="hub.challenge"),
+):
+    """Meta calls this once to activate the webhook; echo the challenge if
+    the verify token matches the app's token in .env."""
+    if hub_mode == "subscribe" and hub_verify_token == os.getenv("META_WEBHOOK_VERIFY_TOKEN"):
+        return PlainTextResponse(hub_challenge or "")
+    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Webhook verification failed")
+
+
+# ── Meta webhook ingest ────────────────────────────────────────────────────
+
+@router.post("/webhook")
+async def webhook_receive(
+    request: Request,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+):
+    raw = await request.body()
+    signature_header = request.headers.get("X-Hub-Signature-256", "")
+    signature_valid = valid_webhook_signature(raw, signature_header, os.getenv("META_APP_SECRET"))
+
+    webhook_logger.info(
+        f"Webhook received: size={len(raw)} bytes, signature_valid={signature_valid}"
+    )
+
+    try:
+        results = process_webhook_payload(db, raw, signature_valid)
+
+        webhook_logger.info(
+            f"Webhook processing complete: "
+            f"total={results['total_events']} "
+            f"processed={results['processed_events']} "
+            f"failed={results['failed_events']}"
+        )
+
+        # Queue message processing in background
+        try:
+            data = json.loads(raw or b"{}")
+            if data.get("object") == "page":
+                for entry in data.get("entry", []):
+                    page_id = str(entry.get("id"))
+                    for event in entry.get("messaging", []):
+                        sender = (event.get("sender") or {}).get("id")
+                        message = event.get("message") or {}
+                        text = message.get("text")
+
+                        if sender and text is not None and not message.get("is_echo"):
+                            recent_messages.add({
+                                "page_id": page_id,
+                                "from_psid": sender,
+                                "text": text,
+                                "mid": message.get("mid"),
+                                "received_at": datetime.utcnow().isoformat() + "Z",
+                            })
+                            background_tasks.add_task(process_messaging_event, event, page_id)
+                            webhook_logger.debug(
+                                f"Queued message processing: page={page_id} sender={sender}"
+                            )
+        except Exception as e:
+            error_logger.error(f"Error queueing message processing: {str(e)}", exc_info=True)
+
+        return {"status": "ok", "processed": results["processed_events"]}
+
+    except WebhookProcessingError as e:
+        webhook_logger.warning(f"Webhook processing error: {e.message} ({e.error_code})")
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=e.message)
+    except Exception as e:
+        error_logger.error(f"Unexpected webhook error: {str(e)}", exc_info=True)
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Webhook processing failed")
+
+
+# ── Dev-only test injector ────────────────────────────────────────────────
+
+@router.post("/webhook/test-message")
+def webhook_test_message(
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    page_id: str = Query(...),
+    psid: str = Query(...),
+    text: str = Query(...),
+):
+    """Development endpoint to simulate webhook messages without Meta.
+
+    Usage: POST /webhook/test-message?page_id=12345&psid=67890&text=hello
+    """
+    if not os.getenv("DEV_MODE"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Dev endpoint not enabled")
+
+    webhook_logger.info(f"Test message: page_id={page_id} psid={psid} text={text[:50]}")
+
+    try:
+        page = page_service.get_page_by_meta_id(db, page_id)
+        if not page:
+            webhook_logger.warning(f"Page {page_id} not found")
+            raise HTTPException(status_code=404, detail=f"Page {page_id} not found")
+
+        event = {
+            "sender": {"id": psid},
+            "message": {"text": text, "mid": f"test_{uuid.uuid4()}"},
+        }
+
+        recent_messages.add({
+            "page_id": page_id,
+            "from_psid": psid,
+            "text": text,
+            "mid": event["message"]["mid"],
+            "received_at": datetime.utcnow().isoformat() + "Z",
+        })
+
+        background_tasks.add_task(process_messaging_event, event, page_id)
+        webhook_logger.info("Test message queued successfully")
+
+        return ok({"message_id": event["message"]["mid"]}, "Test message queued")
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        error_logger.error(f"Test message error: {str(e)}", exc_info=True)
+        raise HTTPException(status_code=500, detail="Failed to queue test message")
+
+
+# ── Recent-messages inspector ──────────────────────────────────────────────
+
+@router.get("/webhook/messages")
+def get_recent_messages(limit: int = Query(200)):
+    """View recent messages received via webhook."""
+    webhook_logger.debug(f"Fetching recent messages (limit={limit})")
+    return ok(
+        {
+            "messages": recent_messages.list_recent(limit),
+            "count": recent_messages.count(),
+        },
+        "Recent messages retrieved",
+    )
+
+
+# ── Admin: audit event history ─────────────────────────────────────────────
+
+@router.get("/admin/webhook/events")
+def get_webhook_events(
+    page_id: Optional[str] = Query(None),
+    status_filter: Optional[str] = Query(None),
+    limit: int = Query(50),
+    offset: int = Query(0),
+    db: Session = Depends(get_db),
+):
+    """Admin endpoint to view webhook event history."""
+    webhook_logger.info(f"Fetching webhook events: page_id={page_id} status={status_filter}")
+
+    try:
+        events, total = webhook_event_repo.list_paginated(
+            db, page_id=page_id, status_filter=status_filter,
+            offset=offset, limit=limit,
+        )
+        return ok(
+            {
+                "events": [
+                    {
+                        "id": str(e.id),
+                        "page_id": e.page_id,
+                        "event_type": e.event_type,
+                        "sender_psid": e.sender_psid,
+                        "message_text": e.message_text,
+                        "status": e.status,
+                        "signature_valid": e.signature_valid,
+                        "error_message": e.error_message,
+                        "created_at": e.created_at.isoformat() if e.created_at else None,
+                        "processed_at": e.processed_at.isoformat() if e.processed_at else None,
+                    }
+                    for e in events
+                ],
+                "pagination": {
+                    "total": total,
+                    "offset": offset,
+                    "limit": limit,
+                    "has_next": (offset + limit) < total,
+                },
+            },
+            "Webhook events retrieved",
+        )
+    except Exception as e:
+        error_logger.error(f"Error fetching webhook events: {str(e)}", exc_info=True)
+        raise HTTPException(status_code=500, detail="Failed to fetch webhook events")

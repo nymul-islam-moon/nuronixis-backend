@@ -11,7 +11,7 @@ from app.core.auth import get_current_page
 from app import models
 from app.core.api_response import ok
 from app.modules.catalog.repositories import product_repo
-from app.modules.catalog.services import job_tracker_service
+from app.modules.catalog.services import job_tracker_service, product_service
 from pydantic import BaseModel, model_validator
 from typing import Optional
 from decimal import Decimal
@@ -51,10 +51,9 @@ def list_my_products(offset: int = 0, limit: int = 20,
                      page: models.Page = Depends(get_current_page),
                      db: Session = Depends(get_db)):
     """Page operator views their own products (costs are hidden)."""
-    products = db.query(models.Product).filter(
-        models.Product.page_id == page.id,
-        models.Product.normalization_status == "ok"
-    ).order_by(models.Product.created_at.desc()).offset(offset).limit(limit).all()
+    products = product_service.list_page_products(
+        db, page.id, offset=offset, limit=limit, only_ok=True
+    )
 
     return ok(
         [ProductResponse.model_validate(p) for p in products],
@@ -66,10 +65,7 @@ def list_my_products(offset: int = 0, limit: int = 20,
 def get_product(product_id: uuid.UUID, page: models.Page = Depends(get_current_page),
                 db: Session = Depends(get_db)):
     """Page operator views product details (costs hidden)."""
-    product = db.query(models.Product).filter(
-        models.Product.id == product_id,
-        models.Product.page_id == page.id
-    ).first()
+    product = product_service.get_page_product(db, product_id, page.id)
 
     if not product:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
@@ -110,10 +106,7 @@ def delete_product(product_id: uuid.UUID,
                    page: models.Page = Depends(get_current_page),
                    db: Session = Depends(get_db)):
     """Delete a live product. Runs as a background job and cleans up the linked upload record."""
-    product = db.query(models.Product).filter(
-        models.Product.id == product_id,
-        models.Product.page_id == page.id,
-    ).first()
+    product = product_service.get_page_product(db, product_id, page.id)
     if not product:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
 

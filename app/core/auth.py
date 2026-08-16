@@ -77,8 +77,11 @@ def get_current_admin(
     credentials: HTTPAuthorizationCredentials = Depends(admin_scheme),
     db: Session = Depends(get_db),
 ) -> models.Admin:
+    # Lazy import to avoid a boot-time cycle between core.auth and the modules
+    # that themselves import core.auth for their route dependencies.
+    from app.modules.admin.services import admin_service
     payload = _payload_from_credentials(credentials, "admin")
-    admin = db.query(models.Admin).filter(models.Admin.email == payload.get("email")).first()
+    admin = admin_service.get_admin_by_email(db, payload.get("email"))
     if not admin:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Admin not found")
     return admin
@@ -88,6 +91,7 @@ def get_current_page(
     token: HTTPAuthorizationCredentials = Depends(page_scheme),
     db: Session = Depends(get_db),
 ) -> models.Page:
+    from app.modules.pages.services import page_service
     payload = _payload_from_credentials(token, "page")
     raw_page_id = payload.get("page_id")
     if not raw_page_id:
@@ -96,7 +100,7 @@ def get_current_page(
         page_uuid = uuid.UUID(str(raw_page_id))
     except (ValueError, TypeError):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
-    page = db.query(models.Page).filter(models.Page.id == page_uuid).first()
+    page = page_service.get_page(db, page_uuid)
     if not page:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Page not found")
     return page

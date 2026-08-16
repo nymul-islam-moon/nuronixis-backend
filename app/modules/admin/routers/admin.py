@@ -91,8 +91,7 @@ def connect_page_meta(page_id: uuid.UUID, data: schemas.PageMetaConnect,
 
 @router.get("/pages")
 def list_pages(admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
-    from app.modules.pages.repositories import page_repo
-    pages = page_repo.list_all(db)
+    pages = page_service.list_pages(db)
     items = [
         {
             "id": p.id,
@@ -121,8 +120,7 @@ def verify_page_meta(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
     """Diagnostic — call Meta Graph with this page's stored credentials to check
     whether its connection is still healthy. Used when a customer reports their
     page isn't responding. Read-only, does not update the page row."""
-    from app.modules.pages.repositories import page_repo
-    p = page_repo.get_by_id(db, page_id)
+    p = page_service.get_page(db, page_id)
     if not p:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
     if not p.is_meta_connected or not p.meta_page_access_token:
@@ -148,8 +146,7 @@ def page_token_info(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
                     db: Session = Depends(get_db)):
     """Read-only: inspect the stored Meta access token via Meta's debug_token API.
     Returns token type, validity, and whether it is permanent (never-expiring)."""
-    from app.modules.pages.repositories import page_repo
-    p = page_repo.get_by_id(db, page_id)
+    p = page_service.get_page(db, page_id)
     if not p:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
     if not p.is_meta_connected or not p.meta_page_access_token:
@@ -161,12 +158,11 @@ def page_token_info(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
 
 @router.get("/pages/{page_id}")
 def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
-    from app.modules.pages.repositories import page_repo
-    from app.modules.catalog.repositories import product_repo
-    p = page_repo.get_by_id(db, page_id)
+    from app.modules.catalog.services import product_service
+    p = page_service.get_page(db, page_id)
     if not p:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
-    products_count = product_repo.count_for_page(db, p.id)
+    products_count = product_service.count_products_for_page(db, p.id)
     return ok(
         {
             "id": p.id,
@@ -211,13 +207,7 @@ def toggle_page_llm(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
 
     Admin can enable or disable LLM for this page.
     """
-    page = db.query(models.Page).filter(models.Page.id == page_id).first()
-    if not page:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
-
-    page.llm_enabled = not page.llm_enabled
-    db.commit()
-    db.refresh(page)
+    page = page_service.toggle_llm(db, page_id)
 
     status_text = "enabled" if page.llm_enabled else "disabled"
     return ok(

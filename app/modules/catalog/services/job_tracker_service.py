@@ -5,6 +5,7 @@ from datetime import datetime
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 from app import models
+from app.modules.catalog.repositories import job_tracker_repo
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +37,7 @@ def create_job(db: Session, job_type: str, page_id: uuid.UUID, upload_ids: list,
 
 def get_job(db: Session, job_id: uuid.UUID) -> models.JobTracker:
     """Get job by ID."""
-    return db.query(models.JobTracker).filter(models.JobTracker.id == job_id).first()
+    return job_tracker_repo.get_by_id(db, job_id)
 
 
 def update_item_status(db: Session, job_id: uuid.UUID, upload_id: str, status: str, message: str = ""):
@@ -44,7 +45,7 @@ def update_item_status(db: Session, job_id: uuid.UUID, upload_id: str, status: s
     print(f"[UPDATE_ITEM_STATUS] Updating {upload_id} to {status}", flush=True)
     logger.info(f"[UPDATE_ITEM_STATUS] Updating {upload_id} to {status}")
 
-    job = db.query(models.JobTracker).filter(models.JobTracker.id == job_id).first()
+    job = job_tracker_repo.get_by_id(db, job_id)
     if not job:
         print(f"[UPDATE_ITEM_STATUS] Job {job_id} not found", flush=True)
         logger.warning(f"[UPDATE_ITEM_STATUS] Job {job_id} not found")
@@ -106,7 +107,14 @@ def mark_job_failed(db: Session, job_id: uuid.UUID, error_message: str):
 
 def get_latest_job_for_page(db: Session, page_id: uuid.UUID, job_type: str) -> models.JobTracker:
     """Get the most recent job for a page."""
-    return db.query(models.JobTracker).filter(
-        models.JobTracker.page_id == page_id,
-        models.JobTracker.job_type == job_type
-    ).order_by(models.JobTracker.created_at.desc()).first()
+    return job_tracker_repo.get_latest_for_page(db, page_id, job_type)
+
+
+def list_active_jobs(db: Session, page_id: uuid.UUID | None = None, limit: int = 10) -> list[models.JobTracker]:
+    """List pending/processing jobs, optionally scoped to a page."""
+    return job_tracker_repo.list_active(db, page_id=page_id, limit=limit)
+
+
+def delete_job(db: Session, job: models.JobTracker) -> None:
+    """Hard-delete a job record (only used for cleanup after dismiss)."""
+    job_tracker_repo.delete(db, job)

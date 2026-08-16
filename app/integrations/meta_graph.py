@@ -17,6 +17,39 @@ def _meta_error_message(resp) -> str:
         return f"HTTP {resp.status_code}"
 
 
+def send_text_from_page(page_id: str, access_token: str, recipient_psid: str, text: str) -> dict:
+    """Send a text message from a page to a person via the Send API.
+    Uses messaging_type RESPONSE (valid within the 24-hour window).
+    Raises HTTPException on transport / API failure so routers can propagate."""
+    url = f"https://graph.facebook.com/v25.0/{page_id}/messages"
+    payload = {
+        "recipient": {"id": recipient_psid},
+        "messaging_type": "RESPONSE",
+        "message": {"text": text},
+    }
+    try:
+        with httpx.Client(timeout=15) as client:
+            resp = client.post(url, params={"access_token": access_token}, json=payload)
+    except Exception as e:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY,
+                            detail=f"Could not reach Meta (Facebook). ({e})")
+    if resp.status_code != 200:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail=f"Could not send the message — {_meta_error_message(resp)}")
+    return resp.json()
+
+
+def valid_webhook_signature(raw: bytes, signature_header: str, app_secret: str) -> bool:
+    """HMAC-SHA256 verification for Meta webhook payloads."""
+    import hmac
+    import hashlib
+    if not app_secret or not signature_header or not signature_header.startswith("sha256="):
+        return False
+    expected = hmac.new(app_secret.encode(), raw, hashlib.sha256).hexdigest()
+    provided = signature_header.split("=", 1)[1]
+    return hmac.compare_digest(expected, provided)
+
+
 def fetch_meta_page(access_token: str, page_id: str = None) -> dict:
     """Verify the page connection and return its info (id, name, ...).
 

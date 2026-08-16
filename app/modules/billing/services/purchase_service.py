@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 from app import models
-from app.modules.pages.repositories import page_repo
+from app.modules.pages.services import page_service
 from app.modules.billing.repositories import (
     page_account_repo, purchase_repo,
     server_tier_repo, product_pack_repo, message_pack_repo,
@@ -20,10 +20,7 @@ logger = logging.getLogger(__name__)
 
 
 def _get_page_or_404(db: Session, page_id: uuid.UUID) -> models.Page:
-    p = page_repo.get_by_id(db, page_id)
-    if not p:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
-    return p
+    return page_service.get_page_or_404(db, page_id)
 
 
 def record_purchase(db: Session, page_id: uuid.UUID, data: PurchaseCreate) -> models.Purchase:

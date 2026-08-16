@@ -46,6 +46,28 @@ def get_pending_approval(db: Session, offset: int = 0, limit: int = 20) -> list[
     ).order_by(models.ProductUpload.created_at.asc()).offset(offset).limit(limit).all()
 
 
+def list_awaiting_review(
+    db: Session, offset: int = 0, limit: int = 20
+) -> list[models.ProductUpload]:
+    """List uploads in submitted_for_review or under_review status —
+    what admin sees in the pending queue."""
+    from sqlalchemy import and_
+    return (
+        db.query(models.ProductUpload)
+        .filter(
+            and_(
+                models.ProductUpload.submission_status.in_(
+                    ["submitted_for_review", "under_review"]
+                ),
+            )
+        )
+        .order_by(models.ProductUpload.created_at.desc())
+        .offset(offset)
+        .limit(limit)
+        .all()
+    )
+
+
 def update_validation(db: Session, upload_id: uuid.UUID, is_valid: bool, errors: list) -> models.ProductUpload:
     upload = get_by_id(db, upload_id)
     if upload:
