@@ -83,6 +83,10 @@ class PagePasswordResetConfirm(BaseModel):
     new_password: str
 
 
+class TokenRefreshRequest(BaseModel):
+    refresh_token: str
+
+
 # BusinessProfile — flattened schemas moved below; see BusinessInfoUpdate/BusinessInfoResponse
 
 
