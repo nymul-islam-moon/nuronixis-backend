@@ -119,6 +119,16 @@ def delete_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
     return ok(result.get("cascade"), result.get("message", "Page deleted."))
 
 
+@router.get("/pages/{page_id}/webhook-health")
+def page_webhook_health(page_id: uuid.UUID,
+                        admin: models.Admin = Depends(_ADMIN),
+                        db: Session = Depends(get_db)):
+    """S4.M2 — is the page currently subscribed to Meta's 'messages' webhook?
+    Returns status in {healthy, missing_messages_field, not_subscribed,
+    not_connected, error} + the raw subscribed_apps list for inspection."""
+    return ok(page_service.webhook_health(db, page_id), "Webhook health checked.")
+
+
 @router.post("/pages/{page_id}/reset-password")
 def admin_reset_page_password(page_id: uuid.UUID,
                               admin: models.Admin = Depends(_ADMIN),
