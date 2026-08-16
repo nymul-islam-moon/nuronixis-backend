@@ -38,7 +38,7 @@ Single source of truth. Supersedes `project-blueprint.md` and folds in the learn
 
 ### Currently active
 - **Full-plan batch execution** (user directive Aug 2026): implementing remaining S2–S18 milestones back-to-back without per-milestone user testing. User will smoke-test at the end and open `fix/<slug>` branches for any regressions. S1 verification deferred into the end-of-batch smoke test.
-- **S2 complete + S3 complete + S4.M1–M3 shipped** (2026-08-16). Next milestone: **S4.M4 — Meta 24-hour messaging window compliance check** (M-sized). S1 verification still deferred until user's end-of-batch smoke test.
+- **S2 complete + S3 complete + S4.M1–M4 shipped** (2026-08-16). Next milestone: **S4.M5 — Meta platform-policy audit + App Review submission package** (L-sized, mostly manual/admin). S1 verification still deferred until user's end-of-batch smoke test.
 
 ### Completed milestones
 
@@ -62,6 +62,7 @@ Single source of truth. Supersedes `project-blueprint.md` and folds in the learn
 | S4.M1 | Reconnect Meta flow (expired access token) — frontend-only. Admin can re-run the connect flow on an already-connected page to replace stored credentials. Row kebab menu adds a "Reconnect Meta" action for is_meta_connected pages; ConnectMetaModal swaps its title / subtitle / submit label based on `page.is_meta_connected`. Backend endpoint is idempotent (already re-runs verify + re-subscribes webhook), so no server change needed. | 2026-08-16 | `feature/S4.M1-meta-reconnect` |
 | S4.M2 | Webhook subscription health-check — `GET /api/admin/pages/{id}/webhook-health` calls Meta's `/{page_id}/subscribed_apps` and returns status ∈ {healthy, missing_messages_field, not_subscribed, not_connected, error} + the raw subscribed_fields list. Frontend: "Check Webhook Health" kebab action on Meta-connected pages, alert-based status readout (diagnostic-only, doesn't need a full modal). | 2026-08-16 | `feature/S4.M2-webhook-health-check` |
 | S4.M3 | Meta webhook signature enforcement — bad or missing `X-Hub-Signature-256` → 401 (was 403 through the generic error handler). SignatureValidationError now caught separately in the router. DEV_MODE=1 with an empty META_APP_SECRET bypasses the check (warning logged) so local admins can hit the endpoint without a real app secret; prod always has META_APP_SECRET set, so the bypass condition can't fire there. | 2026-08-16 | `feature/S4.M3-webhook-signature` |
+| S4.M4 | Meta 24-hour messaging window enforcement — `POST /api/page/messages` blocks freeform sends when the customer hasn't messaged the page in the last 24 h. Uses `ConversationSession.last_message_at` (already updated on every inbound message, never on outbound), no schema change. Message-tag sender relaxation lands with S4.M7. | 2026-08-16 | `feature/S4.M4-meta-24h-window` |
 
 ### Completed docs / chore
 
