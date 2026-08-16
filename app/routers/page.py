@@ -11,7 +11,7 @@ import random
 from decimal import Decimal
 from datetime import datetime, timedelta
 from typing import Optional
-from app.system_log import system_log  # SYSTEM_LOG
+from app.shared.system_log import system_log  # SYSTEM_LOG
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Query, status
 from sqlalchemy import func, case

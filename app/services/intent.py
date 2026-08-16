@@ -221,7 +221,7 @@ def _light_clean_query(text: str) -> str:
 
 
 def _embed(text: str) -> list[float]:
-    from app import convo_log
+    from app.shared import convo_log
     client = get_client()
     response = client.embeddings.create(model=EMBEDDING_MODEL, input=[text], dimensions=EMBEDDING_DIM)
     usage = getattr(response, "usage", None)
@@ -356,7 +356,7 @@ async def classify_intent(db, text: str) -> dict:
             ],
             temperature=0.2,
         )
-        from app import convo_log
+        from app.shared import convo_log
         usage = getattr(response, "usage", None)
         if usage is not None:
             convo_log.record_llm("gpt-4o", getattr(usage, "prompt_tokens", 0), getattr(usage, "completion_tokens", 0))

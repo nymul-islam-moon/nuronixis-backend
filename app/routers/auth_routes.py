@@ -11,7 +11,7 @@ from app.core.database import get_db
 from app.services_admin import auth_service
 from app.repositories import page_operator_repo
 from app.core.api_response import ok
-from app.system_log import system_log
+from app.shared.system_log import system_log
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 

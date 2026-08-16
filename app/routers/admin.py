@@ -11,7 +11,7 @@ import uuid
 import logging
 from typing import Optional
 from datetime import datetime, timedelta
-from app.system_log import system_log  # SYSTEM_LOG
+from app.shared.system_log import system_log  # SYSTEM_LOG
 
 import io
 import pandas as pd

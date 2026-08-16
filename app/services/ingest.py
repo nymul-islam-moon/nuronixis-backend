@@ -23,7 +23,7 @@ import pandas as pd
 from app.integrations.openai_client import get_client
 from app.core.database import SessionLocal
 from app import models
-from app.system_log import system_log
+from app.shared.system_log import system_log
 
 REQUIRED_FIELDS = ["product_name", "category", "price", "stock", "description", "post_link"]
 

@@ -13,7 +13,7 @@ from app.repositories import (
 )
 from app.schemas_admin import PurchaseCreate
 from app.services_admin.page_account_service import refresh_status
-from app.system_log import system_log
+from app.shared.system_log import system_log
 
 logger = logging.getLogger(__name__)
 

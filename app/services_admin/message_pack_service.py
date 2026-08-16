@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 from app import models
 from app.repositories import message_pack_repo
 from app.schemas_admin import MessagePackCreate, MessagePackUpdate
-from app.utils import codes
+from app.shared import codes
 
 
 def list_packs_paginated(db: Session, offset: int, limit: int,

@@ -10,7 +10,8 @@ from sqlalchemy.exc import IntegrityError
 from app.integrations.openai_client import get_client
 
 from app.core.database import SessionLocal
-from app import models, convo_log
+from app import models
+from app.shared import convo_log
 from app.services import search, intent, orders, llm_activation_service
 from app.services.price_extractor import extract_price_constraints
 from app.services.business_types import build_description

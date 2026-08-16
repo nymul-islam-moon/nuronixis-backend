@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 from app import models
 from app.repositories import server_tier_repo
 from app.schemas_admin import ServerTierCreate, ServerTierUpdate
-from app.utils import codes
+from app.shared import codes
 
 
 def list_tiers_paginated(db: Session, offset: int, limit: int,

@@ -12,7 +12,7 @@ from app.schemas_admin import PurchaseCreate, PurchaseOut, PageAccountOut, CostL
 from app.services_admin import page_account_service, purchase_service
 from app.repositories import cost_log_repo
 from app.core.api_response import ApiResponse, ok, paginated
-from app.system_log import system_log
+from app.shared.system_log import system_log
 
 router = APIRouter(prefix="/api/admin/pages", tags=["admin:page-accounts"])
 _ADMIN = auth.get_current_admin
