@@ -37,7 +37,7 @@ Single source of truth. Supersedes `project-blueprint.md` and folds in the learn
 **Update rule (mandatory):** every merge to `develop` that closes a milestone or ships a fix records here in the same commit. This is the single source of truth for "what's done, what's next".
 
 ### Currently active
-- S1 verification pass — next up.
+- **S1** — Foundations & existing-state verification. Zero code changes; each sub-milestone (M1–M7) is a manual test of a shipped flow. Any failure spins a `fix/S1.M<num>-<slug>` branch.
 
 ### Completed milestones
 
