@@ -33,6 +33,11 @@ def get_page_by_username(db: Session, page_username: str) -> Optional[models.Pag
     return page_operator_repo.get_page_by_username(db, page_username)
 
 
+def get_page_by_meta_id(db: Session, meta_page_id: str) -> Optional[models.Page]:
+    """Bot webhook uses this to resolve incoming events to a page."""
+    return page_repo.get_by_meta_page_id(db, meta_page_id)
+
+
 def register_page(db: Session, data: schemas.PageCreate,
                   admin: models.Admin) -> dict:
     """Register a page without Meta or business profile. Meta is connected separately via connect_meta().

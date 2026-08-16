@@ -23,6 +23,8 @@ from app.modules.catalog.services.search import cascade as search
 from app.modules.customers.services import inventory
 from app.core.database import get_db
 from app.modules.bot.services.messenger import send_text_message
+from app.modules.bot.services import recent_messages
+from app.integrations.meta_graph import send_text_from_page
 from app.core.api_response import ApiResponse, ok, paginated
 from app.modules.pages.repositories import page_operator_repo
 
@@ -209,8 +211,7 @@ def update_business_info(
 # ==================== MESSAGES (in-memory) ====================
 @router.get("/messages")
 def list_messages(page: models.Page = Depends(auth.get_current_page)):
-    from app import main as _main  # avoid circular import at module load
-    mine = [m for m in _main.RECENT_MESSAGES if m["page_id"] == page.meta_page_id]
+    mine = recent_messages.list_for_meta_page(page.meta_page_id)
     return ok({"count": len(mine), "messages": list(reversed(mine))}, "Messages retrieved.")
 
 
@@ -219,8 +220,7 @@ def send_message(
     data: schemas.SendMessage,
     page: models.Page = Depends(auth.get_current_page),
 ):
-    from app import main as _main
-    result = _main.send_meta_message(page.meta_page_id, page.meta_page_access_token, data.recipient_psid, data.text)
+    result = send_text_from_page(page.meta_page_id, page.meta_page_access_token, data.recipient_psid, data.text)
     return ok({"sent_to": data.recipient_psid, "text": data.text, "meta_response": result}, "Message sent.")
 
 

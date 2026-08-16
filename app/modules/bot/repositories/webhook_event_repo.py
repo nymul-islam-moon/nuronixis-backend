@@ -1,0 +1,23 @@
+"""Repository for WebhookEvent — admin views this to audit inbound
+webhook traffic. Bot ingest writes events; admin router reads them."""
+from typing import Optional
+from sqlalchemy.orm import Session
+from app import models
+
+
+def list_paginated(
+    db: Session,
+    page_id: Optional[str] = None,
+    status_filter: Optional[str] = None,
+    offset: int = 0,
+    limit: int = 50,
+) -> tuple[list[models.WebhookEvent], int]:
+    """Return (events, total_count) filtered by page_id and status."""
+    q = db.query(models.WebhookEvent)
+    if page_id:
+        q = q.filter(models.WebhookEvent.page_id == page_id)
+    if status_filter:
+        q = q.filter(models.WebhookEvent.status == status_filter)
+    total = q.count()
+    events = q.order_by(models.WebhookEvent.created_at.desc()).offset(offset).limit(limit).all()
+    return events, total
