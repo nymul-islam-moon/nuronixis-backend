@@ -38,7 +38,7 @@ Single source of truth. Supersedes `project-blueprint.md` and folds in the learn
 
 ### Currently active
 - **Full-plan batch execution** (user directive Aug 2026): implementing remaining S2–S18 milestones back-to-back without per-milestone user testing. User will smoke-test at the end and open `fix/<slug>` branches for any regressions. S1 verification deferred into the end-of-batch smoke test.
-- **S2 complete + S3 complete + S4.M1–M4 shipped** (2026-08-16). Next milestone: **S4.M5 — Meta platform-policy audit + App Review submission package** (L-sized, mostly manual/admin). S1 verification still deferred until user's end-of-batch smoke test.
+- **S2 complete + S3 complete + S4.M1–M4 shipped + S4.M5 audit-doc-shipped** (2026-08-16). Next milestone: **S4.M6 — Opt-in / opt-out tracking per (page, PSID)** (M-sized). S1 verification still deferred until user's end-of-batch smoke test.
 
 ### Completed milestones
 
@@ -63,6 +63,7 @@ Single source of truth. Supersedes `project-blueprint.md` and folds in the learn
 | S4.M2 | Webhook subscription health-check — `GET /api/admin/pages/{id}/webhook-health` calls Meta's `/{page_id}/subscribed_apps` and returns status ∈ {healthy, missing_messages_field, not_subscribed, not_connected, error} + the raw subscribed_fields list. Frontend: "Check Webhook Health" kebab action on Meta-connected pages, alert-based status readout (diagnostic-only, doesn't need a full modal). | 2026-08-16 | `feature/S4.M2-webhook-health-check` |
 | S4.M3 | Meta webhook signature enforcement — bad or missing `X-Hub-Signature-256` → 401 (was 403 through the generic error handler). SignatureValidationError now caught separately in the router. DEV_MODE=1 with an empty META_APP_SECRET bypasses the check (warning logged) so local admins can hit the endpoint without a real app secret; prod always has META_APP_SECRET set, so the bypass condition can't fire there. | 2026-08-16 | `feature/S4.M3-webhook-signature` |
 | S4.M4 | Meta 24-hour messaging window enforcement — `POST /api/page/messages` blocks freeform sends when the customer hasn't messaged the page in the last 24 h. Uses `ConversationSession.last_message_at` (already updated on every inbound message, never on outbound), no schema change. Message-tag sender relaxation lands with S4.M7. | 2026-08-16 | `feature/S4.M4-meta-24h-window` |
+| S4.M5 | Meta App Review submission prep — **partial-shipped**. Audit doc `docs/reports/meta-compliance-20260816.md` cross-references every Meta rule against the enforcing code (webhook signature / 24-h window / audit logs / credential handling) and lists the remaining gap items needed for a real submission (data-deletion + deauthorize callback endpoints, public privacy + TOS URLs, screencasts, business verification, actual submission filing). The manual steps need Meta account access and public URLs, so this milestone stays open with sign-off pending in section 5 of the doc. | 2026-08-16 | `feature/S4.M5-meta-app-review` |
 
 ### Completed docs / chore
 
