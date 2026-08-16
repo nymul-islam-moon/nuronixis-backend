@@ -22,11 +22,11 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db, SessionLocal
 from app.core.auth import get_current_admin
 from app import models, schemas
-from app.repositories import product_upload_repo
+from app.modules.catalog.repositories import product_upload_repo
 from app.core.api_response import ok
-from app.services import job_tracker_service
-from app.services.intelligent_batch_processor import split_into_optimal_batches
-from app.services.batch_enrichment_orchestrator import get_orchestrator
+from app.modules.catalog.services import job_tracker_service
+from app.modules.catalog.services.intelligent_batch_processor import split_into_optimal_batches
+from app.modules.catalog.services.batch_enrichment_orchestrator import get_orchestrator
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +42,7 @@ def list_pending_submissions(offset: int = 0, limit: int = 20, admin: models.Adm
     Includes estimated token counts and costs for each product.
     """
     from sqlalchemy import and_
-    from app.services.token_estimator import estimate_product_tokens
+    from app.modules.catalog.services.token_estimator import estimate_product_tokens
 
     submissions = db.query(models.ProductUpload).filter(
         and_(

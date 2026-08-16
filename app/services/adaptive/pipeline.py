@@ -24,7 +24,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.services.adaptive import classifier, embedder, normalizer
+from app.modules.catalog.services.search.adaptive import classifier, embedder, normalizer
 
 
 @dataclass

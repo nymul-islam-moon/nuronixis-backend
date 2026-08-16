@@ -10,8 +10,8 @@ from app.core.database import get_db
 from app.core.auth import get_current_page
 from app import models
 from app.core.api_response import ok
-from app.repositories import product_repo
-from app.services import job_tracker_service
+from app.modules.catalog.repositories import product_repo
+from app.modules.catalog.services import job_tracker_service
 from pydantic import BaseModel, model_validator
 from typing import Optional
 from decimal import Decimal

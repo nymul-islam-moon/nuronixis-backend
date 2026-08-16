@@ -8,7 +8,7 @@ from app import models
 from app.core import auth
 from app.core.database import get_db
 from app.schemas_admin import FailedProductOut
-from app.repositories import failed_product_repo
+from app.modules.catalog.repositories import failed_product_repo
 from app.core.api_response import ApiResponse, ok, paginated
 from app.shared.system_log import system_log
 

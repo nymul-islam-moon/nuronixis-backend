@@ -249,7 +249,7 @@ def _record_failed(db, page_id, upload_job_id, prepared_row, original_row, stage
     """Insert one row into failed_products so admin can review / delete later.
     Never raises — logging failures should not kill the pipeline."""
     try:
-        from app.repositories import failed_product_repo
+        from app.modules.catalog.repositories import failed_product_repo
         failed_product_repo.create(db, models.FailedProduct(
             page_id=page_id,
             upload_job_id=upload_job_id,
@@ -354,9 +354,9 @@ def process_upload(job_id: uuid.UUID, page_id, rows: list[dict], column_map: dic
         # bulk (one OpenAI call for all products under the token budget).
         # Cost logging keeps the same per-batch estimate/actual pattern the
         # old pipeline used so admin dashboards still line up.
-        from app.services.adaptive import pipeline as adaptive_pipeline
-        from app.services.adaptive.normalizer import LLM_MODEL as NORMALIZER_MODEL
-        from app.services.adaptive.embedder import EMBEDDING_MODEL as ADAPTIVE_EMBED_MODEL
+        from app.modules.catalog.services.search.adaptive import pipeline as adaptive_pipeline
+        from app.modules.catalog.services.search.adaptive.normalizer import LLM_MODEL as NORMALIZER_MODEL
+        from app.modules.catalog.services.search.adaptive.embedder import EMBEDDING_MODEL as ADAPTIVE_EMBED_MODEL
         # gpt-4o-mini pricing (per 1M tokens). If OpenAI moves prices we update here.
         MINI_INPUT_USD_PER_M = 0.15
         MINI_OUTPUT_USD_PER_M = 0.60

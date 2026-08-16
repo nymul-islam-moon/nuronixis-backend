@@ -10,7 +10,7 @@ from app.core.database import get_db
 from app.core.auth import get_current_admin
 from app import models, schemas
 from app.modules.pages.repositories import page_repo
-from app.repositories import product_repo
+from app.modules.catalog.repositories import product_repo
 from app.core.api_response import ok
 from pydantic import BaseModel
 from typing import Optional

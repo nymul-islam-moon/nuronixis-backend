@@ -19,7 +19,7 @@ from fastapi import APIRouter, Depends, HTTPException, status, Query, UploadFile
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
-from app.services import ingest
+from app.modules.catalog.services import ingest
 
 from app import models, schemas
 from app.core import auth

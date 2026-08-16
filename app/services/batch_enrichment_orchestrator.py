@@ -16,12 +16,12 @@ from decimal import Decimal
 
 from sqlalchemy.orm import Session
 from app import models
-from app.repositories import product_upload_repo, failed_product_repo
-from app.services import job_tracker_service
-from app.services.cost_calculator import calculate_actual_costs, get_cost_breakdown
-from app.services.error_classifier import ErrorType, ErrorStage, classify_error, get_error_details
-from app.services.job_queue_manager import JobQueueManager
-from app.services.product_upload_enrichment import enrich_product_upload
+from app.modules.catalog.repositories import product_upload_repo, failed_product_repo
+from app.modules.catalog.services import job_tracker_service
+from app.modules.catalog.services.cost_calculator import calculate_actual_costs, get_cost_breakdown
+from app.modules.catalog.services.error_classifier import ErrorType, ErrorStage, classify_error, get_error_details
+from app.modules.catalog.services.job_queue_manager import JobQueueManager
+from app.modules.catalog.services.product_upload_enrichment import enrich_product_upload
 
 logger = logging.getLogger(__name__)
 
@@ -254,7 +254,7 @@ class BatchEnrichmentOrchestrator:
         Returns:
             Product object if successful, None otherwise
         """
-        from app.services.product_upload_enrichment import enrich_product_upload
+        from app.modules.catalog.services.product_upload_enrichment import enrich_product_upload
 
         # Rate limit LLM call
         await self.queue_manager.acquire_llm_quota()

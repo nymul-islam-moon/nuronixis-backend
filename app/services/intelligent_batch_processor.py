@@ -6,7 +6,7 @@ Dynamically adjusts batch size based on token consumption to avoid:
 - Wasting API quota
 """
 import logging
-from app.services.token_estimator import estimate_product_tokens
+from app.modules.catalog.services.token_estimator import estimate_product_tokens
 
 logger = logging.getLogger(__name__)
 

@@ -71,7 +71,7 @@ def _system_prompt_tokens() -> int:
     if _SYSTEM_PROMPT_TOKENS is not None:
         return _SYSTEM_PROMPT_TOKENS
     try:
-        from app.services.adaptive.normalizer import _BASE_SYSTEM_PROMPT
+        from app.modules.catalog.services.search.adaptive.normalizer import _BASE_SYSTEM_PROMPT
         _SYSTEM_PROMPT_TOKENS = count_tokens(_BASE_SYSTEM_PROMPT)
     except Exception:
         _SYSTEM_PROMPT_TOKENS = 400  # safe fallback (adaptive prompt is smaller than the old merged one)

@@ -17,9 +17,9 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db, SessionLocal
 from app.core.auth import get_current_page
 from app import models, schemas
-from app.repositories import product_upload_repo
-from app.services_admin.product_upload_validation import validate_product_upload
-from app.services import job_tracker_service
+from app.modules.catalog.repositories import product_upload_repo
+from app.modules.catalog.services.product_upload_validation import validate_product_upload
+from app.modules.catalog.services import job_tracker_service
 from app.core.api_response import ok
 
 logger = logging.getLogger(__name__)

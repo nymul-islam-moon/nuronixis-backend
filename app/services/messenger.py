@@ -12,9 +12,10 @@ from app.integrations.openai_client import get_client
 from app.core.database import SessionLocal
 from app import models
 from app.shared import convo_log
-from app.services import search, intent, orders
+from app.modules.catalog.services.search import cascade as search
+from app.services import intent, orders
 from app.modules.pages.services import llm_activation_service
-from app.services.price_extractor import extract_price_constraints
+from app.modules.catalog.services.price_extractor import extract_price_constraints
 from app.modules.pages.services.business_types import build_description
 
 # Canned Bangla reply used when the LLM pre-flight gate blocks a page (LLM disabled,

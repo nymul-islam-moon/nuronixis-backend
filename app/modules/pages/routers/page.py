@@ -19,7 +19,8 @@ from sqlalchemy.orm import Session
 
 from app import models, schemas
 from app.core import auth, cache, rate_limiting
-from app.services import search, inventory
+from app.modules.catalog.services.search import cascade as search
+from app.services import inventory
 from app.core.database import get_db
 from app.services.messenger import send_text_message
 from app.core.api_response import ApiResponse, ok, paginated

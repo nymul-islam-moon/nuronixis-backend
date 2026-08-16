@@ -19,7 +19,7 @@ from fastapi import APIRouter, Depends, HTTPException, status, Query, UploadFile
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
-from app.services import ingest
+from app.modules.catalog.services import ingest
 
 from app import models, schemas
 from app.core import auth
@@ -162,7 +162,7 @@ def page_token_info(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
 @router.get("/pages/{page_id}")
 def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
     from app.modules.pages.repositories import page_repo
-    from app.repositories import product_repo
+    from app.modules.catalog.repositories import product_repo
     p = page_repo.get_by_id(db, page_id)
     if not p:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")

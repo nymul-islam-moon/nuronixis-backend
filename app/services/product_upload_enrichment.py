@@ -11,9 +11,9 @@ from decimal import Decimal
 from app.integrations.openai_client import get_client
 from sqlalchemy.orm import Session
 from app import models
-from app.repositories import product_upload_repo, failed_product_repo
+from app.modules.catalog.repositories import product_upload_repo, failed_product_repo
 from app.shared.cost_logger import log_cost
-from app.services.cost_calculator import calculate_actual_costs
+from app.modules.catalog.services.cost_calculator import calculate_actual_costs
 
 logger = logging.getLogger(__name__)
 
@@ -54,7 +54,7 @@ def enrich_product_upload(db: Session, upload_id, job_id: uuid.UUID = None) -> m
 
     def _update_progress(status_msg: str):
         if job_id:
-            from app.services import job_tracker_service
+            from app.modules.catalog.services import job_tracker_service
             job_tracker_service.update_item_status(db, job_id, str(upload_id), "processing", status_msg)
 
     try:
@@ -155,7 +155,7 @@ def enrich_product_upload(db: Session, upload_id, job_id: uuid.UUID = None) -> m
         )
 
         if job_id:
-            from app.services import job_tracker_service
+            from app.modules.catalog.services import job_tracker_service
             job_tracker_service.update_item_status(db, job_id, str(upload_id), "failed", str(e))
 
         return None

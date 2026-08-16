@@ -30,7 +30,7 @@ from typing import Any
 from app.integrations.openai_client import get_client
 from sqlalchemy import text as sql_text
 
-from app.services.adaptive.embedder import EMBEDDING_MODEL
+from app.modules.catalog.services.search.adaptive.embedder import EMBEDDING_MODEL
 
 # Score weights — start with these; tune from search analytics.
 W_IDENTITY = 0.30

@@ -22,8 +22,8 @@ from sqlalchemy import func
 from app import models
 from app.shared import convo_log
 from app.core import cache
-from app.services.adaptive import search as adaptive_search
-from app.services.adaptive import query_expansion
+from app.modules.catalog.services.search.adaptive import search as adaptive_search
+from app.modules.catalog.services.search.adaptive import query_expansion
 
 FUZZY_THRESHOLD = 0.35
 SEMANTIC_SIMILAR_THRESHOLD = 0.30

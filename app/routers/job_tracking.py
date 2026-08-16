@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.auth import get_current_page, get_current_admin, verify_token
 from app import models
-from app.services import job_tracker_service
+from app.modules.catalog.services import job_tracker_service
 
 logger = logging.getLogger(__name__)
 

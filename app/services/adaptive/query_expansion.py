@@ -77,7 +77,7 @@ def expand_query_cached(query: str) -> dict[str, Any]:
 
     # Import lazily to avoid circulars — ingest imports the adaptive
     # services and would loop if adaptive imported ingest at module load.
-    from app.services import ingest
+    from app.modules.catalog.services import ingest
 
     try:
         expansion = ingest.expand_query(query)
