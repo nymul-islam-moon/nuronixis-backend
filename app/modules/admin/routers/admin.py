@@ -119,6 +119,21 @@ def delete_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
     return ok(result.get("cascade"), result.get("message", "Page deleted."))
 
 
+@router.post("/pages/{page_id}/reset-password")
+def admin_reset_page_password(page_id: uuid.UUID,
+                              admin: models.Admin = Depends(_ADMIN),
+                              db: Session = Depends(get_db)):
+    """S2.M2 (pivoted) — admin generates a fresh password for a page,
+    invalidates every existing session, and gets the plaintext back ONCE
+    for manual delivery."""
+    result = page_service.admin_reset_page_password(db, page_id)
+    system_log("page_password_reset_admin", page_id=str(page_id),
+               page_username=result.get("page_username"),
+               new_session_epoch=result.get("session_epoch"),
+               by_admin=admin.email)
+    return ok(result, result.get("message", "Password reset."))
+
+
 @router.post("/pages/bulk")
 def bulk_page_action(payload: schemas.BulkPageAction,
                      admin: models.Admin = Depends(_ADMIN),

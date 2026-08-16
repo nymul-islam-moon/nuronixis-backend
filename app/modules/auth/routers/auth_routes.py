@@ -1,6 +1,9 @@
 """Authentication Routes - /api/auth/*
 
-Handles both admin and page operator login endpoints.
+Handles admin + page operator login and JWT refresh.
+Page password reset moved to the admin router (see admin.py:
+POST /api/admin/pages/{id}/reset-password) per the S2.M2 pivot — email
+flow removed, admin now generates + hands the new password over manually.
 """
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
@@ -20,6 +23,7 @@ def _issue_token_pair(payload: dict) -> dict:
     access = auth.create_access_token(payload)
     refresh, _, _ = auth.create_refresh_token(payload)
     return {"access_token": access, "refresh_token": refresh, "token_type": "bearer"}
+
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -47,29 +51,13 @@ def page_login(request: Request, credentials: schemas.PageLogin, db: Session = D
         system_log("page_login", result="fail", page_username=credentials.page_username, reason="bad_credentials")
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid username or password.")
     cache.clear_page_cache(str(page.id))
-    tokens = _issue_token_pair({"page_id": str(page.id), "type": "page"})
+    tokens = _issue_token_pair({
+        "page_id": str(page.id),
+        "type": "page",
+        "session_epoch": int(page.session_epoch or 0),
+    })
     system_log("page_login", result="success", page_id=str(page.id), page_username=page.page_username)
     return ok(tokens, "Login successful.")
-
-
-# ==================== PAGE OWNER PASSWORD RESET (S2.M2) ====================
-# Same LOGIN_RATE_LIMIT applied to forgot-password to prevent enumeration
-# probes; the endpoint intentionally returns the same message whether the
-# username exists or not.
-@router.post("/page/forgot-password")
-@limiter.limit(LOGIN_RATE_LIMIT)
-def page_forgot_password(request: Request, payload: schemas.PagePasswordResetRequest,
-                         db: Session = Depends(get_db)):
-    result = auth_service.request_page_password_reset(db, payload.page_username)
-    return ok(result, result.get("message", "Reset link generated."))
-
-
-@router.post("/page/reset-password")
-@limiter.limit(LOGIN_RATE_LIMIT)
-def page_reset_password(request: Request, payload: schemas.PagePasswordResetConfirm,
-                        db: Session = Depends(get_db)):
-    result = auth_service.confirm_page_password_reset(db, payload.token, payload.new_password)
-    return ok(result, result.get("message", "Password updated."))
 
 
 # ==================== TOKEN REFRESH (S2.M3) ====================
