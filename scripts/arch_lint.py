@@ -9,9 +9,10 @@ Enforces the four rules in `docs/cuebee_master_project_plan.md` section 2.5:
   3. No `openai` / `meta_graph.*` SDK imports outside `app/integrations/`.
   4. `app/main.py` only wires the app together — no business logic. Concretely:
      `main.py` may import `core.*`, `shared.*`, `integrations.*`,
-     `modules.*.routers`, `modules.bot.services.schedulers`, and `app.bootstrap`.
-     Any other `app.modules.*.services` / `app.modules.*.repositories` import
-     in main.py is a violation.
+     `modules.*.routers`, module `services.schedulers` files (currently
+     `modules.bot.services.schedulers` and `modules.billing.services.schedulers`),
+     and `app.bootstrap`. Any other `app.modules.*.services` /
+     `app.modules.*.repositories` import in main.py is a violation.
 
 Exit code:
   0 — no violations
@@ -180,11 +181,11 @@ def check_main_wiring(path: Path) -> list[str]:
         # Allow module routers (any modules.<X>.routers.*)
         if re.match(r"^app\.modules\.[A-Za-z_]+\.routers(?:\.|$)", module):
             continue
-        # Allow the bot schedulers helper — either as full dotted import or
-        # as `from app.modules.bot.services import schedulers`.
-        if module == "app.modules.bot.services.schedulers":
+        # Allow module `services.schedulers` helpers — either as full dotted
+        # import or as `from app.modules.<mod>.services import schedulers`.
+        if re.fullmatch(r"app\.modules\.[A-Za-z_]+\.services\.schedulers", module):
             continue
-        if module == "app.modules.bot.services" and re.fullmatch(
+        if re.fullmatch(r"app\.modules\.[A-Za-z_]+\.services", module) and re.fullmatch(
             r"schedulers(?:\s+as\s+\w+)?", imported
         ):
             continue

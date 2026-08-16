@@ -30,6 +30,7 @@ from app.modules.catalog.routers import (
 from app.modules.customers.routers import admin_inventory
 from app.modules.bot.routers import webhook as bot_webhook
 from app.modules.bot.services import schedulers
+from app.modules.billing.services import schedulers as billing_schedulers
 
 
 load_dotenv()
@@ -80,9 +81,7 @@ exception_handlers.register(app)
 @app.on_event("startup")
 async def _start_background_schedulers():
     schedulers.start_all()
-    # Message-balance / catalog-lifecycle daily cron will be added when
-    # page_accounts + purchases tables land — see blueprint section 7
-    # pending (daily status cron).
+    billing_schedulers.start_all()
 
 
 # ── Routers ───────────────────────────────────────────────────────────────
