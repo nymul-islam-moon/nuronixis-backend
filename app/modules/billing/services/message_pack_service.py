@@ -3,7 +3,7 @@ from typing import List, Optional, Tuple
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 from app import models
-from app.modules.billing.repositories import message_pack_repo
+from app.modules.billing.repositories import message_pack_repo, sku_price_history_repo
 from app.schemas_admin import MessagePackCreate, MessagePackUpdate
 from app.shared import codes
 
@@ -32,9 +32,19 @@ def create_pack(db: Session, data: MessagePackCreate) -> models.MessagePack:
     return message_pack_repo.create(db, models.MessagePack(code=code, **data.model_dump()))
 
 
-def update_pack(db: Session, pack_id: uuid.UUID, data: MessagePackUpdate) -> models.MessagePack:
+def update_pack(db: Session, pack_id: uuid.UUID, data: MessagePackUpdate,
+                changed_by_admin_id: Optional[uuid.UUID] = None) -> models.MessagePack:
     pack = get_pack(db, pack_id)
-    return message_pack_repo.update(db, pack, data.model_dump(exclude_unset=True))
+    changes = data.model_dump(exclude_unset=True)
+    old_price = pack.price_cents
+    updated = message_pack_repo.update(db, pack, changes)
+    if "price_cents" in changes and changes["price_cents"] != old_price:
+        sku_price_history_repo.record_change(
+            db, sku_type="message_pack", sku_id=updated.id, sku_code=updated.code,
+            old_price_cents=old_price, new_price_cents=updated.price_cents,
+            changed_by_admin_id=changed_by_admin_id,
+        )
+    return updated
 
 
 def delete_pack(db: Session, pack_id: uuid.UUID) -> None:
