@@ -229,23 +229,39 @@ def send_message(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Customer has opted out. You cannot send messages to this recipient.",
         )
-    # S4.M4 — Meta 24-hour messaging window. Only allow the send if the
-    # customer messaged this page in the last 24 h. Outside the window,
-    # Meta requires a message tag (see S4.M7); we block here until that
-    # tag classifier lands.
+    # S4.M4 — Meta 24-hour messaging window. Freeform text is only allowed
+    # inside 24 h. Outside 24 h, S4.M7 allows the send only if the caller
+    # supplies a valid Meta message tag (CONFIRMED_EVENT_UPDATE /
+    # POST_PURCHASE_UPDATE / ACCOUNT_UPDATE).
     from app.modules.bot.services import intent as bot_intent
-    if not bot_intent.is_within_24h_window(db, data.recipient_psid, page.id):
+    from app.integrations.meta_graph import VALID_MESSAGE_TAGS
+    within_window = bot_intent.is_within_24h_window(db, data.recipient_psid, page.id)
+    if not within_window and not data.message_tag:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=(
                 "Outside Meta's 24-hour messaging window for this customer. "
-                "You can only send freeform text within 24 h of the customer's "
-                "last message to your page. Wait for the customer to message "
-                "you first, or use a message-tag sender when that lands."
+                "Supply a valid message_tag (one of "
+                f"{sorted(VALID_MESSAGE_TAGS)}) to send anyway."
             ),
         )
-    result = send_text_from_page(page.meta_page_id, page.meta_page_access_token, data.recipient_psid, data.text)
-    return ok({"sent_to": data.recipient_psid, "text": data.text, "meta_response": result}, "Message sent.")
+    if data.message_tag and data.message_tag not in VALID_MESSAGE_TAGS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid message_tag '{data.message_tag}'. Must be one of {sorted(VALID_MESSAGE_TAGS)}.",
+        )
+    # Inside 24 h and no tag → RESPONSE (default).
+    # Inside 24 h and tag supplied → still use RESPONSE (tag ignored to
+    # save Meta from double-billing the tag against the merchant's quota).
+    tag_to_use = data.message_tag if not within_window else None
+    result = send_text_from_page(page.meta_page_id, page.meta_page_access_token,
+                                 data.recipient_psid, data.text, message_tag=tag_to_use)
+    return ok({
+        "sent_to": data.recipient_psid,
+        "text": data.text,
+        "message_tag": tag_to_use,
+        "meta_response": result,
+    }, "Message sent.")
 
 
 # ==================== CUSTOMER OPT-IN / OPT-OUT (S4.M6) ====================

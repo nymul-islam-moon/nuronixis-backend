@@ -96,6 +96,10 @@ class BulkProductAction(BaseModel):
 class SendMessage(BaseModel):
     recipient_psid: str   # the person's page-scoped id (from a received message)
     text: str
+    # S4.M7 — optional Meta message tag. Required when outside the 24-h
+    # window; ignored inside it. Allowed values: CONFIRMED_EVENT_UPDATE,
+    # POST_PURCHASE_UPDATE, ACCOUNT_UPDATE.
+    message_tag: Optional[str] = None
 
     @field_validator("recipient_psid", "text")
     @classmethod
