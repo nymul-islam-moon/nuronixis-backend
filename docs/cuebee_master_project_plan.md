@@ -38,7 +38,7 @@ Single source of truth. Supersedes `project-blueprint.md` and folds in the learn
 
 ### Currently active
 - **Full-plan batch execution** (user directive Aug 2026): implementing remaining S2–S18 milestones back-to-back without per-milestone user testing. User will smoke-test at the end and open `fix/<slug>` branches for any regressions. S1 verification deferred into the end-of-batch smoke test.
-- **S2 complete + S3.M1–M3 shipped** (2026-08-16). Next milestone: **S3.M4 — Admin llm-stats endpoint rename (`/admin/local-llm/*` → `/admin/llm/*`)**. S1 verification still deferred until user's end-of-batch smoke test.
+- **S2 complete + S3.M1–M4 shipped** (2026-08-16). Next milestone: **S3.M5 — LLM stats page (frontend for the S3.M4 endpoint)**. S1 verification still deferred until user's end-of-batch smoke test.
 
 ### Completed milestones
 
@@ -55,6 +55,7 @@ Single source of truth. Supersedes `project-blueprint.md` and folds in the learn
 | S3.M1 | Bulk actions on Pages — `POST /api/admin/pages/bulk {action, page_ids}` with per-id success/failure reporting. Supported actions: `delete` (cascades business_profile), `enable_llm`, `disable_llm`. Plan's "activate/deactivate" mapped to LLM toggles since there's no separate page-active column; noted for future divergence. Frontend: header + per-row checkboxes on the admin Pages table, sticky bulk-action bar with Enable/Disable/Delete + Clear, feedback banner shows "{X} succeeded, {Y} failed". | 2026-08-16 | `feature/S3.M1-admin-bulk-page-actions` |
 | S3.M2 | Bulk actions on Products — `POST /api/admin/products/bulk {action, product_ids}` mirroring the pages endpoint shape. Actions: `delete` (also cleans linked ProductUpload), `activate` (stock=1), `deactivate` (stock=0). Plan's activate/deactivate mapped through stock since there's no is_active column on the Product model; deferred to a later Admin milestone if a real hide-vs-delete distinction is needed. Frontend: replaced the existing stub bulk-delete handler in AdminProductsList with real API calls; added Activate / Deactivate buttons to the existing bulk bar. | 2026-08-16 | `feature/S3.M2-admin-bulk-product-actions` |
 | S3.M3 | CustomerProfile search across pages — `GET /api/admin/customers/search?q=…&offset=…&limit=…`. Case-insensitive substring match on PSID / name / phone / address. Each hit enriched with owning page display via a bulk lookup (no N+1). Admin-only. Frontend: new `/admin/customers` page (search box + results table with trust/bot pills + pagination); sidebar link "Customers" added after Activity Log. | 2026-08-16 | `feature/S3.M3-customer-profile-search` |
+| S3.M4 | Admin `/llm/stats` endpoint — `GET /api/admin/llm/stats` returns aggregate cache stats for both IntentCache (exact + embedding match) and UnrecognizedQuery: row count, cumulative hit_count, avg hits/entry, most recent activity. Single aggregation query per table (no N+1). Cross-module wiring goes admin_service → bot_intent.get_cache_stats → intent_cache_repo.stats (rule 2 clean). No dead `/admin/local-llm/*` routes needed removal — that family was retired with the "no local LLM" shift in S0. Frontend page ships in S3.M5. | 2026-08-16 | `feature/S3.M4-llm-stats-endpoint` |
 
 ### Completed docs / chore
 
