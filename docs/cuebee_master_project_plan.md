@@ -38,7 +38,7 @@ Single source of truth. Supersedes `project-blueprint.md` and folds in the learn
 
 ### Currently active
 - **Full-plan batch execution** (user directive Aug 2026): implementing remaining S2–S18 milestones back-to-back without per-milestone user testing. User will smoke-test at the end and open `fix/<slug>` branches for any regressions. S1 verification deferred into the end-of-batch smoke test.
-- **S2 complete + S3 complete + S4 complete (M5 partial-shipped, manual steps remain)** (2026-08-16). Next milestone: **S5.M1 — Auto-seed 12 reference SKU rows on fresh install** (S-sized). S1 verification still deferred until user's end-of-batch smoke test.
+- **S2 complete + S3 complete + S4 complete (M5 partial) + S5.M1 shipped** (2026-08-16). Next milestone: **S5.M2 — Historical SKU price change log** (M-sized, requires new table). S1 verification still deferred until user's end-of-batch smoke test.
 
 ### Completed milestones
 
@@ -66,6 +66,7 @@ Single source of truth. Supersedes `project-blueprint.md` and folds in the learn
 | S4.M5 | Meta App Review submission prep — **partial-shipped**. Audit doc `docs/reports/meta-compliance-20260816.md` cross-references every Meta rule against the enforcing code (webhook signature / 24-h window / audit logs / credential handling) and lists the remaining gap items needed for a real submission (data-deletion + deauthorize callback endpoints, public privacy + TOS URLs, screencasts, business verification, actual submission filing). The manual steps need Meta account access and public URLs, so this milestone stays open with sign-off pending in section 5 of the doc. | 2026-08-16 | `feature/S4.M5-meta-app-review` |
 | S4.M6 | Opt-in / opt-out tracking per (page, PSID). Two new columns on `customer_profiles`: `opted_in` (Boolean, NOT NULL, default True — first message is implicit opt-in) + `opted_out_at` (DateTime, nullable). **Requires DB reset**. Endpoints: `POST /api/page/customers/{psid}/opt-out` and `POST /api/page/customers/{psid}/opt-in` (page-owner auth). Materialise a shell profile if none exists so an opt-out for a never-messaged customer still sticks. Send-side gate: `POST /api/page/messages` now checks opt-in BEFORE the 24-h window. | 2026-08-16 | `feature/S4.M6-opt-in-tracking` |
 | S4.M7 | Meta message-tag classifier for outside-24h sends. `SendMessage.message_tag` optional; valid values: `CONFIRMED_EVENT_UPDATE`, `POST_PURCHASE_UPDATE`, `ACCOUNT_UPDATE` (constant `VALID_MESSAGE_TAGS` in `integrations/meta_graph`). Outside 24 h + no tag → 400. Outside 24 h + valid tag → allowed; `send_text_from_page` switches to `messaging_type=MESSAGE_TAG`. Inside 24 h + tag → tag ignored (avoid double-billing against tag quota). Opt-out check (S4.M6) still runs first. | 2026-08-16 | `feature/S4.M7-message-tag-classifier` |
+| S5.M1 | Auto-seed 12 reference SKU rows on fresh install. `bootstrap._seed_sku_rows()` inserts 4 ServerAccessTier (Basic / Growth / Pro / Enterprise), 4 ProductPack (50 / 200 / 1k / 5k), 4 MessagePack (Starter 5k / Growth 20k / Pro 100k / Enterprise 500k). Idempotent — inserts only when `code` doesn't already exist; admin edits after boot are preserved on restart. Prices are placeholder BDT-cents; admin edits via existing SKU UIs. | 2026-08-16 | `feature/S5.M1-sku-autoseed` |
 
 ### Completed docs / chore
 
