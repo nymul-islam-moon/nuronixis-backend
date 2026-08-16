@@ -24,10 +24,10 @@ from app.core.database import engine, get_db, Base, SessionLocal
 from app import models, schemas
 from app.core import auth, cache, rate_limiting
 from app.modules.catalog.services import ingest
-from app.services import intent
+from app.modules.bot.services import intent
 from app.modules.customers.services import inventory
 from app.core.api_response import ApiErrorResponse, ErrorDetail, ok
-from app.services.messenger import process_messaging_event
+from app.modules.bot.services.messenger import process_messaging_event
 from app.integrations.meta_graph import _meta_error_message
 from app.routers import admin_server_tier, admin_product_pack, admin_message_pack, admin_page_account
 from app.modules.catalog.routers import admin_failed_products, admin_adaptive, page_product_upload, admin_product_upload, admin_product_costs, page_products, job_tracking
@@ -351,7 +351,7 @@ def webhook_verify(
 @app.post("/webhook")
 async def webhook_receive(request: Request, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
     from app.core.logger import webhook_logger, error_logger
-    from app.services.webhook_service import process_webhook_payload, WebhookProcessingError
+    from app.modules.bot.services.webhook_service import process_webhook_payload, WebhookProcessingError
 
     raw = await request.body()
     signature_header = request.headers.get("X-Hub-Signature-256", "")

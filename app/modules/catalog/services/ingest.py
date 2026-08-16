@@ -274,7 +274,7 @@ def process_upload(job_id: uuid.UUID, page_id, rows: list[dict], column_map: dic
     routed to `failed_products` and the pipeline continues. Same for embeddings.
     """
     # Lazy imports to avoid circular dependency: ingest ← search ← intent ← ingest
-    from app.services import intent
+    from app.modules.bot.services import intent
     from app.shared.cost_logger import log_cost
     _upload_started_at = time.perf_counter()  # SYSTEM_LOG
     system_log("upload", stage="received", job_id=str(job_id), page_id=str(page_id),  # SYSTEM_LOG
