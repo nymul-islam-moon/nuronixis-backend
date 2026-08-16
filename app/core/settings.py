@@ -47,6 +47,9 @@ class Settings(BaseSettings):
     # --- LLM ---
     OPEN_AI_API_KEY: str | None = None
 
+    # --- Redis / ARQ (S7.M1 — async enrichment queue) ---
+    REDIS_URL: str = "redis://redis:6379/0"
+
     # --- Search / tuning ---
     HNSW_EF_SEARCH: int = 100
     QUERY_CACHE_MAX_SIZE: int = 1000

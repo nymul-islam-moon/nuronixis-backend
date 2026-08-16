@@ -16,6 +16,41 @@ services:
       - .env
     depends_on:
       - postgres
+      - redis
+    networks:
+      - cuebee-network
+
+  # S7.M1 — ARQ worker consumes enrichment jobs from Redis. Same image as
+  # backend; different command. Both connect to the same DB + Redis, so the
+  # API enqueues and the worker executes. Scale via
+  # `docker compose up -d --scale arq-worker=N`.
+  arq-worker:
+    build: .
+    image: cuebee-backend:latest
+    container_name: cuebee-arq-worker
+    restart: unless-stopped
+    command: arq app.worker_settings.WorkerSettings
+    volumes:
+      - .:/app
+      - ./media:/app/media
+    environment:
+      - PYTHONUNBUFFERED=1
+      - TZ=${APP_TIMEZONE:-Asia/Dhaka}
+    env_file:
+      - .env
+    depends_on:
+      - postgres
+      - redis
+    networks:
+      - cuebee-network
+
+  redis:
+    image: redis:7-alpine
+    container_name: cuebee-redis
+    restart: unless-stopped
+    volumes:
+      - redis_data:/data
+    command: ["redis-server", "--appendonly", "yes"]
     networks:
       - cuebee-network
 
@@ -53,3 +88,4 @@ networks:
 
 volumes:
   postgres_data:
+  redis_data:
