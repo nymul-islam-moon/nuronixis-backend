@@ -93,6 +93,12 @@ class BulkPageAction(BaseModel):
     page_ids: List[uuid.UUID]
 
 
+class BulkProductAction(BaseModel):
+    """S3.M2 — one action applied across N products."""
+    action: str  # delete | activate | deactivate
+    product_ids: List[uuid.UUID]
+
+
 # BusinessProfile — flattened schemas moved below; see BusinessInfoUpdate/BusinessInfoResponse
 
 

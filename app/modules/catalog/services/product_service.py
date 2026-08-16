@@ -48,3 +48,49 @@ def list_products_by_category(
 ) -> list[models.Product]:
     """Highest-stock-first products in a specific category on a page."""
     return product_repo.list_by_category_for_page(db, page_id, category, limit=limit)
+
+
+# ── Bulk admin actions (S3.M2) ────────────────────────────────────────────
+
+def bulk_action(db: Session, action: str, product_ids: list[uuid.UUID]) -> dict:
+    """Admin-only bulk operation. Supported actions:
+    - delete         → remove the row (cascade removes linked ProductUpload)
+    - deactivate     → set stock = 0 (product exists, out-of-stock filters hide)
+    - activate       → set stock = 1 (placeholder minimum; page owner edits)
+
+    Plan's "activate/deactivate" mapped through stock because there is no
+    dedicated is_active column. Returns per-id success/failure so the UI
+    can render partial results.
+    """
+    from fastapi import HTTPException, status
+    action = (action or "").lower().strip()
+    if action not in ("delete", "activate", "deactivate"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail=f"Unknown bulk action: '{action}'")
+
+    succeeded: list[str] = []
+    failed: list[dict] = []
+    for pid in product_ids:
+        try:
+            if action == "delete":
+                name = product_repo.delete_by_id(db, pid)
+                if not name:
+                    failed.append({"product_id": str(pid), "error": "not_found"})
+                    continue
+            else:
+                product = product_repo.get_by_id(db, pid)
+                if not product:
+                    failed.append({"product_id": str(pid), "error": "not_found"})
+                    continue
+                product_repo.set_stock(db, product, 0 if action == "deactivate" else 1)
+            succeeded.append(str(pid))
+        except Exception as exc:
+            failed.append({"product_id": str(pid), "error": str(exc)})
+
+    return {
+        "action": action,
+        "succeeded_count": len(succeeded),
+        "failed_count": len(failed),
+        "succeeded": succeeded,
+        "failed": failed,
+    }
