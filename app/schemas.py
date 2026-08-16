@@ -74,15 +74,6 @@ class PageLogin(BaseModel):
     page_password: str
 
 
-class PagePasswordResetRequest(BaseModel):
-    page_username: str
-
-
-class PagePasswordResetConfirm(BaseModel):
-    token: str
-    new_password: str
-
-
 class TokenRefreshRequest(BaseModel):
     refresh_token: str
 

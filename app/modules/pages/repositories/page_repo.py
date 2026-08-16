@@ -1,5 +1,4 @@
 import uuid
-from datetime import datetime
 from typing import List, Optional
 from sqlalchemy.orm import Session
 from app import models
@@ -51,38 +50,16 @@ def get_llm_enabled(db: Session, page_id: uuid.UUID) -> bool:
     return bool(page.llm_enabled)
 
 
-# ── Password-reset flow (S2.M2) ───────────────────────────────────────────
+# ── Admin-triggered password reset (S2.M2 pivoted) ────────────────────────
 
-def set_password_reset(
-    db: Session, page: models.Page, token_hash: str, expires_at: datetime
-) -> models.Page:
-    """Attach a fresh reset token hash + expiry to a page."""
-    page.password_reset_token_hash = token_hash
-    page.password_reset_expires_at = expires_at
-    db.commit()
-    db.refresh(page)
-    return page
-
-
-def get_by_valid_reset_token(db: Session, token_hash: str) -> Optional[models.Page]:
-    """Look up a page by an unexpired reset-token hash. Returns None if no
-    page matches or the token has expired."""
-    return (
-        db.query(models.Page)
-        .filter(models.Page.password_reset_token_hash == token_hash)
-        .filter(models.Page.password_reset_expires_at > datetime.utcnow())
-        .first()
-    )
-
-
-def clear_password_reset_and_set_password(
+def reset_password_and_bump_epoch(
     db: Session, page: models.Page, new_password_hash: str
 ) -> models.Page:
-    """Atomic single-use finish: update the password and burn the token in
-    one commit so a leaked token can't be reused after reset."""
+    """Set the new password hash AND increment session_epoch in one commit.
+    Bumping the epoch invalidates every access/refresh token previously
+    issued for this page (see core.auth.get_current_page)."""
     page.page_password_hash = new_password_hash
-    page.password_reset_token_hash = None
-    page.password_reset_expires_at = None
+    page.session_epoch = (page.session_epoch or 0) + 1
     db.commit()
     db.refresh(page)
     return page

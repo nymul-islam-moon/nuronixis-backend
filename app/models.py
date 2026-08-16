@@ -52,11 +52,11 @@ class Page(Base):
     # LLM status — toggled by admin only
     llm_enabled = Column(Boolean, default=True, index=True)
 
-    # Password-reset flow (S2.M2): SHA-256 hex of the token we hand out;
-    # never store the plaintext. Expires 1 hour after issue; single-use
-    # (cleared once the reset succeeds).
-    password_reset_token_hash = Column(String, nullable=True, index=True)
-    password_reset_expires_at = Column(DateTime, nullable=True)
+    # S2.M2 (pivoted) — monotonically-incrementing session generation.
+    # Every access + refresh token issued for this page embeds the current
+    # value; auth rejects tokens whose embedded epoch is stale. Bumped on
+    # admin-triggered password reset so every existing session dies.
+    session_epoch = Column(Integer, default=0, nullable=False)
 
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)

@@ -47,18 +47,41 @@ def toggle_llm(db: Session, page_id: uuid.UUID) -> models.Page:
     return page
 
 
-# ── Password-reset pass-throughs so auth module doesn't reach page_repo directly (rule 2) ──
+# ── Admin-triggered password reset (S2.M2 pivoted) ────────────────────────
 
-def set_password_reset(db: Session, page: models.Page, token_hash: str, expires_at: datetime) -> models.Page:
-    return page_repo.set_password_reset(db, page, token_hash, expires_at)
-
-
-def get_page_by_valid_reset_token(db: Session, token_hash: str) -> Optional[models.Page]:
-    return page_repo.get_by_valid_reset_token(db, token_hash)
+# 12-char alphanumeric, no ambiguous chars (0/O/1/l/I). Long enough to be
+# safe against online brute force, short enough for the admin to relay
+# manually.
+_RESET_PW_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789"
 
 
-def clear_reset_and_set_password(db: Session, page: models.Page, new_password_hash: str) -> models.Page:
-    return page_repo.clear_password_reset_and_set_password(db, page, new_password_hash)
+def _generate_temp_password(length: int = 12) -> str:
+    import secrets
+    return "".join(secrets.choice(_RESET_PW_ALPHABET) for _ in range(length))
+
+
+def admin_reset_page_password(db: Session, page_id: uuid.UUID) -> dict:
+    """S2.M2 (pivoted) — admin panel triggers this to mint a fresh password
+    for a page. Bumps the page's session_epoch so any currently-authenticated
+    browser tab dies on its next request.
+
+    Returns {new_password} plaintext ONCE — admin is responsible for
+    delivering it to the page owner. The plaintext is not stored anywhere;
+    only its hash lives in the DB.
+    """
+    page = page_repo.get_by_id(db, page_id)
+    if not page:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
+    new_password = _generate_temp_password()
+    new_hash = auth.hash_password(new_password)
+    page_repo.reset_password_and_bump_epoch(db, page, new_hash)
+    return {
+        "page_id": str(page.id),
+        "page_username": page.page_username,
+        "new_password": new_password,
+        "session_epoch": page.session_epoch,
+        "message": "Password reset. Every existing session for this page has been invalidated.",
+    }
 
 
 # ── Bulk admin actions (S3.M1) ────────────────────────────────────────────
