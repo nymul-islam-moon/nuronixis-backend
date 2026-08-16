@@ -1,7 +1,7 @@
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 from app.core import auth
-from app.repositories import admin_repo
+from app.modules.admin.repositories import admin_repo
 
 
 def admin_login(db: Session, email: str, password: str):
