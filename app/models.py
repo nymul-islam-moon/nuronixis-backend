@@ -226,6 +226,37 @@ class Purchase(Base):
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
 
 
+class TopUpRequest(Base):
+    """Merchant-initiated request to top-up a SKU (server / product pack /
+    message pack). Admin reviews and either approves — which records a real
+    Purchase via the standard purchase pipeline — or rejects with a note.
+    See master plan S6.M3."""
+    __tablename__ = "top_up_requests"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    page_id = Column(UUID(as_uuid=True), ForeignKey("pages.id", ondelete="CASCADE"),
+                     nullable=False, index=True)
+
+    # What the merchant wants (same shape as PurchaseCreate)
+    sku_type = Column(String, nullable=False, index=True)   # server_access | product_pack | message_pack
+    sku_ref_id = Column(UUID(as_uuid=True), nullable=False)  # loose FK to the catalog table
+    amount_paid_cents = Column(Integer, nullable=False)
+    payment_method = Column(String, nullable=False)          # cash | bkash | nagad | bank_transfer | other
+    payment_ref = Column(String, nullable=True)              # bKash trx id, bank ref, etc.
+    payment_note = Column(Text, nullable=True)
+
+    # Lifecycle
+    status = Column(String, default="pending", nullable=False, index=True)  # pending | approved | rejected | cancelled
+    admin_note = Column(Text, nullable=True)                 # admin comment on approve/reject
+    reviewed_by_admin_id = Column(UUID(as_uuid=True), ForeignKey("admins.id"), nullable=True)
+    reviewed_at = Column(DateTime, nullable=True)
+    # If approved, the Purchase row that was created (loose FK — no relationship)
+    created_purchase_id = Column(UUID(as_uuid=True), nullable=True)
+
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
 class CostLog(Base):
     """Per-operation cost row — every LLM/embedding/API call the platform makes.
     Server infrastructure cost (EC2/RDS share) is NOT logged here yet; it will
