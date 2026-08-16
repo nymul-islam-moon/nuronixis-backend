@@ -43,3 +43,23 @@ def page_login(request: Request, credentials: schemas.PageLogin, db: Session = D
     access_token = auth.create_access_token({"page_id": str(page.id), "type": "page"})
     system_log("page_login", result="success", page_id=str(page.id), page_username=page.page_username)
     return ok({"access_token": access_token, "token_type": "bearer"}, "Login successful.")
+
+
+# ==================== PAGE OWNER PASSWORD RESET (S2.M2) ====================
+# Same LOGIN_RATE_LIMIT applied to forgot-password to prevent enumeration
+# probes; the endpoint intentionally returns the same message whether the
+# username exists or not.
+@router.post("/page/forgot-password")
+@limiter.limit(LOGIN_RATE_LIMIT)
+def page_forgot_password(request: Request, payload: schemas.PagePasswordResetRequest,
+                         db: Session = Depends(get_db)):
+    result = auth_service.request_page_password_reset(db, payload.page_username)
+    return ok(result, result.get("message", "Reset link generated."))
+
+
+@router.post("/page/reset-password")
+@limiter.limit(LOGIN_RATE_LIMIT)
+def page_reset_password(request: Request, payload: schemas.PagePasswordResetConfirm,
+                        db: Session = Depends(get_db)):
+    result = auth_service.confirm_page_password_reset(db, payload.token, payload.new_password)
+    return ok(result, result.get("message", "Password updated."))

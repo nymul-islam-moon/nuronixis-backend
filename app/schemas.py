@@ -74,6 +74,15 @@ class PageLogin(BaseModel):
     page_password: str
 
 
+class PagePasswordResetRequest(BaseModel):
+    page_username: str
+
+
+class PagePasswordResetConfirm(BaseModel):
+    token: str
+    new_password: str
+
+
 # BusinessProfile — flattened schemas moved below; see BusinessInfoUpdate/BusinessInfoResponse
 
 
