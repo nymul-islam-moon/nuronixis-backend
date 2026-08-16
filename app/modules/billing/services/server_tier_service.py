@@ -3,7 +3,7 @@ from typing import List, Optional, Tuple
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 from app import models
-from app.modules.billing.repositories import server_tier_repo
+from app.modules.billing.repositories import server_tier_repo, sku_price_history_repo
 from app.schemas_admin import ServerTierCreate, ServerTierUpdate
 from app.shared import codes
 
@@ -32,9 +32,19 @@ def create_tier(db: Session, data: ServerTierCreate) -> models.ServerAccessTier:
     return server_tier_repo.create(db, models.ServerAccessTier(code=code, **data.model_dump()))
 
 
-def update_tier(db: Session, tier_id: uuid.UUID, data: ServerTierUpdate) -> models.ServerAccessTier:
+def update_tier(db: Session, tier_id: uuid.UUID, data: ServerTierUpdate,
+                changed_by_admin_id: Optional[uuid.UUID] = None) -> models.ServerAccessTier:
     tier = get_tier(db, tier_id)
-    return server_tier_repo.update(db, tier, data.model_dump(exclude_unset=True))
+    changes = data.model_dump(exclude_unset=True)
+    old_price = tier.price_cents
+    updated = server_tier_repo.update(db, tier, changes)
+    if "price_cents" in changes and changes["price_cents"] != old_price:
+        sku_price_history_repo.record_change(
+            db, sku_type="server_tier", sku_id=updated.id, sku_code=updated.code,
+            old_price_cents=old_price, new_price_cents=updated.price_cents,
+            changed_by_admin_id=changed_by_admin_id,
+        )
+    return updated
 
 
 def delete_tier(db: Session, tier_id: uuid.UUID) -> None:

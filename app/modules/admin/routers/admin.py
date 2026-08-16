@@ -129,6 +129,36 @@ def page_webhook_health(page_id: uuid.UUID,
     return ok(page_service.webhook_health(db, page_id), "Webhook health checked.")
 
 
+@router.get("/skus/price-history")
+def sku_price_history(
+    sku_type: Optional[str] = Query(None, description="Filter: server_tier | product_pack | message_pack"),
+    sku_id: Optional[uuid.UUID] = Query(None, description="Filter to a single SKU id"),
+    offset: int = Query(0, ge=0),
+    limit: int = Query(50, ge=1, le=500),
+    admin: models.Admin = Depends(_ADMIN),
+    db: Session = Depends(get_db),
+):
+    """S5.M2 — insert-only audit trail of SKU price_cents changes across
+    server tiers / product packs / message packs. Newest first."""
+    from app.modules.billing.services import sku_price_history_service
+    rows, total = sku_price_history_service.list_history(
+        db, sku_type=sku_type, sku_id=sku_id, offset=offset, limit=limit,
+    )
+    items = [{
+        "id": str(r.id),
+        "sku_type": r.sku_type,
+        "sku_id": str(r.sku_id),
+        "sku_code": r.sku_code,
+        "old_price_cents": r.old_price_cents,
+        "new_price_cents": r.new_price_cents,
+        "delta_cents": r.new_price_cents - r.old_price_cents,
+        "changed_by_admin_id": str(r.changed_by_admin_id) if r.changed_by_admin_id else None,
+        "changed_at": r.changed_at.isoformat() + "Z" if r.changed_at else None,
+    } for r in rows]
+    return ok({"items": items, "total": total, "offset": offset, "limit": limit},
+              f"Retrieved {len(items)} price-change entries.")
+
+
 @router.post("/pages/{page_id}/reset-password")
 def admin_reset_page_password(page_id: uuid.UUID,
                               admin: models.Admin = Depends(_ADMIN),

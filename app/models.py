@@ -136,6 +136,24 @@ class ProductPack(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
+class SkuPriceHistory(Base):
+    """S5.M2 — audit trail of price_cents changes across the three SKU
+    tables. Insert-only. sku_type ∈ {server_tier, product_pack, message_pack}.
+    sku_id is a plain UUID column (not an FK) because it references three
+    different tables; sku_code is copied in for readability + so the audit
+    survives even if the SKU row is deleted later."""
+    __tablename__ = "sku_price_history"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    sku_type = Column(String, nullable=False, index=True)
+    sku_id = Column(UUID(as_uuid=True), nullable=False, index=True)
+    sku_code = Column(String, nullable=False)
+    old_price_cents = Column(Integer, nullable=False)
+    new_price_cents = Column(Integer, nullable=False)
+    changed_by_admin_id = Column(UUID(as_uuid=True), ForeignKey("admins.id"), nullable=True)
+    changed_at = Column(DateTime, default=datetime.utcnow, index=True)
+
+
 class MessagePack(Base):
     """SKU 3 — one-time top-up. Buy N messenger messages.
     Stackable, never self-expire. See blueprint section 6 (Message Pack)."""
