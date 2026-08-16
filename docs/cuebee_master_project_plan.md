@@ -40,6 +40,34 @@ Single source of truth. Supersedes `project-blueprint.md` and folds in the learn
 - **Full-plan batch execution** (user directive Aug 2026): implementing remaining S2–S18 milestones back-to-back without per-milestone user testing. User will smoke-test at the end and open `fix/<slug>` branches for any regressions. S1 verification deferred into the end-of-batch smoke test.
 - **S2 + S3 + S4 (M5 partial) + S5 complete** (2026-08-16). Next milestone: **S6.M1 — Daily cron for server_status transitions (`active → grace → lapsed`)** (M-sized). S1 verification still deferred until user's end-of-batch smoke test.
 
+### Next session — how to resume
+
+**User side (one-time, before starting the next session):**
+1. `docker compose down -v && docker compose up -d` on backend. The `-v` drops the DB volume so `create_all()` picks up:
+   - `pages.session_epoch` (S2.M2 pivot)
+   - dropped `pages.password_reset_token_hash` + `password_reset_expires_at` (S2.M2 pivot)
+   - `customer_profiles.opted_in` + `opted_out_at` (S4.M6)
+   - `sku_price_history` table (S5.M2)
+   Bootstrap will also auto-seed the 12 SKU rows on that fresh boot (S5.M1).
+2. Frontend needs no restart beyond whatever normally serves it.
+
+**Session-start phrase (any of these works):**
+- `continue the plan`
+- `start next milestone`
+- `start S6.M1`
+
+**What the assistant does automatically:**
+- Reads this Currently-active line → S6.M1 is the target.
+- Loads S6.M1's row from the section-9 roadmap.
+- Cuts `feature/S6.M1-server-status-cron` off `develop` and starts.
+
+**Standing follow-ups (not blockers, tracked from earlier merges):**
+- S2.M2 SMTP delivery — not needed anymore under the admin-triggered pivot; can retire this follow-up.
+- S2.M3 `authedFetch` migration for legacy API call sites — pick up any time.
+- S3.M2 real `is_active` column on Product (currently mapped through stock) — deferred.
+- S4.M5 manual Meta App Review submission steps — need Meta account access.
+- S5.M2 `changed_by_admin_id` threading on the SKU update endpoints — small follow-up.
+
 ### Completed milestones
 
 | ID | Title | Merged | Branch |
