@@ -27,7 +27,8 @@ from app.services import ingest, intent, inventory
 from app.core.api_response import ApiErrorResponse, ErrorDetail, ok
 from app.services.messenger import process_messaging_event
 from app.integrations.meta_graph import _meta_error_message
-from app.routers import auth_routes, admin, page, admin_server_tier, admin_product_pack, admin_message_pack, admin_page_account, admin_failed_products, admin_adaptive, page_product_upload, admin_product_upload, admin_product_costs, page_products, page_business_profile, job_tracking
+from app.routers import admin, page, admin_server_tier, admin_product_pack, admin_message_pack, admin_page_account, admin_failed_products, admin_adaptive, page_product_upload, admin_product_upload, admin_product_costs, page_products, page_business_profile, job_tracking
+from app.modules.auth.routers import auth_routes
 from app.shared.system_log import SystemLogMiddleware, system_log  # SYSTEM_LOG
 
 load_dotenv()
