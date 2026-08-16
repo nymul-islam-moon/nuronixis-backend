@@ -37,7 +37,7 @@ Single source of truth. Supersedes `project-blueprint.md` and folds in the learn
 **Update rule (mandatory):** every merge to `develop` that closes a milestone or ships a fix records here in the same commit. This is the single source of truth for "what's done, what's next".
 
 ### Currently active
-- **S0.M3** — modules/ skeleton (pending — biggest step of S0)
+- **S0.M4** — architecture lint (pre-commit + CI) — next up
 
 ### Completed milestones
 
@@ -45,6 +45,7 @@ Single source of truth. Supersedes `project-blueprint.md` and folds in the learn
 |---|---|---|---|
 | S0.M1 | core/ + shared/ split | 2026-08-15 | `refactor/S0.M1-core-shared-split` |
 | S0.M2 | integrations/ folder + single OpenAI client | 2026-08-15 | `refactor/S0.M2-integrations-folder` |
+| S0.M3 | modules/ skeleton — every file relocated into its bounded-context module (auth, admin, pages, catalog, customers, bot, billing); old routers/, repositories/, services/, services_admin/, utils/, convo_log.py, system_log.py deleted after end-to-end verification | 2026-08-16 | `refactor/S0.M3-modules-skeleton` |
 
 ### Completed docs / chore
 
@@ -66,9 +67,9 @@ Single source of truth. Supersedes `project-blueprint.md` and folds in the learn
 
 | Order | Milestone | Notes |
 |---|---|---|
-| 1 | S0.M3 | modules/ skeleton — moves every existing file into its bounded-context module (biggest S0 step) |
-| 2 | S0.M4 | architecture lint (pre-commit + CI) |
-| 3 | S1.M1 – S1.M7 | verification pass on existing state (can run in parallel with S0.M4) |
+| 1 | S0.M4 | architecture lint (pre-commit + CI) |
+| 2 | S1.M1 – S1.M7 | verification pass on existing state (can run in parallel with S0.M4) |
+| 3 | `fix/cost-bdt-precision` | one-line frontend fix (`AdminProductUploadReview.jsx:510` `.toFixed(1)` → `.toFixed(4)`) — deferred from S0.M3 testing so BDT costs render as `৳0.0140` instead of `৳0.0` |
 | 4 | First real feature work — pick from S11.M3 / S11.M4 / S11.M5 dead-code removals OR S14.M7 HTTPS per Appendix E Month 1 | |
 
 ---
