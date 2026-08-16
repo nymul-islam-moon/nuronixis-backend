@@ -526,6 +526,13 @@ async def try_resolve_followup(db, psid: str, page_id, text: str) -> dict | None
     return {"results": [resolved], "match_layer": "session_memory", "tier": "found"}
 
 
+def get_cache_stats(db) -> dict:
+    """S3.M4 — expose IntentCache + UnrecognizedQuery aggregate stats to
+    cross-module callers (currently modules/admin/services/llm_stats_service)."""
+    from app.modules.bot.repositories import intent_cache_repo
+    return intent_cache_repo.stats(db)
+
+
 def cleanup_intent_cache(db):
     """Bounded cache maintenance, meant to run once/day (see main.py's startup
     scheduler). Only deletes rows older than CACHE_CLEANUP_AGE_DAYS, least-used
