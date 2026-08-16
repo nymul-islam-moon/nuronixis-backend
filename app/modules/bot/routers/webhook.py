@@ -20,6 +20,7 @@ from app.modules.bot.services.messenger import process_messaging_event
 from app.modules.bot.services.webhook_service import (
     process_webhook_payload,
     WebhookProcessingError,
+    SignatureValidationError,
 )
 from app.modules.bot.repositories import webhook_event_repo
 from app.modules.pages.services import page_service
@@ -53,7 +54,19 @@ async def webhook_receive(
 ):
     raw = await request.body()
     signature_header = request.headers.get("X-Hub-Signature-256", "")
-    signature_valid = valid_webhook_signature(raw, signature_header, os.getenv("META_APP_SECRET"))
+
+    # S4.M3 — hard-enforce X-Hub-Signature-256 by default. DEV_MODE=1 in
+    # .env bypasses the check so local admins can hit the endpoint without
+    # a real Meta app secret; the bypass is logged loudly for the audit trail.
+    app_secret = os.getenv("META_APP_SECRET", "")
+    dev_bypass = os.getenv("DEV_MODE") and not app_secret
+    if dev_bypass:
+        webhook_logger.warning(
+            "Webhook signature check BYPASSED — DEV_MODE=1 and no META_APP_SECRET set."
+        )
+        signature_valid = True
+    else:
+        signature_valid = valid_webhook_signature(raw, signature_header, app_secret)
 
     webhook_logger.info(
         f"Webhook received: size={len(raw)} bytes, signature_valid={signature_valid}"
@@ -97,6 +110,14 @@ async def webhook_receive(
 
         return {"status": "ok", "processed": results["processed_events"]}
 
+    except SignatureValidationError as e:
+        # S4.M3 — unsigned / bad-signature POST → 401. Distinct from other
+        # webhook errors so security probes get a clear signal.
+        webhook_logger.warning(
+            f"Webhook signature rejected: header_present={bool(signature_header)}"
+        )
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
+                            detail=e.message or "Invalid webhook signature")
     except WebhookProcessingError as e:
         webhook_logger.warning(f"Webhook processing error: {e.message} ({e.error_code})")
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=e.message)
