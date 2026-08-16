@@ -12,6 +12,31 @@ from app import models
 SECRET_KEY = os.getenv("SECRET_KEY", "your-very-secret-random-key-minimum-32-characters-make-it-very-random-and-secure")
 ALGORITHM = os.getenv("ALGORITHM", "HS256")
 ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", 1440))
+REFRESH_TOKEN_EXPIRE_DAYS = int(os.getenv("REFRESH_TOKEN_EXPIRE_DAYS", 7))
+
+# In-memory blacklist of revoked refresh-token jtis. Single-worker only —
+# fine for dev; wire to Redis when scaling past one uvicorn worker. Values
+# are the jti's original expiry timestamp; we drop entries past that so the
+# dict can't grow unbounded.
+_REVOKED_REFRESH_JTIS: dict[str, datetime] = {}
+
+
+def _sweep_revoked_jtis() -> None:
+    """Cheap opportunistic cleanup — drop entries whose refresh token would
+    have expired anyway. O(n) but n stays small in practice."""
+    now = datetime.utcnow()
+    for jti in [k for k, exp in _REVOKED_REFRESH_JTIS.items() if exp < now]:
+        _REVOKED_REFRESH_JTIS.pop(jti, None)
+
+
+def revoke_refresh_jti(jti: str, expires_at: datetime) -> None:
+    _sweep_revoked_jtis()
+    _REVOKED_REFRESH_JTIS[jti] = expires_at
+
+
+def is_refresh_jti_revoked(jti: str) -> bool:
+    _sweep_revoked_jtis()
+    return jti in _REVOKED_REFRESH_JTIS
 
 # Two SEPARATE bearer schemes so the Swagger docs (/docs) show two independent
 # "Authorize" slots — one for the admin token, one for the page token.
@@ -46,9 +71,21 @@ def verify_password(password: str, hashed: str) -> bool:
 def create_access_token(data: dict) -> str:
     to_encode = data.copy()
     expire = datetime.utcnow() + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
-    to_encode.update({"exp": expire})
+    to_encode.update({"exp": expire, "token_use": "access"})
     encoded_jwt = jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
     return encoded_jwt
+
+
+def create_refresh_token(data: dict) -> tuple[str, str, datetime]:
+    """Longer-lived companion token used only against POST /api/auth/refresh
+    to mint a fresh access + refresh pair. Returns (token, jti, expires_at)
+    so the caller can persist / revoke by jti later."""
+    to_encode = data.copy()
+    jti = uuid.uuid4().hex
+    expire = datetime.utcnow() + timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS)
+    to_encode.update({"exp": expire, "token_use": "refresh", "jti": jti})
+    encoded_jwt = jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
+    return encoded_jwt, jti, expire
 
 
 def verify_token(token: str) -> dict:
@@ -57,6 +94,21 @@ def verify_token(token: str) -> dict:
         return payload
     except JWTError:
         return None
+
+
+def verify_refresh_token(token: str) -> dict:
+    """Decode + validate a refresh token. Rejects anything that isn't a
+    refresh token or whose jti has been revoked. Raises 401 on any failure
+    with a message safe to expose to clients."""
+    payload = verify_token(token)
+    if not payload:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token")
+    if payload.get("token_use") != "refresh":
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not a refresh token")
+    jti = payload.get("jti")
+    if not jti or is_refresh_jti_revoked(jti):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token has been revoked")
+    return payload
 
 
 def _payload_from_credentials(credentials: HTTPAuthorizationCredentials, expected_type: str) -> dict:

@@ -71,6 +71,25 @@ def request_page_password_reset(db: Session, page_username: str) -> dict:
     return generic_ok
 
 
+def rotate_tokens(refresh_token: str) -> dict:
+    """S2.M3 — verify a refresh token, revoke its jti, mint a new access +
+    refresh pair. Returns {access_token, refresh_token, token_type}."""
+    from datetime import datetime  # local to avoid module-top clash with the file's other datetime uses
+    payload = auth.verify_refresh_token(refresh_token)
+    # Revoke the old refresh token so it can't be reused.
+    old_jti = payload.get("jti")
+    old_exp = datetime.utcfromtimestamp(payload.get("exp"))
+    auth.revoke_refresh_jti(old_jti, old_exp)
+
+    # Rebuild the identity claims — carry over the caller's own claims minus
+    # anything that's per-token (exp/jti/token_use).
+    identity = {k: v for k, v in payload.items() if k not in ("exp", "jti", "token_use")}
+    new_access = auth.create_access_token(identity)
+    new_refresh, _, _ = auth.create_refresh_token(identity)
+    system_log("token_refresh", result="ok", identity=identity.get("email") or identity.get("page_id"))
+    return {"access_token": new_access, "refresh_token": new_refresh, "token_type": "bearer"}
+
+
 def confirm_page_password_reset(db: Session, token: str, new_password: str) -> dict:
     """Verify the reset token, hash the new password, and burn the token
     atomically. Rejects expired / unknown / already-used tokens with 400."""

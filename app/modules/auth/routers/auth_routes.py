@@ -14,6 +14,13 @@ from app.modules.pages.services import page_service
 from app.core.api_response import ok
 from app.shared.system_log import system_log
 
+
+def _issue_token_pair(payload: dict) -> dict:
+    """S2.M3 — every successful login returns a matched access + refresh pair."""
+    access = auth.create_access_token(payload)
+    refresh, _, _ = auth.create_refresh_token(payload)
+    return {"access_token": access, "refresh_token": refresh, "token_type": "bearer"}
+
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 
@@ -26,9 +33,9 @@ def admin_login(request: Request, credentials: schemas.AdminLogin, db: Session =
     except Exception as exc:
         system_log("admin_login", result="fail", email=credentials.email, error=str(exc))
         raise
-    token = auth.create_access_token({"email": admin.email, "type": "admin"})
+    tokens = _issue_token_pair({"email": admin.email, "type": "admin"})
     system_log("admin_login", result="success", email=admin.email)
-    return ok({"access_token": token, "token_type": "bearer"}, "Login successful.")
+    return ok(tokens, "Login successful.")
 
 
 # ==================== PAGE OWNER LOGIN ====================
@@ -40,9 +47,9 @@ def page_login(request: Request, credentials: schemas.PageLogin, db: Session = D
         system_log("page_login", result="fail", page_username=credentials.page_username, reason="bad_credentials")
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid username or password.")
     cache.clear_page_cache(str(page.id))
-    access_token = auth.create_access_token({"page_id": str(page.id), "type": "page"})
+    tokens = _issue_token_pair({"page_id": str(page.id), "type": "page"})
     system_log("page_login", result="success", page_id=str(page.id), page_username=page.page_username)
-    return ok({"access_token": access_token, "token_type": "bearer"}, "Login successful.")
+    return ok(tokens, "Login successful.")
 
 
 # ==================== PAGE OWNER PASSWORD RESET (S2.M2) ====================
@@ -63,3 +70,13 @@ def page_reset_password(request: Request, payload: schemas.PagePasswordResetConf
                         db: Session = Depends(get_db)):
     result = auth_service.confirm_page_password_reset(db, payload.token, payload.new_password)
     return ok(result, result.get("message", "Password updated."))
+
+
+# ==================== TOKEN REFRESH (S2.M3) ====================
+# Rotates the refresh token. Old refresh jti is revoked in an in-memory
+# blacklist so a leaked refresh can't outlive a legitimate rotation.
+@router.post("/refresh")
+@limiter.limit(LOGIN_RATE_LIMIT)
+def refresh_tokens(request: Request, payload: schemas.TokenRefreshRequest):
+    tokens = auth_service.rotate_tokens(payload.refresh_token)
+    return ok(tokens, "Tokens refreshed.")
