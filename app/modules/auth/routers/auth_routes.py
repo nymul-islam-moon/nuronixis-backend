@@ -2,12 +2,13 @@
 
 Handles both admin and page operator login endpoints.
 """
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from app import models, schemas
 from app.core import auth, cache
 from app.core.database import get_db
+from app.core.rate_limiting import limiter, LOGIN_RATE_LIMIT
 from app.modules.auth.services import auth_service
 from app.modules.pages.services import page_service
 from app.core.api_response import ok
@@ -18,7 +19,8 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 # ==================== ADMIN LOGIN ====================
 @router.post("/admin/login")
-def admin_login(credentials: schemas.AdminLogin, db: Session = Depends(get_db)):
+@limiter.limit(LOGIN_RATE_LIMIT)
+def admin_login(request: Request, credentials: schemas.AdminLogin, db: Session = Depends(get_db)):
     try:
         admin = auth_service.admin_login(db, credentials.email, credentials.password)
     except Exception as exc:
@@ -31,7 +33,8 @@ def admin_login(credentials: schemas.AdminLogin, db: Session = Depends(get_db)):
 
 # ==================== PAGE OWNER LOGIN ====================
 @router.post("/page/login")
-def page_login(credentials: schemas.PageLogin, db: Session = Depends(get_db)):
+@limiter.limit(LOGIN_RATE_LIMIT)
+def page_login(request: Request, credentials: schemas.PageLogin, db: Session = Depends(get_db)):
     page = page_service.get_page_by_username(db, credentials.page_username)
     if not page or not auth.verify_password(credentials.page_password, page.page_password_hash):
         system_log("page_login", result="fail", page_username=credentials.page_username, reason="bad_credentials")

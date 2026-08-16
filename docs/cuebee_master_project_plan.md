@@ -37,7 +37,7 @@ Single source of truth. Supersedes `project-blueprint.md` and folds in the learn
 **Update rule (mandatory):** every merge to `develop` that closes a milestone or ships a fix records here in the same commit. This is the single source of truth for "what's done, what's next".
 
 ### Currently active
-- **S1** — Foundations & existing-state verification. Zero code changes; each sub-milestone (M1–M7) is a manual test of a shipped flow. Any failure spins a `fix/S1.M<num>-<slug>` branch.
+- **Full-plan batch execution** (user directive Aug 2026): implementing remaining S2–S18 milestones back-to-back without per-milestone user testing. User will smoke-test at the end and open `fix/<slug>` branches for any regressions. S1 verification deferred into the end-of-batch smoke test.
 
 ### Completed milestones
 
@@ -67,6 +67,7 @@ Single source of truth. Supersedes `project-blueprint.md` and folds in the learn
 | 2026-08-16 | `fix/cost-bdt-precision` (frontend) | Admin product-review Cost BDT column used .toFixed(1); tiny gpt-4o-mini per-row costs (~৳0.013) rounded to ৳0.0. Moved to .toFixed(4) to match USD column precision. |
 | 2026-08-16 | `fix/approve-all-during-processing` (frontend) | Admin product-review Approve All button was disabled whenever any approval job was in-flight for the selected page — inconsistent with the row-level Approve button (already concurrency-safe per the Aug-15 concurrent-jobs fix). Dropped `hasActiveJob` from the disabled condition; backend pending-list + approve endpoints already exclude in-flight uploads, so no server-side change needed. Neighbouring notice reworded from "approval locked" to "new approvals will queue alongside it". |
 | 2026-08-16 | `fix/S1.M1-admin-profile-page` (frontend) | S1.M1 verification surfaced that `GET /api/admin/me` had no frontend counterpart. Added `/admin/profile` route with a read-only profile view (avatar + name + email + admin id + role) following the tailadmin `profile.html` template pattern. Wired "My Profile" link into the existing header user dropdown, guarded by `isAdmin` so page owners don't see the admin-only link. Backend already had the endpoint; frontend-only. |
+| 2026-08-16 | `fix/approve-list-stale-after-single-approve` (frontend) | Approving a single product via the details modal left the row in the pending table for 3 s (delayed refetch), and a second click on that row hit the backend guard with "Cannot approve product in 'approved' status". Fix: optimistic-drop the row from the react-query cache immediately on approve / bulk-approve / reject success; also translate the internal-state 400 message into actionable copy per status (approved / rejected / live / enriching) via `friendlyActionError()`. |
 
 ### Upcoming (immediate horizon)
 
