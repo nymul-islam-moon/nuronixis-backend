@@ -27,6 +27,7 @@ from app.core.database import get_db
 from app.integrations.meta_graph import fetch_meta_page, debug_token as meta_debug_token
 from app.modules.auth.services import auth_service
 from app.modules.pages.services import page_service
+from app.modules.admin.services import activity_log_service
 from app.core.api_response import ApiResponse, ok, paginated
 
 logger = logging.getLogger(__name__)
@@ -245,4 +246,26 @@ def admin_upload_status(job_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN)
         },
         "Upload job retrieved.",
     )
+
+
+# ==================== ACTIVITY LOG (S2.M4) ====================
+@router.get("/activity-log")
+def admin_activity_log(
+    admin: models.Admin = Depends(_ADMIN),
+    kind: Optional[str] = Query(None, description="Exact event kind filter, e.g. admin_login."),
+    actor: Optional[str] = Query(None, description="Substring match against email / page_username / page_id / identity."),
+    result: Optional[str] = Query(None, description="Filter by result field, e.g. success | fail | issued."),
+    start_date: Optional[str] = Query(None, description="ISO date/datetime (inclusive lower bound)."),
+    end_date: Optional[str] = Query(None, description="ISO date/datetime (inclusive upper bound)."),
+    offset: int = Query(0, ge=0),
+    limit: int = Query(50, ge=1, le=500),
+):
+    """Reads system_log JSONL, applies filters, returns newest-first."""
+    result_bundle = activity_log_service.list_activity(
+        kind=kind, actor=actor, result=result,
+        start_date=start_date, end_date=end_date,
+        offset=offset, limit=limit,
+    )
+    return ok(result_bundle, f"Retrieved {len(result_bundle['items'])} activity rows.")
+
 
