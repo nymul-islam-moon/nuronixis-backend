@@ -101,7 +101,7 @@ def my_costs(offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=500),
              page: models.Page = Depends(auth.get_current_page),
              db: Session = Depends(get_db)):
     """Page-owner sees their own cost logs."""
-    from app.repositories import cost_log_repo
+    from app.modules.billing.repositories import cost_log_repo
     from app.schemas_admin import CostLogOut
     items = cost_log_repo.list_for_page(db, page.id, offset, limit)
     total = cost_log_repo.count_for_page(db, page.id)

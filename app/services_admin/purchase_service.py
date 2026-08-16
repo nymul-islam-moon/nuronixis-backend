@@ -12,7 +12,7 @@ from app.repositories import (
     server_tier_repo, product_pack_repo, message_pack_repo,
 )
 from app.schemas_admin import PurchaseCreate
-from app.services_admin.page_account_service import refresh_status
+from app.modules.billing.services.page_account_service import refresh_status
 from app.shared.system_log import system_log
 
 logger = logging.getLogger(__name__)

@@ -3,7 +3,7 @@ from typing import List, Optional, Tuple
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 from app import models
-from app.repositories import server_tier_repo
+from app.modules.billing.repositories import server_tier_repo
 from app.schemas_admin import ServerTierCreate, ServerTierUpdate
 from app.shared import codes
 

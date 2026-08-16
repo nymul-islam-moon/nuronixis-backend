@@ -8,7 +8,7 @@ from app import models
 from app.core import auth
 from app.core.database import get_db
 from app.schemas_admin import ProductPackCreate, ProductPackUpdate, ProductPackOut
-from app.services_admin import product_pack_service
+from app.modules.billing.services import product_pack_service
 from app.core.api_response import ApiResponse, ok, paginated
 from app.shared.system_log import system_log
 

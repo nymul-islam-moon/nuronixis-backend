@@ -3,7 +3,7 @@ from typing import List, Optional, Tuple
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 from app import models
-from app.repositories import product_pack_repo
+from app.modules.billing.repositories import product_pack_repo
 from app.schemas_admin import ProductPackCreate, ProductPackUpdate
 from app.shared import codes
 

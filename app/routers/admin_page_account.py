@@ -9,8 +9,8 @@ from app import models
 from app.core import auth
 from app.core.database import get_db
 from app.schemas_admin import PurchaseCreate, PurchaseOut, PageAccountOut, CostLogOut
-from app.services_admin import page_account_service, purchase_service
-from app.repositories import cost_log_repo
+from app.modules.billing.services import page_account_service, purchase_service
+from app.modules.billing.repositories import cost_log_repo
 from app.core.api_response import ApiResponse, ok, paginated
 from app.shared.system_log import system_log
 
