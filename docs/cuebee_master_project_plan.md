@@ -65,6 +65,7 @@ Single source of truth. Supersedes `project-blueprint.md` and folds in the learn
 | 2026-08-15 | `fix/approval-progress-concurrent-jobs` | Admin product-review: approving product 2 while product 1 was still processing overwrote product 1's job in state (single-job-per-page context). Fixed by storing `Job[]` per page + aggregate progress bar summing across in-flight jobs. Scales to N concurrent approvals. |
 | 2026-08-16 | `fix/approval-progress-duplicate-tick` (frontend) | ApprovalProgressBar per-item list rendered the status emoji twice because item.message from the SSE payload already carries a leading ✅/❌/⏳/⚠️/⬜; strip it in the component so only the component-controlled icon shows. |
 | 2026-08-16 | `fix/cost-bdt-precision` (frontend) | Admin product-review Cost BDT column used .toFixed(1); tiny gpt-4o-mini per-row costs (~৳0.013) rounded to ৳0.0. Moved to .toFixed(4) to match USD column precision. |
+| 2026-08-16 | `fix/approve-all-during-processing` (frontend) | Admin product-review Approve All button was disabled whenever any approval job was in-flight for the selected page — inconsistent with the row-level Approve button (already concurrency-safe per the Aug-15 concurrent-jobs fix). Dropped `hasActiveJob` from the disabled condition; backend pending-list + approve endpoints already exclude in-flight uploads, so no server-side change needed. Neighbouring notice reworded from "approval locked" to "new approvals will queue alongside it". |
 
 ### Upcoming (immediate horizon)
 
