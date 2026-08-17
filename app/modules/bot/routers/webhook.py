@@ -15,6 +15,7 @@ from app.core.database import get_db
 from app.core.api_response import ok
 from app.core.logger import webhook_logger, error_logger
 from app.integrations.meta_graph import valid_webhook_signature
+from app.integrations.redis_dedup import claim_mid
 from app.modules.bot.services import recent_messages
 from app.modules.bot.services.messenger import process_messaging_event
 from app.modules.bot.services.webhook_service import (
@@ -83,6 +84,7 @@ async def webhook_receive(
         )
 
         # Queue message processing in background
+        dropped_duplicates = 0
         try:
             data = json.loads(raw or b"{}")
             if data.get("object") == "page":
@@ -94,11 +96,18 @@ async def webhook_receive(
                         text = message.get("text")
 
                         if sender and text is not None and not message.get("is_echo"):
+                            # S9.M1 — Meta retries redelivery when we're slow to
+                            # 200. Redis SET NX EX gives us exactly-once ingest
+                            # per mid inside a 24 h window.
+                            mid = message.get("mid")
+                            if not await claim_mid(mid):
+                                dropped_duplicates += 1
+                                continue
                             recent_messages.add({
                                 "page_id": page_id,
                                 "from_psid": sender,
                                 "text": text,
-                                "mid": message.get("mid"),
+                                "mid": mid,
                                 "received_at": datetime.utcnow().isoformat() + "Z",
                             })
                             background_tasks.add_task(process_messaging_event, event, page_id)
@@ -108,7 +117,11 @@ async def webhook_receive(
         except Exception as e:
             error_logger.error(f"Error queueing message processing: {str(e)}", exc_info=True)
 
-        return {"status": "ok", "processed": results["processed_events"]}
+        return {
+            "status": "ok",
+            "processed": results["processed_events"],
+            "dropped_duplicates": dropped_duplicates,
+        }
 
     except SignatureValidationError as e:
         # S4.M3 — unsigned / bad-signature POST → 401. Distinct from other
