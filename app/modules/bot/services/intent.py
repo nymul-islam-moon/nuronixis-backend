@@ -28,7 +28,12 @@ import re
 import json
 from datetime import datetime, timedelta
 
-from app.integrations.openai_client import get_client
+from app.integrations.openai_client import (
+    get_client,
+    get_client_with_timeout,
+    call_openai,
+    CircuitOpenError,
+)
 from sqlalchemy.exc import IntegrityError
 
 from app import models
@@ -331,15 +336,14 @@ async def classify_intent(db, text: str) -> dict:
         print(f'[INTENT] single-word wrapped: "{normalized}" -> "{llm_input_text}"', flush=True)
 
     try:
-        client = get_client()
-        response = client.chat.completions.create(
+        response = call_openai(lambda: get_client_with_timeout().chat.completions.create(
             model="gpt-4o",
             messages=[
                 {"role": "system", "content": INTENT_SYSTEM_PROMPT},
                 {"role": "user", "content": llm_input_text},
             ],
             temperature=0.2,
-        )
+        ))
         from app.shared import convo_log
         usage = getattr(response, "usage", None)
         if usage is not None:
@@ -348,6 +352,19 @@ async def classify_intent(db, text: str) -> dict:
         intent = parsed.get("intent")
         if intent not in VALID_INTENTS:
             raise ValueError(f"unexpected intent {intent!r}")
+    except CircuitOpenError:
+        # S9.M3 — OpenAI has been failing repeatedly. Return a
+        # distinguishable intent so messenger.py can serve the
+        # deterministic Bangla "we're catching up" reply instead of
+        # falling through to a possibly-broken search path.
+        print("[INTENT] Circuit open — returning system_backoff", flush=True)
+        _log("llm", "system_backoff", text)
+        return {
+            "intent": "system_backoff",
+            "normalized_query": text,
+            "cached_reply": None,
+            "source": "circuit_open",
+        }
     except Exception as e:
         print(f"[INTENT] LLM classify failed, falling back to product_search: {e}", flush=True)
         _log("llm", "product_search", text)
