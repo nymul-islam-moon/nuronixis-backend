@@ -443,12 +443,7 @@ class CustomerProfile(Base):
     address = Column(Text, nullable=True)
     trust_score = Column(Numeric, default=0)         # penalized on checkout-cancel; used by Block C
     bot_enabled = Column(Boolean, default=True)      # flipped off by Block C to mute abusers/spammers
-    # S4.M6 — customer's explicit opt-in for message-tag sends + broadcasts.
-    # Defaults True because the customer messaging our page IS an implicit
-    # opt-in per Meta's platform rules. Flipped off by
-    # POST /page/customers/{psid}/opt-out; opted_out_at records when.
-    opted_in = Column(Boolean, default=True, nullable=False)
-    opted_out_at = Column(DateTime, nullable=True)
+    # S8.C1 — opt-in / opt-out tracking columns removed (was S4.M6).
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 

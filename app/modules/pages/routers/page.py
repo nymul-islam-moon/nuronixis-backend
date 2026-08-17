@@ -221,14 +221,8 @@ def send_message(
     page: models.Page = Depends(auth.get_current_page),
     db: Session = Depends(get_db),
 ):
-    # S4.M6 — opt-out check comes FIRST. An opted-out customer cannot be
-    # messaged even inside the 24-h window.
-    from app.modules.customers.services import customer_service
-    if not customer_service.is_opted_in(db, page.id, data.recipient_psid):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Customer has opted out. You cannot send messages to this recipient.",
-        )
+    # S8.C1 — opt-in / opt-out check removed (was S4.M6). Send gate now
+    # only enforces the S4.M4 24-h window + S4.M7 message-tag rules.
     # S4.M4 — Meta 24-hour messaging window. Freeform text is only allowed
     # inside 24 h. Outside 24 h, S4.M7 allows the send only if the caller
     # supplies a valid Meta message tag (CONFIRMED_EVENT_UPDATE /
@@ -262,37 +256,6 @@ def send_message(
         "message_tag": tag_to_use,
         "meta_response": result,
     }, "Message sent.")
-
-
-# ==================== CUSTOMER OPT-IN / OPT-OUT (S4.M6) ====================
-@router.post("/customers/{psid}/opt-out")
-def customer_opt_out(psid: str,
-                     page: models.Page = Depends(auth.get_current_page),
-                     db: Session = Depends(get_db)):
-    """Page owner removes a customer from message-tag / broadcast recipients."""
-    from app.modules.customers.services import customer_service
-    profile = customer_service.set_opt_status(db, page.id, psid, opted_in=False)
-    system_log("customer_opt_out", page_id=str(page.id), psid=psid)
-    return ok({
-        "psid": profile.psid,
-        "opted_in": profile.opted_in,
-        "opted_out_at": profile.opted_out_at.isoformat() + "Z" if profile.opted_out_at else None,
-    }, "Customer opted out.")
-
-
-@router.post("/customers/{psid}/opt-in")
-def customer_opt_in(psid: str,
-                    page: models.Page = Depends(auth.get_current_page),
-                    db: Session = Depends(get_db)):
-    """Re-enable message-tag / broadcast eligibility for a customer."""
-    from app.modules.customers.services import customer_service
-    profile = customer_service.set_opt_status(db, page.id, psid, opted_in=True)
-    system_log("customer_opt_in", page_id=str(page.id), psid=psid)
-    return ok({
-        "psid": profile.psid,
-        "opted_in": profile.opted_in,
-        "opted_out_at": None,
-    }, "Customer opted in.")
 
 
 # ==================== ORDERS ====================
