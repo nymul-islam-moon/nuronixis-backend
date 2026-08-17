@@ -365,11 +365,15 @@ async def upload_products_csv(
     page: models.Page = Depends(get_current_page),
     db: Session = Depends(get_db)
 ):
-    """Bulk upload products from CSV file.
+    """S7.M5 — bulk upload products from CSV via the async queue.
 
-    CSV columns (first row is header): product_name, post_link, category, description, price, discount_price, stock
-    All rows are created as drafts (not submitted for review).
-    System validates each row immediately.
+    Router parses the CSV header + rows (fast, keeps the request light)
+    and enqueues an ARQ job that creates each draft ProductUpload in the
+    worker. Returns `{job_id, total_rows}` immediately so the frontend can
+    subscribe to the existing SSE progress stream.
+
+    CSV columns (header row): product_name, post_link, category, description, price, discount_price, stock.
+    All rows land as drafts — reaching LIVE still requires submit-for-review + admin approval.
     """
     if not file.filename.endswith('.csv'):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="File must be CSV format")
@@ -377,52 +381,68 @@ async def upload_products_csv(
     try:
         content = await file.read()
         csv_reader = csv.DictReader(io.StringIO(content.decode('utf-8')))
-
         if not csv_reader.fieldnames:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="CSV file is empty")
 
-        results = {"created": 0, "errors": []}
-
-        for row_num, row in enumerate(csv_reader, start=2):  # Start at 2 (header is row 1)
+        # Pre-parse rows so the ARQ payload is a serialisable list of dicts.
+        # 500 rows ≈ ~100 KB — well within Redis payload limits and much
+        # cheaper than shipping the raw file over the queue.
+        rows: list[dict] = []
+        parse_errors: list[dict] = []
+        for row_num, row in enumerate(csv_reader, start=2):  # header is row 1
             try:
-                # Clean up the data
                 product_data = {
-                    "product_name": row.get("product_name", "").strip(),
-                    "post_link": row.get("post_link", "").strip(),
-                    "category": row.get("category", "").strip() or None,
-                    "description": row.get("description", "").strip() or None,
-                    "price": float(row.get("price", 0)) if row.get("price", "").strip() else None,
-                    "discount_price": float(row.get("discount_price", 0)) if row.get("discount_price", "").strip() else None,
-                    "stock": int(row.get("stock", 0)) if row.get("stock", "").strip() else None,
+                    "product_name": (row.get("product_name") or "").strip(),
+                    "post_link": (row.get("post_link") or "").strip(),
+                    "category": (row.get("category") or "").strip() or None,
+                    "description": (row.get("description") or "").strip() or None,
+                    "price": float(row.get("price", 0)) if (row.get("price") or "").strip() else None,
+                    "discount_price": float(row.get("discount_price", 0)) if (row.get("discount_price") or "").strip() else None,
+                    "stock": int(row.get("stock", 0)) if (row.get("stock") or "").strip() else None,
+                    "_row_num": row_num,
                 }
-
-                # Validate
-                is_valid, errors = validate_product_upload(product_data)
-
-                # Create as draft
-                upload = product_upload_repo.create(db, page.id, {
-                    **product_data,
-                    "is_valid": is_valid,
-                    "validation_errors": errors,
-                    "submission_status": "draft"
-                })
-
-                results["created"] += 1
-                logger.info(f"CSV upload: created product '{product_data['product_name']}' for page {page.id}")
-
+                rows.append(product_data)
             except ValueError as e:
-                results["errors"].append({
-                    "row": row_num,
-                    "message": f"Invalid data format: {str(e)}"
-                })
-            except Exception as e:
-                results["errors"].append({
-                    "row": row_num,
-                    "message": f"Error: {str(e)}"
-                })
+                parse_errors.append({"row": row_num, "message": f"Invalid data format: {e}"})
 
-        return ok(results, f"Bulk upload complete. {results['created']} products created as drafts.")
+        if not rows:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"CSV had no importable rows. {len(parse_errors)} parse error(s).",
+            )
 
+        # Seed the JobTracker with a synthetic upload_id per row so the
+        # worker can update progress slot-by-slot and the existing SSE
+        # stream renders row-by-row status without any router changes.
+        slot_ids = [f"csv-row-{r['_row_num']}" for r in rows]
+        job = job_tracker_service.create_job(db, "csv_import", page.id, slot_ids)
+
+        # Enqueue via the S7.M1 pool; worker registers in worker_settings.
+        from app.integrations.arq_queue import get_arq_pool
+        pool = await get_arq_pool()
+        await pool.enqueue_job(
+            "import_csv_rows_task",
+            str(job.id),
+            str(page.id),
+            rows,
+        )
+        logger.info(
+            f"[CSV IMPORT] Page {page.id} enqueued job {job.id} — "
+            f"{len(rows)} rows, {len(parse_errors)} parse errors"
+        )
+
+        return ok(
+            {
+                "job_id": str(job.id),
+                "total_rows": len(rows),
+                "parse_errors": parse_errors,
+            },
+            f"📥 CSV queued — {len(rows)} row(s) importing in the background. "
+            f"Track via /api/page/jobs/{job.id}/stream.",
+        )
+
+    except HTTPException:
+        raise
     except Exception as e:
-        logger.error(f"CSV upload failed: {str(e)}")
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Failed to process CSV: {str(e)}")
+        logger.error(f"CSV upload failed: {e}", exc_info=True)
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Failed to process CSV: {e}")
