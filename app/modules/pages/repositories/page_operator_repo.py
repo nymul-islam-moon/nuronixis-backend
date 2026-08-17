@@ -19,16 +19,12 @@ from sqlalchemy.orm import Session
 from app import models
 
 
-# ─── Orders + owning profile ────────────────────────────────────────────────
+# ─── Orders (S8.C6 — self-describing, no CustomerProfile join) ─────────────
 
 def list_orders_for_page(
     db: Session, page_id: uuid.UUID, status: Optional[str] = None,
-) -> list[tuple[models.Order, models.CustomerProfile]]:
-    q = (
-        db.query(models.Order, models.CustomerProfile)
-        .join(models.CustomerProfile, models.Order.customer_profile_id == models.CustomerProfile.id)
-        .filter(models.CustomerProfile.page_id == page_id)
-    )
+) -> list[models.Order]:
+    q = db.query(models.Order).filter(models.Order.page_id == page_id)
     if status:
         q = q.filter(models.Order.status == status)
     return q.order_by(models.Order.created_at.desc()).all()
@@ -36,11 +32,10 @@ def list_orders_for_page(
 
 def find_owned_order(
     db: Session, order_id: uuid.UUID, page_id: uuid.UUID,
-) -> Optional[tuple[models.Order, models.CustomerProfile]]:
+) -> Optional[models.Order]:
     return (
-        db.query(models.Order, models.CustomerProfile)
-        .join(models.CustomerProfile, models.Order.customer_profile_id == models.CustomerProfile.id)
-        .filter(models.Order.id == order_id, models.CustomerProfile.page_id == page_id)
+        db.query(models.Order)
+        .filter(models.Order.id == order_id, models.Order.page_id == page_id)
         .first()
     )
 
@@ -74,64 +69,6 @@ def find_session(
             models.ConversationSession.page_id == page_id,
         )
         .first()
-    )
-
-
-# ─── Customer profiles ──────────────────────────────────────────────────────
-
-def list_profiles_for_page(db: Session, page_id: uuid.UUID) -> list[models.CustomerProfile]:
-    return (
-        db.query(models.CustomerProfile)
-        .filter(models.CustomerProfile.page_id == page_id)
-        .order_by(models.CustomerProfile.id)
-        .all()
-    )
-
-
-def count_orders_for_profile(db: Session, profile_id: uuid.UUID) -> int:
-    return (
-        db.query(models.Order)
-        .filter(models.Order.customer_profile_id == profile_id)
-        .count()
-    )
-
-
-def find_profile_for_page(
-    db: Session, profile_id: uuid.UUID, page_id: uuid.UUID,
-) -> Optional[models.CustomerProfile]:
-    return (
-        db.query(models.CustomerProfile)
-        .filter(
-            models.CustomerProfile.id == profile_id,
-            models.CustomerProfile.page_id == page_id,
-        )
-        .first()
-    )
-
-
-# ─── Cart ───────────────────────────────────────────────────────────────────
-
-def find_cart_for_profile(db: Session, profile_id: uuid.UUID) -> Optional[models.Cart]:
-    return (
-        db.query(models.Cart)
-        .filter(models.Cart.customer_profile_id == profile_id)
-        .first()
-    )
-
-
-def list_cart_items(db: Session, cart_id: uuid.UUID) -> list[models.CartItem]:
-    return (
-        db.query(models.CartItem)
-        .filter(models.CartItem.cart_id == cart_id)
-        .all()
-    )
-
-
-def delete_cart_items(db: Session, cart_id: uuid.UUID) -> int:
-    return (
-        db.query(models.CartItem)
-        .filter(models.CartItem.cart_id == cart_id)
-        .delete()
     )
 
 

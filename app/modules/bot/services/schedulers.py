@@ -9,7 +9,6 @@ from app.modules.bot.services import intent
 
 
 CACHE_CLEANUP_INTERVAL_SECONDS = 24 * 60 * 60
-CART_CLEANUP_INTERVAL_SECONDS = 60 * 60  # 1 hour — more frequent for 12h expiry
 
 
 async def _intent_cache_cleanup_loop():
@@ -23,22 +22,13 @@ async def _intent_cache_cleanup_loop():
         await asyncio.sleep(CACHE_CLEANUP_INTERVAL_SECONDS)
 
 
-async def _cart_cleanup_loop():
-    """Runs cleanup_expired_carts() hourly to remove 12-hour-expired carts."""
-    while True:
-        db = SessionLocal()
-        try:
-            intent.cleanup_expired_carts(db)
-        finally:
-            db.close()
-        await asyncio.sleep(CART_CLEANUP_INTERVAL_SECONDS)
+# S8.C6 — _cart_cleanup_loop removed alongside the Cart table.
 
 
 def start_all():
     """Register every background loop with the current asyncio event loop.
     Called from FastAPI's on_event('startup')."""
     asyncio.create_task(_intent_cache_cleanup_loop())
-    asyncio.create_task(_cart_cleanup_loop())
 
 
 def seed_static_phrases():
