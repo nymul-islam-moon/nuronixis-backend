@@ -365,11 +365,81 @@ async def process_messaging_event(event: dict, page_id: str):
         # CASE B — text (product search, follow-ups, business info)
         if message.get("text"):
             text = message["text"]
-            # S8.C6 — checkout-lock guard removed. The multi-turn "collect name,
-            # phone, address, txn" checkout flow is torn down along with the
-            # CustomerProfile table; the new single-shot COD form lands in
-            # S8.M9-M12.
             session_row = conversation_session_repo.get_for_psid(db, sender_psid, page.id)
+
+            # S8.M10 — payment-form reply parser. Runs BEFORE any intent
+            # classification so a filled-in form isn't misclassified as
+            # greeting / off_topic. On a complete parse we materialise a
+            # self-describing Order (S8.C6 shape) in status
+            # `awaiting_admin_review` and ack the customer; on a partial
+            # parse we resend the template with the missing fields called out.
+            _parsed_form = orders.try_parse_order_form(text)
+            _has_form_signal = bool(_parsed_form) and any(
+                _parsed_form.get(k) for k in ("transaction_id", "payer_phone", "address")
+            )
+            if _has_form_signal:
+                missing = [k for k in orders.REQUIRED_FORM_FIELDS if not _parsed_form.get(k)]
+                if missing:
+                    # Human-friendly labels for the retry prompt.
+                    _labels = {
+                        "customer_name": "Name",
+                        "phone": "Phone",
+                        "address": "Address",
+                        "payer_phone": "Payer Phone",
+                        "transaction_id": "Transaction ID",
+                    }
+                    missing_str = ", ".join(_labels[k] for k in missing)
+                    reply = (
+                        "ধন্যবাদ! ফরমটিতে কিছু তথ্য মিসিং আছে।\n"
+                        f"দয়া করে এই ফিল্ডগুলো পূরণ করে আবার পাঠান: {missing_str}\n\n"
+                        "Name: \nPhone: \nAddress: \nPayer Phone: \nTransaction ID: "
+                    )
+                    print(f"[S8.M10] Form incomplete missing={missing} psid={sender_psid}", flush=True)
+                else:
+                    biz = _load_business_settings(db, page_id)
+                    zone = orders.determine_delivery_zone(
+                        biz.get("business_address"), _parsed_form.get("address"),
+                    )
+                    charge = biz.get("delivery_charge_default")
+                    for override in (biz.get("delivery_area_overrides") or []):
+                        area = (override.get("area") or "").lower()
+                        if area and area in (_parsed_form.get("address") or "").lower():
+                            charge = override.get("charge", charge)
+                            break
+                    total = Decimal(str(charge)) if charge is not None else Decimal("0")
+                    new_order = models.Order(
+                        page_id=page.id,
+                        psid=sender_psid,
+                        customer_name=_parsed_form.get("customer_name"),
+                        customer_phone=_parsed_form.get("phone"),
+                        customer_address=_parsed_form.get("address"),
+                        total_price=total,
+                        delivery_zone=zone,
+                        delivery_charge=charge,
+                        transaction_id=_parsed_form.get("transaction_id"),
+                        status="awaiting_admin_review",
+                    )
+                    # Payment metadata (payer_phone + payment_transaction_id +
+                    # payment_method) will get their own Order columns in a
+                    # follow-up when the admin UI in S8.M11 needs them; for now
+                    # the transaction_id already lives on the order and the
+                    # payer phone is captured in the system log for audit.
+                    db.add(new_order)
+                    db.commit()
+                    db.refresh(new_order)
+                    print(
+                        f"[S8.M10] Order created id={new_order.id} psid={sender_psid} "
+                        f"page={page.id} txn={_parsed_form.get('transaction_id')!r} "
+                        f"payer_phone={_parsed_form.get('payer_phone')!r} charge={charge}",
+                        flush=True,
+                    )
+                    reply = (
+                        "ধন্যবাদ! 🙏 আপনার অর্ডার তথ্য পেয়েছি।\n"
+                        "আমাদের টিম আপনার পেমেন্ট যাচাই করে অর্ডার নিশ্চিত করবে।\n"
+                        "নিশ্চিত হলে ডেলিভারি সময় ও ঠিকানা আপনাকে জানানো হবে। 😊"
+                    )
+                await send_text_message(sender_psid, reply, page_id, access_token)
+                return
 
             # Checked FIRST, before any intent classification — session-specific context
             # (what was just shown to THIS customer), not a general language pattern.
