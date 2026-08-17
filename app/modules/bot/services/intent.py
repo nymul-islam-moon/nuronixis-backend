@@ -541,6 +541,17 @@ def is_within_24h_window(db, psid: str, page_id) -> bool:
     return (datetime.utcnow() - row.last_message_at) <= META_24H_WINDOW
 
 
+def meta_window_remaining_seconds(db, psid: str, page_id) -> int | None:
+    """S8.M11 — how many seconds are left in the Meta 24-h messaging window
+    for this (page, psid). None = we've never seen an inbound from them."""
+    from app.modules.bot.repositories import conversation_session_repo
+    row = conversation_session_repo.get_for_psid(db, psid, page_id)
+    if not row or not row.last_message_at:
+        return None
+    close_at = row.last_message_at + META_24H_WINDOW
+    return int((close_at - datetime.utcnow()).total_seconds())
+
+
 def cleanup_intent_cache(db):
     """Bounded cache maintenance, meant to run once/day (see main.py's startup
     scheduler). Only deletes rows older than CACHE_CLEANUP_AGE_DAYS, least-used

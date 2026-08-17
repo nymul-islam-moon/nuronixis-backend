@@ -38,6 +38,11 @@ def get_page_by_meta_id(db: Session, meta_page_id: str) -> Optional[models.Page]
     return page_repo.get_by_meta_page_id(db, meta_page_id)
 
 
+def get_business_profile(db: Session, page_id: uuid.UUID) -> Optional[models.BusinessProfile]:
+    """S8.M11 cross-module: admin order-review reads max_delivery_days."""
+    return page_operator_repo.get_business_profile(db, page_id)
+
+
 def toggle_llm(db: Session, page_id: uuid.UUID) -> models.Page:
     """Flip llm_enabled on a page. 404 if the page doesn't exist."""
     page = page_repo.get_by_id(db, page_id)

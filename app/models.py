@@ -439,7 +439,15 @@ class Order(Base):
     delivery_zone = Column(Text, nullable=True)              # "inside" | "outside"
     delivery_charge = Column(Numeric, nullable=True)
     transaction_id = Column(Text, nullable=True)
-    status = Column(Text, default="draft")                   # draft|pending|confirmed|rejected|cancelled
+    # S8.M10 payment metadata snapshotted from the customer's form reply.
+    payer_phone = Column(Text, nullable=True)                # customer's bKash/Rocket number
+    payment_method = Column(Text, nullable=True)             # matched against BusinessProfile at admin-review time
+    # status: draft | pending | awaiting_admin_review | confirmed | rejected | cancelled
+    status = Column(Text, default="draft")
+    # S8.M11 admin decision
+    admin_note = Column(Text, nullable=True)                 # rejection reason (required on reject)
+    reviewed_by_admin_id = Column(UUID(as_uuid=True), ForeignKey("admins.id", ondelete="SET NULL"), nullable=True)
+    reviewed_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
