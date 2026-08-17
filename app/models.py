@@ -452,6 +452,18 @@ class Order(Base):
 
     items = relationship("OrderItem", back_populates="order")
 
+    # S8.M1 — idempotent order creation. Two identical form replies from
+    # the same customer with the same transaction id must resolve to one
+    # order, not two. Nullable transaction_id rows (draft, non-form path)
+    # don't participate in the constraint (Postgres treats NULLs as
+    # distinct by default), so this only guards the S8.M10 form path.
+    __table_args__ = (
+        UniqueConstraint(
+            "page_id", "psid", "transaction_id",
+            name="uq_orders_page_psid_txn",
+        ),
+    )
+
 
 class OrderItem(Base):
     """One line item in an Order (snapshot of a CartItem at checkout time)."""

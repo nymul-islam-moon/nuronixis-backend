@@ -396,44 +396,78 @@ async def process_messaging_event(event: dict, page_id: str):
                     )
                     print(f"[S8.M10] Form incomplete missing={missing} psid={sender_psid}", flush=True)
                 else:
-                    biz = _load_business_settings(db, page_id)
-                    zone = orders.determine_delivery_zone(
-                        biz.get("business_address"), _parsed_form.get("address"),
-                    )
-                    charge = biz.get("delivery_charge_default")
-                    for override in (biz.get("delivery_area_overrides") or []):
-                        area = (override.get("area") or "").lower()
-                        if area and area in (_parsed_form.get("address") or "").lower():
-                            charge = override.get("charge", charge)
-                            break
-                    total = Decimal(str(charge)) if charge is not None else Decimal("0")
-                    new_order = models.Order(
-                        page_id=page.id,
-                        psid=sender_psid,
-                        customer_name=_parsed_form.get("customer_name"),
-                        customer_phone=_parsed_form.get("phone"),
-                        customer_address=_parsed_form.get("address"),
-                        total_price=total,
-                        delivery_zone=zone,
-                        delivery_charge=charge,
-                        transaction_id=_parsed_form.get("transaction_id"),
-                        payer_phone=_parsed_form.get("payer_phone"),
-                        status="awaiting_admin_review",
-                    )
-                    db.add(new_order)
-                    db.commit()
-                    db.refresh(new_order)
-                    print(
-                        f"[S8.M10] Order created id={new_order.id} psid={sender_psid} "
-                        f"page={page.id} txn={_parsed_form.get('transaction_id')!r} "
-                        f"payer_phone={_parsed_form.get('payer_phone')!r} charge={charge}",
-                        flush=True,
-                    )
-                    reply = (
-                        "ধন্যবাদ! 🙏 আপনার অর্ডার তথ্য পেয়েছি।\n"
-                        "আমাদের টিম আপনার পেমেন্ট যাচাই করে অর্ডার নিশ্চিত করবে।\n"
-                        "নিশ্চিত হলে ডেলিভারি সময় ও ঠিকানা আপনাকে জানানো হবে। 😊"
-                    )
+                    _txn = _parsed_form.get("transaction_id")
+                    # S8.M1 — idempotency. Same (page, psid, txn) means the
+                    # customer resent the form; treat as already-received
+                    # instead of racing the DB unique constraint.
+                    existing = orders.find_by_txn(db, page.id, sender_psid, _txn)
+                    if existing is not None:
+                        print(
+                            f"[S8.M1] Duplicate form reply id={existing.id} "
+                            f"psid={sender_psid} page={page.id} txn={_txn!r} — "
+                            f"acking as already-received",
+                            flush=True,
+                        )
+                        reply = (
+                            "আপনার এই অর্ডারটি আমরা আগেই পেয়েছি। 🙏\n"
+                            "টিম যাচাই করছে — নিশ্চিত হলে আপনাকে জানানো হবে। 😊"
+                        )
+                    else:
+                        biz = _load_business_settings(db, page_id)
+                        zone = orders.determine_delivery_zone(
+                            biz.get("business_address"), _parsed_form.get("address"),
+                        )
+                        charge = biz.get("delivery_charge_default")
+                        for override in (biz.get("delivery_area_overrides") or []):
+                            area = (override.get("area") or "").lower()
+                            if area and area in (_parsed_form.get("address") or "").lower():
+                                charge = override.get("charge", charge)
+                                break
+                        total = Decimal(str(charge)) if charge is not None else Decimal("0")
+                        new_order = models.Order(
+                            page_id=page.id,
+                            psid=sender_psid,
+                            customer_name=_parsed_form.get("customer_name"),
+                            customer_phone=_parsed_form.get("phone"),
+                            customer_address=_parsed_form.get("address"),
+                            total_price=total,
+                            delivery_zone=zone,
+                            delivery_charge=charge,
+                            transaction_id=_txn,
+                            payer_phone=_parsed_form.get("payer_phone"),
+                            status="awaiting_admin_review",
+                        )
+                        db.add(new_order)
+                        try:
+                            db.commit()
+                        except IntegrityError:
+                            # S8.M1 — safety belt for the concurrent-message
+                            # race where two identical form replies arrive
+                            # before either commits. The pre-check missed it;
+                            # the DB caught it. Ack as duplicate.
+                            db.rollback()
+                            print(
+                                f"[S8.M1] Race hit uq_orders_page_psid_txn "
+                                f"psid={sender_psid} page={page.id} txn={_txn!r}",
+                                flush=True,
+                            )
+                            reply = (
+                                "আপনার এই অর্ডারটি আমরা আগেই পেয়েছি। 🙏\n"
+                                "টিম যাচাই করছে — নিশ্চিত হলে আপনাকে জানানো হবে। 😊"
+                            )
+                        else:
+                            db.refresh(new_order)
+                            print(
+                                f"[S8.M10] Order created id={new_order.id} psid={sender_psid} "
+                                f"page={page.id} txn={_txn!r} "
+                                f"payer_phone={_parsed_form.get('payer_phone')!r} charge={charge}",
+                                flush=True,
+                            )
+                            reply = (
+                                "ধন্যবাদ! 🙏 আপনার অর্ডার তথ্য পেয়েছি।\n"
+                                "আমাদের টিম আপনার পেমেন্ট যাচাই করে অর্ডার নিশ্চিত করবে।\n"
+                                "নিশ্চিত হলে ডেলিভারি সময় ও ঠিকানা আপনাকে জানানো হবে। 😊"
+                            )
                 await send_text_message(sender_psid, reply, page_id, access_token)
                 return
 

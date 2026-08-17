@@ -54,6 +54,23 @@ def get_order_by_id(db: Session, order_id: uuid.UUID) -> Optional[models.Order]:
     return db.query(models.Order).filter(models.Order.id == order_id).first()
 
 
+def find_by_txn(
+    db: Session, page_id: uuid.UUID, psid: str, transaction_id: str
+) -> Optional[models.Order]:
+    """S8.M1 — look up the existing Order for a (page, customer, txn)
+    triple so a duplicate form reply resolves to the same row instead
+    of hitting the unique constraint."""
+    return (
+        db.query(models.Order)
+        .filter(
+            models.Order.page_id == page_id,
+            models.Order.psid == psid,
+            models.Order.transaction_id == transaction_id,
+        )
+        .first()
+    )
+
+
 def get_order_by_status(
     db: Session, page_id: uuid.UUID, psid: str, statuses: Iterable[str]
 ) -> Optional[models.Order]:
