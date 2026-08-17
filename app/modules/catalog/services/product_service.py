@@ -1,9 +1,10 @@
 """Product service — cross-module read helpers so other modules never
 import from modules.catalog.repositories directly (module-boundary rule 2)."""
 import uuid
+from decimal import Decimal
 from sqlalchemy.orm import Session
 from app import models
-from app.modules.catalog.repositories import product_repo
+from app.modules.catalog.repositories import product_repo, product_upload_repo
 
 
 def count_products_for_page(db: Session, page_id: uuid.UUID) -> int:
@@ -31,6 +32,54 @@ def get_page_product(
     db: Session, product_id: uuid.UUID, page_id: uuid.UUID
 ) -> models.Product | None:
     return product_repo.get_by_id_for_page(db, product_id, page_id)
+
+
+def find_duplicate_for_page(
+    db: Session, page_id: uuid.UUID, product_name: str, exclude_upload_id: uuid.UUID | None = None
+) -> dict | None:
+    """S7.M2 — return the first matching live product OR active upload by
+    product_name on the given page, case-insensitively. Live product wins
+    over upload if both exist (live is what the bot actually serves).
+    Returns None if no duplicate."""
+    live = product_repo.get_by_name_for_page(db, page_id, product_name)
+    if live is not None:
+        return {"match_type": "live_product", "record": live}
+    upload = product_upload_repo.get_active_by_name_for_page(
+        db, page_id, product_name, exclude_id=exclude_upload_id
+    )
+    if upload is not None:
+        return {"match_type": "upload", "record": upload}
+    return None
+
+
+# Fields overlaid by S7.M2 merge — pure page-owner-editable data. Enrichment
+# outputs (enriched_metadata, embeddings, normalization_*) are intentionally
+# NOT touched so the row keeps its existing bot behaviour. Embeddings can
+# go stale when description / category / name change; re-enrichment is a
+# deliberate follow-up (see ledger).
+MERGEABLE_PRODUCT_FIELDS = (
+    "category", "description", "price", "discount_price", "stock", "post_link"
+)
+
+
+def merge_upload_data_into_product(
+    db: Session, product: models.Product, data: dict
+) -> models.Product:
+    """S7.M2 — overlay non-null upload fields onto an existing live Product
+    row in-place. product_name is preserved (used as the merge key); other
+    fields are updated only when the incoming value is non-null so a merge
+    never clears an existing value with an empty form field."""
+    for field in MERGEABLE_PRODUCT_FIELDS:
+        value = data.get(field)
+        if value is None:
+            continue
+        if field in ("price", "discount_price") and not isinstance(value, Decimal):
+            value = Decimal(str(value))
+        setattr(product, field, value)
+    product.version = (product.version or 0) + 1
+    db.commit()
+    db.refresh(product)
+    return product
 
 
 def list_distinct_categories_for_page(

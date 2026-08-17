@@ -19,7 +19,7 @@ from app.core.auth import get_current_page
 from app import models, schemas
 from app.modules.catalog.repositories import product_upload_repo
 from app.modules.catalog.services.product_upload_validation import validate_product_upload
-from app.modules.catalog.services import job_tracker_service
+from app.modules.catalog.services import job_tracker_service, product_service
 from app.core.api_response import ok
 
 logger = logging.getLogger(__name__)
@@ -233,6 +233,52 @@ def bulk_submit_for_review(payload: dict, background_tasks: BackgroundTasks,
         },
         f"✅ Bulk submission started! Track progress via SSE at /api/page/jobs/{job.id}/stream"
     )
+
+
+@router.get("/check-duplicate")
+def check_duplicate(name: str, exclude_upload_id: uuid.UUID | None = None,
+                    page: models.Page = Depends(get_current_page),
+                    db: Session = Depends(get_db)):
+    """S7.M2 — before creating a new draft, ask if a product with this name
+    already exists on the page (as a live Product or an active upload).
+    Returns the matching record so the UI can offer a merge prompt.
+
+    `exclude_upload_id` lets the edit-draft path check for name collisions
+    without matching itself.
+    """
+    match = product_service.find_duplicate_for_page(
+        db, page.id, name, exclude_upload_id=exclude_upload_id
+    )
+    if match is None:
+        return ok({"duplicate": None}, "No duplicate found.")
+
+    rec = match["record"]
+    if match["match_type"] == "live_product":
+        payload = {
+            "match_type": "live_product",
+            "id": str(rec.id),
+            "product_name": rec.product_name,
+            "category": rec.category,
+            "description": rec.description,
+            "price": float(rec.price) if rec.price is not None else None,
+            "discount_price": float(rec.discount_price) if rec.discount_price is not None else None,
+            "stock": rec.stock,
+            "post_link": rec.post_link,
+        }
+    else:
+        payload = {
+            "match_type": "upload",
+            "id": str(rec.id),
+            "product_name": rec.product_name,
+            "category": rec.category,
+            "description": rec.description,
+            "price": float(rec.price) if rec.price is not None else None,
+            "discount_price": float(rec.discount_price) if rec.discount_price is not None else None,
+            "stock": rec.stock,
+            "post_link": rec.post_link,
+            "submission_status": rec.submission_status,
+        }
+    return ok({"duplicate": payload}, "Duplicate product found on this page.")
 
 
 @router.get("")

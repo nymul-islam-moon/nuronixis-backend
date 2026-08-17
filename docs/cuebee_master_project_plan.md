@@ -37,40 +37,34 @@ Single source of truth. Supersedes `project-blueprint.md` and folds in the learn
 **Update rule (mandatory):** every merge to `develop` that closes a milestone or ships a fix records here in the same commit. This is the single source of truth for "what's done, what's next".
 
 ### Currently active
-- 🛑 **Development paused end-of-day 2026-08-16.** Resume via the "Next session — how to resume" block below. Do the docker rebuild step first, then say `continue the plan` or `start S7.M2`.
 - **Full-plan batch execution** (user directive Aug 2026): implementing remaining S2–S18 milestones back-to-back without per-milestone user testing. User will smoke-test at the end and open `fix/<slug>` branches for any regressions. S1 verification deferred into the end-of-batch smoke test.
-- **S6 fully closed + S7.M1 complete** (2026-08-16). Payment stays manual by design (see section 11 + removed S6.M4 row). Redis + ARQ landed as first-class infra for S7.M1 (approve → ARQ enqueue → arq-worker container → JobTracker + SSE unchanged); the same pool is what S9.M2 will later consume for the webhook queue. **Completed sections: S0, S2, S3, S4 (M5 partial), S5, S6, S7.M1.** Next milestone: **S7.M2 — Duplicate product detection (merge dialog)**. S1 verification still deferred until user's end-of-batch smoke test.
+- **S7.M2 landed 2026-08-17.** No schema change; no docker rebuild required. **Completed sections: S0, S2, S3, S4 (M5 partial), S5, S6, S7 (M1–M2).** Next milestone: **S7.M3 — Batch resubmission for many rejected products**.
 
-### Session log — 2026-08-16 (end-of-day)
+### Session log — 2026-08-17
 
 Shipped today, merged to `develop`, not yet smoke-tested by user:
-- `feature/S6.M5-invoice-pdf` — reportlab-backed PDF invoice for any Purchase; admin + page-owner download endpoints; UI buttons on PageAccounts + approved TopUpRequests.
-- `docs/S6.M4-remove-payment-gateway` — locks payment as manual-only for the project lifetime (S6.M4 removed, section 11 non-goal added).
-- `feature/S7.M1-async-enrichment-queue` — replaces the BackgroundTasks + event-loop shim with real ARQ + Redis. Two new containers (`cuebee-redis`, `cuebee-arq-worker`); ~200 LOC of shim deleted; frontend contract unchanged.
+- `feature/S7.M2-duplicate-detection` (backend + frontend) — page owner adding a product whose name already exists on the page now gets a merge prompt instead of silently creating a second draft. Backend adds `GET /api/page/uploads/check-duplicate?name=…` (returns matching live Product OR active ProductUpload) and `POST /api/page/products/{id}/merge` (overlays non-null fields onto an existing live product; product_name preserved as the match key). Frontend `ProductManagement.jsx` intercepts the submit, calls the check, and opens a modal with three actions: **Merge into live product** (calls the merge endpoint), **Edit existing draft** (loads the matching draft/rejected upload into the form via the existing edit path), or **Create as new anyway** (bypasses the check and creates the second draft). Zero schema change → no docker rebuild.
 
-Uncommitted repo state on resume: clean (`develop` up-to-date locally; not pushed to origin).
+Previously shipped, not yet smoke-tested by user (unchanged):
+- `feature/S6.M5-invoice-pdf`
+- `docs/S6.M4-remove-payment-gateway`
+- `feature/S7.M1-async-enrichment-queue`
+
+Uncommitted repo state on resume: clean.
 
 ### Next session — how to resume
 
-**User side (one-time, before starting the next session):**
-1. `docker compose down -v && docker compose up -d` on backend. The `-v` drops the DB volume so `create_all()` picks up:
-   - `pages.session_epoch` (S2.M2 pivot)
-   - dropped `pages.password_reset_token_hash` + `password_reset_expires_at` (S2.M2 pivot)
-   - `customer_profiles.opted_in` + `opted_out_at` (S4.M6)
-   - `sku_price_history` table (S5.M2)
-   - `top_up_requests` table (S6.M3)
-   Bootstrap will also auto-seed the 12 SKU rows on that fresh boot (S5.M1).
-   S6.M5 adds a runtime dep (`reportlab`) — rebuild the backend image once so it lands in the container: `docker compose build backend && docker compose up -d backend`.
-   S7.M1 adds two new services (`redis`, `arq-worker`) + new deps (`arq`, `redis`) + a new env var (`REDIS_URL=redis://redis:6379/0`, already in your .env). Rebuild + spin up: `docker compose build && docker compose up -d`. Confirm with `docker ps` — you should see `cuebee-redis` and `cuebee-arq-worker` running alongside `cuebee-backend`.
+**User side (before starting the next session):**
+1. S7.M2 introduces no schema change and no new deps — no docker rebuild required. If you have not yet rebuilt for the S6.M5 / S7.M1 changes shipped 2026-08-16, do those rebuild steps first (reportlab dep + redis / arq-worker services + `REDIS_URL` env; see earlier session log).
 2. Frontend needs no restart beyond whatever normally serves it.
 
 **Session-start phrase (any of these works):**
 - `continue the plan`
 - `start next milestone`
-- `start S7.M2`
+- `start S7.M3`
 
 **What the assistant does automatically:**
-- Reads this Currently-active line → S7.M2 is the target.
+- Reads this Currently-active line → S7.M3 is the target.
 - Loads that row from the section-9 roadmap.
 - Cuts the matching `feature/*` branch off `develop` and starts.
 
@@ -79,6 +73,7 @@ Uncommitted repo state on resume: clean (`develop` up-to-date locally; not pushe
 - S3.M2 real `is_active` column on Product (currently mapped through stock) — deferred.
 - S4.M5 manual Meta App Review submission steps — need Meta account access.
 - S5.M2 `changed_by_admin_id` threading on the SKU update endpoints — small follow-up.
+- S7.M2 re-enrichment after a live-product merge — merging currently overlays fields but leaves embeddings / enriched_metadata untouched, so description / category changes can drift bot answers. Re-embed on merge when semantic fields change.
 
 ### Completed milestones
 
@@ -112,6 +107,7 @@ Uncommitted repo state on resume: clean (`develop` up-to-date locally; not pushe
 | S6.M1 | Daily cron for server_status transitions (`active → grace → lapsed`). New `page_account_service.sweep_server_statuses(db)` iterates every PageAccount via a new `page_account_repo.list_all()`, calls the existing `refresh_status()` per row, commits once, and returns `{scanned, transitions, final_counts}`. New `modules/billing/services/schedulers.py` runs the sweep on a 24 h asyncio loop (same pattern as bot schedulers); wired from main.py startup. Manual trigger: `POST /api/admin/pages/server-status/sweep` (admin-only) invokes the same code path and returns the summary — used for the plan's "test with fixed dates → transitions correct" check. `system_log` records `server_status_sweep` events with `trigger=scheduler\|admin`. arch_lint rule 4 allowlist generalised from bot-only to any `modules.*.services.schedulers` (kept narrow — must literally be a `schedulers` module). | 2026-08-16 | `feature/S6.M1-server-status-cron` |
 | S7.M1 | Async enrichment queue via ARQ. Added `redis` + `arq-worker` services to docker-compose (redis 7-alpine with an AOF volume; arq-worker reuses the backend image via `command: arq app.worker_settings.WorkerSettings`). New deps `arq` + `redis` in requirements.txt; new `REDIS_URL` in settings.py. Filled the S9.M2-placeholder `integrations/arq_queue.py` with a lazy `get_arq_pool()` + shutdown hook wired into main.py. New `modules/catalog/services/enrichment_worker.py` holds `enrich_upload_task` + `enrich_bulk_task` — thin coroutines that open a DB session, mark JobTracker processing, run the existing `batch_enrichment_orchestrator`, and mark completed/failed. New `app/worker_settings.py` registers both tasks (max_jobs=4 matching orchestrator concurrency; job_timeout=30 min; max_tries=3 for retry-on-crash). `admin_product_upload.py` rewritten: approve + bulk-approve endpoints are now `async def` that enqueue via ARQ; killed `_approve_background`, `_bulk_approve_background`, and the `asyncio.new_event_loop()` sync-context shim. SSE endpoints in `job_tracking.py` untouched — they still poll JobTracker with `db.expire_all()`, so worker-container commits surface via the same stream. Frontend contract identical (`{job_id}` / `{job_id, approved_count}`); no code change needed. Rule 4 stays clean because `worker_settings.py` lives at app root but is only imported by the arq CLI, never by main.py. | 2026-08-16 | `feature/S7.M1-async-enrichment-queue` |
 | S6.M5 | Invoice PDF generation. New pure-Python `reportlab` dep (no system libs needed for Docker). `modules/billing/services/invoice_service.py` renders an A4 invoice per Purchase — header with issuer + invoice number (first 8 chars of purchase id), page name as bill-to, single line-item showing SKU display_name + code + grant summary (server days / product slots / messages), total, and payment block (method / ref / note). Falls back gracefully when the SKU row was deleted post-purchase. Admin endpoint `GET /api/admin/pages/{page_id}/purchases/{purchase_id}/invoice.pdf` serves the PDF via `Response(media_type="application/pdf")`. New page-owner router `modules/billing/routers/page_purchases.py` exposes `GET /api/page/purchases` (own list) and `GET /api/page/purchases/{id}/invoice.pdf` (own download only — invoice service filters by page_id so cross-tenant IDs 404). New `purchase_repo.get_for_page(db, page_id, purchase_id)` keeps rule 1 clean. Frontend: `_downloadInvoicePdf()` helper in api.js triggers a browser save-as using the Content-Disposition filename; wired into admin PageAccounts Recent Purchases table ("Download PDF" per row) and page-owner TopUpRequests table (approved requests only, uses `created_purchase_id`). S6.M4 (bKash / SSLCommerz sandbox) was **removed** on the same day to lock payment as manual-only for the project lifetime — page owner pays admin out-of-band, admin approves via S6.M3 or records purchase directly. | 2026-08-16 | backend `feature/S6.M5-invoice-pdf` + matching frontend branch |
+| S7.M2 | Duplicate product detection (merge dialog). No schema change. Backend adds `product_repo.get_by_name_for_page` (case-insensitive) + `product_upload_repo.get_active_by_name_for_page` (case-insensitive, ignores soft-deleted) + `product_service.find_duplicate_for_page` (live-product first, active upload second) + `product_service.merge_upload_data_into_product` (overlays non-null category / description / price / discount_price / stock / post_link onto an existing Product; product_name preserved; bumps `version`). New endpoints: `GET /api/page/uploads/check-duplicate?name=…&exclude_upload_id=…` returns `{duplicate: null \| {match_type, id, product_name, category, description, price, discount_price, stock, post_link, submission_status?}}` and `POST /api/page/products/{product_id}/merge` (body = `ProductUploadCreate`). Frontend `ProductManagement.jsx` intercepts create/update-draft submit → calls check-duplicate first; on hit, opens a modal offering Merge (live product) / Edit existing draft (draft \| rejected) / Create as new anyway / Cancel. arch_lint clean. **Known limitation**: merging into a live product does NOT re-run enrichment, so embeddings can go stale when description / category change — tracked as a follow-up. | 2026-08-17 | `feature/S7.M2-duplicate-detection` (backend + frontend) |
 | S6.M3 | Merchant-facing top-up request flow. New `top_up_requests` table (requires DB reset) with page_id / sku_type / sku_ref_id / amount_paid_cents / payment_method / payment_ref / payment_note / status (pending|approved|rejected|cancelled) / admin_note / reviewed_by_admin_id / reviewed_at / created_purchase_id. Page-owner endpoints (`POST /api/page/topup-requests`, `GET .../my-topup-requests`, `POST .../cancel`) + admin endpoints (`GET /api/admin/topup-requests` with status/page_id filters, `POST .../{id}/approve`, `POST .../{id}/reject`). Approve runs `purchase_service.record_purchase()` with the stored payload and threads the created `Purchase.id` back onto the request. Admin routers auth-gated via `get_current_admin`; page routers via `get_current_page`. New read-only page-owner catalog surface (`GET /api/page/catalog/server-access-tiers | product-packs | message-packs`) so the merchant UI can render SKU options for the request form (was previously admin-only). Frontend: `/page/topup` page for merchants (SKU-type chips + option dropdown + amount / method / ref / note + request list with cancel action) and `/admin/topup-requests` for admins (status + page filters + approve/reject modal with details preview + admin_note textarea). Sidebar links added under Manage (page owner) and Operations (admin). `system_log` records topup_request_created/cancelled/approved/rejected events. | 2026-08-16 | backend `feature/S6.M3-merchant-topup-request` + matching frontend branch |
 
 ### Completed docs / chore
