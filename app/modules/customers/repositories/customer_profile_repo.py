@@ -28,19 +28,6 @@ def get_by_page_and_psid(
     )
 
 
-def set_opt_status(
-    db: Session, profile: models.CustomerProfile, opted_in: bool
-) -> models.CustomerProfile:
-    """S4.M6 — flip opt-in state. Records opted_out_at when opting out;
-    clears it when opting back in."""
-    from datetime import datetime
-    profile.opted_in = opted_in
-    profile.opted_out_at = datetime.utcnow() if not opted_in else None
-    db.commit()
-    db.refresh(profile)
-    return profile
-
-
 def search_across_pages(
     db: Session, query: str, offset: int = 0, limit: int = 50
 ) -> tuple[list[models.CustomerProfile], int]:

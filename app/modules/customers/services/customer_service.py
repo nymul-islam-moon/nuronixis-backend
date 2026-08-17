@@ -21,41 +21,8 @@ def get_profile_by_page_and_psid(
     return customer_profile_repo.get_by_page_and_psid(db, page_id, psid)
 
 
-# ── Opt-in / opt-out (S4.M6) ──────────────────────────────────────────────
-
-def is_opted_in(db: Session, page_id: uuid.UUID, psid: str) -> bool:
-    """True if we either have no record of the customer yet (never opted
-    out) or the profile row's opted_in flag is set."""
-    p = customer_profile_repo.get_by_page_and_psid(db, page_id, psid)
-    if not p:
-        return True
-    return bool(p.opted_in)
-
-
-def set_opt_status(
-    db: Session, page_id: uuid.UUID, psid: str, opted_in: bool
-) -> models.CustomerProfile:
-    """POST /page/customers/{psid}/opt-out and /opt-in handlers call this.
-    Creates a shell CustomerProfile if none exists yet — an opt-out request
-    for someone who hasn't messaged us should still be recorded."""
-    from fastapi import HTTPException, status
-    from datetime import datetime
-    p = customer_profile_repo.get_by_page_and_psid(db, page_id, psid)
-    if not p:
-        # Materialize a bare profile so the opt-out sticks even if the
-        # customer never actually messaged us (rare but valid: manual
-        # /admin/customers unsubscribe request).
-        p = models.CustomerProfile(
-            page_id=page_id,
-            psid=psid,
-            opted_in=opted_in,
-            opted_out_at=datetime.utcnow() if not opted_in else None,
-        )
-        db.add(p)
-        db.commit()
-        db.refresh(p)
-        return p
-    return customer_profile_repo.set_opt_status(db, p, opted_in)
+# S8.C1 — is_opted_in / set_opt_status removed. Opt-in / opt-out tracking
+# was reversed as part of the CustomerProfile teardown.
 
 
 def search_customers_across_pages(
