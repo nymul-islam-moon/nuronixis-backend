@@ -16,6 +16,7 @@ from app.core.api_response import ok
 from app.core.logger import webhook_logger, error_logger
 from app.integrations.meta_graph import valid_webhook_signature
 from app.integrations.redis_dedup import claim_mid
+from app.integrations.arq_queue import get_arq_pool
 from app.modules.bot.services import recent_messages
 from app.modules.bot.services.messenger import process_messaging_event
 from app.modules.bot.services.webhook_service import (
@@ -50,7 +51,6 @@ def webhook_verify(
 @router.post("/webhook")
 async def webhook_receive(
     request: Request,
-    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ):
     raw = await request.body()
@@ -83,11 +83,15 @@ async def webhook_receive(
             f"failed={results['failed_events']}"
         )
 
-        # Queue message processing in background
+        # S9.M2 — enqueue message processing to the ARQ worker instead of
+        # running it in-process via BackgroundTasks. Keeps `POST /webhook`
+        # under Meta's ~5s ack budget even when the intent cascade is slow.
         dropped_duplicates = 0
+        enqueued = 0
         try:
             data = json.loads(raw or b"{}")
             if data.get("object") == "page":
+                pool = await get_arq_pool()
                 for entry in data.get("entry", []):
                     page_id = str(entry.get("id"))
                     for event in entry.get("messaging", []):
@@ -110,16 +114,18 @@ async def webhook_receive(
                                 "mid": mid,
                                 "received_at": datetime.utcnow().isoformat() + "Z",
                             })
-                            background_tasks.add_task(process_messaging_event, event, page_id)
+                            await pool.enqueue_job("process_webhook_event_task", event, page_id)
+                            enqueued += 1
                             webhook_logger.debug(
-                                f"Queued message processing: page={page_id} sender={sender}"
+                                f"Enqueued message processing: page={page_id} sender={sender}"
                             )
         except Exception as e:
-            error_logger.error(f"Error queueing message processing: {str(e)}", exc_info=True)
+            error_logger.error(f"Error enqueueing message processing: {str(e)}", exc_info=True)
 
         return {
             "status": "ok",
             "processed": results["processed_events"],
+            "enqueued": enqueued,
             "dropped_duplicates": dropped_duplicates,
         }
 
