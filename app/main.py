@@ -18,7 +18,7 @@ from app.core.api_response import ok
 from app.shared.system_log import SystemLogMiddleware
 
 from app.modules.auth.routers import auth_routes
-from app.modules.admin.routers import admin
+from app.modules.admin.routers import admin, admin_orders
 from app.modules.pages.routers import page, page_business_profile
 from app.modules.billing.routers import (
     admin_server_tier, admin_product_pack, admin_message_pack, admin_page_account,
@@ -97,6 +97,7 @@ async def _close_integrations():
 
 app.include_router(auth_routes.router)          # /api/auth/*
 app.include_router(admin.router)                # /api/admin/*
+app.include_router(admin_orders.router)         # /api/admin/orders/*
 app.include_router(admin_server_tier.router)    # /api/admin/server-access-tiers/*
 app.include_router(admin_product_pack.router)   # /api/admin/product-packs/*
 app.include_router(admin_message_pack.router)   # /api/admin/message-packs/*

@@ -417,13 +417,9 @@ async def process_messaging_event(event: dict, page_id: str):
                         delivery_zone=zone,
                         delivery_charge=charge,
                         transaction_id=_parsed_form.get("transaction_id"),
+                        payer_phone=_parsed_form.get("payer_phone"),
                         status="awaiting_admin_review",
                     )
-                    # Payment metadata (payer_phone + payment_transaction_id +
-                    # payment_method) will get their own Order columns in a
-                    # follow-up when the admin UI in S8.M11 needs them; for now
-                    # the transaction_id already lives on the order and the
-                    # payer phone is captured in the system log for audit.
                     db.add(new_order)
                     db.commit()
                     db.refresh(new_order)

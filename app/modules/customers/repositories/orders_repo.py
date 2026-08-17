@@ -31,6 +31,29 @@ def get_active_draft_order(
     )
 
 
+# ─── Admin queries (S8.M11) ────────────────────────────────────────────────
+
+def list_awaiting_review(
+    db: Session, page_id: Optional[uuid.UUID] = None,
+    offset: int = 0, limit: int = 50,
+) -> tuple[list[models.Order], int]:
+    """S8.M11 — every order still in `awaiting_admin_review`, optionally
+    filtered to a single page. Returns (rows, total_count)."""
+    base = db.query(models.Order).filter(models.Order.status == "awaiting_admin_review")
+    if page_id is not None:
+        base = base.filter(models.Order.page_id == page_id)
+    total = base.count()
+    rows = (
+        base.order_by(models.Order.created_at.asc())
+        .offset(offset).limit(limit).all()
+    )
+    return rows, total
+
+
+def get_order_by_id(db: Session, order_id: uuid.UUID) -> Optional[models.Order]:
+    return db.query(models.Order).filter(models.Order.id == order_id).first()
+
+
 def get_order_by_status(
     db: Session, page_id: uuid.UUID, psid: str, statuses: Iterable[str]
 ) -> Optional[models.Order]:
