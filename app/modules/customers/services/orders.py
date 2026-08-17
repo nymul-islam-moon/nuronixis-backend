@@ -23,13 +23,16 @@ from app.modules.customers.repositories import orders_repo
 # our internal key. Template lines the bot itself emitted ("Product:",
 # "Delivery charge:", "Payment ...:") are intentionally NOT in this map — the
 # customer echoing them back should be ignored, not treated as data.
+# S8.M10 order: "Payer Phone" must match BEFORE "Phone" or it gets swallowed.
 _FIELD_PREFIXES = [
     (re.compile(r"^\s*name\s*:", re.IGNORECASE), "customer_name"),
+    (re.compile(r"^\s*payer\s*phone\s*:", re.IGNORECASE), "payer_phone"),
     (re.compile(r"^\s*phone\s*:", re.IGNORECASE), "phone"),
     (re.compile(r"^\s*address\s*:", re.IGNORECASE), "address"),
     (re.compile(r"^\s*transaction\s*id\s*:", re.IGNORECASE), "transaction_id"),
     (re.compile(r"^\s*transaction\s*:", re.IGNORECASE), "transaction_id"),
 ]
+REQUIRED_FORM_FIELDS = ("customer_name", "phone", "address", "payer_phone", "transaction_id")
 
 
 def try_parse_order_form(text: str) -> dict:
