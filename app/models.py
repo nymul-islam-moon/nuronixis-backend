@@ -391,9 +391,8 @@ class ConversationSession(Base):
     page_id = Column(UUID(as_uuid=True), ForeignKey("pages.id", ondelete="CASCADE"), index=True)
     last_message_at = Column(DateTime, default=datetime.utcnow)
     last_intent = Column(Text, nullable=True)
-    preferred_language = Column(String(2), nullable=True)  # NULL = default Bangla; "en" = explicitly
-                                                             # switched, lifetime-locked once set (see
-                                                             # app.intent.get_or_update_session)
+    # S8.C3 — preferred_language column removed; replies are always Bangla per
+    # section-1 non-negotiable.
     last_search_results = Column(JSONB, nullable=True)  # products shown in the most recent resolved
                                                           # product_search reply (found/similar/choose),
                                                           # used by app.intent.try_resolve_followup() to
