@@ -487,18 +487,44 @@ async def process_messaging_event(event: dict, page_id: str):
                 reply = f"আমি ঠিক বুঝতে পারলাম না। 😊\n\n{catalog_summary}\n\nকী খুঁজছেন বলুন!"
 
             elif intent_result["intent"] in ("order_intent", "cart_modify", "checkout_intent"):
-                # S8.C6 — cart + CustomerProfile teardown left the multi-item
-                # ordering path dark. S8.M9-M12 rebuilds ordering as a single
-                # COD-first form (bot sends payment number + delivery form,
-                # customer replies with all fields at once, Order is created
-                # inline). Until then, tell the customer to contact the page
-                # directly.
-                reply = (
-                    "ধন্যবাদ আগ্রহের জন্য! 🙏\n"
-                    "আমাদের অর্ডার সিস্টেম বর্তমানে আপডেট হচ্ছে। "
-                    "দয়া করে কিছুক্ষণ পরে আবার চেষ্টা করুন অথবা পেজে সরাসরি মেসেজ করুন।"
-                )
-                print(f"[REPLY] to={sender_psid} query={text!r} intent={intent_result['intent']} (S8.C6 stub) reply={reply!r}", flush=True)
+                # S8.M9 — COD delivery-charge-first payment prompt. Reply with
+                # the page's stored payment methods (from business_profile) +
+                # the strict form template the customer must fill and send
+                # back (S8.M10's parser will consume the reply and materialise
+                # an Order). Falls back to a "contact the page" note if COD
+                # isn't enabled or no payment methods are configured.
+                biz = _load_business_settings(db, page_id)
+                cod_on = bool(biz.get("cod_enabled"))
+                methods = biz.get("accepted_payment_methods") or []
+                delivery_charge = biz.get("delivery_charge_default")
+                if not cod_on or not methods:
+                    reply = (
+                        "ধন্যবাদ আগ্রহের জন্য! 🙏\n"
+                        "এই মুহূর্তে অর্ডার নেওয়ার ব্যবস্থা প্রস্তুত নেই। "
+                        "দয়া করে পেজে সরাসরি মেসেজ করুন।"
+                    )
+                else:
+                    method_lines = "\n".join(
+                        f"• {(m.get('method') or '').capitalize() or 'Method'}: {m.get('number') or 'নম্বর নেই'}"
+                        for m in methods if isinstance(m, dict)
+                    )
+                    charge_line = (
+                        f"ডেলিভারি চার্জ: ৳{format_currency(delivery_charge)} (আগাম পরিশোধযোগ্য)\n\n"
+                        if delivery_charge is not None else
+                        "ডেলিভারি চার্জ আগাম পরিশোধযোগ্য।\n\n"
+                    )
+                    reply = (
+                        "অর্ডার নিশ্চিত করতে ডেলিভারি চার্জ আগাম পাঠান নিচের যেকোনো একটি নম্বরে:\n"
+                        f"{method_lines}\n\n"
+                        f"{charge_line}"
+                        "পেমেন্ট সম্পন্ন হলে নিচের ফরমটি হুবহু কপি করে পূরণ করে পাঠান:\n\n"
+                        "Name: \n"
+                        "Phone: \n"
+                        "Address: \n"
+                        "Payer Phone: \n"
+                        "Transaction ID: "
+                    )
+                print(f"[REPLY] to={sender_psid} query={text!r} intent={intent_result['intent']} (S8.M9 payment prompt) reply={reply!r}", flush=True)
                 await send_text_message(sender_psid, reply, page_id, access_token)
                 return
 
