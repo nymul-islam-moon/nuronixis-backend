@@ -441,9 +441,6 @@ class CustomerProfile(Base):
     name = Column(Text, nullable=True)
     phone = Column(Text, nullable=True)
     address = Column(Text, nullable=True)
-    trust_score = Column(Numeric, default=0)         # penalized on checkout-cancel; used by Block C
-    bot_enabled = Column(Boolean, default=True)      # flipped off by Block C to mute abusers/spammers
-    # S8.C1 — opt-in / opt-out tracking columns removed (was S4.M6).
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 

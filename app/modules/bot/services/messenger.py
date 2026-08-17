@@ -301,14 +301,10 @@ async def _handle_checkout_flow(db, profile, session_row, active_draft, sender_p
     if session_row.awaiting_cancel_confirmation:
         if normalized in CANCEL_AFFIRMATIVE:
             active_draft.status = "cancelled"
-            # Trust penalty — profile row is guaranteed to exist by Part 2, so this is a
-            # plain decrement, no upsert. Numeric subtraction is via Decimal to keep type consistent.
-            current = Decimal(str(profile.trust_score if profile.trust_score is not None else 0))
-            profile.trust_score = current - Decimal("0.5")
+            # S8.C2 — trust_score removed; no per-customer penalty on cancel.
             session_row.phase = "product_search"
             session_row.awaiting_cancel_confirmation = False
             db.commit()
-            print(f"[TRUST] Checkout cancelled, penalty applied: psid={sender_psid} new_score={profile.trust_score}", flush=True)
             reply = "ঠিক আছে, অর্ডারটি বাতিল করা হলো। আপনি কী খুঁজছেন বলুন!"
             print(f"[REPLY] to={sender_psid} query={text!r} intent=checkout_cancelled reply={reply!r}", flush=True)
             await send_text_message(sender_psid, reply, page_id, access_token)
@@ -478,11 +474,10 @@ async def process_messaging_event(event: dict, page_id: str):
         except Exception as exc:
             print(f"[COST LOG] failed for page={page_id}: {exc}", flush=True)
 
-        # Eager profile create + bot-enabled gate — Block B Part 2. Runs BEFORE
-        # any other logic (attachment, test-bot commands, follow-up, intent
-        # classification) so a muted psid never triggers a Send API call or an
-        # LLM call. A new profile starts with bot_enabled=True, trust_score=0,
-        # name/phone/address NULL — populated later by the checkout form flow.
+        # Eager profile create — CustomerProfile still exists as a per-(page, psid)
+        # anchor for orders / carts / sessions until S8.C6 tears it down. The
+        # S8.C2 bot_enabled mute gate is removed — every inbound message is
+        # processed. Name/phone/address stay NULL until the checkout form flow.
         profile = customer_service.get_profile_by_page_and_psid(db, page.id, sender_psid)
         if profile is None:
             try:
@@ -499,10 +494,6 @@ async def process_messaging_event(event: dict, page_id: str):
                 # UNIQUE(page_id, psid) constraint. Refetch and continue.
                 db.rollback()
                 profile = customer_service.get_profile_by_page_and_psid(db, page.id, sender_psid)
-
-        if profile is not None and profile.bot_enabled is False:
-            print(f"[TRUST] Bot disabled for psid={sender_psid} — message dropped, no reply sent", flush=True)
-            return
 
         # CASE A — incoming media attachment(s): no longer downloaded/stored,
         # every type gets the same polite text-redirect (cost-saving decision).
