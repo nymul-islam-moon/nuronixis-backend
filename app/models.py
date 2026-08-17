@@ -419,69 +419,27 @@ class UnrecognizedQuery(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
-class CustomerProfile(Base):
-    """One row per (page, end-customer psid) — persists across orders so a
-    repeat customer's saved name/phone/address can be reused for later
-    checkouts. Created eagerly on the first Messenger message received from
-    a given psid on this page (see messenger.process_messaging_event).
-
-    Keyed by page_id (not the merchant customer_id) because PSIDs are
-    page-scoped in Facebook: the same real person messaging two different
-    Pages appears under different PSIDs, so a merchant with two pages has
-    two independent customer bases."""
-    __tablename__ = "customer_profiles"
-    __table_args__ = (
-        UniqueConstraint("page_id", "psid", name="uq_customer_profiles_page_psid"),
-    )
-
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
-    page_id = Column(UUID(as_uuid=True), ForeignKey("pages.id", ondelete="CASCADE"), index=True, nullable=False)
-    psid = Column(Text, index=True, nullable=False)
-    name = Column(Text, nullable=True)
-    phone = Column(Text, nullable=True)
-    address = Column(Text, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
-
-
-class Cart(Base):
-    """One row per customer's active shopping cart (max 1 per customer at a time).
-    Expires 12 hours after the last item was added — hard delete, no soft-expire."""
-    __tablename__ = "carts"
-    __table_args__ = (UniqueConstraint("customer_profile_id", name="uq_carts_customer_profile"),)
-
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
-    customer_profile_id = Column(UUID(as_uuid=True), ForeignKey("customer_profiles.id"), index=True, nullable=False)
-    last_item_added_at = Column(DateTime, nullable=False)
-    created_at = Column(DateTime, default=datetime.utcnow)
-
-
-class CartItem(Base):
-    """One row per item in a cart — multiple items possible per cart."""
-    __tablename__ = "cart_items"
-
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
-    cart_id = Column(UUID(as_uuid=True), ForeignKey("carts.id"), index=True, nullable=False)
-    product_id = Column(UUID(as_uuid=True), ForeignKey("products.id"), nullable=True)
-    product_name = Column(Text, nullable=False)
-    price = Column(Numeric, nullable=False)
-    quantity = Column(Integer, default=1, nullable=False)
-    created_at = Column(DateTime, default=datetime.utcnow)
-
-
 class Order(Base):
-    """Multi-item order converted from a Cart at checkout. status: draft->pending
-    (submitted with txn id)->confirmed/rejected/cancelled. Items stored in OrderItem
-    rows (one row per line item from the original Cart)."""
+    """A single order captured from a Facebook Messenger customer.
+
+    S8.C6: fully self-describing. Customer name / phone / address + Meta PSID
+    are snapshotted onto the row at creation time; there is no CustomerProfile
+    lookup and no Cart. status: draft → pending → confirmed / rejected / cancelled.
+    Line items live in OrderItem rows."""
     __tablename__ = "orders"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
-    customer_profile_id = Column(UUID(as_uuid=True), ForeignKey("customer_profiles.id"), index=True, nullable=False)
-    total_price = Column(Numeric, nullable=False)    # sum of all OrderItem line totals + delivery_charge
-    delivery_zone = Column(Text, nullable=True)      # "inside" | "outside"
+    page_id = Column(UUID(as_uuid=True), ForeignKey("pages.id", ondelete="CASCADE"),
+                     index=True, nullable=False)
+    psid = Column(Text, index=True, nullable=False)          # Meta PSID — how we message the customer back
+    customer_name = Column(Text, nullable=True)
+    customer_phone = Column(Text, nullable=True)
+    customer_address = Column(Text, nullable=True)
+    total_price = Column(Numeric, nullable=False)
+    delivery_zone = Column(Text, nullable=True)              # "inside" | "outside"
     delivery_charge = Column(Numeric, nullable=True)
     transaction_id = Column(Text, nullable=True)
-    status = Column(Text, default="draft")           # draft|pending|confirmed|rejected|cancelled
+    status = Column(Text, default="draft")                   # draft|pending|confirmed|rejected|cancelled
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 

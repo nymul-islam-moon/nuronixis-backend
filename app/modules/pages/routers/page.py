@@ -1,9 +1,9 @@
 """Page routes — /page/*
 
 Per-page operator endpoints. Authed via `auth.get_current_page` (PageBearer JWT
-scheme). All data access is scoped to the authenticated Page — Products,
-CustomerProfiles, Orders, and ConversationSessions all belong to a single Page,
-so a merchant with two pages sees two independent catalogs and customer bases.
+scheme). All data access is scoped to the authenticated Page — Products, Orders
+and ConversationSessions all belong to a single Page, so a merchant with two
+pages sees two independent catalogs and customer bases.
 """
 import uuid
 import time
@@ -254,19 +254,19 @@ def send_message(
     }, "Message sent.")
 
 
-# ==================== ORDERS ====================
-def _serialize_order(order: models.Order, profile: models.CustomerProfile) -> dict:
+# ==================== ORDERS (S8.C6 — self-describing) ====================
+def _serialize_order(order: models.Order) -> dict:
     items = [
         {"product_name": oi.product_name, "price": oi.price, "quantity": oi.quantity}
         for oi in order.items
     ]
     return {
         "id": order.id,
-        "customer_profile_id": order.customer_profile_id,
-        "customer_psid": profile.psid,
-        "customer_name": profile.name,
-        "customer_phone": profile.phone,
-        "customer_address": profile.address,
+        "page_id": order.page_id,
+        "psid": order.psid,
+        "customer_name": order.customer_name,
+        "customer_phone": order.customer_phone,
+        "customer_address": order.customer_address,
         "items": items,
         "total_price": order.total_price,
         "delivery_zone": order.delivery_zone,
@@ -288,9 +288,8 @@ def list_orders(
     page: models.Page = Depends(auth.get_current_page),
     db: Session = Depends(get_db),
 ):
-    rows = page_operator_repo.list_orders_for_page(db, page.id, status=status_filter)
-    orders = [_serialize_order(o, p) for o, p in rows]
-    return ok({"count": len(orders), "orders": orders}, "Orders retrieved.")
+    orders = page_operator_repo.list_orders_for_page(db, page.id, status=status_filter)
+    return ok({"count": len(orders), "orders": [_serialize_order(o) for o in orders]}, "Orders retrieved.")
 
 
 @router.post("/orders/{order_id}/confirm", response_model=ApiResponse)
@@ -299,10 +298,9 @@ async def confirm_order(
     page: models.Page = Depends(auth.get_current_page),
     db: Session = Depends(get_db),
 ):
-    row = _get_owned_order(db, order_id, page.id)
-    if not row:
+    order = _get_owned_order(db, order_id, page.id)
+    if not order:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Order not found")
-    order, profile = row
 
     if order.status != "pending":
         raise HTTPException(
@@ -351,10 +349,11 @@ async def confirm_order(
 
     db.refresh(order)
 
-    reply = ORDER_CONFIRMED_REPLY.format(product_name=order.product_name)
-    await send_text_message(profile.psid, reply, page.meta_page_id, page.meta_page_access_token)
+    first_item = order.items[0].product_name if order.items else "your order"
+    reply = ORDER_CONFIRMED_REPLY.format(product_name=first_item)
+    await send_text_message(order.psid, reply, page.meta_page_id, page.meta_page_access_token)
 
-    return ok(_serialize_order(order, profile), "Order confirmed.")
+    return ok(_serialize_order(order), "Order confirmed.")
 
 
 @router.post("/orders/{order_id}/spam", response_model=ApiResponse)
@@ -363,10 +362,9 @@ async def spam_order(
     page: models.Page = Depends(auth.get_current_page),
     db: Session = Depends(get_db),
 ):
-    row = _get_owned_order(db, order_id, page.id)
-    if not row:
+    order = _get_owned_order(db, order_id, page.id)
+    if not order:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Order not found")
-    order, profile = row
 
     if order.status != "pending":
         raise HTTPException(
@@ -374,31 +372,21 @@ async def spam_order(
             detail=f"Only pending orders can be rejected, current status: {order.status}",
         )
 
-    # S8.C2 — trust_score + bot_enabled removed. Marking spam now just
-    # rejects this order and opens a fresh draft; there's no per-customer
-    # mute list to protect against repeat offenders.
+    # S8.C2 + C6 — no trust_score, no CustomerProfile. Mark rejected and
+    # notify the customer; no fresh-draft rollover (that was cart-flow-specific).
     order.status = "rejected"
     order.updated_at = datetime.utcnow()
 
-    fresh_draft = models.Order(
-        customer_profile_id=profile.id,
-        product_id=order.product_id,
-        product_name=order.product_name,
-        price=order.price,
-        status="draft",
-    )
-    db.add(fresh_draft)
-
-    session_row = page_operator_repo.find_session(db, profile.psid, page.id)
+    session_row = page_operator_repo.find_session(db, order.psid, page.id)
     if session_row:
-        session_row.phase = "checkout"
+        session_row.phase = "discovery"
         session_row.awaiting_cancel_confirmation = False
     db.commit()
     db.refresh(order)
 
-    await send_text_message(profile.psid, ORDER_SPAM_REPLY, page.meta_page_id, page.meta_page_access_token)
+    await send_text_message(order.psid, ORDER_SPAM_REPLY, page.meta_page_id, page.meta_page_access_token)
 
-    return ok(_serialize_order(order, profile), "Order marked as spam.")
+    return ok(_serialize_order(order), "Order marked as spam.")
 
 
 @router.delete("/orders/{order_id}")
@@ -407,84 +395,17 @@ def delete_order(
     page: models.Page = Depends(auth.get_current_page),
     db: Session = Depends(get_db),
 ):
-    row = _get_owned_order(db, order_id, page.id)
-    if not row:
+    order = _get_owned_order(db, order_id, page.id)
+    if not order:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Order not found")
-    order, _profile = row
     db.delete(order)
     db.commit()
     return ok({"deleted_order_id": order_id}, "Order deleted.")
 
 
-# ==================== CUSTOMER PROFILES ====================
-@router.get("/customer-profiles")
-def list_customer_profiles(
-    page: models.Page = Depends(auth.get_current_page),
-    db: Session = Depends(get_db),
-):
-    profiles = page_operator_repo.list_profiles_for_page(db, page.id)
-    result = []
-    for p in profiles:
-        order_count = page_operator_repo.count_orders_for_profile(db, p.id)
-        result.append({
-            "id": p.id,
-            "psid": p.psid,
-            "name": p.name,
-            "phone": p.phone,
-            "order_count": order_count,
-        })
-    return paginated(result, len(result), 0, len(result), "Customer profiles retrieved.")
-
-
-# ==================== CART ====================
-@router.get("/cart/{profile_id}")
-def get_cart(
-    profile_id: uuid.UUID,
-    page: models.Page = Depends(auth.get_current_page),
-    db: Session = Depends(get_db),
-):
-    profile = page_operator_repo.find_profile_for_page(db, profile_id, page.id)
-    if not profile:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Customer profile not found")
-
-    cart = page_operator_repo.find_cart_for_profile(db, profile_id)
-    if not cart:
-        return ok({"cart": None}, "No active cart.")
-
-    cutoff = datetime.utcnow() - timedelta(hours=12)
-    if cart.last_item_added_at < cutoff:
-        page_operator_repo.delete_cart_items(db, cart.id)
-        db.delete(cart)
-        db.commit()
-        return ok({"cart": None}, "No active cart.")
-
-    items = page_operator_repo.list_cart_items(db, cart.id)
-    item_list = [
-        {
-            "id": item.id,
-            "product_id": item.product_id,
-            "product_name": item.product_name,
-            "price": float(item.price),
-            "quantity": item.quantity,
-            "line_total": float(item.price * item.quantity),
-        }
-        for item in items
-    ]
-    grand_total = sum(float(item.price * item.quantity) for item in items)
-
-    return ok(
-        {
-            "cart": {
-                "id": cart.id,
-                "customer_profile_id": cart.customer_profile_id,
-                "items": item_list,
-                "item_count": len(item_list),
-                "grand_total": grand_total,
-                "last_item_added_at": cart.last_item_added_at,
-            },
-        },
-        "Cart retrieved.",
-    )
+# S8.C6 — /customer-profiles and /cart endpoints removed. Orders are the only
+# customer-facing surface now; the S8.M9-M12 direct-order flow will replace
+# the multi-item cart with a single-form checkout.
 
 
 # ==================== PRODUCTS ====================

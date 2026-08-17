@@ -161,18 +161,17 @@ class UploadJobResponse(BaseModel):
 
 
 class OrderItemResponse(BaseModel):
-    """A single line item in an Order (snapshot from CartItem at checkout)."""
+    """A single line item in an Order."""
     product_name: str
     price: Decimal
     quantity: int
 
 class OrderResponse(BaseModel):
-    """A single order enriched with its end-customer's contact details so the
-    business owner sees the whole picture in one row without a second lookup.
-    Includes all line items from the order."""
+    """S8.C6 — fully self-describing order. Customer info + Meta PSID are
+    snapshotted on the row itself; no CustomerProfile join."""
     id: uuid.UUID
-    customer_profile_id: uuid.UUID
-    customer_psid: str
+    page_id: uuid.UUID
+    psid: str
     customer_name: Optional[str] = None
     customer_phone: Optional[str] = None
     customer_address: Optional[str] = None

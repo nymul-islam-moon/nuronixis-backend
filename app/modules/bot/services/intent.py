@@ -33,7 +33,6 @@ from sqlalchemy.exc import IntegrityError
 
 from app import models
 from app.modules.bot.repositories import (
-    cart_repo,
     conversation_session_repo,
     intent_cache_repo,
     seed_phrase_repo,
@@ -592,15 +591,4 @@ def seed_static_phrases(db):
 
 
 
-def cleanup_expired_carts(db):
-    """Remove carts where last_item_added_at is more than 12 hours in the past.
-    Hard delete cart + all its items. Runs periodically (see main.py's scheduler)."""
-    expired_count = cart_repo.count_expired(db, older_than_hours=12)
-
-    if not expired_count:
-        print(f"[CART CLEANUP] No expired carts found", flush=True)
-        return
-
-    cart_repo.delete_expired(db, older_than_hours=12)
-
-    print(f"[CART CLEANUP] Removed {expired_count} expired carts", flush=True)
+# S8.C6 — cleanup_expired_carts removed alongside the Cart table.
