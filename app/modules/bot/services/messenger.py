@@ -551,6 +551,20 @@ async def process_messaging_event(event: dict, page_id: str):
 
             intent_result = await intent.classify_intent(db, text)
             convo_log.set_path(f"intent:{intent_result['intent']}")
+
+            # S9.M3 — OpenAI circuit breaker fired. Serve the deterministic
+            # Bangla "we're catching up" reply and short-circuit before any
+            # downstream branch tries to make another LLM call. No session
+            # update — the customer's message hasn't really been processed.
+            if intent_result["intent"] == "system_backoff":
+                reply = (
+                    "একটু ব্যস্ত আছি, দুঃখিত! 🙏\n"
+                    "কিছুক্ষণ পরে আবার মেসেজ করুন — আমরা সাহায্য করব। 😊"
+                )
+                print(f"[REPLY] to={sender_psid} query={text!r} intent=system_backoff (circuit_open)", flush=True)
+                await send_text_message(sender_psid, reply, page_id, access_token)
+                return
+
             session_info = intent.get_or_update_session(
                 db, sender_psid, page.id, intent_result["intent"]
             )
