@@ -16,6 +16,7 @@ from app.modules.catalog.services.enrichment_worker import (
     enrich_upload_task,
     enrich_bulk_task,
 )
+from app.modules.catalog.services.csv_import_worker import import_csv_rows_task
 
 logger = logging.getLogger(__name__)
 
@@ -30,7 +31,7 @@ async def on_shutdown(ctx: dict) -> None:
 
 
 class WorkerSettings:
-    functions = [enrich_upload_task, enrich_bulk_task]
+    functions = [enrich_upload_task, enrich_bulk_task, import_csv_rows_task]
 
     redis_settings = get_redis_settings()
 
