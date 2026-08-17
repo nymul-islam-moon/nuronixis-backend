@@ -12,6 +12,7 @@ from app import models
 from app.core.api_response import ok
 from app.modules.catalog.repositories import product_repo
 from app.modules.catalog.services import job_tracker_service, product_service
+from app import schemas
 from pydantic import BaseModel, model_validator
 from typing import Optional
 from decimal import Decimal
@@ -71,6 +72,30 @@ def get_product(product_id: uuid.UUID, page: models.Page = Depends(get_current_p
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
 
     return ok(ProductResponse.model_validate(product), "Product retrieved.")
+
+
+@router.post("/{product_id}/merge")
+def merge_into_product(product_id: uuid.UUID, data: schemas.ProductUploadCreate,
+                       page: models.Page = Depends(get_current_page),
+                       db: Session = Depends(get_db)):
+    """S7.M2 — overlay new upload data onto an existing live product.
+
+    Called from the frontend duplicate-merge dialog when the page owner
+    chooses to update the existing product instead of creating a new draft.
+    product_name is preserved (it's the match key); other non-null fields
+    are overwritten. Enrichment / embeddings are NOT re-run — stale
+    embeddings when description or category change are a known follow-up.
+    """
+    product = product_service.get_page_product(db, product_id, page.id)
+    if not product:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
+
+    updated = product_service.merge_upload_data_into_product(db, product, data.model_dump())
+    logger.info(f"[MERGE PRODUCT] Page {page.id} merged new data into product {product_id}")
+    return ok(
+        ProductResponse.model_validate(updated),
+        f"✅ Merged into existing product '{updated.product_name}'."
+    )
 
 
 def _delete_product_background(job_id: uuid.UUID, product_id: uuid.UUID, page_id: uuid.UUID):
