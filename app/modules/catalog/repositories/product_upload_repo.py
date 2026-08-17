@@ -25,6 +25,33 @@ def create(db: Session, page_id: uuid.UUID, data: dict) -> models.ProductUpload:
     return upload
 
 
+def get_active_by_name_for_page(
+    db: Session,
+    page_id: uuid.UUID,
+    product_name: str,
+    exclude_id: uuid.UUID | None = None,
+) -> models.ProductUpload | None:
+    """S7.M2 — case-insensitive lookup of an active (not soft-deleted) upload
+    by product_name on a page. Used by the duplicate-detection prompt so a
+    page owner adding a name that's already in draft / under_review sees it
+    rather than silently creating a second row."""
+    from sqlalchemy import func
+    needle = (product_name or "").strip()
+    if not needle:
+        return None
+    q = (
+        db.query(models.ProductUpload)
+        .filter(
+            models.ProductUpload.page_id == page_id,
+            models.ProductUpload.soft_deleted_at.is_(None),
+            func.lower(models.ProductUpload.product_name) == needle.lower(),
+        )
+    )
+    if exclude_id is not None:
+        q = q.filter(models.ProductUpload.id != exclude_id)
+    return q.order_by(models.ProductUpload.created_at.desc()).first()
+
+
 def get_by_id(db: Session, upload_id: uuid.UUID) -> models.ProductUpload | None:
     return db.query(models.ProductUpload).filter(
         models.ProductUpload.id == upload_id

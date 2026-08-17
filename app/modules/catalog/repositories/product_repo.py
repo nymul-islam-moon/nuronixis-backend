@@ -28,6 +28,26 @@ def get_by_id_for_page(db: Session, product_id: uuid.UUID, page_id: uuid.UUID) -
     )
 
 
+def get_by_name_for_page(
+    db: Session, page_id: uuid.UUID, product_name: str
+) -> models.Product | None:
+    """S7.M2 — case-insensitive lookup of a live product by name on a page.
+    Used by the page-owner upload flow to detect duplicates before
+    creating a redundant draft."""
+    from sqlalchemy import func
+    needle = (product_name or "").strip()
+    if not needle:
+        return None
+    return (
+        db.query(models.Product)
+        .filter(
+            models.Product.page_id == page_id,
+            func.lower(models.Product.product_name) == needle.lower(),
+        )
+        .first()
+    )
+
+
 def list_product_names_for_page(db: Session, page_id: uuid.UUID) -> list[str]:
     """Return every product_name already stored for a page — used by the upload
     pipeline to dedup rows before spending any LLM/embedding budget."""
