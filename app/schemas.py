@@ -167,23 +167,21 @@ class OrderItemResponse(BaseModel):
     quantity: int
 
 class OrderResponse(BaseModel):
-    """A single order enriched with its end-customer's CustomerProfile details
-    (psid, name/phone/address, trust_score) so the business owner sees the whole
-    picture — who ordered, their saved contact info, and their standing — in one
-    row without a second lookup. Now includes all line items from the order."""
+    """A single order enriched with its end-customer's contact details so the
+    business owner sees the whole picture in one row without a second lookup.
+    Includes all line items from the order."""
     id: uuid.UUID
     customer_profile_id: uuid.UUID
-    customer_psid: str                                   # from the related CustomerProfile
-    customer_name: Optional[str] = None                  # from CustomerProfile
-    customer_phone: Optional[str] = None                 # from CustomerProfile
-    customer_address: Optional[str] = None               # from CustomerProfile
-    items: List[OrderItemResponse]                       # all line items in the order
-    total_price: Decimal                                 # sum of all items + delivery_charge
+    customer_psid: str
+    customer_name: Optional[str] = None
+    customer_phone: Optional[str] = None
+    customer_address: Optional[str] = None
+    items: List[OrderItemResponse]
+    total_price: Decimal
     delivery_zone: Optional[str] = None
     delivery_charge: Optional[Decimal] = None
     transaction_id: Optional[str] = None
     status: str
-    trust_score: Optional[Decimal] = None                # from CustomerProfile — owner sees it at a glance
     created_at: datetime
     updated_at: datetime
 

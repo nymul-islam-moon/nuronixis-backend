@@ -8,7 +8,6 @@ so a merchant with two pages sees two independent catalogs and customer bases.
 import uuid
 import time
 import random
-from decimal import Decimal
 from datetime import datetime, timedelta
 from typing import Optional
 from app.shared.system_log import system_log  # SYSTEM_LOG
@@ -40,9 +39,6 @@ ORDER_SPAM_REPLY = (
     "দুঃখিত, আপনার প্রদত্ত তথ্য যাচাই করা যায়নি। 😔 "
     "দয়া করে সঠিক তথ্য দিয়ে আবার অর্ডার ফর্মটি পূরণ করুন।"
 )
-TRUST_AUTO_DISABLE_THRESHOLD = Decimal("-3")
-
-
 def _get_or_create_business_profile(db: Session, page: models.Page) -> models.BusinessProfile:
     bp = page_operator_repo.get_business_profile(db, page.id)
     if not bp:
@@ -277,7 +273,6 @@ def _serialize_order(order: models.Order, profile: models.CustomerProfile) -> di
         "delivery_charge": order.delivery_charge,
         "transaction_id": order.transaction_id,
         "status": order.status,
-        "trust_score": profile.trust_score,
         "created_at": order.created_at,
         "updated_at": order.updated_at,
     }
@@ -379,60 +374,31 @@ async def spam_order(
             detail=f"Only pending orders can be rejected, current status: {order.status}",
         )
 
+    # S8.C2 — trust_score + bot_enabled removed. Marking spam now just
+    # rejects this order and opens a fresh draft; there's no per-customer
+    # mute list to protect against repeat offenders.
     order.status = "rejected"
     order.updated_at = datetime.utcnow()
 
-    current = Decimal(str(profile.trust_score if profile.trust_score is not None else 0))
-    profile.trust_score = current - Decimal("1")
+    fresh_draft = models.Order(
+        customer_profile_id=profile.id,
+        product_id=order.product_id,
+        product_name=order.product_name,
+        price=order.price,
+        status="draft",
+    )
+    db.add(fresh_draft)
 
-    was_enabled = bool(profile.bot_enabled)
-    if was_enabled and profile.trust_score <= TRUST_AUTO_DISABLE_THRESHOLD:
-        profile.bot_enabled = False
-
+    session_row = page_operator_repo.find_session(db, profile.psid, page.id)
+    if session_row:
+        session_row.phase = "checkout"
+        session_row.awaiting_cancel_confirmation = False
     db.commit()
     db.refresh(order)
-    db.refresh(profile)
 
-    if profile.bot_enabled:
-        fresh_draft = models.Order(
-            customer_profile_id=profile.id,
-            product_id=order.product_id,
-            product_name=order.product_name,
-            price=order.price,
-            status="draft",
-        )
-        db.add(fresh_draft)
-
-        session_row = page_operator_repo.find_session(db, profile.psid, page.id)
-        if session_row:
-            session_row.phase = "checkout"
-            session_row.awaiting_cancel_confirmation = False
-        db.commit()
-
-        await send_text_message(profile.psid, ORDER_SPAM_REPLY, page.meta_page_id, page.meta_page_access_token)
+    await send_text_message(profile.psid, ORDER_SPAM_REPLY, page.meta_page_id, page.meta_page_access_token)
 
     return ok(_serialize_order(order, profile), "Order marked as spam.")
-
-
-@router.post("/orders/{order_id}/block", response_model=ApiResponse)
-def block_order(
-    order_id: uuid.UUID,
-    page: models.Page = Depends(auth.get_current_page),
-    db: Session = Depends(get_db),
-):
-    row = _get_owned_order(db, order_id, page.id)
-    if not row:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Order not found")
-    order, profile = row
-
-    profile.bot_enabled = False
-    order.status = "rejected"
-    order.updated_at = datetime.utcnow()
-    db.commit()
-    db.refresh(order)
-    db.refresh(profile)
-
-    return ok(_serialize_order(order, profile), "Order blocked.")
 
 
 @router.delete("/orders/{order_id}")
@@ -465,37 +431,9 @@ def list_customer_profiles(
             "psid": p.psid,
             "name": p.name,
             "phone": p.phone,
-            "trust_score": p.trust_score,
-            "bot_enabled": p.bot_enabled,
             "order_count": order_count,
         })
     return paginated(result, len(result), 0, len(result), "Customer profiles retrieved.")
-
-
-@router.post("/customer-profiles/{profile_id}/reset")
-def reset_customer_profile(
-    profile_id: uuid.UUID,
-    page: models.Page = Depends(auth.get_current_page),
-    db: Session = Depends(get_db),
-):
-    profile = page_operator_repo.find_profile_for_page(db, profile_id, page.id)
-    if not profile:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Customer profile not found")
-
-    profile.trust_score = 0
-    profile.bot_enabled = True
-    db.commit()
-    db.refresh(profile)
-
-    return ok(
-        {
-            "id": profile.id,
-            "psid": profile.psid,
-            "trust_score": profile.trust_score,
-            "bot_enabled": profile.bot_enabled,
-        },
-        "Customer profile reset.",
-    )
 
 
 # ==================== CART ====================
