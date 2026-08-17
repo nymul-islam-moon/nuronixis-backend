@@ -87,3 +87,11 @@ def get_order_by_status(
     db: Session, page_id: uuid.UUID, psid: str, statuses: Iterable[str]
 ) -> Optional[models.Order]:
     return orders_repo.get_order_by_status(db, page_id, psid, statuses)
+
+
+def find_by_txn(
+    db: Session, page_id: uuid.UUID, psid: str, transaction_id: str
+) -> Optional[models.Order]:
+    """S8.M1 — cross-module callers (messenger) use this to short-circuit
+    duplicate form submissions before hitting the unique constraint."""
+    return orders_repo.find_by_txn(db, page_id, psid, transaction_id)
