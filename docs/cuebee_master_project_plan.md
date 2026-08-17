@@ -56,6 +56,8 @@ Shipped today, merged to `develop`, not yet smoke-tested by user:
 - `feature/S9.M2-webhook-arq-queue` (backend) — `POST /webhook` no longer runs the intent cascade in FastAPI BackgroundTasks. New `modules/bot/services/webhook_worker.py::process_webhook_event_task` is enqueued via `pool.enqueue_job("process_webhook_event_task", event, page_id)`; the arq-worker container picks it up and runs the existing `process_messaging_event` (self-managed SessionLocal, no new session plumbing). Registered in `worker_settings.py`. Response body gains `enqueued: N`. Dedup still runs BEFORE enqueue so a Meta redelivery doesn't fan out to the worker. `/webhook/test-message` (dev-only) stays on BackgroundTasks; a follow-up `chore/S9-remove-inline-webhook-processing` branch will remove that path once the queue is proven stable. **Requires arq-worker restart** to pick up the new task registration.
 - `feature/S9.M3-openai-circuit-breaker` (backend) — new `core/circuit_breaker.py` (generic CircuitBreaker + `CircuitOpenError`, thread-safe, half-open on cool-down elapse) + `integrations/openai_client.py::openai_breaker` singleton + `call_openai(fn)` wrapper + `get_client_with_timeout()` helper (2 s per-call timeout to match the plan's rule). Bot's `classify_intent` LLM call routes through `call_openai`; on `CircuitOpenError` returns a new marker intent `system_backoff` (source `circuit_open`). Messenger has a new short-circuit branch that serves a Bangla "একটু ব্যস্ত আছি" deterministic reply and skips downstream LLM calls entirely. After 3 consecutive OpenAI failures the breaker opens for 60 s; a probe call after cool-down decides re-open vs full close. Other OpenAI call sites (enrichment / embedding / adaptive-search) still use the raw client — they're admin-triggered and can raise; migrate on demand. No schema change; no worker restart (breaker is per-process in-memory).
 
+**Pricing / commercial decision (planning-only, no code shipped yet):** Starter package locked to **৳6,000 / 30 days = 30 days server + 100 product ceiling + 10,000 messages** with monthly reset semantics (unused messages expire on renewal, catalog persists). Guaranteed ≥ ৳1,000 profit floor in paranoid-worst-case OpenAI pricing, verified across 1 / 5 / 20 merchant scale points. Cash / bKash / bank payment only. Full spec + verified pricing sources + unit economics in **Appendix F**. **Infra decision pending user confirmation** — AWS Mumbai fails the ৳1,000 floor at 1 merchant (loss ৳1,930); Hetzner CPX21 Singapore hits ৳1,910 profit at 1 merchant. Section 1's "AWS only" non-negotiable must be revisited. New milestones added to section 9: **S6.M6 BundlePack SKU, S6.M7 dashboard usage cards, S6.M8 threshold alerts, S6.M9 express top-up lane, S6.M10 renewal reset job**.
+
 Previously shipped, not yet smoke-tested by user (unchanged):
 - `feature/S6.M5-invoice-pdf`
 - `docs/S6.M4-remove-payment-gateway`
@@ -674,6 +676,11 @@ If any S1 milestone fails, spin a fix branch immediately: `fix/S1.M<num>-<slug>`
 | S6.M1 | Daily cron for server_status transitions (`active → grace → lapsed`) | — | `feature/S6.M1-server-status-cron` | Test with fixed dates → transitions correct | M |
 | S6.M3 | Merchant-facing top-up request flow (admin confirms) | — | `feature/S6.M3-merchant-topup-request` | Page owner clicks "top up" → admin sees request | L |
 | S6.M5 | Invoice PDF generation (weasyprint or reportlab) | — | `feature/S6.M5-invoice-pdf` | Purchase → downloadable invoice | M |
+| S6.M6 | **Starter `BundlePack` SKU** — new model composing server_days + product_ceiling + message_quota in one purchase. Admin CRUD + merchant purchase flow. Seeded with the ৳6,000 Starter row on fresh install (see Appendix F). Purchase approval grants all three balances atomically. **Requires DB reset.** | — | `feature/S6.M6-bundle-pack-sku` | Buy Starter → server + 100 products + 10k messages all granted | M |
+| S6.M7 | Page-owner dashboard usage cards — 3 stat cards (Server days remaining / Products used vs ceiling / Messages remaining) with red/amber colour states matching the plan's threshold conventions. Reads existing `PageAccount` fields, no schema change. | — | `feature/S6.M7-page-usage-cards` | Dashboard shows live usage; colours flip at 80/95% | S |
+| S6.M8 | Usage-threshold alerts — dashboard banner (dismissible per-cycle) at 80%, 90%, 100% of any of: messages remaining, product slots used, server days remaining. Persistent until quota tops up or cycle renews. | — | `feature/S6.M8-usage-alerts` | Consume 80% of messages → banner appears | S |
+| S6.M9 | Express top-up lane — when any balance hits 0, dashboard shows red "You're out — top up now, we approve fast" banner with prefilled `TopUpRequest` form. Admin's pending-topup queue visually flags urgent entries (icon + row tint), no new status column. | — | `feature/S6.M9-express-topup` | Drain messages → red banner appears → 1-click submits urgent top-up | M |
+| S6.M10 | Renewal reset job — on `Purchase` approval for a `BundlePack`, `purchase_service` sets `messages_remaining = bundle.message_quota` (any unused leftover discarded — Appendix F use-it-or-lose-it semantics) and resets `product_slots_used = 0`. Catalog untouched (existing products stay). | — | `feature/S6.M10-renewal-reset` | Renew Starter mid-cycle → messages set to 10k, catalog intact | S |
 
 ---
 
@@ -1407,6 +1414,74 @@ Reasoning behind the order (from the retired doc): **survival** items break the 
 6. Log outcome in `docs/reports/restore-drill-YYYY-Q<n>.md`.
 
 **Untested backups don't exist.** The drill isn't optional.
+
+---
+
+## Appendix F — Starter package pricing decision (2026-08-17)
+
+**Locked-in commercial spec for the first paying tier.** Grounded in verified 2026 pricing for OpenAI, AWS Mumbai, Hetzner Singapore, and BD-market competitor anchors. See section-0 session log entry for the analysis session.
+
+### The Starter package
+
+| Item | Value |
+|---|---|
+| Price | **৳6,000 / 30 days** |
+| Payment method | Cash / bKash / bank transfer to admin (0% processing fees) |
+| Server access | 30 days |
+| Product catalog ceiling | **100 products** (persistent — catalog survives across renewals) |
+| Message quota | **10,000 messages / 30 days** — use-it-or-lose-it, resets on renewal |
+| Product-slot counter | Resets on renewal (merchant can churn 100 uploads/edits per cycle) |
+| Target minimum profit (worst case) | **৳1,000** |
+
+**Why 10,000 messages:** covers ~90% of BD small-business Facebook shops in their busy month (small = 30–300 msg/day sustained). The 10% who exceed = natural upsell path to a larger tier.
+
+**Reset semantics on renewal:**
+- `server_paid_until`: extended by 30 days
+- `messages_remaining`: **set to 10,000** (any leftover discarded — like Zoom minutes)
+- Catalog: untouched (deleting merchant products would be destructive)
+- `product_slots_used`: reset to 0 (a fresh 100 upload operations available)
+
+### Unit economics — verified
+
+Fixed costs per merchant (excluding OpenAI), paranoid-worst-case OpenAI at $0.0015/msg = 0.17 BDT/msg:
+
+| Infra | 1 merchant | 5 merchants | 20 merchants |
+|---|---|---|---|
+| **Hetzner CPX21 Singapore** (1,385 BDT/mo total infra) | profit **৳1,910 ✓** | **৳3,013 ✓** | **৳3,220 ✓** |
+| **Contabo Cloud VPS S** Singapore (825 BDT/mo) | **৳2,470 ✓** | **৳3,125 ✓** | **৳3,248 ✓** |
+| **AWS EC2 t3.medium Mumbai** (5,225 BDT/mo) | **loss ৳1,930 ✗** | **৳2,245 ✓** | **৳3,030 ✓** |
+
+**Guaranteed ৳1,000 profit floor at 1 merchant only with Hetzner or Contabo.** AWS needs ≥ 5 merchants before it breaks even at this pricing — the "AWS only" non-negotiable in section 1 must be revisited before commercial launch.
+
+### Best case (mature cache after 3–6 months of operation)
+
+At mature-cache cost of ~$0.0002/msg (~0.022 BDT/msg):
+- OpenAI cost per merchant: 10,000 × 0.022 = **~220 BDT**
+- Hetzner @ 20 merchants: 220 + 70 + 1,000 + 55 = 1,345 BDT
+- **Profit: ৳4,655 per merchant (78% margin)**
+
+### Verified pricing sources
+
+- OpenAI gpt-4o-mini: $0.15/1M input, $0.60/1M output (Aug 2026 confirmed)
+- AWS EC2 t3.medium Mumbai: ~$42.50/mo w/ GST
+- Hetzner CPX21 Singapore: $12.60/mo (3 vCPU / 4 GB / 80 GB NVMe)
+- Contabo Cloud VPS S: $7.49/mo (4 vCPU / 8 GB / 200 GB NVMe)
+
+### Implementation checklist (open milestones — see section 9)
+
+- **S6.M6** — `BundlePack` SKU model + admin CRUD + merchant purchase flow (implements the Starter as a single purchase that grants server + product ceiling + message quota atomically)
+- **S6.M7** — Page-owner dashboard usage cards (server days remaining / products used / messages remaining, with red/amber colour states)
+- **S6.M8** — Usage-threshold alerts (dashboard banner at 80% / 90% / 100% of any quota)
+- **S6.M9** — Express top-up lane (0-balance red banner + prefilled top-up form, admin urgent queue) — for merchants who exceed 10k messages mid-cycle
+- **S6.M10** — Renewal reset job (on `Purchase` of a `BundlePack`, reset `messages_remaining` + `product_slots_used`)
+- **Chore** — update `bootstrap._seed_sku_rows()` to seed a Starter `BundlePack` row at ৳6,000
+
+### Infra decision — DRAFT (awaiting confirmation)
+
+Section 1's "AWS only" line was written before this pricing was locked. The math forces a revisit:
+
+- **If merchant #1 profit ≥ ৳1,000 is a hard constraint:** switch Stage 0 (0–100 merchants) to **Hetzner CPX21 Singapore**. Move to AWS at Stage 1 (100+ merchants) if enterprise sales demand it. Migration is trivial — same `docker-compose.yml` runs on both.
+- **If AWS is non-negotiable regardless:** acknowledge that first 3–5 merchants operate at loss/breakeven and adjust runway plan accordingly.
 
 ---
 
