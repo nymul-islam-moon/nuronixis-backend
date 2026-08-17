@@ -292,6 +292,109 @@ def list_orders(
     return ok({"count": len(orders), "orders": [_serialize_order(o) for o in orders]}, "Orders retrieved.")
 
 
+# ==================== S8.M11 PENDING-ORDER APPROVAL (page-owner) ====================
+@router.get("/orders/pending", response_model=ApiResponse)
+def list_pending_orders(
+    offset: int = Query(0, ge=0),
+    limit: int = Query(50, ge=1, le=200),
+    page: models.Page = Depends(auth.get_current_page),
+    db: Session = Depends(get_db),
+):
+    """Orders on THIS page awaiting the page-owner's review, each enriched
+    with the Meta 24-h messaging-window countdown so the UI can flag rows
+    where the customer notification will be blocked."""
+    from app.modules.customers.services import order_review
+    from app.modules.bot.services import intent as bot_intent
+    result = order_review.list_awaiting_review_for_page(db, page.id, offset, limit)
+    items = []
+    for o in result["items"]:
+        row = _serialize_order(o)
+        row["payer_phone"] = o.payer_phone
+        row["messaging_window_remaining_seconds"] = bot_intent.meta_window_remaining_seconds(
+            db, o.psid, o.page_id,
+        )
+        items.append(row)
+    return ok({
+        "items": items,
+        "total": result["total"],
+        "offset": result["offset"],
+        "limit": result["limit"],
+    }, f"{result['total']} order(s) awaiting your review.")
+
+
+async def _notify_customer_of_review(db, page: models.Page, order: models.Order, message: str) -> bool:
+    """Send `message` to the order's PSID iff we're still inside the Meta
+    24-h window. Returns True if sent, False if blocked or send failed."""
+    from app.modules.bot.services import intent as bot_intent
+    remaining = bot_intent.meta_window_remaining_seconds(db, order.psid, order.page_id)
+    if remaining is None or remaining <= 0:
+        return False
+    try:
+        send_text_from_page(
+            page.meta_page_id, page.meta_page_access_token,
+            order.psid, message,
+        )
+        return True
+    except Exception as exc:
+        print(f"[S8.M12] send failed order={order.id} err={exc}", flush=True)
+        return False
+
+
+@router.post("/orders/{order_id}/approve", response_model=ApiResponse)
+async def approve_pending_order(
+    order_id: uuid.UUID,
+    page: models.Page = Depends(auth.get_current_page),
+    db: Session = Depends(get_db),
+):
+    from app.modules.customers.services import order_review
+    order = order_review.approve_for_page(db, order_id, page.id)
+    if order is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Order not found or not in awaiting_admin_review state.",
+        )
+    bp = page_operator_repo.get_business_profile(db, page.id)
+    max_days = bp.max_delivery_days if bp else None
+    days_str = str(max_days) if max_days else "কয়েক"
+    msg = (
+        "আপনার পেমেন্ট নিশ্চিত হয়েছে! ✅\n"
+        f"আনুমানিক {days_str} দিনের মধ্যে ডেলিভারি হবে।\n"
+        f"ডেলিভারি ঠিকানা: {order.customer_address or '—'}\n"
+        "ধন্যবাদ আমাদের সাথে থাকার জন্য! 😊"
+    )
+    notified = await _notify_customer_of_review(db, page, order, msg)
+    return ok({**_serialize_order(order), "notified": notified}, "Order approved.")
+
+
+@router.post("/orders/{order_id}/reject", response_model=ApiResponse)
+async def reject_pending_order(
+    order_id: uuid.UUID,
+    payload: dict,
+    page: models.Page = Depends(auth.get_current_page),
+    db: Session = Depends(get_db),
+):
+    from app.modules.customers.services import order_review
+    note = (payload.get("admin_note") or "").strip()
+    if len(note) < 5:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="admin_note is required (min 5 chars).",
+        )
+    order = order_review.reject_for_page(db, order_id, page.id, note)
+    if order is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Order not found or not in awaiting_admin_review state.",
+        )
+    msg = (
+        "দুঃখিত, আপনার অর্ডারটি এই মুহূর্তে গ্রহণ করা যাচ্ছে না। 😔\n"
+        f"কারণ: {note}\n"
+        "প্রয়োজন হলে আমাদের পেজে সরাসরি মেসেজ করুন।"
+    )
+    notified = await _notify_customer_of_review(db, page, order, msg)
+    return ok({**_serialize_order(order), "notified": notified}, "Order rejected.")
+
+
 @router.post("/orders/{order_id}/confirm", response_model=ApiResponse)
 async def confirm_order(
     order_id: uuid.UUID,
