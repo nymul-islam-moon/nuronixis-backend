@@ -424,11 +424,8 @@ def get_or_update_session(db, psid: str, page_id, intent: str | None) -> dict:
     SESSION_TIMEOUT ago — the caller uses this to decide between a full
     greeting and a brief mid-conversation one.
 
-    Also owns the ONLY write path for preferred_language: when the current
-    message's intent is "switch_to_english" and the field is still NULL, it's
-    set to "en" — permanently, never re-evaluated or reset. Every other intent
-    leaves it untouched. The (possibly just-written) value is returned so the
-    caller can pick Bangla/English templates for every branch in one place."""
+    S8.C3: preferred_language write path removed — replies are always Bangla
+    per the section-1 non-negotiable, so there's nothing to remember."""
     row = conversation_session_repo.get_for_psid(db, psid, page_id)
     now = datetime.utcnow()
     is_new_session = not row or (now - row.last_message_at) > SESSION_TIMEOUT
@@ -436,28 +433,23 @@ def get_or_update_session(db, psid: str, page_id, intent: str | None) -> dict:
     if row:
         row.last_message_at = now
         row.last_intent = intent
-        if intent == "switch_to_english" and row.preferred_language is None:
-            row.preferred_language = "en"
     else:
         row = models.ConversationSession(
             psid=psid,
             page_id=page_id,
             last_message_at=now,
             last_intent=intent,
-            preferred_language="en" if intent == "switch_to_english" else None,
         )
         conversation_session_repo.add(db, row)
     db.commit()
 
-    return {"is_new_session": is_new_session, "preferred_language": row.preferred_language}
+    return {"is_new_session": is_new_session, "preferred_language": None}
 
 
 def get_preferred_language(db, psid: str, page_id) -> str | None:
-    """Read-only lookup of a PSID's locked-in language preference, for callers
-    that don't otherwise touch the session this turn (e.g. the attachment-
-    redirect branch, which has no classified intent to record)."""
-    row = conversation_session_repo.get_for_psid(db, psid, page_id)
-    return row.preferred_language if row else None
+    """S8.C3 — kept as a stable shim for callers that haven't been migrated to
+    the always-Bangla assumption yet. Returns None (= default Bangla)."""
+    return None
 
 
 def set_last_search_results(db, psid: str, page_id, products: list[dict]):
