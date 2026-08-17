@@ -19,7 +19,7 @@ from app.core.auth import get_current_page
 from app import models, schemas
 from app.modules.catalog.repositories import product_upload_repo
 from app.modules.catalog.services.product_upload_validation import validate_product_upload
-from app.modules.catalog.services import job_tracker_service, product_service
+from app.modules.catalog.services import job_tracker_service, product_service, product_upload_service
 from app.core.api_response import ok
 
 logger = logging.getLogger(__name__)
@@ -233,6 +233,26 @@ def bulk_submit_for_review(payload: dict, background_tasks: BackgroundTasks,
         },
         f"✅ Bulk submission started! Track progress via SSE at /api/page/jobs/{job.id}/stream"
     )
+
+
+@router.post("/estimate-cost")
+def estimate_upload_cost(payload: dict, page: models.Page = Depends(get_current_page),
+                         db: Session = Depends(get_db)):
+    """S7.M4 — Gate G4: return per-item + aggregate cost estimate for a
+    batch of uploads the page owner is about to submit. Body:
+    `{ "upload_ids": ["…"] }`. Items outside the page or in a non-
+    submittable status are surfaced in `skipped` with a reason string."""
+    raw_ids = payload.get("upload_ids") or []
+    if not isinstance(raw_ids, list) or not raw_ids:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="upload_ids must be a non-empty list")
+    try:
+        upload_ids = [uuid.UUID(str(x)) for x in raw_ids]
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="Invalid upload ID format")
+    result = product_upload_service.estimate_upload_cost(db, page.id, upload_ids)
+    return ok(result, f"Estimated cost for {result['counts']['eligible']} upload(s).")
 
 
 @router.get("/check-duplicate")
