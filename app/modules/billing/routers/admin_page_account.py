@@ -15,7 +15,7 @@ from app.schemas_admin import (
 )
 from app.modules.billing.services import (
     page_account_service, purchase_service, invoice_service,
-    subscription_service, subscription_lifecycle_service,
+    subscription_service, subscription_lifecycle_service, cost_cap_service,
 )
 from app.modules.billing.repositories import cost_log_repo
 from app.core.api_response import ApiResponse, ok, paginated
@@ -134,6 +134,13 @@ def list_costs(page_id: uuid.UUID,
     total = cost_log_repo.count_for_page(db, page_id)
     out = [CostLogOut.model_validate(c).model_dump() for c in items]
     return paginated(out, total, offset, limit, "Cost logs retrieved.")
+
+
+@router.get("/cost-cap", response_model=ApiResponse)
+def cost_cap_snapshot(admin: models.Admin = Depends(_ADMIN)):
+    """S9.M4 — today's OpenAI USD spend, the daily cap, and whether
+    non-critical calls are currently throttled."""
+    return ok(cost_cap_service.snapshot(), "Cost cap snapshot.")
 
 
 @router.get("/{page_id}/costs/summary", response_model=ApiResponse)

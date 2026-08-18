@@ -343,7 +343,7 @@ async def classify_intent(db, text: str) -> dict:
                 {"role": "user", "content": llm_input_text},
             ],
             temperature=0.2,
-        ))
+        ), critical=True)
         from app.shared import convo_log
         usage = getattr(response, "usage", None)
         if usage is not None:

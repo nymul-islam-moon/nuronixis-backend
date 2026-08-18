@@ -1,10 +1,25 @@
 import uuid
 from typing import List, Optional
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 from app import models
+
+
+def sum_usd_since(db: Session, since: datetime) -> float:
+    """S9.M4 — sum(cost_usd) across every cost_log row created at or after
+    `since`. Used by the daily cost cap; cheap because cost_logs has an
+    index on created_at."""
+    row = (db.query(func.coalesce(func.sum(models.CostLog.cost_usd), 0))
+             .filter(models.CostLog.created_at >= since).scalar())
+    return float(row or 0)
+
+
+def sum_usd_today(db: Session) -> float:
+    """Convenience — sum of today's cost_usd from midnight UTC."""
+    midnight = datetime.combine(date.today(), datetime.min.time())
+    return sum_usd_since(db, midnight)
 
 
 def list_for_page(db: Session, page_id: uuid.UUID, offset: int, limit: int) -> List[models.CostLog]:
