@@ -56,7 +56,6 @@ def sweep_lifecycle(db: Session) -> dict:
             before = state
             acc.subscription_state = "grace"
             acc.grace_started_at = now
-            acc.server_status = "grace"  # legacy field kept in sync
             _bump(transitions, f"{before}->grace")
             db.commit()
             continue

@@ -103,76 +103,8 @@ class BusinessProfile(Base):
     page = relationship("Page", back_populates="business_profile")
 
 
-class ServerAccessTier(Base):
-    """SKU 1 — recurring monthly server access. Admin-managed catalog.
-    Determines the merchant's catalog ceiling. See blueprint section 6 (Server Access tier)."""
-    __tablename__ = "server_access_tiers"
-
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
-    code = Column(String, unique=True, index=True, nullable=False)  # basic | growth | pro
-    display_name = Column(String, nullable=False)
-    catalog_max = Column(Integer, nullable=False)   # max products the account can ever hold
-    price_cents = Column(Integer, nullable=False)   # monthly price in BDT cents
-    duration_days = Column(Integer, nullable=False, default=30)
-    description = Column(Text, nullable=True)
-    is_active = Column(Boolean, default=True, nullable=False)
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
-
-
-class ProductPack(Base):
-    """SKU 2 — one-time top-up. Buy N product upload slots.
-    Slots are insert-only — deletes never return quota. See blueprint section 6 (Product Pack)."""
-    __tablename__ = "product_packs"
-
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
-    code = Column(String, unique=True, index=True, nullable=False)   # e.g. products_100
-    display_name = Column(String, nullable=False)
-    product_slots = Column(Integer, nullable=False)
-    price_cents = Column(Integer, nullable=False)
-    description = Column(Text, nullable=True)
-    is_active = Column(Boolean, default=True, nullable=False)
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
-
-
-class SkuPriceHistory(Base):
-    """S5.M2 — audit trail of price_cents changes across the three SKU
-    tables. Insert-only. sku_type ∈ {server_tier, product_pack, message_pack}.
-    sku_id is a plain UUID column (not an FK) because it references three
-    different tables; sku_code is copied in for readability + so the audit
-    survives even if the SKU row is deleted later."""
-    __tablename__ = "sku_price_history"
-
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
-    sku_type = Column(String, nullable=False, index=True)
-    sku_id = Column(UUID(as_uuid=True), nullable=False, index=True)
-    sku_code = Column(String, nullable=False)
-    old_price_cents = Column(Integer, nullable=False)
-    new_price_cents = Column(Integer, nullable=False)
-    changed_by_admin_id = Column(UUID(as_uuid=True), ForeignKey("admins.id"), nullable=True)
-    changed_at = Column(DateTime, default=datetime.utcnow, index=True)
-
-
-class MessagePack(Base):
-    """SKU 3 — one-time top-up. Buy N messenger messages.
-    Stackable, never self-expire. See blueprint section 6 (Message Pack)."""
-    __tablename__ = "message_packs"
-
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
-    code = Column(String, unique=True, index=True, nullable=False)   # e.g. messages_20k
-    display_name = Column(String, nullable=False)
-    messages = Column(Integer, nullable=False)
-    price_cents = Column(Integer, nullable=False)
-    description = Column(Text, nullable=True)
-    is_active = Column(Boolean, default=True, nullable=False)
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
-
-
 class BundlePack(Base):
-    """S6.M6 — unified subscription package (Appendix F). Replaces the split
-    ServerAccessTier + ProductPack + MessagePack model. One purchase grants
+    """S6.M6 — unified subscription package (Appendix F). One purchase grants
     server_days + upload_slots + messages atomically. Slider on the purchase
     page lets the merchant trade product slots for extra messages at
     msg_per_skipped_product ratio; catalog persists across purchases."""
@@ -216,16 +148,14 @@ class PageAccount(Base):
     page_id = Column(UUID(as_uuid=True), ForeignKey("pages.id", ondelete="CASCADE"),
                      nullable=False, unique=True, index=True)
 
-    # Server access (SKU 1)
-    server_tier_id = Column(UUID(as_uuid=True), ForeignKey("server_access_tiers.id"), nullable=True)
+    # Server access — days paid, drives HALTED→GRACE transition (S6.M14)
     server_paid_until = Column(DateTime, nullable=True)
-    server_status = Column(String, default="lapsed", nullable=False, index=True)  # active | grace | lapsed
 
-    # Products (SKU 2) — insert-only counter
+    # Product upload slots — reset per subscription cycle (Appendix F.4)
     product_slots_purchased = Column(Integer, default=0, nullable=False)
     product_slots_used = Column(Integer, default=0, nullable=False)
 
-    # Messages (SKU 3) — stacked balance
+    # Messenger message balance — reset per subscription cycle
     messages_remaining = Column(Integer, default=0, nullable=False)
     messages_depleted_at = Column(DateTime, nullable=True)
 
@@ -234,8 +164,7 @@ class PageAccount(Base):
     # new | active | messages_depleted | access_lapsed | deleted
 
     # Subscription (S6.M10 — Appendix F). Populated when admin assigns a
-    # BundlePack via POST /api/admin/pages/{id}/subscription. Coexists with
-    # legacy server_tier_id / server_status until the S6.C1 tail cleanup.
+    # BundlePack via POST /api/admin/pages/{id}/subscription.
     bundle_pack_id = Column(UUID(as_uuid=True), ForeignKey("bundle_packs.id"), nullable=True)
     subscription_state = Column(String, default="inactive", nullable=False, index=True)
     # inactive | active | halted | grace
@@ -245,7 +174,6 @@ class PageAccount(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
-    server_tier = relationship("ServerAccessTier")
     bundle_pack = relationship("BundlePack")
 
 
@@ -257,7 +185,7 @@ class Purchase(Base):
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
     page_id = Column(UUID(as_uuid=True), ForeignKey("pages.id", ondelete="CASCADE"),
                      nullable=False, index=True)
-    sku_type = Column(String, nullable=False, index=True)   # server_access | product_pack | message_pack
+    sku_type = Column(String, nullable=False, index=True)   # bundle_pack (only post-S6.C1)
     sku_ref_id = Column(UUID(as_uuid=True), nullable=False)  # loose FK to the catalog table
 
     amount_paid_cents = Column(Integer, nullable=False)
