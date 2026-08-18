@@ -93,7 +93,7 @@ Claude will read this file, walk the pending list top-to-bottom, cut a git-flow 
 
 ## Section 6 — Billing + subscription (BundlePack model)
 
-**What it is:** the commercial spine. Admin-managed 4-tier subscription (Trial / Starter / Growth / Pro). Merchants never buy directly — admin attaches a BundlePack to a page. Three-state lifecycle: ACTIVE → HALTED (messages=0) → GRACE (server expired, 15-day countdown) → hard delete. Full spec in Appendix F of `cuebee_master_project_plan.md`.
+**What it is:** the commercial spine. Admin-managed 4-tier subscription (Trial / Starter / Growth / Pro). Merchants never buy directly — admin attaches a BundlePack to a page. Three-state lifecycle: ACTIVE → HALTED (messages=0) → GRACE (server expired, 15-day countdown) → hard delete. Reset rule on assignment: `server_paid_until = now + pack.duration_days`; `messages_remaining = pack.base_messages + (pack.max_products − selected_products) × pack.msg_per_skipped_product`; `product_slots_purchased = selected_products`; `product_slots_used = 0`; `subscription_state = "active"`; catalog preserved.
 
 - [x] **S6.M1** — daily server-status sweep cron (**superseded** by S6.M14 lifecycle sweep, removed in S6.C1)
 - [x] **S6.M3** — merchant top-up request flow (**superseded**, removed in S6.C2)
@@ -104,9 +104,9 @@ Claude will read this file, walk the pending list top-to-bottom, cut a git-flow 
 - [x] **S6.M14** — grace-period countdown cron: HALTED/ACTIVE → GRACE when `server_paid_until < now`; 15-day countdown from `server_paid_until`, not from messages=0
 - [x] **S6.M15** — hard-delete cascade at end of grace (`hard_delete_repo.wipe_for_page`) — wipes PageAccount, Product, ProductUpload, Order+OrderItem, ConversationSession, failed_products, upload_jobs, job_trackers. Keeps Page row + BusinessProfile + Purchase + CostLog (audit)
 - [x] **S6.M16** — no-LLM-without-subscription gate at `integrations/openai_client.py` via `subscription_context(page_id)` ContextVar. Raises `NoActiveSubscriptionError` if page is not `active`. Wired into messenger (via existing `_llm_gate_check`) + enrichment worker
-- [ ] **S6.M17** — full admin subscription management UI. **Acceptance:** new page `/admin/subscriptions` listing every page with subscription_state chip + current BundlePack + messages_remaining + server_paid_until + grace_days_remaining. "Lifecycle sweep now" button (calls `sweepSubscriptionLifecycle()`). Cost-cap dashboard card (calls `fetchCostCapSnapshot()`). Sidebar link under admin "Operations" group. _(Assign modal + summary panel on `PageAccounts.jsx` already shipped in `chore/S6.C4`.)_
+- [x] **S6.M17** — admin subscription management UI at `/admin/subscriptions`: every page with state chip + BundlePack + messages_remaining + server_paid_until + grace countdown, "Lifecycle sweep now" button, S9.M4 cost-cap card, sidebar link under admin "Operations". Backed by new `GET /api/admin/pages/subscriptions` bulk endpoint
 - [x] **S6.M18 backend** — merchant read-only endpoints (`GET /api/page/subscription`, `GET /api/page/bundle-packs`)
-- [ ] **S6.M18 frontend** — merchant subscription page. **Acceptance:** new page `/page/subscription` shows current PageAccount snapshot (state chip, BundlePack name/code, messages remaining, server_paid_until, grace countdown), then a read-only "Available plans" list with a "contact admin to change plan" note. Sidebar link in page-owner "Manage" group. Uses existing `fetchMySubscription()` + `fetchAvailableBundlePacks()` helpers in `api.js`
+- [x] **S6.M18 frontend** — merchant subscription page at `/page/subscription`: PageAccount snapshot (state chip, BundlePack name/code, messages remaining, server_paid_until, grace countdown), read-only "Available plans" list with a "contact admin to change plan" note, sidebar link in page-owner "Manage" group
 - [x] **S6.C1** — dropped ServerAccessTier / ProductPack / MessagePack / SkuPriceHistory models + all their repos + `purchase_service.py` + `sku_price_history_service.py` + `PageAccount.server_tier_id` + `server_status` column + legacy Pydantic schemas + `/skus/price-history` endpoint. Legacy SKU sku_types (`server_access`/`product_pack`/`message_pack`) no longer accepted; only `bundle_pack` remains
 - [x] **S6.C2** — merchant top-up request surface fully removed
 - [x] **S6.C4** — BundlePack summary panel on `PageAccounts.jsx` + `AssignSubscriptionModal.jsx` component + all api.js helpers wired
@@ -151,9 +151,9 @@ Claude will read this file, walk the pending list top-to-bottom, cut a git-flow 
 
 ## Final documentation
 
-- [ ] **VersionTwo.md** — write `backend/docs/plan/VersionTwo.md` listing every v2 / deferred item (section 12 SRR, section 17 moat features, S15.M5 Loki, S15.M9 A/B testing, S15.M11 LangSmith, S10.M6 cross-encoder reranker, S13.M2–M4 Bangla fuzzy/translit search, S16.M13 Matryoshka embeddings, S16.M6 full soak test, S14.M5 Sentry, S14.M9 OWASP audit)
-- [ ] **Delete `backend/docs/plan/cuebee_master_project_plan.md`** — the master plan retires once VersionOne.md + VersionTwo.md are the source of truth. Use `git rm` in a single `docs/retire-master-plan` chore branch
-- [ ] **Delete `backend/docs/plan/v1-pending.md`** — this file supersedes it
+- [x] **VersionTwo.md** — shipped at `backend/docs/plan/VersionTwo.md`; covers section 12 SRR, section 17 moat, S15.M5/M9/M11, S10.M6, S13.M2-M4, S16.M13, S16.M6, S14.M5/M7/M9
+- [x] **Delete `backend/docs/plan/cuebee_master_project_plan.md`** — retired via `chore/retire-master-plan`; VersionOne.md + VersionTwo.md are now the source of truth. Spec preserved in git history
+- [x] **Delete `backend/docs/plan/v1-pending.md`** — retired in the same branch; VersionOne.md supersedes it
 
 ---
 

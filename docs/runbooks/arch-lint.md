@@ -1,9 +1,8 @@
 # Architecture lint runbook
 
 The architecture lint (`backend/scripts/arch_lint.py`) enforces the four
-module-boundary rules from `docs/cuebee_master_project_plan.md` section 2.5.
-It runs on every commit via pre-commit and blocks the merge if any rule is
-violated.
+module-boundary rules described in the "What it checks" table below. It runs
+on every commit via pre-commit and blocks the merge if any rule is violated.
 
 ## What it checks
 
