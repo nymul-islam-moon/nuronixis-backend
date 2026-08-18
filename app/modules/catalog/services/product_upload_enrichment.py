@@ -11,7 +11,7 @@ from decimal import Decimal
 from app.integrations.openai_client import get_client
 from sqlalchemy.orm import Session
 from app import models
-from app.modules.catalog.repositories import product_upload_repo, failed_product_repo
+from app.modules.catalog.repositories import product_upload_repo, failed_product_repo, product_repo
 from app.shared.cost_logger import log_cost
 from app.modules.catalog.services.cost_calculator import calculate_actual_costs
 
@@ -91,30 +91,58 @@ def enrich_product_upload(db: Session, upload_id, job_id: uuid.UUID = None) -> m
         logger.info(f"[ENRICH] Embeddings generated for {upload_id}")
         _update_progress("Creating product record...")
 
-        # Step 3: Create Product row — vectors go directly here, never to product_uploads
-        product = models.Product(
-            page_id=upload.page_id,
-            product_name=upload.product_name,
-            category=upload.category,
-            price=upload.price,
-            discount_price=upload.discount_price,
-            stock=upload.stock,
-            description=upload.description,
-            post_link=upload.post_link,
-            attributes=upload.attributes or {},
-            enriched_metadata=enriched_metadata,
-            normalization_tier="normal",
-            normalization_status="ok",
-            normalization_notes=[],
-            vec_identity=vec_identity,
-            vec_semantic=vec_semantic,
-            vec_full=vec_full,
-            llm_model_used="gpt-4o-mini",
-            embedding_model_used="text-embedding-3-small",
-            cost_usd=total_cost_usd,
-            cost_bdt=total_cost_bdt
-        )
-        db.add(product)
+        # Step 3: Create or update Product row — vectors go directly here, never to product_uploads.
+        # Idempotent against uq_products_page_product_name: if a Product with the same
+        # (page_id, product_name) already exists, treat this enrichment as a re-approval and
+        # UPDATE the existing row in place (keeps id + downstream FK references intact,
+        # bumps version). Prevents psycopg2 UniqueViolation on approve-then-reapprove flows.
+        existing = product_repo.get_by_name_for_page(db, upload.page_id, upload.product_name)
+        if existing is not None:
+            existing.category = upload.category
+            existing.price = upload.price
+            existing.discount_price = upload.discount_price
+            existing.stock = upload.stock
+            existing.description = upload.description
+            existing.post_link = upload.post_link
+            existing.attributes = upload.attributes or {}
+            existing.enriched_metadata = enriched_metadata
+            existing.normalization_tier = "normal"
+            existing.normalization_status = "ok"
+            existing.normalization_notes = []
+            existing.vec_identity = vec_identity
+            existing.vec_semantic = vec_semantic
+            existing.vec_full = vec_full
+            existing.llm_model_used = "gpt-4o-mini"
+            existing.embedding_model_used = "text-embedding-3-small"
+            existing.cost_usd = total_cost_usd
+            existing.cost_bdt = total_cost_bdt
+            existing.version = (existing.version or 0) + 1
+            product = existing
+            logger.info(f"[ENRICH] Product {product.id} already existed — updated in place (v{product.version})")
+        else:
+            product = models.Product(
+                page_id=upload.page_id,
+                product_name=upload.product_name,
+                category=upload.category,
+                price=upload.price,
+                discount_price=upload.discount_price,
+                stock=upload.stock,
+                description=upload.description,
+                post_link=upload.post_link,
+                attributes=upload.attributes or {},
+                enriched_metadata=enriched_metadata,
+                normalization_tier="normal",
+                normalization_status="ok",
+                normalization_notes=[],
+                vec_identity=vec_identity,
+                vec_semantic=vec_semantic,
+                vec_full=vec_full,
+                llm_model_used="gpt-4o-mini",
+                embedding_model_used="text-embedding-3-small",
+                cost_usd=total_cost_usd,
+                cost_bdt=total_cost_bdt
+            )
+            db.add(product)
         db.flush()  # get product.id before deleting the upload row
 
         # Step 4: Save actual costs then delete the upload row — product is the single source of truth
