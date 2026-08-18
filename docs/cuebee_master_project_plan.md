@@ -56,7 +56,7 @@ Shipped today, merged to `develop`, not yet smoke-tested by user:
 - `feature/S9.M2-webhook-arq-queue` (backend) — `POST /webhook` no longer runs the intent cascade in FastAPI BackgroundTasks. New `modules/bot/services/webhook_worker.py::process_webhook_event_task` is enqueued via `pool.enqueue_job("process_webhook_event_task", event, page_id)`; the arq-worker container picks it up and runs the existing `process_messaging_event` (self-managed SessionLocal, no new session plumbing). Registered in `worker_settings.py`. Response body gains `enqueued: N`. Dedup still runs BEFORE enqueue so a Meta redelivery doesn't fan out to the worker. `/webhook/test-message` (dev-only) stays on BackgroundTasks; a follow-up `chore/S9-remove-inline-webhook-processing` branch will remove that path once the queue is proven stable. **Requires arq-worker restart** to pick up the new task registration.
 - `feature/S9.M3-openai-circuit-breaker` (backend) — new `core/circuit_breaker.py` (generic CircuitBreaker + `CircuitOpenError`, thread-safe, half-open on cool-down elapse) + `integrations/openai_client.py::openai_breaker` singleton + `call_openai(fn)` wrapper + `get_client_with_timeout()` helper (2 s per-call timeout to match the plan's rule). Bot's `classify_intent` LLM call routes through `call_openai`; on `CircuitOpenError` returns a new marker intent `system_backoff` (source `circuit_open`). Messenger has a new short-circuit branch that serves a Bangla "একটু ব্যস্ত আছি" deterministic reply and skips downstream LLM calls entirely. After 3 consecutive OpenAI failures the breaker opens for 60 s; a probe call after cool-down decides re-open vs full close. Other OpenAI call sites (enrichment / embedding / adaptive-search) still use the raw client — they're admin-triggered and can raise; migrate on demand. No schema change; no worker restart (breaker is per-process in-memory).
 
-**Pricing / commercial decision — FULL PACKAGE PLAN LOCKED 2026-08-18 (no code shipped yet):** Four-tier subscription plan with dynamic product/message slider per package. **Trial ৳800 / 2d / 20 prod / 500 msg**, **Starter ৳6,000 / 30d / 100 prod / 10,000 msg**, **Growth ৳11,000 / 30d / 300 prod / 25,000 msg**, **Pro ৳20,000 / 30d / 1,000 prod / 75,000 msg**. Slider mechanic: decrease products → auto-increase messages at per-tier ratio (Trial +10, Starter +25, Growth +20, Pro +10 msg per skipped product). No purchase restrictions ever — anyone can buy any package unlimited times; cost-per-message ladder (Trial ৳1.14+ → Pro ৳0.24+) makes abuse self-defeating. Three-state lifecycle: ACTIVE → HALTED (msg=0, server still valid) → GRACE (server expired, 15-day countdown) → hard delete. Grace timing rule locked: countdown always starts at `server_paid_until`, NOT at msg=0. New-purchase resets everything from purchase moment (catalog preserved). No Meta notifications — dashboard banners only (Bangla-primary). **Infra: DEFERRED** — currently running on developer's local PC via ngrok for dev/testing; production hosting choice to be decided before commercial launch (options + tradeoffs retained in Appendix F.12). Section 1's "AWS only" line remains open pending that decision. Worst-case profit floor: ≥ ৳500 (Trial) / ≥ ৳1,000 (paid tiers), verified across all slider positions and 1/5/20 merchant scale points. Full spec in **Appendix F**. **S6 is a REFACTOR (not greenfield)** — unifies the current 3-SKU model (`ServerAccessTier` + `ProductPack` + `MessagePack`) + `TopUpRequest` flow + legacy server-status cron into a single `BundlePack` model. Legacy surface removed in a dedicated S6-CLEANUP subsection (C1: 3-SKU teardown, C2: TopUpRequest teardown, C3: legacy cron teardown) after user verifies the new flow. **S6 milestone table rewritten**: M6 seeds 4 packages, M10 slider math + reset, M11 SIM cutoff, M12 recommendation engine, M13 purchase-page UI, M14 usage stats, M15 grace + auto-delete cron, **M16 cross-cutting LLM subscription gate**. **New cross-cutting non-negotiable (enforced by M16 + arch_lint):** no LLM call may execute for a page without an active subscription — applies to bot classifier, product enrichment, embeddings, adaptive search, unnecessary-queries router, template generation, and every future OpenAI call site. Implementation order: M6 → M10 → M14 → M11 → M15 → M16 → M7 → M8 → M12 → M13 → M9, then S6.C1 → C2 → C3.
+**Subscription plan locked 2026-08-18 (M6 shipped to feature branch, rest pending).** Four admin-managed BundlePacks: Trial ৳800 / 2d, Starter ৳6,000 / 30d, Growth ৳11,000 / 30d, Pro ৳20,000 / 30d. Each has a product slider — decreasing products auto-adds messages at per-tier ratios (+10 / +25 / +20 / +10). Merchants never buy directly; admin attaches a plan to a page during page create/edit (like the Meta connection block). Merchants view current plan + available plans read-only. Three-state lifecycle ACTIVE → HALTED (msg=0) → GRACE (server expired, 15-day countdown) → hard delete; grace countdown always starts at `server_paid_until` regardless of when messages ran out. Cross-cutting non-negotiable: no LLM call without an active subscription (M16 gate at `integrations/openai_client.py` + arch_lint rule). Package definitions JSON-seeded from `backend/config/subscription_packages.json`. Infra deferred — currently on local PC via ngrok. Full spec in **Appendix F**. Implementation order: M6 (done) → M10 → M14 → M11 → M15 → M16 → M17 → M18, then S6-CLEANUP (C1–C4).
 
 Previously shipped, not yet smoke-tested by user (unchanged):
 - `feature/S6.M5-invoice-pdf`
@@ -669,38 +669,36 @@ If any S1 milestone fails, spin a fix branch immediately: `fix/S1.M<num>-<slug>`
 
 ---
 
-### S6 — Page account & purchases
+### S6 — Page account & subscription
 
-**Scope note (2026-08-18):** S6 is a **refactor**, not a greenfield build. The current subscription surface uses three separate SKU types (`ServerAccessTier`, `ProductPack`, `MessagePack`, seeded by S5.M1) plus a top-up flow (S6.M3) plus a server-status cron (S6.M1). All of this is being **unified under a single `BundlePack` model** (Appendix F). Old SKU types, their admin CRUD pages, and any endpoints that reference them are removed in the S6-CLEANUP subsection below. Nothing outside of `modules/billing/` reads the old models after cleanup.
+**Model:** admin-managed subscription. Merchants never buy directly — they contact admin (home page form, WhatsApp, phone) to request a plan. Admin manually attaches a `BundlePack` to a page when creating or editing it, exactly like the Meta connection block. Merchants only *view* their current subscription + available plans (read-only).
 
-**Cross-cutting non-negotiable:** no LLM call may execute for a page without an active subscription. See **S6.M16** — every OpenAI call site (bot classifier, product enrichment, embedding, adaptive search, unnecessary-queries router, template generation) is gated on the page's subscription state. This is enforced at the integration layer, not per-caller — so future call sites inherit the gate automatically.
+**Cross-cutting non-negotiable:** no LLM call may execute for a page without an active subscription. See **S6.M16** — enforced at the `integrations/openai_client.py` boundary + `arch_lint` rule so future call sites inherit the gate automatically.
 
-| ID | Purpose | Cleanup branch | Feature branch | Test | Size |
-|---|---|---|---|---|---|
-| S6.M1 | Daily cron for server_status transitions (`active → grace → lapsed`) — **superseded by S6.M15**; leave in place until M15 lands, then delete in S6-CLEANUP. | — | `feature/S6.M1-server-status-cron` | Test with fixed dates → transitions correct | M |
-| S6.M3 | Merchant-facing top-up request flow — **superseded by S6.M9 + S6.M13** (buy any package = the new top-up); leave in place until M9/M13 land, then delete in S6-CLEANUP. | — | `feature/S6.M3-merchant-topup-request` | Page owner clicks "top up" → admin sees request | L |
-| S6.M5 | Invoice PDF generation — **retained**, adapted to render from `Purchase` rows regardless of whether SKU is legacy or `BundlePack`. Post-cleanup, only reads `BundlePack`. | — | `feature/S6.M5-invoice-pdf` | Purchase → downloadable invoice | M |
-| S6.M6 | **`BundlePack` SKU (4 tiers)** — new model with fields per Appendix F.10: `code`, `name`, `price_bdt`, `duration_days`, `base_messages`, `max_products`, `msg_per_skipped_product`, `is_trial`, `is_active`, `sort_order`. Admin CRUD at `/admin/packages`. Seeds 4 rows on fresh install: Trial ৳800, Starter ৳6,000, Growth ৳11,000, Pro ৳20,000. Global config table for `grace_period_days=15`, Bangla halt/grace message templates. **Requires DB reset.** | — | `feature/S6.M6-bundle-pack-sku` | All 4 tiers visible on `/admin/packages`; edit price/quota persists across restart | L |
-| S6.M7 | Page-owner dashboard usage cards — 3 stat cards (Server days remaining / Products used vs ceiling / Messages remaining) with red/amber colour states matching Appendix F.6 thresholds. Reads existing `PageAccount` fields, no schema change. | — | `feature/S6.M7-page-usage-cards` | Dashboard shows live usage; colours flip at 80/95% | S |
-| S6.M8 | Usage-threshold alerts — dashboard banner (dismissible per-cycle) at 80%, 90%, 100% of messages remaining. Uses Bangla text from Appendix F.6. Persistent until quota tops up or cycle renews. | — | `feature/S6.M8-usage-alerts` | Consume 80% of messages → amber banner appears; 90% → red banner | S |
-| S6.M9 | Express top-up / rebuy lane — during HALTED (msg=0, server valid) or GRACE (server expired) states, dashboard shows the state-appropriate banner (per F.6) with a "Buy Package" button routing directly to the purchase page. Admin pending-purchases queue flags rebuys from HALTED/GRACE states as urgent (icon + row tint). | — | `feature/S6.M9-express-topup` | Drain messages → HALTED amber banner → 1-click routes to purchase page | M |
-| S6.M10 | **Variant-aware purchase-approval handler with reset semantics** — `purchase_service` reads `selected_products` from the purchase form (slider value), computes `messages_granted = base_messages + (max_products - selected_products) × msg_per_skipped_product` and `upload_slots_granted = selected_products`. On approval, fully resets per Appendix F.4: `server_paid_until = now() + duration_days`, `messages_remaining = messages_granted`, `product_slots_used = 0`, `bot_enabled = true`, `grace_started_at = null`. Catalog products preserved. Works from any state (ACTIVE / HALTED / GRACE). | — | `feature/S6.M10-purchase-reset` | Buy Growth while HALTED → back to ACTIVE, 25k msg, 30 fresh days, catalog intact | M |
-| S6.M11 | **SIM cutoff hook** — decrements `messages_remaining` on every LLM call; when it hits 0, sets `bot_enabled = false` (HALTED state) and fires one Bangla halt message to the customer's open Meta window if possible. Separate check on daily server-status cron: when `server_paid_until < now()` and `grace_started_at IS NULL`, sets `grace_started_at = now()`, `bot_enabled = false` (GRACE state). | — | `feature/S6.M11-sim-cutoff` | Consume all messages → next customer msg triggers halt + Bangla notice, bot silent afterward | M |
-| S6.M12 | Package recommendation engine — reads rolling stats from M14 (avg msg/day last cycle), computes suggested tier + slider position per Appendix F.5 table, returns `{recommended_code, recommended_slider_products, reason_text_bangla}`. Rendered as highlighted card on the purchase page (M13). | — | `feature/S6.M12-package-recommendation` | Page averaging 500 msg/day → recommendation returns "Growth" | M |
-| S6.M13 | **Purchase-page UI (4 cards + sliders)** — renders all 4 tier cards with product slider (Trial included), live message count + cost/msg update as slider moves, projected duration ("At X msg/day, this lasts ~Y days") in green/red, "Recommended for you" ribbon on M12's suggested card, soft-nudge dialog per Appendix F.5 if projected < 20 days. Bangla-primary copy, English secondary in small text. | — | `feature/S6.M13-purchase-page-ui` | Drag Starter slider from 100→0 → messages update 10k→12.5k live | L |
-| S6.M14 | Usage stats service — computes rolling avg messages/day, peak day, trend (growing/steady/declining) from `MessageEvent` history over the last completed cycle. `GET /api/page/usage/stats` returns the record. Feeds M7, M12, M13. | — | `feature/S6.M14-usage-stats` | Endpoint returns correct avg/peak/trend for a page with 30 days of message events | M |
-| S6.M15 | **Grace + auto-delete cron** — daily APScheduler job with two passes: (1) `server_paid_until < now() AND grace_started_at IS NULL` → set `grace_started_at = now()`, `bot_enabled = false`; (2) `grace_started_at + 15 days < now() AND (no active purchase since grace_started_at)` → hard delete `PageAccount` + cascade delete `Product`, `ProductUpload`, `Order`, `MessageEvent` for that page. Idempotent, logs each deletion to system log. Adds `grace_started_at TIMESTAMP NULL` column on `PageAccount`. **Requires DB reset.** | — | `feature/S6.M15-grace-auto-delete` | Simulate page with `grace_started_at = now() - 16 days` → cron deletes it on next run | M |
-| S6.M16 | **LLM subscription gate (cross-cutting non-negotiable)** — every OpenAI call site checks page subscription state before executing. Implemented at the integration layer: `integrations/openai_client.py` grows a `require_active_subscription(page_id, kind)` guard that raises `SubscriptionInactiveError` if the page isn't ACTIVE for the given `kind` (`bot` → needs `bot_enabled AND messages_remaining > 0 AND server_paid_until > now()`; `enrichment` → needs `upload_slots_remaining > 0 AND server_paid_until > now()`; `admin` → needs `server_paid_until > now()`). Every call site (`bot/intent_service`, `catalog/enrichment_service`, `catalog/embedding_service`, `catalog/adaptive_search`, `bot/unnecessary_queries_router`, `bot/template_generator`) wraps its OpenAI call with the guard. Bot path catches the exception and returns the Bangla halt message + no LLM cost incurred; enrichment/admin paths surface `HTTP 402 Payment Required` via `ApiErrorResponse`. Also adds an `arch_lint` rule (`scripts/arch_lint.py`): any file under `modules/` that imports `openai` directly (bypassing `integrations/openai_client.py`) is a lint failure — makes the gate impossible to accidentally bypass in future call sites. | — | `feature/S6.M16-llm-subscription-gate` | Set page to HALTED → send customer msg → bot returns Bangla halt, zero OpenAI cost logged. Set page to GRACE → try to upload product → 402 with clear message. `arch_lint` fails if a file imports openai directly. | L |
-
-#### S6-CLEANUP — remove legacy 3-SKU surface
-
-Lands after M6, M10, M11, M15, M16 are all merged AND user has verified the new BundlePack flow end-to-end. **Deleted in one commit** per the section/milestone workflow (implement new alongside old → disconnect old runtime imports → user verifies → cleanup commit deletes old).
-
-| ID | Purpose | Cleanup branch | Test | Size |
+| ID | Purpose | Feature branch | Test | Size |
 |---|---|---|---|---|
-| S6.C1 | Delete `ServerAccessTier`, `ProductPack`, `MessagePack` models + their repositories, services, admin routers, admin CRUD frontend pages. Delete their seed logic in `bootstrap._seed_sku_rows()` (or reduce to `BundlePack`-only). Delete Appendix A (retained values are moot). **Requires DB reset** (drops the 3 tables). | `chore/S6.C1-remove-legacy-sku-tables` | Fresh install boots without the 3 old tables; `arch_lint` still passes; no orphan references (grep confirms). | M |
-| S6.C2 | Delete `S6.M3` top-up request flow — `TopUpRequest` model, repository, service, admin CRUD, page-owner UI, admin pending-topup queue. Merchants now buy packages directly via the S6.M13 purchase page (any purchase = the new top-up). **Requires DB reset** (drops `top_up_requests`). | `chore/S6.C2-remove-topup-flow` | Fresh install has no top-up endpoints; page-owner dashboard rebuy banner (M9) routes to purchase page only. | S |
-| S6.C3 | Delete `S6.M1` server_status cron once `S6.M15` has been running clean for a full cycle. Old cron's `active → grace → lapsed` transitions are subsumed by M15's grace + auto-delete cron. | `chore/S6.C3-remove-server-status-cron` | Only one cron manages page lifecycle; grep confirms M1 job registration deleted. | S |
+| S6.M1 | Daily cron for server_status transitions (`active → grace → lapsed`) | `feature/S6.M1-server-status-cron` | Test with fixed dates → transitions correct | M |
+| S6.M3 | Merchant-facing top-up request flow | `feature/S6.M3-merchant-topup-request` | Page owner clicks "top up" → admin sees request | L |
+| S6.M5 | Invoice PDF generation | `feature/S6.M5-invoice-pdf` | Purchase → downloadable invoice | M |
+| S6.M6 | `BundlePack` SKU (4 tiers) — model with fields per Appendix F.9; admin CRUD at `/admin/packages`; JSON-seeded from `backend/config/subscription_packages.json`; `GlobalConfig` singleton for `grace_period_days` + Bangla halt / grace templates. **Requires DB reset.** | `feature/S6.M6-bundle-pack-sku` | 4 tiers visible on `/admin/packages`; edits persist; JSON re-seed on DB reset | L |
+| S6.M10 | **Admin subscription-assignment flow** — `POST /api/admin/pages/{page_id}/subscription {bundle_pack_code, selected_products}` runs `bundle_pack_service.compute_grant()` and applies Appendix F.4 reset to the target `PageAccount` (`server_paid_until = now() + duration_days`, `messages_remaining = messages_granted`, `product_slots_used = 0`, `bot_enabled = true`, `grace_started_at = null`; catalog preserved). Admin page-create form and page-detail view both gain a BundlePack picker + product slider — same UX block as the Meta connection. | `feature/S6.M10-admin-subscription-assign` | Admin picks Growth + slider=150 → page account gets 28 000 msg + 30 days + 150 upload slots atomically | M |
+| S6.M11 | SIM cutoff hook — decrements `messages_remaining` on every bot LLM call; hitting 0 → `bot_enabled = false` (HALTED state) and one Bangla halt msg sent if the Meta window is open. | `feature/S6.M11-sim-cutoff` | Burn all messages → next customer msg triggers halt + Bangla notice, bot silent afterward | M |
+| S6.M14 | Usage stats service — rolling avg messages/day, peak day, trend from `MessageEvent`. `GET /api/page/usage/stats` returns the record for the page owner's dashboard. | `feature/S6.M14-usage-stats` | Endpoint returns correct avg / peak / trend for a page with 30 days of message events | M |
+| S6.M15 | Grace + auto-delete cron — daily APScheduler job: (1) `server_paid_until < now() AND grace_started_at IS NULL` → set `grace_started_at = now()`, `bot_enabled = false`; (2) `grace_started_at + 15 days < now()` → hard delete `PageAccount` + cascade `Product` / `ProductUpload` / `Order` / `MessageEvent`. Adds `grace_started_at TIMESTAMP NULL` on `PageAccount`. **Requires DB reset.** | `feature/S6.M15-grace-auto-delete` | Simulate `grace_started_at = now() - 16 days` → cron deletes it on next run | M |
+| S6.M16 | LLM subscription gate (cross-cutting) — `integrations/openai_client.py` grows `require_active_subscription(page_id, kind)`; raises `SubscriptionInactiveError` when the page isn't ACTIVE for the given kind (`bot` / `enrichment` / `admin`). Every OpenAI call site wraps through it. Bot path catches → Bangla halt. Enrichment / admin paths surface `HTTP 402` via `ApiErrorResponse`. `arch_lint` rule fails any `modules/` file that imports `openai` directly. | `feature/S6.M16-llm-subscription-gate` | HALTED page: customer msg → Bangla halt, zero OpenAI cost. GRACE page: product upload → 402. `arch_lint` catches direct openai imports. | L |
+| S6.M17 | Page-owner "Plans" page — new sidebar link `/page/plans` renders the 4 packages as read-only menu cards (name, price, duration, product ceiling, messages, cost per message). Bangla-primary copy. Bottom-of-page note: "Contact admin to change your plan." No buy button, no slider — pure marketing surface for merchants. | `feature/S6.M17-page-owner-plans-view` | `/page/plans` renders 4 cards fetched from `GET /api/page/plans`; sidebar link visible for page owners only | S |
+| S6.M18 | Page-owner dashboard — subscription cards + state banner. Three inline stat cards on the existing Dashboard (server days / product slots / messages remaining) with amber-at-≤20% / red-at-≤10% colour states, plus a conditional banner: none in ACTIVE, amber HALTED banner ("Contact admin to renew — server valid until X"), red GRACE banner with daily countdown ("Account deletes in N days — contact admin"). Uses M14 + `GET /api/page/subscription/state`. No new components — modifies `Dashboard.jsx` in place. | `feature/S6.M18-dashboard-subscription-cards` | HALTED page owner logs in → amber banner + correct card colours. GRACE page → red banner counts down daily. | M |
+
+#### S6-CLEANUP — remove legacy subscription surface
+
+Lands after M10, M11, M15, M16 are all merged AND user has verified the new BundlePack flow end-to-end. Backend and frontend are separate repos — cut each chore branch off its own `develop`.
+
+| ID | Purpose | Chore branch | Test | Size |
+|---|---|---|---|---|
+| S6.C1 | Backend — remove legacy 3-SKU surface (`ServerAccessTier` / `ProductPack` / `MessagePack` + repos + services + admin routers + page-catalog router + `bootstrap/legacy_skus.py`). **Requires DB reset.** | `chore/S6.C1-remove-legacy-sku-backend` | Fresh install boots without the 3 old tables; `arch_lint` passes; grep confirms no orphan imports. | M |
+| S6.C2 | Backend — remove top-up request surface (`TopUpRequest` model + repo + service + admin & page routers). **Requires DB reset.** | `chore/S6.C2-remove-topup-backend` | `/openapi.json` shows zero top-up paths. | S |
+| S6.C3 | Backend — remove legacy `S6.M1` server_status cron once M15 has run clean for a full cycle. | `chore/S6.C3-remove-server-status-cron` | Grep confirms M1 job registration deleted; only M15's cron runs. | S |
+| S6.C4 | Frontend — remove `ServerAccessTiers.jsx` / `ProductPacks.jsx` / `MessagePacks.jsx` / `AdminTopUpRequests.jsx` / `PageTopUpRequests.jsx` + their routes / sidebar links / api.js clients. Refactor `PageAccounts.jsx` to show current BundlePack summary instead of legacy SKU selectors. | `chore/S6.C4-remove-legacy-frontend` | Grep confirms zero references to removed pages; sidebar renders clean; `PageAccounts.jsx` shows the new summary. | M |
 
 ---
 
@@ -1514,57 +1512,35 @@ server valid          server still valid            has expired               + 
 
 **No compromise on the 15-day delete window** — hard delete, no recycle bin, no manual restore. Merchant repurchase during grace is the only recovery path.
 
-### F.4 — New-purchase reset rule (locked)
+### F.4 — Assignment reset rule (locked)
 
-When a merchant buys a new package while ACTIVE, HALTED, or GRACE, the new package fully **replaces** the current one — no rollover, no proration, everything resets:
+When admin assigns a new package to a page (whether from ACTIVE, HALTED, or GRACE state), the new package fully **replaces** the current one — no rollover, no proration:
 
 - `server_paid_until` = `now() + new_package.duration_days` (previous unused server days discarded)
-- `messages_remaining` = `messages_granted` from new package formula (previous unused messages discarded)
-- `upload_slots_remaining` = `upload_slots_granted` from new package (previous slot counter reset to full)
+- `messages_remaining` = `messages_granted` from `compute_grant()` (previous unused messages discarded)
+- `upload_slots_remaining` = `upload_slots_granted` from `compute_grant()` (previous slot counter reset to full)
 - `product_slots_used` = 0 (fresh upload budget for the new cycle)
 - `bot_enabled` = true
 - `grace_started_at` = null
 - **Catalog products are preserved** — existing `Product` rows are not touched
 
-**Example:** Buy Starter day 1 → use 8,000 messages by day 15 → buy Growth on day 15. Result: from day 15, they have 30 fresh days of Growth (until day 45), 25,000 fresh messages, 300 fresh upload slots. The 2,000 unused Starter messages and 15 unused Starter days are gone. Existing catalog products stay live.
+**Example:** Admin assigns Starter on day 1 → merchant uses 8,000 messages by day 15 → admin assigns Growth on day 15. From day 15 forward: 30 fresh days of Growth (until day 45), 25,000 fresh messages, 300 fresh upload slots. The 2,000 unused Starter messages and 15 unused Starter days are gone. Existing catalog products stay live.
 
-### F.5 — Recommendation engine (powers S6.M12)
-
-Reads rolling stats from `MessageEvent` history and highlights one "Recommended for you" card on the purchase page. **Every package always visible and clickable — no restrictions ever.**
-
-| Last-cycle avg msg/day | Recommended | Copy shown on the highlighted card |
-|---|---|---|
-| No history (new page) | **Trial** | "New here? Try for ৳800 first — 2 days to see if CueBee fits your shop." |
-| ≤ 300 | **Starter** (slider at their catalog size) | "Starter fits comfortably. You used X% of quota last month." |
-| 300–450 | **Starter (with warning)** | "You're near Starter's limit. Growth gives more headroom for the same daily traffic." |
-| 450–800 | **Growth** | "Your traffic outgrew Starter. Growth is 27% cheaper per message." |
-| 800–1,400 | **Growth (warning) / Pro** | "You're at the top of Growth. Pro would give you full 30 days with headroom." |
-| 1,400–2,400 | **Pro** | "Pro fits your traffic. Best per-message rate at this scale." |
-| > 2,400 | **Pro + contact us note** | "Contact us — you may need custom Enterprise pricing. Meanwhile, Pro is our top standard tier." |
-
-**Soft nudge dialog** — if the merchant clicks Buy on a package whose projected duration at their recent traffic is < 20 days:
-
-> "Just to confirm — based on your recent usage (X msg/day), this package will likely last ~Y days. [Recommended tier] would cover the full 30 days for ৳Z more. Continue anyway?"
->
-> `[Continue with <tier>]  [Show me <recommended>]`
-
-Both buttons work. Their choice, informed by clear projection.
-
-### F.6 — Dashboard banners per state
+### F.5 — Dashboard banners per state
 
 | State | Banner colour | Text (Bangla) | English translation |
 |---|---|---|---|
 | ACTIVE, > 20% quota | none | — | — |
-| ACTIVE, ≤ 20% quota | Amber | "মেসেজ শেষ হয়ে আসছে — রিচার্জ করুন" | Messages running low — top up soon |
-| ACTIVE, ≤ 10% quota | Red | "মেসেজ প্রায় শেষ — এখনই রিচার্জ করুন" | Messages nearly gone — top up now |
-| HALTED | Amber | "সেবার মেয়াদ শেষ — রিচার্জ করুন। সার্ভার [তারিখ] পর্যন্ত বৈধ।" | Service ended — top up. Server valid until [date]. |
-| GRACE | Red | "সার্ভার শেষ — X দিনে সব ডেটা মুছে যাবে। এখনই রিচার্জ করুন।" | Server expired — all data will be deleted in X days. Top up now. |
+| ACTIVE, ≤ 20% quota | Amber | "মেসেজ শেষ হয়ে আসছে — অ্যাডমিনের সাথে যোগাযোগ করুন" | Messages running low — contact admin |
+| ACTIVE, ≤ 10% quota | Red | "মেসেজ প্রায় শেষ — এখনই অ্যাডমিনের সাথে যোগাযোগ করুন" | Messages nearly gone — contact admin now |
+| HALTED | Amber | "সেবার মেয়াদ শেষ — অ্যাডমিনের সাথে যোগাযোগ করুন। সার্ভার [তারিখ] পর্যন্ত বৈধ।" | Service ended — contact admin. Server valid until [date]. |
+| GRACE | Red | "সার্ভার শেষ — X দিনে সব ডেটা মুছে যাবে। এখনই অ্যাডমিনের সাথে যোগাযোগ করুন।" | Server expired — all data will be deleted in X days. Contact admin now. |
 
 X in the GRACE banner counts down daily (15 → 1 → 0). At day 0 the auto-delete cron runs.
 
-**No Meta notifications sent** for state changes — dashboard is the sole channel. Merchants log in to check status.
+**No Meta notifications sent** for state changes — dashboard is the sole channel. Merchants log in to check status and contact admin.
 
-### F.7 — Unit economics — full profit analysis
+### F.6 — Unit economics — full profit analysis
 
 **Assumptions:**
 - Infra: Hetzner CPX21 Singapore, allocation per merchant = 2,240 BDT/mo (1 merchant, all fixed cost on them) → 925 BDT/mo (20 merchants, cost amortised)
@@ -1611,7 +1587,7 @@ X in the GRACE banner counts down daily (15 → 1 → 0). At day 0 the auto-dele
 
 **Every tier, every slider position, every scenario: worst-case profit clears the ৳500 floor for Trial and ৳1,000 floor for paid tiers.** ✓
 
-### F.8 — Profit at scale (annual projections, realistic scenario)
+### F.7 — Profit at scale (annual projections, realistic scenario)
 
 | Steady-state mix (monthly) | Revenue/mo | Cost/mo | Profit/mo | Annual profit |
 |---|---|---|---|---|
@@ -1621,14 +1597,14 @@ X in the GRACE banner counts down daily (15 → 1 → 0). At day 0 the auto-dele
 
 At mature-cache (best case) with 20 merchants weighted mid-tier: **~৳2.3M/year net profit**.
 
-### F.9 — Verified pricing sources
+### F.8 — Verified pricing sources
 
 - OpenAI gpt-4o-mini: $0.15/1M input, $0.60/1M output (Aug 2026 confirmed)
 - Hetzner CPX21 Singapore: $12.60/mo (3 vCPU / 4 GB / 80 GB NVMe)
 - Contabo Cloud VPS S (fallback): $7.49/mo (4 vCPU / 8 GB / 200 GB NVMe)
 - AWS EC2 t3.medium Mumbai (evaluated, rejected for launch): ~$42.50/mo w/ GST — fails ৳1,000 profit floor at 1 merchant
 
-### F.10 — Admin panel config surface
+### F.9 — Admin panel config surface
 
 Every field below is editable via `BundlePack` admin CRUD (`/admin/packages`). Zero code deploy needed to change any pricing.
 
@@ -1651,31 +1627,60 @@ Every field below is editable via `BundlePack` admin CRUD (`/admin/packages`). Z
 - `halt_message_bangla = "সেবার মেয়াদ শেষ — রিচার্জ করুন"`
 - `grace_message_bangla_template = "সার্ভার শেষ — {days} দিনে সব ডেটা মুছে যাবে। এখনই রিচার্জ করুন।"`
 
-### F.11 — Implementation checklist (S6 milestones)
+### F.10 — Implementation checklist (S6 milestones)
 
-**S6 is a refactor, not a greenfield build.** The current subscription surface (three separate SKU types + top-up flow + server-status cron) is unified under `BundlePack`, and the legacy surface is deleted in the S6-CLEANUP subsection after the new flow is verified.
+Order of implementation:
 
-See section 9 → S6 table for full milestone rows. Order of implementation:
+1. **S6.M6** — `BundlePack` + `GlobalConfig` model + admin CRUD + JSON-seeded 4 packages. **Requires DB reset.**
+2. **S6.M10** — admin subscription-assignment flow: `POST /api/admin/pages/{page_id}/subscription` + page-create form + page-detail "Assign / Change Subscription" button. Uses `bundle_pack_service.compute_grant()` + F.4 reset.
+3. **S6.M14** — usage stats service (`GET /api/page/usage/stats` — avg msg/day, peak, trend from `MessageEvent`).
+4. **S6.M11** — SIM cutoff hook (msg=0 → `bot_enabled = false` + Bangla halt msg).
+5. **S6.M15** — daily cron: server expires → set `grace_started_at`; `grace_started_at + 15 days` → hard delete `PageAccount` + cascade catalog / orders / events.
+6. **S6.M16** — LLM subscription gate at `integrations/openai_client.py::require_active_subscription(page_id, kind)`; `arch_lint` rule forbids direct `openai` imports in `modules/`.
+7. **S6.M17** — page-owner `/page/plans` read-only menu-card page + sidebar link.
+8. **S6.M18** — page-owner Dashboard cards + state banner (in-place edits to `Dashboard.jsx`).
 
-**Build the new subscription surface (alongside old, in feature branches):**
-1. **S6.M6** — `BundlePack` model + admin CRUD + seed 4 rows (Trial / Starter / Growth / Pro). **Requires DB reset.**
-2. **S6.M10** — variant-aware purchase-approval handler with slider math + new-purchase reset rule (section F.4)
-3. **S6.M14** — usage stats service (rolling avg msg/day, peak, trend from `MessageEvent`)
-4. **S6.M11** — SIM cutoff hook (msg=0 → HALTED; server_expired → GRACE with `grace_started_at`)
-5. **S6.M15** — daily cron: sets `grace_started_at` when server expires; hard-deletes pages where `grace_started_at + 15 days < now()`
-6. **S6.M16** — LLM subscription gate (cross-cutting): every OpenAI call site guards on `require_active_subscription(page_id, kind)`; `arch_lint` rule forbids direct `openai` imports in `modules/`, keeping the gate un-bypassable.
-7. **S6.M7** — dashboard usage cards (3 stat cards, colour states)
-8. **S6.M8** — threshold alerts (banner at 80% / 90% / 100%)
-9. **S6.M12** — recommendation engine (uses M14 stats)
-10. **S6.M13** — purchase-page UI (4 cards + sliders + projections + soft-nudge dialog)
-11. **S6.M9** — express top-up lane (HALTED red banner + one-click purchase)
+**After user verifies end-to-end, run S6-CLEANUP:**
 
-**Then, after user verifies the new flow end-to-end, delete the legacy surface (S6-CLEANUP):**
-12. **S6.C1** — delete `ServerAccessTier` / `ProductPack` / `MessagePack` models, repos, services, admin CRUD, seed logic; retire Appendix A. **Requires DB reset.**
-13. **S6.C2** — delete `TopUpRequest` model + endpoints + admin queue + page UI (superseded by S6.M9 + M13; buying any package IS the new top-up). **Requires DB reset.**
-14. **S6.C3** — delete legacy `S6.M1` server_status cron once M15's grace + auto-delete cron has run clean for a full cycle.
+9. **S6.C1** (backend) — remove legacy 3-SKU surface + `bootstrap/legacy_skus.py` + `/api/page/catalog/*`.
+10. **S6.C2** (backend) — remove `TopUpRequest` model + admin & page top-up routers.
+11. **S6.C3** (backend) — remove legacy `S6.M1` server_status cron after M15 has run clean for a full cycle.
+12. **S6.C4** (frontend) — remove legacy 3-SKU + top-up React pages + routes + sidebar links + api.js clients; refactor `PageAccounts.jsx`.
 
-**Cross-cutting rule (locked from M16 onward):** no LLM call executes for a page unless that page is ACTIVE for the relevant call kind. Enforced at the integration boundary + arch_lint. Applies to bot classifier, product enrichment, embeddings, adaptive search, unnecessary-queries router, template generation, and any future OpenAI call site.
+**Cross-cutting non-negotiable (locked from M16 onward):** no LLM call executes for a page unless that page is ACTIVE for the relevant call kind. Enforced at the integration boundary + `arch_lint`. Applies to bot classifier, product enrichment, embeddings, adaptive search, unnecessary-queries router, template generation, and any future OpenAI call site.
+
+### F.11 — Endpoints added by the S6 refactor
+
+All endpoints return `ApiResponse` (`ok()` / `paginated()`) or raise `HTTPException` per the response-wrapper non-negotiable.
+
+**Admin surface (already shipped in M6):**
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET    | `/api/admin/bundle-packs`      | List all packages (paginated + filters) |
+| POST   | `/api/admin/bundle-packs`      | Create a package |
+| GET    | `/api/admin/bundle-packs/{id}` | Fetch one package |
+| PATCH  | `/api/admin/bundle-packs/{id}` | Update package fields |
+| DELETE | `/api/admin/bundle-packs/{id}` | Delete a package |
+
+**Admin subscription-assignment (M10):**
+
+| Method | Path | Purpose |
+|---|---|---|
+| POST | `/api/admin/pages/{page_id}/subscription` | Assign / renew / change a page's subscription. Body: `{bundle_pack_code, selected_products}`. Applies F.4 reset atomically. |
+
+**Page-owner (merchant) surface — read-only:**
+
+| Method | Path | Milestone | Purpose |
+|---|---|---|---|
+| GET | `/api/page/plans`               | M17 | List active packages for the merchant's read-only Plans page (`is_active=true`, sorted by `sort_order`) |
+| GET | `/api/page/usage/stats`         | M14 | Returns `{avg_msg_per_day, peak_day_msg, trend, last_cycle_total_msg}` for the Dashboard cards |
+| GET | `/api/page/subscription/state`  | M18 | Returns `{state, package_name, messages_remaining, product_slots_used, server_paid_until, grace_started_at, days_until_delete}` — feeds Dashboard cards + state banner |
+
+**Cross-cutting behaviour changes (no new endpoints, but existing ones gain new failure modes from M16):**
+
+- Every LLM-backed endpoint (bot webhook, `/api/page/uploads/enrich`, `/api/page/uploads/estimate-cost`, admin search endpoints that hit OpenAI) may return **HTTP 402 Payment Required** via `ApiErrorResponse` when the subscription gate blocks the call.
+- The bot webhook (`POST /webhook`) silently returns the Bangla halt message when the page is HALTED — the customer sees the halt text, not an HTTP error.
 
 ### F.12 — Infra decision (DEFERRED)
 
