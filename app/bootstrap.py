@@ -141,9 +141,30 @@ _MESSAGE_PACKS: list[dict] = [
 ]
 
 
+# S6.M6 — BundlePack (unified subscription SKU). Values locked in Appendix F.
+# These replace the split ServerAccessTier + ProductPack + MessagePack model
+# above; the three legacy tables are deleted in S6-CLEANUP (C1).
+_BUNDLE_PACKS: list[dict] = [
+    {"code": "trial",   "name": "Trial",   "price_bdt":   800, "duration_days":  2, "base_messages":   500, "max_products":   20, "msg_per_skipped_product": 10, "is_trial": True,  "sort_order": 1, "description": "2-day test drive. One-time or repeat — cost per message is highest."},
+    {"code": "starter", "name": "Starter", "price_bdt":  6000, "duration_days": 30, "base_messages": 10000, "max_products":  100, "msg_per_skipped_product": 25, "is_trial": False, "sort_order": 2, "description": "Small Facebook shops (~200–300 messages/day). 30 days."},
+    {"code": "growth",  "name": "Growth",  "price_bdt": 11000, "duration_days": 30, "base_messages": 25000, "max_products":  300, "msg_per_skipped_product": 20, "is_trial": False, "sort_order": 3, "description": "Growing shops (~300–800 messages/day). 30 days. 27% cheaper per message than Starter."},
+    {"code": "pro",     "name": "Pro",     "price_bdt": 20000, "duration_days": 30, "base_messages": 75000, "max_products": 1000, "msg_per_skipped_product": 10, "is_trial": False, "sort_order": 4, "description": "Heavy-traffic shops (~800–2 400 messages/day). 30 days. Best value per message."},
+]
+
+_GLOBAL_CONFIG: list[dict] = [
+    {"key": "grace_period_days", "value": "15",
+     "description": "Days after server_paid_until before hard delete. Appendix F.3 lifecycle."},
+    {"key": "halt_message_bangla", "value": "সেবার মেয়াদ শেষ — রিচার্জ করুন",
+     "description": "Sent to customer when a page hits HALTED (messages_remaining=0)."},
+    {"key": "grace_message_bangla_template", "value": "সার্ভার শেষ — {days} দিনে সব ডেটা মুছে যাবে। এখনই রিচার্জ করুন।",
+     "description": "Dashboard banner during GRACE. {days} substituted with days remaining until auto-delete."},
+]
+
+
 def _seed_sku_rows(db: Session) -> None:
-    """Seed-once idempotent: insert reference SKU rows whose `code` is not
-    yet present. Never updates or deletes existing rows."""
+    """Seed-once idempotent: insert reference SKU rows + BundlePack rows +
+    GlobalConfig defaults whose primary key is not yet present. Never updates
+    or deletes existing rows."""
     total_added = 0
     for row in _SERVER_TIERS:
         if not db.query(models.ServerAccessTier).filter_by(code=row["code"]).first():
@@ -157,11 +178,19 @@ def _seed_sku_rows(db: Session) -> None:
         if not db.query(models.MessagePack).filter_by(code=row["code"]).first():
             db.add(models.MessagePack(**row))
             total_added += 1
+    for row in _BUNDLE_PACKS:
+        if not db.query(models.BundlePack).filter_by(code=row["code"]).first():
+            db.add(models.BundlePack(**row))
+            total_added += 1
+    for row in _GLOBAL_CONFIG:
+        if not db.query(models.GlobalConfig).filter_by(key=row["key"]).first():
+            db.add(models.GlobalConfig(**row))
+            total_added += 1
     if total_added:
         db.commit()
-        print(f"[bootstrap] SKU seed — added {total_added} row(s).")
+        print(f"[bootstrap] SKU + BundlePack + config seed — added {total_added} row(s).")
     else:
-        print("[bootstrap] SKU seed — nothing to do (all 12 rows already present).")
+        print("[bootstrap] SKU + BundlePack + config seed — nothing to do.")
 
 
 def run_startup(engine: Engine, session_factory) -> None:
@@ -170,7 +199,7 @@ def run_startup(engine: Engine, session_factory) -> None:
     Order:
       1. Indexes (tables must already exist).
       2. Admin sync.
-      3. Reference SKU seed (S5.M1, idempotent).
+      3. Reference SKU + BundlePack + GlobalConfig seed (S5.M1 + S6.M6, idempotent).
     """
     create_indexes(engine)
     db = session_factory()

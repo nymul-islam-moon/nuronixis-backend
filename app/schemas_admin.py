@@ -130,6 +130,60 @@ class MessagePackOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+# ── BundlePack (S6.M6, unified subscription SKU per Appendix F) ───────────
+
+class BundlePackCreate(BaseModel):
+    """Code is unique — admin picks a slug (trial/starter/growth/pro/...).
+    All numeric fields are BDT integers or plain counts (no cents)."""
+    code: str
+    name: str
+    price_bdt: int = Field(ge=0)
+    duration_days: int = Field(gt=0)
+    base_messages: int = Field(ge=0)
+    max_products: int = Field(ge=0)
+    msg_per_skipped_product: int = Field(ge=0, default=0)
+    is_trial: bool = False
+    is_active: bool = True
+    sort_order: int = 0
+    description: Optional[str] = None
+
+    @field_validator("code", "name")
+    @classmethod
+    def _v(cls, v): return _clean(v)
+
+
+class BundlePackUpdate(BaseModel):
+    name: Optional[str] = None
+    price_bdt: Optional[int] = Field(default=None, ge=0)
+    duration_days: Optional[int] = Field(default=None, gt=0)
+    base_messages: Optional[int] = Field(default=None, ge=0)
+    max_products: Optional[int] = Field(default=None, ge=0)
+    msg_per_skipped_product: Optional[int] = Field(default=None, ge=0)
+    is_trial: Optional[bool] = None
+    is_active: Optional[bool] = None
+    sort_order: Optional[int] = None
+    description: Optional[str] = None
+
+
+class BundlePackOut(BaseModel):
+    id: uuid.UUID
+    code: str
+    name: str
+    price_bdt: int
+    duration_days: int
+    base_messages: int
+    max_products: int
+    msg_per_skipped_product: int
+    is_trial: bool
+    is_active: bool
+    sort_order: int
+    description: Optional[str] = None
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
 # ── Page Accounts + Purchases + Cost Logs ─────────────────────────────────
 
 _PAYMENT_METHODS = {"cash", "bkash", "nagad", "bank_transfer", "other"}
