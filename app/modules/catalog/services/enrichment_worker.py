@@ -16,6 +16,10 @@ from datetime import datetime
 from typing import Any, Iterable
 
 from app.core.database import SessionLocal
+from app.integrations.openai_client import (
+    NoActiveSubscriptionError,
+    subscription_context,
+)
 from app.modules.catalog.repositories import product_upload_repo
 from app.modules.catalog.services import job_tracker_service
 from app.modules.catalog.services.batch_enrichment_orchestrator import get_orchestrator
@@ -62,8 +66,16 @@ async def enrich_upload_task(ctx: dict, job_id: str, upload_id: str, admin_id: s
         upload.approved_at = datetime.utcnow()
         db.commit()
 
-        orchestrator = get_orchestrator(db)
-        stats = await orchestrator.enrich_batch([upload], job_uuid, batch_index=0)
+        try:
+            with subscription_context(upload.page_id):
+                orchestrator = get_orchestrator(db)
+                stats = await orchestrator.enrich_batch([upload], job_uuid, batch_index=0)
+        except NoActiveSubscriptionError as exc:
+            logger.warning(f"[ARQ:enrich_upload] gated job={job_uuid} err={exc}")
+            job_tracker_service.mark_job_failed(db, job_uuid,
+                                                f"Subscription inactive: {exc}")
+            return {"status": "gated", "reason": "no_active_subscription"}
+
         logger.info(f"[ARQ:enrich_upload] complete job={job_uuid} stats={stats}")
 
         if stats["failed"] == 0:
@@ -125,9 +137,18 @@ async def enrich_bulk_task(ctx: dict, job_id: str, upload_ids: list[str],
         batches = split_into_optimal_batches(uploads)
         logger.info(f"[ARQ:enrich_bulk] {len(batches)} batches for job={job_uuid}")
 
-        orchestrator = get_orchestrator(db)
-        stats = await orchestrator.enrich_multiple_batches(batches, job_uuid,
-                                                            max_retries=3)
+        page_id = uploads[0].page_id
+        try:
+            with subscription_context(page_id):
+                orchestrator = get_orchestrator(db)
+                stats = await orchestrator.enrich_multiple_batches(batches, job_uuid,
+                                                                    max_retries=3)
+        except NoActiveSubscriptionError as exc:
+            logger.warning(f"[ARQ:enrich_bulk] gated job={job_uuid} err={exc}")
+            job_tracker_service.mark_job_failed(db, job_uuid,
+                                                f"Subscription inactive: {exc}")
+            return {"status": "gated", "reason": "no_active_subscription"}
+
         logger.info(f"[ARQ:enrich_bulk] complete job={job_uuid} stats={stats}")
 
         job_tracker_service.mark_job_completed(db, job_uuid)
