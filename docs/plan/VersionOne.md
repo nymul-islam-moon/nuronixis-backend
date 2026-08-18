@@ -149,14 +149,6 @@ Claude will read this file, walk the pending list top-to-bottom, cut a git-flow 
 
 ---
 
-## Section 14 — Infrastructure hardening
-
-**What it is:** the ops layer before public launch.
-
-- [ ] **S14.M7 — HTTPS config.** **Acceptance:** nginx reverse-proxy config + certbot renewal instructions written to `backend/docs/runbooks/https.md`. User deploys on their EC2 / ngrok setup; Claude only writes the config
-
----
-
 ## Final documentation
 
 - [ ] **VersionTwo.md** — write `backend/docs/plan/VersionTwo.md` listing every v2 / deferred item (section 12 SRR, section 17 moat features, S15.M5 Loki, S15.M9 A/B testing, S15.M11 LangSmith, S10.M6 cross-encoder reranker, S13.M2–M4 Bangla fuzzy/translit search, S16.M13 Matryoshka embeddings, S16.M6 full soak test, S14.M5 Sentry, S14.M9 OWASP audit)
@@ -185,6 +177,7 @@ Full list will live in `VersionTwo.md`. Quick reference so you don't accidentall
 - **S13.M2** — reply-language-matches-query-language (contradicts Bangla-only rule)
 - **S13.M3–M4** — Bangla-script fuzzy + Banglish transliteration search
 - **S14.M5** — Sentry integration
+- **S14.M7** — HTTPS config (nginx + certbot). Not needed while running on ngrok (ngrok provides a valid Let's Encrypt cert out of the box). Revisit when moving to a real domain on EC2 / self-managed server.
 - **S14.M9** — OWASP Top-10 audit
 - **S15.M5** — Loki self-hosted log aggregation (only past ~500 merchants)
 - **S15.M9** — A/B testing infra for prompts
