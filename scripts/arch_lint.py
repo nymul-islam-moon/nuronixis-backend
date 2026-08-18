@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """CueBee architecture lint (S0.M4).
 
-Enforces the four rules in `docs/cuebee_master_project_plan.md` section 2.5:
+Enforces the four module-boundary rules (see `docs/runbooks/arch-lint.md`):
 
   1. No `db.query()` outside `app/modules/*/repositories/` or `app/bootstrap.py`.
   2. No cross-module `app.modules.<other>.repositories.*` imports — reads

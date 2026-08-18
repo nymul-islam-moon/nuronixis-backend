@@ -1,7 +1,7 @@
 """FastAPI app entry point. Wiring only — no business logic.
 
 Every request handler lives in a module router under app/modules/.
-See docs/cuebee_master_project_plan.md section 2.5 for the module rules.
+See docs/runbooks/arch-lint.md for the module-boundary rules.
 """
 import logging
 import os
