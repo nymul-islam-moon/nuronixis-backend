@@ -40,7 +40,7 @@ Claude will read this file, walk the pending list top-to-bottom, cut a git-flow 
 
 **What it is:** every earlier milestone that shipped without a user smoke-test needs a read-through against the current code. Any drift discovered gets a small `fix/*` branch. This is a QA sweep, not new feature work.
 
-- [ ] **S1.M1 – S1.M7 verification sweep** — read each S1 requirement in `cuebee_master_project_plan.md` (search for `S1.M1`, `S1.M2`, …), verify the current code matches, fix drift on a single `chore/S1-verification-sweep` branch. **Acceptance:** every S1.M# has a matching commit or an explicit "already met" comment in the branch description.
+- [x] **S1.M1 – S1.M7 verification sweep** — read-only audit against the S1 acceptance criteria; all 7 milestones met by current `develop`. Report: `docs/reports/s1-verification-20260818.md`. No drift, no `fix/S1.M*` branches required.
 
 ---
 
