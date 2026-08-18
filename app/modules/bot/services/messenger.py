@@ -67,11 +67,46 @@ def _detect_target_category(db, page_id, query_text: str) -> str | None:
     return None
 
 
+def _gated_reply_for(db, page: models.Page, reason: str) -> str:
+    """Pick the Bangla reply that matches the gate reason. Subscription
+    reasons pull from GlobalConfig (halt_message_bangla / grace_message_
+    bangla_template); the legacy llm_disabled reason keeps GATED_REPLY_BN."""
+    if reason == "subscription_halted":
+        from app.core import global_config
+        return global_config.halt_message_bangla(db)
+    if reason in ("subscription_grace", "subscription_inactive"):
+        from app.core import global_config
+        from app.modules.billing.services import page_account_service
+        acc = page_account_service.get_for_page(db, page.id)
+        days_left = 0
+        if acc and acc.subscription_state == "grace" and acc.grace_started_at:
+            from datetime import datetime
+            window = global_config.grace_period_days(db)
+            elapsed = (datetime.utcnow() - acc.grace_started_at).days
+            days_left = max(0, window - elapsed)
+        return global_config.grace_message_bangla(db, days_left)
+    return GATED_REPLY_BN
+
+
 def _llm_gate_check(db, page: models.Page) -> tuple[bool, str]:
     """Return (ok, reason). Runs BEFORE any LLM/embedding call in the webhook.
-    LLM is active if admin has enabled it."""
+    LLM is active only when admin has enabled it AND the page's subscription
+    is in the ACTIVE state (S6.M11 / M14 / M16). HALTED (messages_remaining
+    hit 0) and GRACE (server expired, deletion pending) both silence the bot;
+    the customer gets a Bangla halt/grace reply pulled from GlobalConfig."""
     if not llm_activation_service.is_llm_active(db, page.id):
         return False, "llm_disabled"
+
+    from app.modules.billing.services import page_account_service
+    acc = page_account_service.get_for_page(db, page.id)
+    if acc is not None:
+        state = acc.subscription_state
+        if state == "halted":
+            return False, "subscription_halted"
+        if state == "grace":
+            return False, "subscription_grace"
+        if state == "inactive":
+            return False, "subscription_inactive"
 
     return True, "ok"
 
@@ -322,13 +357,14 @@ async def process_messaging_event(event: dict, page_id: str):
             mid=message.get("mid"),
         )
 
-        # LLM pre-flight gate: check if LLM is enabled for this page.
-        # If not, send a single canned Bangla apology and stop.
+        # LLM pre-flight gate: check if LLM is enabled + subscription active.
+        # If not, send a single canned Bangla reply and stop.
         gate_ok, gate_reason = _llm_gate_check(db, page)
         if not gate_ok:
             print(f"[GATE BLOCKED] page={page_id} psid={sender_psid} reason={gate_reason}", flush=True)
             convo_log.set_path(f"gated:{gate_reason}")
-            await send_text_message(sender_psid, GATED_REPLY_BN, page_id, access_token)
+            reply_text = _gated_reply_for(db, page, gate_reason)
+            await send_text_message(sender_psid, reply_text, page_id, access_token)
             return
 
 

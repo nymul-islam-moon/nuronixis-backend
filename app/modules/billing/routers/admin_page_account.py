@@ -14,7 +14,8 @@ from app.schemas_admin import (
     SubscriptionAssignRequest, SubscriptionAssignResponse,
 )
 from app.modules.billing.services import (
-    page_account_service, purchase_service, invoice_service, subscription_service,
+    page_account_service, purchase_service, invoice_service,
+    subscription_service, subscription_lifecycle_service,
 )
 from app.modules.billing.repositories import cost_log_repo
 from app.core.api_response import ApiResponse, ok, paginated
@@ -34,6 +35,18 @@ def sweep_server_statuses(admin: models.Admin = Depends(_ADMIN),
     summary = page_account_service.sweep_server_statuses(db)
     system_log("server_status_sweep", trigger="admin", by_admin=admin.email, **summary)
     return ok(summary, "Server-status sweep complete.")
+
+
+@router.post("/subscription/lifecycle-sweep", response_model=ApiResponse)
+def sweep_subscription_lifecycle(admin: models.Admin = Depends(_ADMIN),
+                                 db: Session = Depends(get_db)):
+    """S6.M14 / M15 — manual trigger for the daily subscription lifecycle
+    sweep. Runs ACTIVE/HALTED → GRACE → hard-delete transitions and returns
+    per-transition + wipe counts."""
+    summary = subscription_lifecycle_service.sweep_lifecycle(db)
+    system_log("subscription_lifecycle_sweep",
+               trigger="admin", by_admin=admin.email, **summary)
+    return ok(summary, "Subscription lifecycle sweep complete.")
 
 
 @router.get("/{page_id}/account", response_model=ApiResponse[PageAccountOut])

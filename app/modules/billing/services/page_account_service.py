@@ -16,6 +16,12 @@ def get_or_ensure(db: Session, page_id: uuid.UUID) -> models.PageAccount:
     return page_account_repo.get_or_create(db, page_id)
 
 
+def get_for_page(db: Session, page_id: uuid.UUID) -> Optional[models.PageAccount]:
+    """Fast lookup for other modules (rule-2 boundary). Returns None if
+    the page has no PageAccount row yet (pre-M10 state)."""
+    return page_account_repo.get_by_page_id(db, page_id)
+
+
 def refresh_status(acc: models.PageAccount) -> models.PageAccount:
     """Recompute server_status (active | grace | lapsed) from server_paid_until.
     Grace window: 1-30 days past. Beyond 30 days → lapsed.
