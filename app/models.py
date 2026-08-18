@@ -233,10 +233,20 @@ class PageAccount(Base):
     catalog_status = Column(String, default="new", nullable=False, index=True)
     # new | active | messages_depleted | access_lapsed | deleted
 
+    # Subscription (S6.M10 — Appendix F). Populated when admin assigns a
+    # BundlePack via POST /api/admin/pages/{id}/subscription. Coexists with
+    # legacy server_tier_id / server_status until the S6.C1 tail cleanup.
+    bundle_pack_id = Column(UUID(as_uuid=True), ForeignKey("bundle_packs.id"), nullable=True)
+    subscription_state = Column(String, default="inactive", nullable=False, index=True)
+    # inactive | active | halted | grace
+    selected_products = Column(Integer, nullable=True)      # slider value at last assignment
+    grace_started_at = Column(DateTime, nullable=True)      # set when subscription_state → grace (S6.M14)
+
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     server_tier = relationship("ServerAccessTier")
+    bundle_pack = relationship("BundlePack")
 
 
 class Purchase(Base):

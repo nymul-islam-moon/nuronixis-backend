@@ -69,9 +69,23 @@ def sweep_server_statuses(db: Session) -> dict:
     }
 
 
-def as_out_dict(acc: models.PageAccount) -> dict:
-    """Enrich the ORM row with computed product_slots_remaining."""
+def as_out_dict(acc: models.PageAccount, db: Optional[Session] = None) -> dict:
+    """Enrich the ORM row with computed product_slots_remaining and, when a
+    Session is passed, subscription-summary fields (BundlePack code / name
+    and remaining grace days). `db` is optional so pre-M10 call sites keep
+    working — those get subscription fields as None."""
+    from app.core import global_config           # local import → avoids cycle at module load
     remaining = max(0, acc.product_slots_purchased - acc.product_slots_used)
+    pack_code = pack_name = None
+    grace_days = None
+    if db is not None:
+        if acc.bundle_pack_id and acc.bundle_pack is not None:
+            pack_code = acc.bundle_pack.code
+            pack_name = acc.bundle_pack.name
+        if acc.subscription_state == "grace" and acc.grace_started_at:
+            window = global_config.grace_period_days(db)
+            elapsed = (datetime.utcnow() - acc.grace_started_at).days
+            grace_days = max(0, window - elapsed)
     return {
         "id": acc.id,
         "page_id": acc.page_id,
@@ -84,6 +98,13 @@ def as_out_dict(acc: models.PageAccount) -> dict:
         "messages_remaining": acc.messages_remaining,
         "messages_depleted_at": acc.messages_depleted_at,
         "catalog_status": acc.catalog_status,
+        "bundle_pack_id": acc.bundle_pack_id,
+        "bundle_pack_code": pack_code,
+        "bundle_pack_name": pack_name,
+        "subscription_state": acc.subscription_state,
+        "selected_products": acc.selected_products,
+        "grace_started_at": acc.grace_started_at,
+        "grace_days_remaining": grace_days,
         "created_at": acc.created_at,
         "updated_at": acc.updated_at,
     }

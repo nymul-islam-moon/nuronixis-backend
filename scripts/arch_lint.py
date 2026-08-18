@@ -92,8 +92,11 @@ def _strip_string_literals(source: str) -> str:
 def check_db_query(path: Path) -> list[str]:
     rp = path.relative_to(APP)
     parts = rp.parts
-    # Allow: bootstrap.py at app root, and anything under modules/*/repositories/
+    # Allow: bootstrap.py at app root, anything under app/bootstrap/ (post-S0.M4
+    # split into a package), and anything under modules/*/repositories/
     if parts == ("bootstrap.py",):
+        return []
+    if len(parts) >= 1 and parts[0] == "bootstrap":
         return []
     if len(parts) >= 3 and parts[0] == "modules" and parts[2] == "repositories":
         return []
