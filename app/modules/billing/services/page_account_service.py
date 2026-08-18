@@ -30,48 +30,75 @@ def get_for_page(db: Session, page_id: uuid.UUID) -> Optional[models.PageAccount
     return page_account_repo.get_by_page_id(db, page_id)
 
 
+def _live_product_count(db: Session, page_id: uuid.UUID) -> int:
+    """Live-product tally straight from the products table (via catalog's
+    service to keep cross-module reads through the service boundary). Used
+    as the authoritative slots-used value so pre-fix drift (e.g. a page that
+    accumulated 40 products before the counter was wired) can't leak past
+    the cap. `PageAccount.product_slots_used` is kept in sync as a cheap
+    read cache but the count is the source of truth for gate decisions."""
+    from app.modules.catalog.services import product_service
+    return product_service.count_products_for_page(db, page_id)
+
+
 def product_slots_available(db: Session, page_id: uuid.UUID, delta: int = 1) -> tuple[bool, int, int]:
     """S6 product-slot cap check for the catalog upload/enrichment gates.
 
     Returns (ok, remaining, purchased). `ok` is True if the page can consume
-    `delta` more slots without exceeding its BundlePack allocation. Callers
-    on the upload/submit path may want to count pending queue rows too — this
-    helper only compares slots_used vs slots_purchased against the current
-    live-product count.
+    `delta` more slots without exceeding its BundlePack allocation. Uses the
+    live products count (authoritative) rather than the cached counter, so
+    pages with pre-fix drift are gated correctly on first check.
     """
     acc = page_account_repo.get_by_page_id(db, page_id)
     if acc is None:
         return (False, 0, 0)
-    remaining = max(0, acc.product_slots_purchased - acc.product_slots_used)
+    used = _live_product_count(db, page_id)
+    remaining = max(0, acc.product_slots_purchased - used)
     return (remaining >= delta, remaining, acc.product_slots_purchased)
 
 
 def consume_product_slot(db: Session, page_id: uuid.UUID) -> Optional[models.PageAccount]:
     """S6 product-slot cap enforcement — atomic slot consume on new-Product
-    creation. Returns the updated PageAccount on success, None if the cap
-    was already reached (caller must abort the Product insert)."""
-    return page_account_repo.increment_product_slots_used(db, page_id)
+    creation. Re-checks the live-product count against the purchase cap
+    inside the same transaction so a concurrent enrichment can't slip past.
+    Returns the updated PageAccount on success, None if the cap was reached
+    (caller must abort the Product insert)."""
+    acc = page_account_repo.get_by_page_id(db, page_id)
+    if acc is None:
+        return None
+    used_now = _live_product_count(db, page_id)
+    if used_now >= acc.product_slots_purchased:
+        return None
+    # Keep the cached counter in sync with the (soon-to-be) live count.
+    acc.product_slots_used = used_now + 1
+    page_account_repo.save(db, acc)
+    return acc
 
 
 def release_product_slot(db: Session, page_id: uuid.UUID, count: int = 1) -> None:
-    """S6 slot-cap accounting — decrement `product_slots_used` after live
-    product delete(s). Clamped at zero so accidental double-frees can't drive
-    the counter negative. Silent no-op if the page has no account row."""
+    """S6 slot-cap accounting — sync the cached `product_slots_used` counter
+    to the live-product count after a delete. Silent no-op if the page has
+    no account row."""
     if count <= 0:
         return
     acc = page_account_repo.get_by_page_id(db, page_id)
     if acc is None:
         return
-    acc.product_slots_used = max(0, acc.product_slots_used - count)
+    acc.product_slots_used = _live_product_count(db, page_id)
     page_account_repo.save(db, acc)
 
 
 def as_out_dict(acc: models.PageAccount, db: Optional[Session] = None) -> dict:
     """Enrich the ORM row with computed product_slots_remaining and, when a
     Session is passed, subscription-summary fields (BundlePack code / name
-    and remaining grace days)."""
+    and remaining grace days). `product_slots_used` is taken from the live
+    products count when a Session is available — the cached counter is only
+    a fallback for callers that skip the DB lookup."""
     from app.core import global_config           # local import → avoids cycle at module load
-    remaining = max(0, acc.product_slots_purchased - acc.product_slots_used)
+    used = acc.product_slots_used
+    if db is not None:
+        used = _live_product_count(db, acc.page_id)
+    remaining = max(0, acc.product_slots_purchased - used)
     pack_code = pack_name = None
     grace_days = None
     if db is not None:
@@ -87,7 +114,7 @@ def as_out_dict(acc: models.PageAccount, db: Optional[Session] = None) -> dict:
         "page_id": acc.page_id,
         "server_paid_until": acc.server_paid_until,
         "product_slots_purchased": acc.product_slots_purchased,
-        "product_slots_used": acc.product_slots_used,
+        "product_slots_used": used,
         "product_slots_remaining": remaining,
         "messages_remaining": acc.messages_remaining,
         "messages_depleted_at": acc.messages_depleted_at,
