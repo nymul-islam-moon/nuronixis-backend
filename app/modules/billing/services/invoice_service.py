@@ -23,9 +23,7 @@ from reportlab.platypus import (
 )
 
 from app import models
-from app.modules.billing.repositories import (
-    purchase_repo, server_tier_repo, product_pack_repo, message_pack_repo,
-)
+from app.modules.billing.repositories import purchase_repo, bundle_pack_repo
 from app.modules.pages.services import page_service
 
 logger = logging.getLogger(__name__)
@@ -43,19 +41,14 @@ def _fmt_dt(dt: Optional[datetime]) -> str:
 
 
 def _resolve_sku_display(db: Session, purchase: models.Purchase) -> Tuple[str, str]:
-    """Return (sku_display_name, sku_code) for the purchase's SKU. Falls back
-    gracefully if the SKU row was deleted after the purchase."""
-    if purchase.sku_type == "server_access":
-        row = server_tier_repo.get_by_id(db, purchase.sku_ref_id)
-    elif purchase.sku_type == "product_pack":
-        row = product_pack_repo.get_by_id(db, purchase.sku_ref_id)
-    elif purchase.sku_type == "message_pack":
-        row = message_pack_repo.get_by_id(db, purchase.sku_ref_id)
-    else:
-        row = None
-    if row is None:
-        return (f"{purchase.sku_type} (deleted SKU)", "-")
-    return (row.display_name, row.code)
+    """Return (sku_display_name, sku_code) for the purchase's SKU. Post-S6.C1
+    every Purchase is a bundle_pack; falls back gracefully if the pack was
+    deleted after the purchase."""
+    if purchase.sku_type == "bundle_pack":
+        pack = bundle_pack_repo.get_by_id(db, purchase.sku_ref_id)
+        if pack is not None:
+            return (pack.name, pack.code)
+    return (f"{purchase.sku_type} (deleted SKU)", "-")
 
 
 def _granted_line(purchase: models.Purchase) -> str:

@@ -72,8 +72,6 @@ def assign_to_page(
     acc.product_slots_used = 0
     acc.subscription_state = "active"
     acc.grace_started_at = None
-    # Legacy fields kept in-sync so pre-S6.C1 code paths don't fall over:
-    acc.server_status = "active"
     acc.catalog_status = "active" if grant["upload_slots_granted"] > 0 else "new"
 
     amount_bdt = data.amount_paid_bdt if data.amount_paid_bdt is not None else pack.price_bdt
