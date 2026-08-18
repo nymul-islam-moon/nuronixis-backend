@@ -170,6 +170,43 @@ class MessagePack(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
+class BundlePack(Base):
+    """S6.M6 — unified subscription package (Appendix F). Replaces the split
+    ServerAccessTier + ProductPack + MessagePack model. One purchase grants
+    server_days + upload_slots + messages atomically. Slider on the purchase
+    page lets the merchant trade product slots for extra messages at
+    msg_per_skipped_product ratio; catalog persists across purchases."""
+    __tablename__ = "bundle_packs"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    code = Column(String, unique=True, index=True, nullable=False)  # trial | starter | growth | pro
+    name = Column(String, nullable=False)
+    price_bdt = Column(Integer, nullable=False)             # BDT, whole units (no cents)
+    duration_days = Column(Integer, nullable=False)         # server access days granted
+    base_messages = Column(Integer, nullable=False)         # messages when slider at max_products
+    max_products = Column(Integer, nullable=False)          # slider upper bound (upload slots)
+    msg_per_skipped_product = Column(Integer, nullable=False, default=0)  # bonus msg per unused slot
+    is_trial = Column(Boolean, default=False, nullable=False)
+    is_active = Column(Boolean, default=True, nullable=False)   # show on purchase page
+    sort_order = Column(Integer, default=0, nullable=False)     # display order
+    description = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class GlobalConfig(Base):
+    """S6.M6 — singleton key/value store for cross-cutting subscription config
+    (grace_period_days, Bangla halt/grace message templates). One row per key.
+    Read via GlobalConfig.get(key) helper; admin edits via a small settings UI
+    (shipped alongside the BundlePack CRUD)."""
+    __tablename__ = "global_config"
+
+    key = Column(String, primary_key=True)
+    value = Column(Text, nullable=False)
+    description = Column(Text, nullable=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
 class PageAccount(Base):
     """One row per page — tracks the merchant's SKU balances and lifecycle state.
     See blueprint section 7 (Page Account)."""
