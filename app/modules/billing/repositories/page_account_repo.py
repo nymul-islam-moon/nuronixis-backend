@@ -31,6 +31,23 @@ def save(db: Session, acc: models.PageAccount) -> models.PageAccount:
     return acc
 
 
+def increment_product_slots_used(db: Session, page_id: uuid.UUID) -> Optional[models.PageAccount]:
+    """S6 product-slot cap enforcement — increment `product_slots_used` by 1
+    only if a free slot exists. Returns the account on success; returns None
+    if the account row is missing or the cap is already reached (caller must
+    treat None as "slot rejected").
+    """
+    acc = get_by_page_id(db, page_id)
+    if acc is None:
+        return None
+    if acc.product_slots_used >= acc.product_slots_purchased:
+        return None
+    acc.product_slots_used += 1
+    db.commit()
+    db.refresh(acc)
+    return acc
+
+
 def decrement_message(db: Session, page_id: uuid.UUID) -> Optional[models.PageAccount]:
     """Atomically decrement messages_remaining by 1 if > 0.
 
