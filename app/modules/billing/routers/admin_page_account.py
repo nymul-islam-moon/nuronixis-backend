@@ -46,6 +46,50 @@ def cost_cap_snapshot(admin: models.Admin = Depends(_ADMIN)):
     return ok(cost_cap_service.snapshot(), "Cost cap snapshot.")
 
 
+@router.get("/subscriptions", response_model=ApiResponse)
+def list_page_subscriptions(admin: models.Admin = Depends(_ADMIN),
+                            db: Session = Depends(get_db)):
+    """S6.M17 — bulk overview: every page + its subscription snapshot in one
+    round-trip so the admin subscriptions dashboard doesn't fan out N calls."""
+    from app.modules.pages.services import page_service
+    pages = page_service.list_pages(db)
+    items = []
+    for p in pages:
+        acc = page_account_service.get_for_page(db, p.id)
+        row = {
+            "page_id": p.id,
+            "page_name": p.page_name,
+            "page_username": p.page_username,
+            "is_meta_connected": p.is_meta_connected,
+            "llm_enabled": p.llm_enabled,
+            "subscription_state": "inactive",
+            "bundle_pack_code": None,
+            "bundle_pack_name": None,
+            "messages_remaining": 0,
+            "product_slots_remaining": 0,
+            "product_slots_purchased": 0,
+            "server_paid_until": None,
+            "grace_days_remaining": None,
+            "catalog_status": "inactive",
+        }
+        if acc is not None:
+            snap = page_account_service.as_out_dict(acc, db)
+            row.update({
+                "subscription_state": snap["subscription_state"],
+                "bundle_pack_code": snap["bundle_pack_code"],
+                "bundle_pack_name": snap["bundle_pack_name"],
+                "messages_remaining": snap["messages_remaining"],
+                "product_slots_remaining": snap["product_slots_remaining"],
+                "product_slots_purchased": snap["product_slots_purchased"],
+                "server_paid_until": snap["server_paid_until"],
+                "grace_days_remaining": snap["grace_days_remaining"],
+                "catalog_status": snap["catalog_status"],
+            })
+        items.append(row)
+    return ok({"items": items, "count": len(items)},
+              "Page subscription snapshots retrieved.")
+
+
 @router.get("/{page_id}/account", response_model=ApiResponse[PageAccountOut])
 def get_account(page_id: uuid.UUID,
                 admin: models.Admin = Depends(_ADMIN),
