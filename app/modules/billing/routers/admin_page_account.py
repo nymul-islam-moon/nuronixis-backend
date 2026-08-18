@@ -9,8 +9,13 @@ from sqlalchemy.orm import Session
 from app import models
 from app.core import auth
 from app.core.database import get_db
-from app.schemas_admin import PurchaseCreate, PurchaseOut, PageAccountOut, CostLogOut
-from app.modules.billing.services import page_account_service, purchase_service, invoice_service
+from app.schemas_admin import (
+    PurchaseCreate, PurchaseOut, PageAccountOut, CostLogOut,
+    SubscriptionAssignRequest, SubscriptionAssignResponse,
+)
+from app.modules.billing.services import (
+    page_account_service, purchase_service, invoice_service, subscription_service,
+)
 from app.modules.billing.repositories import cost_log_repo
 from app.core.api_response import ApiResponse, ok, paginated
 from app.shared.system_log import system_log
@@ -38,8 +43,38 @@ def get_account(page_id: uuid.UUID,
     acc = page_account_service.get_or_ensure(db, page_id)
     page_account_service.refresh_status(acc)
     db.commit()
-    return ok(PageAccountOut.model_validate(page_account_service.as_out_dict(acc)),
+    return ok(PageAccountOut.model_validate(page_account_service.as_out_dict(acc, db)),
               "Page account retrieved.")
+
+
+@router.post("/{page_id}/subscription", response_model=ApiResponse[SubscriptionAssignResponse])
+def assign_subscription(page_id: uuid.UUID, data: SubscriptionAssignRequest,
+                        admin: models.Admin = Depends(_ADMIN),
+                        db: Session = Depends(get_db)):
+    """S6.M10 — attach a BundlePack to a page. Full replace per Appendix F.4:
+    server_paid_until = now + duration; messages/slots reset; catalog preserved.
+    Returns the new page-account snapshot + purchase audit row + grant totals."""
+    result = subscription_service.assign_to_page(db, page_id, data, by_admin_id=admin.id)
+    acc = result["page_account"]
+    purchase = result["purchase"]
+    grant = result["grant"]
+    system_log("subscription_assigned", page_id=str(page_id),
+               bundle_pack_code=data.bundle_pack_code,
+               selected_products=data.selected_products,
+               messages_granted=grant["messages_granted"],
+               upload_slots_granted=grant["upload_slots_granted"],
+               duration_days_granted=grant["duration_days_granted"],
+               amount_bdt=(data.amount_paid_bdt if data.amount_paid_bdt is not None else None),
+               by_admin=admin.email)
+    payload = SubscriptionAssignResponse(
+        page_account=PageAccountOut.model_validate(page_account_service.as_out_dict(acc, db)),
+        purchase_id=purchase.id,
+        messages_granted=grant["messages_granted"],
+        upload_slots_granted=grant["upload_slots_granted"],
+        duration_days_granted=grant["duration_days_granted"],
+        server_paid_until=acc.server_paid_until,
+    )
+    return ok(payload, "Subscription assigned.")
 
 
 @router.post("/{page_id}/purchases", response_model=ApiResponse[PurchaseOut])

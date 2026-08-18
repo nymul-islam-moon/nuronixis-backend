@@ -201,14 +201,56 @@ class PageAccountOut(BaseModel):
     messages_remaining: int
     messages_depleted_at: Optional[datetime] = None
     catalog_status: str
+    # S6.M10 subscription lifecycle
+    bundle_pack_id: Optional[uuid.UUID] = None
+    bundle_pack_code: Optional[str] = None
+    bundle_pack_name: Optional[str] = None
+    subscription_state: str = "inactive"
+    selected_products: Optional[int] = None
+    grace_started_at: Optional[datetime] = None
+    grace_days_remaining: Optional[int] = None
     created_at: datetime
     updated_at: datetime
 
     model_config = {"from_attributes": True}
 
 
+class SubscriptionAssignRequest(BaseModel):
+    """S6.M10 — admin assigns a BundlePack to a page. `bundle_pack_code`
+    matches the seed codes (trial / starter / growth / pro / ...).
+    `selected_products` must fall in [0, pack.max_products]. Payment fields
+    mirror PurchaseCreate; amount defaults to pack.price_bdt if omitted."""
+    bundle_pack_code: str
+    selected_products: int = Field(ge=0)
+    payment_method: str = "cash"
+    payment_ref: Optional[str] = None
+    payment_note: Optional[str] = None
+    amount_paid_bdt: Optional[int] = Field(default=None, ge=0)
+
+    @field_validator("bundle_pack_code")
+    @classmethod
+    def _code(cls, v): return _clean(v)
+
+    @field_validator("payment_method")
+    @classmethod
+    def _pay(cls, v):
+        if v not in _PAYMENT_METHODS:
+            raise ValueError(f"payment_method must be one of {sorted(_PAYMENT_METHODS)}")
+        return v
+
+
+class SubscriptionAssignResponse(BaseModel):
+    """Return payload for POST /api/admin/pages/{id}/subscription."""
+    page_account: PageAccountOut
+    purchase_id: uuid.UUID
+    messages_granted: int
+    upload_slots_granted: int
+    duration_days_granted: int
+    server_paid_until: datetime
+
+
 class PurchaseCreate(BaseModel):
-    sku_type: str                    # server_access | product_pack | message_pack
+    sku_type: str                    # server_access | product_pack | message_pack | bundle_pack
     sku_ref_id: uuid.UUID            # id of the tier / pack row
     amount_paid_cents: int = Field(gt=0)
     payment_method: str
@@ -218,7 +260,7 @@ class PurchaseCreate(BaseModel):
     @field_validator("sku_type")
     @classmethod
     def _sku(cls, v):
-        allowed = {"server_access", "product_pack", "message_pack"}
+        allowed = {"server_access", "product_pack", "message_pack", "bundle_pack"}
         if v not in allowed:
             raise ValueError(f"sku_type must be one of {sorted(allowed)}")
         return v
