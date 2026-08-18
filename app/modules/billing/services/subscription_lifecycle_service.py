@@ -1,0 +1,79 @@
+"""Subscription-state machine sweep (S6.M11 / M14 / M15).
+
+Runs from the billing scheduler + admin manual trigger. One pass evaluates
+every PageAccount and applies these transitions per Appendix F.3:
+
+    ACTIVE   + server_paid_until < now   → GRACE (edge: no msg burn but
+                                            30d elapsed)
+    HALTED   + server_paid_until < now   → GRACE (banner switches amber→red)
+    GRACE    + grace_started_at + N days → hard-delete (N =
+                                            global_config.grace_period_days)
+
+The ACTIVE→HALTED (msg=0) transition is event-driven and lives in
+page_account_repo.decrement_message — this sweep only picks up time-driven
+transitions.
+
+Returns a summary dict for system_log.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+
+from sqlalchemy.orm import Session
+
+from app.core import global_config
+from app.modules.billing.repositories import (
+    hard_delete_repo,
+    page_account_repo,
+)
+
+
+def _bump(counts: dict[str, int], key: str) -> None:
+    counts[key] = counts.get(key, 0) + 1
+
+
+def sweep_lifecycle(db: Session) -> dict:
+    """Drive the 3-state machine + hard-delete pass. Commits its own writes.
+
+    Skips accounts in subscription_state='inactive' (never assigned a
+    BundlePack — those pre-M10 rows have no server_paid_until anyway).
+    """
+    now = datetime.utcnow()
+    grace_window = timedelta(days=global_config.grace_period_days(db))
+
+    accounts = page_account_repo.list_all(db)
+    transitions: dict[str, int] = {}
+    deleted_pages: list[str] = []
+    total_wipe_counts: dict[str, int] = {}
+
+    for acc in accounts:
+        state = acc.subscription_state
+        if state in ("inactive",):
+            continue
+
+        # ACTIVE / HALTED → GRACE when server_paid_until falls behind now.
+        if state in ("active", "halted") and acc.server_paid_until and acc.server_paid_until < now:
+            before = state
+            acc.subscription_state = "grace"
+            acc.grace_started_at = now
+            acc.server_status = "grace"  # legacy field kept in sync
+            _bump(transitions, f"{before}->grace")
+            db.commit()
+            continue
+
+        # GRACE → hard delete
+        if state == "grace" and acc.grace_started_at and (now - acc.grace_started_at) >= grace_window:
+            page_id = acc.page_id
+            wipe = hard_delete_repo.wipe_for_page(db, page_id)
+            _bump(transitions, "grace->deleted")
+            deleted_pages.append(str(page_id))
+            for k, v in wipe.items():
+                total_wipe_counts[k] = total_wipe_counts.get(k, 0) + v
+
+    return {
+        "scanned": len(accounts),
+        "transitions": transitions,
+        "deleted_pages": deleted_pages,
+        "wipe_counts": total_wipe_counts,
+        "grace_window_days": grace_window.days,
+    }

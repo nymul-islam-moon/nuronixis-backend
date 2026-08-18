@@ -32,7 +32,13 @@ def save(db: Session, acc: models.PageAccount) -> models.PageAccount:
 
 
 def decrement_message(db: Session, page_id: uuid.UUID) -> Optional[models.PageAccount]:
-    """Atomically decrement messages_remaining by 1 if > 0. Returns the row."""
+    """Atomically decrement messages_remaining by 1 if > 0.
+
+    S6.M11 — when the balance hits 0 and the account was ACTIVE, flip
+    subscription_state to HALTED so downstream LLM gates short-circuit.
+    Server_paid_until is NOT touched here — HALTED still has valid server
+    time; only GRACE (S6.M14) means the server has expired.
+    """
     acc = get_by_page_id(db, page_id)
     if acc is None:
         return None
@@ -44,6 +50,8 @@ def decrement_message(db: Session, page_id: uuid.UUID) -> Optional[models.PageAc
         acc.messages_depleted_at = datetime.utcnow()
         if acc.catalog_status == "active":
             acc.catalog_status = "messages_depleted"
+        if acc.subscription_state == "active":
+            acc.subscription_state = "halted"
     db.commit()
     db.refresh(acc)
     return acc
