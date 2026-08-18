@@ -21,9 +21,7 @@ from app.modules.auth.routers import auth_routes
 from app.modules.admin.routers import admin
 from app.modules.pages.routers import page, page_business_profile
 from app.modules.billing.routers import (
-    admin_server_tier, admin_product_pack, admin_message_pack, admin_page_account,
-    admin_top_up_request, page_top_up_request, page_catalog, page_purchases,
-    admin_bundle_pack,
+    admin_page_account, page_purchases, admin_bundle_pack,
 )
 from app.modules.catalog.routers import (
     admin_failed_products, admin_adaptive, page_product_upload,
@@ -98,14 +96,8 @@ async def _close_integrations():
 
 app.include_router(auth_routes.router)          # /api/auth/*
 app.include_router(admin.router)                # /api/admin/*
-app.include_router(admin_server_tier.router)    # /api/admin/server-access-tiers/*
-app.include_router(admin_product_pack.router)   # /api/admin/product-packs/*
-app.include_router(admin_message_pack.router)   # /api/admin/message-packs/*
-app.include_router(admin_bundle_pack.router)    # /api/admin/bundle-packs/* (S6.M6, unified SKU)
+app.include_router(admin_bundle_pack.router)    # /api/admin/bundle-packs/*
 app.include_router(admin_page_account.router)   # /api/admin/pages/{id}/account, /purchases, /costs
-app.include_router(admin_top_up_request.router) # /api/admin/topup-requests/*
-app.include_router(page_top_up_request.router)  # /api/page/topup-requests/*
-app.include_router(page_catalog.router)         # /api/page/catalog/*
 app.include_router(page_purchases.router)       # /api/page/purchases/*, /invoice.pdf
 app.include_router(admin_failed_products.router)  # /api/admin/pages/{id}/failed-products
 app.include_router(admin_adaptive.router)       # /api/admin/adaptive/*

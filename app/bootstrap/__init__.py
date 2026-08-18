@@ -18,7 +18,6 @@ from sqlalchemy.engine import Engine
 
 from app.bootstrap.postgres import enable_extensions, create_indexes
 from app.bootstrap.admin import sync_admin_from_env
-from app.bootstrap.legacy_skus import seed_legacy_skus
 from app.bootstrap.subscription import seed_subscription
 
 __all__ = ["enable_extensions", "run_startup"]
@@ -28,16 +27,14 @@ def run_startup(engine: Engine, session_factory) -> None:
     """Called once from app.main after Base.metadata.create_all().
 
     Order matters:
-      1. Indexes             — tables must already exist (create_all ran before this).
-      2. Admin sync          — reads .env, overwrites the single admin row every boot.
-      3. Legacy SKU seed     — 3-SKU model (S5.M1). Delete-target for S6.C1.
-      4. Subscription seed   — BundlePack + GlobalConfig from backend/config/*.json.
+      1. Indexes         — tables must already exist (create_all ran before this).
+      2. Admin sync      — reads .env, overwrites the single admin row every boot.
+      3. Subscription seed — BundlePack + GlobalConfig from backend/config/*.json.
     """
     create_indexes(engine)
     db = session_factory()
     try:
         sync_admin_from_env(db)
-        seed_legacy_skus(db)
         seed_subscription(db)
     finally:
         db.close()

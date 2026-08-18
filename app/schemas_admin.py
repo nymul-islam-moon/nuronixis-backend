@@ -263,61 +263,6 @@ class CostLogOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
-# ── S6.M3 — Merchant top-up requests ──────────────────────────────────────
-
-_TOPUP_STATUSES = {"pending", "approved", "rejected", "cancelled"}
-
-
-class TopUpRequestCreate(BaseModel):
-    """Body a page-owner submits to request a SKU top-up."""
-    sku_type: str
-    sku_ref_id: uuid.UUID
-    amount_paid_cents: int = Field(gt=0)
-    payment_method: str
-    payment_ref: Optional[str] = None
-    payment_note: Optional[str] = None
-
-    @field_validator("sku_type")
-    @classmethod
-    def _sku(cls, v):
-        allowed = {"server_access", "product_pack", "message_pack"}
-        if v not in allowed:
-            raise ValueError(f"sku_type must be one of {sorted(allowed)}")
-        return v
-
-    @field_validator("payment_method")
-    @classmethod
-    def _pay(cls, v):
-        if v not in _PAYMENT_METHODS:
-            raise ValueError(f"payment_method must be one of {sorted(_PAYMENT_METHODS)}")
-        return v
-
-
-class TopUpRequestReview(BaseModel):
-    """Body an admin submits to approve/reject a top-up request."""
-    admin_note: Optional[str] = None
-
-
-class TopUpRequestOut(BaseModel):
-    id: uuid.UUID
-    page_id: uuid.UUID
-    sku_type: str
-    sku_ref_id: uuid.UUID
-    amount_paid_cents: int
-    payment_method: str
-    payment_ref: Optional[str] = None
-    payment_note: Optional[str] = None
-    status: str
-    admin_note: Optional[str] = None
-    reviewed_by_admin_id: Optional[uuid.UUID] = None
-    reviewed_at: Optional[datetime] = None
-    created_purchase_id: Optional[uuid.UUID] = None
-    created_at: datetime
-    updated_at: datetime
-
-    model_config = {"from_attributes": True}
-
-
 class FailedProductOut(BaseModel):
     id: uuid.UUID
     page_id: uuid.UUID
