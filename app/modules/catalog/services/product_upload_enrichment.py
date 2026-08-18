@@ -58,6 +58,31 @@ def enrich_product_upload(db: Session, upload_id, job_id: uuid.UUID = None) -> m
             job_tracker_service.update_item_status(db, job_id, str(upload_id), "processing", status_msg)
 
     try:
+        # S6 slot-cap pre-check — fail fast BEFORE spending any LLM/embedding
+        # budget when the page has no free product slot AND this isn't an
+        # update to an already-live product with the same name.
+        from app.modules.billing.services import page_account_service
+        pre_existing = product_repo.get_by_name_for_page(db, upload.page_id, upload.product_name)
+        if pre_existing is None:
+            ok_slot, _remaining, purchased = page_account_service.product_slots_available(db, upload.page_id, 1)
+            if not ok_slot:
+                logger.error(
+                    f"[ENRICH] Slot cap exceeded for page {upload.page_id}: "
+                    f"purchased={purchased}, no free slot for upload {upload_id}"
+                )
+                failed_product_repo.create(
+                    db, page_id=upload.page_id, upload_id=upload_id,
+                    product_name=product_name, category=category,
+                    stage="slot_cap",
+                    reason=(
+                        f"Product slot cap reached ({purchased} slot(s) purchased, "
+                        "all in use). Delete a live product or upgrade the plan."
+                    ),
+                    error_type="permanent",
+                )
+                product_upload_repo.mark_processing_failed(db, upload_id)
+                return None
+
         product_upload_repo.update_enrichment_status(db, upload_id, "processing")
         _update_progress("LLM normalization in progress...")
 
@@ -120,6 +145,25 @@ def enrich_product_upload(db: Session, upload_id, job_id: uuid.UUID = None) -> m
             product = existing
             logger.info(f"[ENRICH] Product {product.id} already existed — updated in place (v{product.version})")
         else:
+            # S6 slot-cap race guard — atomically consume a slot; if another
+            # concurrent enrichment took the last one after our pre-check
+            # passed, back out cleanly instead of hitting the DB and leaking a
+            # slot count off.
+            slot_acc = page_account_service.consume_product_slot(db, upload.page_id)
+            if slot_acc is None:
+                logger.error(
+                    f"[ENRICH] Slot cap reached mid-enrichment for page {upload.page_id} "
+                    f"(upload {upload_id}) — aborting insert after LLM/embed spend"
+                )
+                failed_product_repo.create(
+                    db, page_id=upload.page_id, upload_id=upload_id,
+                    product_name=product_name, category=category,
+                    stage="slot_cap",
+                    reason="Slot cap consumed by another concurrent upload. Delete a live product or upgrade the plan.",
+                    error_type="permanent",
+                )
+                product_upload_repo.mark_processing_failed(db, upload_id)
+                return None
             product = models.Product(
                 page_id=upload.page_id,
                 product_name=upload.product_name,

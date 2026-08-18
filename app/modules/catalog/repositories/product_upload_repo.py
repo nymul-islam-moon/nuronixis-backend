@@ -73,6 +73,25 @@ def get_pending_approval(db: Session, offset: int = 0, limit: int = 20) -> list[
     ).order_by(models.ProductUpload.created_at.asc()).offset(offset).limit(limit).all()
 
 
+def count_inflight_for_page(
+    db: Session, page_id: uuid.UUID, exclude_upload_id: uuid.UUID | None = None
+) -> int:
+    """S6 slot-cap accounting — count uploads that will become live products
+    if enrichment succeeds. Covers submitted_for_review, under_review, and
+    approved (enrichment queued or running). Excludes the current upload
+    when a caller wants to know "would submitting this one exceed the cap"."""
+    q = db.query(models.ProductUpload).filter(
+        models.ProductUpload.page_id == page_id,
+        models.ProductUpload.soft_deleted_at.is_(None),
+        models.ProductUpload.submission_status.in_(
+            ["submitted_for_review", "under_review", "approved"]
+        ),
+    )
+    if exclude_upload_id is not None:
+        q = q.filter(models.ProductUpload.id != exclude_upload_id)
+    return q.count()
+
+
 def list_awaiting_review(
     db: Session, offset: int = 0, limit: int = 20
 ) -> list[models.ProductUpload]:

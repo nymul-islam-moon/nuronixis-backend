@@ -30,6 +30,42 @@ def get_for_page(db: Session, page_id: uuid.UUID) -> Optional[models.PageAccount
     return page_account_repo.get_by_page_id(db, page_id)
 
 
+def product_slots_available(db: Session, page_id: uuid.UUID, delta: int = 1) -> tuple[bool, int, int]:
+    """S6 product-slot cap check for the catalog upload/enrichment gates.
+
+    Returns (ok, remaining, purchased). `ok` is True if the page can consume
+    `delta` more slots without exceeding its BundlePack allocation. Callers
+    on the upload/submit path may want to count pending queue rows too — this
+    helper only compares slots_used vs slots_purchased against the current
+    live-product count.
+    """
+    acc = page_account_repo.get_by_page_id(db, page_id)
+    if acc is None:
+        return (False, 0, 0)
+    remaining = max(0, acc.product_slots_purchased - acc.product_slots_used)
+    return (remaining >= delta, remaining, acc.product_slots_purchased)
+
+
+def consume_product_slot(db: Session, page_id: uuid.UUID) -> Optional[models.PageAccount]:
+    """S6 product-slot cap enforcement — atomic slot consume on new-Product
+    creation. Returns the updated PageAccount on success, None if the cap
+    was already reached (caller must abort the Product insert)."""
+    return page_account_repo.increment_product_slots_used(db, page_id)
+
+
+def release_product_slot(db: Session, page_id: uuid.UUID, count: int = 1) -> None:
+    """S6 slot-cap accounting — decrement `product_slots_used` after live
+    product delete(s). Clamped at zero so accidental double-frees can't drive
+    the counter negative. Silent no-op if the page has no account row."""
+    if count <= 0:
+        return
+    acc = page_account_repo.get_by_page_id(db, page_id)
+    if acc is None:
+        return
+    acc.product_slots_used = max(0, acc.product_slots_used - count)
+    page_account_repo.save(db, acc)
+
+
 def as_out_dict(acc: models.PageAccount, db: Optional[Session] = None) -> dict:
     """Enrich the ORM row with computed product_slots_remaining and, when a
     Session is passed, subscription-summary fields (BundlePack code / name

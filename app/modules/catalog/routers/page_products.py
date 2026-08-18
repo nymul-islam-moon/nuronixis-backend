@@ -112,6 +112,10 @@ def _delete_product_background(job_id: uuid.UUID, product_id: uuid.UUID, page_id
             logger.warning(f"[DELETE PRODUCT] Product {product_id} not found")
             return
 
+        # S6 slot-cap accounting — free the slot on successful delete.
+        from app.modules.billing.services import page_account_service as _acc_svc
+        _acc_svc.release_product_slot(db, page_id, 1)
+
         job_tracker_service.update_item_status(db, job_id, str(product_id), "completed", f"Deleted: {name}")
         job_tracker_service.mark_job_completed(db, job_id)
         logger.info(f"[DELETE PRODUCT] Deleted '{name}' (product_id={product_id})")

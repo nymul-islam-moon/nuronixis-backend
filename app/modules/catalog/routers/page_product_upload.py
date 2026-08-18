@@ -113,6 +113,30 @@ def submit_for_review(upload_id: uuid.UUID, page: models.Page = Depends(get_curr
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
                           detail="Cannot submit: product has validation errors. Fix them first.")
 
+    # S6 slot-cap soft gate — reject the submit up front when live-slots +
+    # in-flight submissions already meet or exceed the plan cap. Prevents the
+    # runaway "queue 200 uploads on a 20-slot plan" scenario.
+    from app.modules.billing.services import page_account_service
+    from app.modules.catalog.repositories import product_repo
+    acc = page_account_service.get_for_page(db, page.id)
+    if acc is None or acc.product_slots_purchased <= 0:
+        raise HTTPException(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED,
+            detail="No active subscription. Ask admin to attach a BundlePack before submitting products.",
+        )
+    live_count = len(product_repo.list_product_names_for_page(db, page.id))
+    inflight_count = product_upload_repo.count_inflight_for_page(db, page.id, exclude_upload_id=upload_id)
+    would_use = live_count + inflight_count + 1
+    if would_use > acc.product_slots_purchased:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"Product slot cap reached: {acc.product_slots_purchased} slot(s) purchased, "
+                f"{live_count} live, {inflight_count} in review. Delete a live product or "
+                "ask admin to upgrade the plan before submitting more."
+            ),
+        )
+
     # Mark as submitted for review
     upload.submission_status = "submitted_for_review"
     upload.rejection_reason = None  # Clear rejection reason if resubmitting
@@ -217,6 +241,33 @@ def bulk_submit_for_review(payload: dict, background_tasks: BackgroundTasks,
     if invalid_count > 0:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
                           detail=f"{invalid_count} uploads not found or don't belong to your page")
+
+    # S6 slot-cap soft gate — cheap up-front rejection so a runaway 200-item
+    # bulk submit can't queue past the plan's cap. Distinct from the enrichment
+    # hard gate (that one costs no LLM/embed spend either, but this saves a
+    # background job spin-up too).
+    from app.modules.billing.services import page_account_service
+    from app.modules.catalog.repositories import product_repo
+    acc = page_account_service.get_for_page(db, page.id)
+    if acc is None or acc.product_slots_purchased <= 0:
+        raise HTTPException(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED,
+            detail="No active subscription. Ask admin to attach a BundlePack before submitting products.",
+        )
+    live_count = len(product_repo.list_product_names_for_page(db, page.id))
+    # Uploads already in-flight, minus the ones we're about to re-submit (they
+    # move draft/rejected -> submitted_for_review inside the background job).
+    already_inflight = product_upload_repo.count_inflight_for_page(db, page.id)
+    would_use = live_count + already_inflight + len(upload_ids)
+    if would_use > acc.product_slots_purchased:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"Product slot cap would be exceeded: {acc.product_slots_purchased} slot(s) purchased, "
+                f"{live_count} live, {already_inflight} in review, submitting {len(upload_ids)} more. "
+                "Delete a live product, drop items from this submit, or ask admin to upgrade the plan."
+            ),
+        )
 
     # Create job tracker
     job = job_tracker_service.create_job(db, "page_submit", page.id, upload_ids)

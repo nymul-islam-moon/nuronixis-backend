@@ -616,6 +616,10 @@ def delete_product(
     category = product.category
     db.delete(product)
     db.commit()
+    # S6 slot-cap accounting — free the slot so the page can submit a
+    # replacement without needing to touch subscription state.
+    from app.modules.billing.services import page_account_service as _acc_svc
+    _acc_svc.release_product_slot(db, page.id, 1)
     return ok({"deleted_product_id": product_id, "category": category}, "Product deleted.")
 
 
@@ -627,6 +631,9 @@ def delete_all_products(
 ):
     deleted = page_operator_repo.delete_all_products_for_page(db, page.id)
     db.commit()
+    # S6 slot-cap accounting — reset used slots to reflect the wiped catalog.
+    from app.modules.billing.services import page_account_service as _acc_svc
+    _acc_svc.release_product_slot(db, page.id, deleted)
     return ok({"deleted_count": deleted}, f"Deleted {deleted} product(s).")
 
 
