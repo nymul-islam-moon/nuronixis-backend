@@ -41,7 +41,7 @@ load_dotenv()
 # Extensions must exist BEFORE create_all() because some columns declare
 # vector(...) types that depend on pgvector. Index creation and every seed
 # (admin, fixture data) is handled by app.bootstrap after tables exist.
-# See app/bootstrap.py for the full contract.
+# See app/bootstrap/__init__.py for the full contract.
 from app import bootstrap
 bootstrap.enable_extensions(engine)
 
