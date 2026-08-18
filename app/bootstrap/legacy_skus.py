@@ -1,11 +1,5 @@
-"""Legacy 3-SKU model seed (S5.M1).
-
-DELETE-TARGET for S6.C1 (S6-CLEANUP subsection). This entire file goes away
-once the BundlePack refactor is verified end-to-end — see plan Appendix F.11.
-
-Until then, this seed runs alongside subscription.py so both models coexist.
-Idempotent — only inserts rows whose `code` isn't already present.
-"""
+"""Legacy 3-SKU model seed (S5.M1). Idempotent — only inserts rows whose
+`code` isn't already present."""
 from __future__ import annotations
 
 from sqlalchemy.orm import Session
