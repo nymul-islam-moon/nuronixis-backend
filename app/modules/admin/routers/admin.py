@@ -222,6 +222,8 @@ def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db: Sess
     if not p:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
     products_count = product_service.count_products_for_page(db, p.id)
+    live_products_count = product_service.count_live_products_for_page(db, p.id)
+    cost_usd, cost_bdt = product_service.cost_totals_for_page(db, p.id)
     acc = page_account_service.get_for_page(db, p.id)
     subscription_state = acc.subscription_state if acc is not None else None
     return ok(
@@ -236,6 +238,10 @@ def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db: Sess
             "conversation_log_enabled": p.conversation_log_enabled,
             "subscription_state": subscription_state,
             "products_count": products_count,
+            "live_products_count": live_products_count,
+            "enrichment_cost_usd": cost_usd,
+            "enrichment_cost_bdt": cost_bdt,
+            "messages_remaining": acc.messages_remaining if acc is not None else None,
             "created_at": p.created_at,
         },
         "Page retrieved.",

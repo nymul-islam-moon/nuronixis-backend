@@ -20,6 +20,34 @@ def count_for_page(db: Session, page_id: uuid.UUID) -> int:
     )
 
 
+def count_live_for_page(db: Session, page_id: uuid.UUID) -> int:
+    """Products the bot will actually serve — normalization_status = 'ok'."""
+    return (
+        db.query(models.Product)
+        .filter(
+            models.Product.page_id == page_id,
+            models.Product.normalization_status == "ok",
+        )
+        .count()
+    )
+
+
+def cost_totals_for_page(db: Session, page_id: uuid.UUID) -> tuple[float, float]:
+    """Sum of enrichment cost across every product on this page.
+    Returns (usd, bdt) as plain floats — DB stores Decimal but we serialise
+    to JSON for the admin UI, and admin UI doesn't care about sub-cent precision."""
+    from sqlalchemy import func
+    row = (
+        db.query(
+            func.coalesce(func.sum(models.Product.cost_usd), 0),
+            func.coalesce(func.sum(models.Product.cost_bdt), 0),
+        )
+        .filter(models.Product.page_id == page_id)
+        .one()
+    )
+    return float(row[0] or 0), float(row[1] or 0)
+
+
 def get_by_id_for_page(db: Session, product_id: uuid.UUID, page_id: uuid.UUID) -> models.Product | None:
     return (
         db.query(models.Product)
