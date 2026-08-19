@@ -362,16 +362,34 @@ async def admin_upload_products(
 @router.post("/pages/{page_id}/llm/toggle")
 def toggle_page_llm(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
                     db: Session = Depends(get_db)):
-    """Toggle LLM on/off for a page.
+    """Toggle LLM on/off for a page. Enabling requires an active subscription
+    so the flag can't be flipped into a state that the runtime gate will
+    silently block anyway."""
+    from app.modules.billing.services import page_account_service
 
-    Admin can enable or disable LLM for this page.
-    """
+    p = page_service.get_page(db, page_id)
+    if not p:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
+
+    # Only guard the OFF → ON transition. Turning LLM off is always allowed.
+    if not p.llm_enabled:
+        if not p.is_meta_connected:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Connect the page to Meta before enabling LLM.",
+            )
+        acc = page_account_service.get_for_page(db, p.id)
+        if acc is None or acc.subscription_state != "active":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Assign an active subscription before enabling LLM.",
+            )
+
     page = page_service.toggle_llm(db, page_id)
-
     status_text = "enabled" if page.llm_enabled else "disabled"
     return ok(
         {"page_id": str(page.id), "llm_enabled": page.llm_enabled},
-        f"LLM {status_text} for this page."
+        f"LLM {status_text} for this page.",
     )
 
 

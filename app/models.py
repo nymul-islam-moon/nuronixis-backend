@@ -49,8 +49,12 @@ class Page(Base):
     is_meta_connected = Column(Boolean, default=False)
     meta_connection_verified_at = Column(DateTime, nullable=True)
 
-    # LLM status — toggled by admin only
-    llm_enabled = Column(Boolean, default=True, index=True)
+    # LLM status — toggled by admin only. Starts OFF so a freshly registered
+    # page can't reply to customers before admin assigns a subscription and
+    # explicitly flips the toggle. Runtime gate (_llm_gate_check) blocks
+    # replies anyway when subscription is missing, but keeping the default
+    # off keeps the admin UI honest.
+    llm_enabled = Column(Boolean, default=False, nullable=False, index=True)
 
     # When true, every inbound customer message + outbound bot reply on this
     # page is appended to backend/logs/{page_username}/{psid}/conversation.log
