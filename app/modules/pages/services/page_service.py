@@ -96,12 +96,11 @@ def bulk_action(db: Session, action: str, page_ids: list[uuid.UUID],
     """Apply one action across many pages. Missing / unauthorized ids are
     reported per-id so the UI can show partial success.
 
-    Supported actions: 'delete', 'enable_llm', 'disable_llm'. ('activate' /
-    'deactivate' from the plan text map to enable_llm / disable_llm since
-    there is no separate page-active column today.)
+    Supported action: 'delete'. (LLM enable/disable removed — LLM state now
+    follows the subscription lifecycle automatically.)
     """
     action = (action or "").lower().strip()
-    if action not in ("delete", "enable_llm", "disable_llm"):
+    if action != "delete":
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
                             detail=f"Unknown bulk action: '{action}'")
 
@@ -113,19 +112,7 @@ def bulk_action(db: Session, action: str, page_ids: list[uuid.UUID],
             failed.append({"page_id": str(pid), "error": "not_found"})
             continue
         try:
-            if action == "delete":
-                delete_page(db, pid, admin)
-            elif action == "enable_llm":
-                from app.modules.billing.services import page_account_service
-                acc = page_account_service.get_for_page(db, page.id)
-                if acc is None or acc.subscription_state != "active":
-                    raise HTTPException(
-                        status_code=status.HTTP_409_CONFLICT,
-                        detail="No active subscription",
-                    )
-                page_repo.set_llm_enabled(db, page, True)
-            else:  # disable_llm
-                page_repo.set_llm_enabled(db, page, False)
+            delete_page(db, pid, admin)
             succeeded.append(str(pid))
         except HTTPException as exc:
             failed.append({"page_id": str(pid), "error": exc.detail})

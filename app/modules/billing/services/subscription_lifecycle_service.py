@@ -58,6 +58,11 @@ def sweep_lifecycle(db: Session) -> dict:
             before = state
             acc.subscription_state = "grace"
             acc.grace_started_at = now
+            # Keep Page.llm_enabled in lockstep with subscription state.
+            from app import models
+            page = db.query(models.Page).filter(models.Page.id == acc.page_id).first()
+            if page is not None and page.llm_enabled:
+                page.llm_enabled = False
             _bump(transitions, f"{before}->grace")
             db.commit()
             from app.integrations import subscription_cache

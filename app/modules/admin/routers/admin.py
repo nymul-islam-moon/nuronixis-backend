@@ -359,36 +359,13 @@ async def admin_upload_products(
 
 
 # ==================== LLM ====================
-@router.post("/pages/{page_id}/llm/toggle")
-def toggle_page_llm(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
-                    db: Session = Depends(get_db)):
-    """Toggle LLM on/off for a page. Enabling requires an active subscription
-    so the flag can't be flipped into a state that the runtime gate will
-    silently block anyway."""
-    from app.modules.billing.services import page_account_service
-
-    p = page_service.get_page(db, page_id)
-    if not p:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
-
-    # Only guard the OFF → ON transition. Turning LLM off is always allowed.
-    # Enabling requires an active subscription; Meta not being connected yet
-    # is fine — the runtime gate blocks separately, and the bot starts working
-    # the moment Meta is wired up.
-    if not p.llm_enabled:
-        acc = page_account_service.get_for_page(db, p.id)
-        if acc is None or acc.subscription_state != "active":
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Assign an active subscription before enabling LLM.",
-            )
-
-    page = page_service.toggle_llm(db, page_id)
-    status_text = "enabled" if page.llm_enabled else "disabled"
-    return ok(
-        {"page_id": str(page.id), "llm_enabled": page.llm_enabled},
-        f"LLM {status_text} for this page.",
-    )
+# Manual LLM toggle removed — LLM state is now 100% derived from the
+# subscription lifecycle. Assigning a subscription enables it; expiry,
+# depletion, or hard-delete disable it. See:
+#   - subscription_service.assign_to_page (auto-enable)
+#   - page_account_repo.decrement_message (auto-disable on halted)
+#   - messenger._llm_gate_check (auto-disable on inline grace flip)
+#   - subscription_lifecycle_service.sweep_lifecycle (auto-disable on sweep)
 
 
 @router.post("/pages/{page_id}/conversation-log/toggle")
