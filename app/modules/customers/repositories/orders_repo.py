@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from typing import Iterable, Optional
-from sqlalchemy import func
+from sqlalchemy import Text, cast, func
 from sqlalchemy.orm import Session
 
 from app import models
@@ -52,6 +52,27 @@ def list_awaiting_review(
 
 def get_order_by_id(db: Session, order_id: uuid.UUID) -> Optional[models.Order]:
     return db.query(models.Order).filter(models.Order.id == order_id).first()
+
+
+def find_by_short_id_for_psid(
+    db: Session, page_id: uuid.UUID, psid: str, short_id: str
+) -> Optional[models.Order]:
+    """Look up an order by the short-id (first N chars of the UUID) shown to
+    the customer in the confirmation reply. Scoped to (page, psid) so a
+    prefix collision across customers can't leak someone else's order."""
+    needle = (short_id or "").strip().lower()
+    if not needle:
+        return None
+    return (
+        db.query(models.Order)
+        .filter(
+            models.Order.page_id == page_id,
+            models.Order.psid == psid,
+            cast(models.Order.id, Text).ilike(f"{needle}%"),
+        )
+        .order_by(models.Order.created_at.desc())
+        .first()
+    )
 
 
 def find_by_txn(
