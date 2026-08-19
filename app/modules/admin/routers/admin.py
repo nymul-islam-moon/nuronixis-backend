@@ -372,12 +372,10 @@ def toggle_page_llm(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
 
     # Only guard the OFF → ON transition. Turning LLM off is always allowed.
+    # Enabling requires an active subscription; Meta not being connected yet
+    # is fine — the runtime gate blocks separately, and the bot starts working
+    # the moment Meta is wired up.
     if not p.llm_enabled:
-        if not p.is_meta_connected:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Connect the page to Meta before enabling LLM.",
-            )
         acc = page_account_service.get_for_page(db, p.id)
         if acc is None or acc.subscription_state != "active":
             raise HTTPException(
