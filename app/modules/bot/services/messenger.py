@@ -27,6 +27,31 @@ from app.shared import order_code as order_code_util
 # Any http(s) URL in the customer's message triggers the post-link lookup path.
 _URL_RE = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
 
+
+def _collect_urls(message: dict) -> list[str]:
+    """Pull every URL out of an incoming Messenger event — from the text body
+    AND from any link-preview attachments (Facebook wraps a shared URL as an
+    attachment with the link at `attachment.url` or `attachment.payload.url`).
+    Returns a de-duplicated list preserving first-seen order."""
+    seen: set[str] = set()
+    out: list[str] = []
+
+    def _add(candidate) -> None:
+        if isinstance(candidate, str) and candidate.startswith("http") and candidate not in seen:
+            seen.add(candidate)
+            out.append(candidate)
+
+    for match in _URL_RE.findall(message.get("text") or ""):
+        _add(match)
+    for att in message.get("attachments") or []:
+        if not isinstance(att, dict):
+            continue
+        _add(att.get("url"))
+        payload = att.get("payload") or {}
+        if isinstance(payload, dict):
+            _add(payload.get("url"))
+    return out
+
 # Customer-facing order code — 11 numeric digits. Every candidate that matches
 # this regex is Luhn-validated before we touch the DB (see order_code.py).
 _ORDER_CODE_RE = re.compile(r"\b(\d{11})\b")
@@ -439,6 +464,54 @@ async def process_messaging_event(event: dict, page_id: str):
         # keys everything on (page_id, psid) directly. Orders will snapshot
         # customer name / phone / address when the S8.M10 form parser lands.
 
+        # URL-first short-circuit — Facebook wraps a shared post URL as a
+        # link-preview attachment, so we need to try the URL lookup BEFORE
+        # the attachment-redirect fires. Text URLs are also covered here so
+        # the pure-text path benefits from the same "not found on this page"
+        # reply instead of falling through to intent classification.
+        _incoming_urls = _collect_urls(message)
+        if _incoming_urls:
+            for _url in _incoming_urls:
+                _linked = product_repo.find_by_post_link_for_page(db, page.id, _url)
+                if _linked is not None:
+                    convo_log.set_path("intent:product_search:tier=post_link_match")
+                    session_info = intent.get_or_update_session(db, sender_psid, page.id, "product_search")
+                    lang = session_info.get("preferred_language")
+                    p = {
+                        "id": str(_linked.id),
+                        "product_name": _linked.product_name,
+                        "category": _linked.category,
+                        "price": float(_linked.price) if _linked.price is not None else None,
+                        "discount_price": float(_linked.discount_price) if _linked.discount_price is not None else None,
+                        "stock": _linked.stock or 0,
+                        "post_link": _linked.post_link,
+                    }
+                    intent.set_last_search_results(db, sender_psid, page.id, [p])
+                    reply = _build_product_reply(p, _t(lang, "আপনার লিংকের পণ্য পেয়েছি ✅", "Found the linked product ✅"), lang)
+                    print(f"[REPLY] to={sender_psid} intent=post_link_match reply={reply!r}", flush=True)
+                    await send_text_message(sender_psid, reply, page_id, access_token)
+                    return
+
+            # URL(s) present but no product matched → tell the customer their
+            # link isn't in this page's catalog. Beats a generic "type it out"
+            # redirect when we know exactly what they meant.
+            convo_log.set_path("intent:post_link_no_match")
+            _page_reload = page_service.get_page(db, page.id)
+            _catalog_url = None
+            if _page_reload:
+                _catalog_url = _page_reload.page_url or (
+                    f"https://facebook.com/{_page_reload.meta_page_id}" if _page_reload.meta_page_id else None
+                )
+            reply = (
+                "দুঃখিত, এই লিংকের পণ্যটি আমাদের ক্যাটালগে খুঁজে পাচ্ছি না। 😔\n"
+                "পণ্যের নাম লিখে পাঠান, আমরা খুঁজে দেব।"
+            )
+            if _catalog_url:
+                reply += f"\n\n🛍️ আমাদের সব পণ্য এখানে দেখুন: {_catalog_url}"
+            print(f"[REPLY] to={sender_psid} intent=post_link_no_match urls={_incoming_urls} reply={reply!r}", flush=True)
+            await send_text_message(sender_psid, reply, page_id, access_token)
+            return
+
         # CASE A — incoming media attachment(s): no longer downloaded/stored,
         # every type gets the same polite text-redirect (cost-saving decision).
         # No intent to classify here, so no session write — just a read-only
@@ -697,30 +770,6 @@ async def process_messaging_event(event: dict, page_id: str):
                     await send_text_message(sender_psid, reply, page_id, access_token)
                     return
 
-            # URL short-circuit — if the customer's message contains a URL that
-            # matches a product's post_link on this page, respond with that
-            # product directly, no LLM classification / vector search needed.
-            for _url in _URL_RE.findall(text or ""):
-                _linked = product_repo.find_by_post_link_for_page(db, page.id, _url)
-                if _linked is not None:
-                    convo_log.set_path("intent:product_search:tier=post_link_match")
-                    session_info = intent.get_or_update_session(db, sender_psid, page.id, "product_search")
-                    lang = session_info.get("preferred_language")
-                    p = {
-                        "id": str(_linked.id),
-                        "product_name": _linked.product_name,
-                        "category": _linked.category,
-                        "price": float(_linked.price) if _linked.price is not None else None,
-                        "discount_price": float(_linked.discount_price) if _linked.discount_price is not None else None,
-                        "stock": _linked.stock or 0,
-                        "post_link": _linked.post_link,
-                    }
-                    intent.set_last_search_results(db, sender_psid, page.id, [p])
-                    reply = _build_product_reply(p, _t(lang, "আপনার লিংকের পণ্য পেয়েছি ✅", "Found the linked product ✅"), lang)
-                    print(f"[REPLY] to={sender_psid} query={text!r} intent=post_link_match reply={reply!r}", flush=True)
-                    await send_text_message(sender_psid, reply, page_id, access_token)
-                    return
-
             intent_result = await intent.classify_intent(db, text)
             convo_log.set_path(f"intent:{intent_result['intent']}")
 
@@ -751,7 +800,7 @@ async def process_messaging_event(event: dict, page_id: str):
                     reply = (
                         f"{opener} {catalog_summary}\n\n"
                         "যা করতে পারেন:\n"
-                        "• পণ্যের নাম লিখে পাঠান — যেমন \"Chai Spiced Black\"\n"
+                        "• পণ্যের নাম বা ধরন লিখে পাঠান\n"
                         "• পোস্টের লিংক পাঠান — নির্দিষ্ট পণ্য খুঁজে দেব\n"
                         "• আগের অর্ডার ট্র্যাক করতে চান? আপনার ১১-সংখ্যার অর্ডার আইডি পাঠান\n\n"
                         "কী করতে চান বলুন? 😊"
