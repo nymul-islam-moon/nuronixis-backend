@@ -74,6 +74,13 @@ def assign_to_page(
     acc.grace_started_at = None
     acc.catalog_status = "active" if grant["upload_slots_granted"] > 0 else "new"
 
+    # Auto-enable the LLM toggle now that a subscription is in place — but only
+    # when Meta is already connected. Prior state doesn't matter here; assigning
+    # a subscription is an admin's explicit signal that the page should be live.
+    # Manual disable stays intact until admin re-runs assignment.
+    if page.is_meta_connected and not page.llm_enabled:
+        page.llm_enabled = True
+
     amount_bdt = data.amount_paid_bdt if data.amount_paid_bdt is not None else pack.price_bdt
     purchase = models.Purchase(
         page_id=page_id,

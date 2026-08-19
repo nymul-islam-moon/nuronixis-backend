@@ -192,6 +192,13 @@ def connect_meta(db: Session, page_id: uuid.UUID, data: schemas.PageMetaConnect,
     meta_page_id = page_info.get("id")
     meta_page_url = page_info.get("link")
 
+    # Auto-enable LLM if a subscription is already active. Mirrors the
+    # symmetric hook in subscription_service.assign_subscription — whichever
+    # of (Meta connect, subscription assign) happens second flips the toggle.
+    from app.modules.billing.services import page_account_service
+    acc = page_account_service.get_for_page(db, page.id)
+    auto_enable_llm = (acc is not None and acc.subscription_state == "active")
+
     page_repo.update_meta(db, page, {
         "meta_app_id": data.meta_app_id,
         "meta_app_secret": data.meta_app_secret,
@@ -202,6 +209,7 @@ def connect_meta(db: Session, page_id: uuid.UUID, data: schemas.PageMetaConnect,
         "page_url": meta_page_url,
         "is_meta_connected": True,
         "meta_connection_verified_at": datetime.utcnow(),
+        **({"llm_enabled": True} if auto_enable_llm and not page.llm_enabled else {}),
     })
 
     webhook_subscribed, webhook_note = subscribe_page_to_webhook(meta_page_id, data.meta_page_access_token)
