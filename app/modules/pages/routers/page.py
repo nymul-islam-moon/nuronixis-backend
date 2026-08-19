@@ -33,7 +33,10 @@ router = APIRouter(prefix="/api/page", tags=["page"])
 
 ORDER_CONFIRMED_REPLY = (
     "আপনার পেমেন্ট নিশ্চিত হয়েছে! ✅\n"
-    "{product_name} - আপনার অর্ডার প্রসেস করা হচ্ছে। ধন্যবাদ আমাদের সাথে থাকার জন্য! 😊"
+    "{product_name} - আপনার অর্ডার প্রসেস করা হচ্ছে।\n\n"
+    "🧾 অর্ডার আইডি: {order_id}\n"
+    "পরে অর্ডারের অবস্থা জানতে চাইলে এই আইডিটি আমাদের পাঠাবেন।\n\n"
+    "ধন্যবাদ আমাদের সাথে থাকার জন্য! 😊"
 )
 ORDER_SPAM_REPLY = (
     "দুঃখিত, আপনার প্রদত্ত তথ্য যাচাই করা যায়নি। 😔 "
@@ -452,8 +455,12 @@ async def confirm_order(
 
     db.refresh(order)
 
-    first_item = order.items[0].product_name if order.items else "your order"
-    reply = ORDER_CONFIRMED_REPLY.format(product_name=first_item)
+    first_item = order.items[0].product_name if order.items else "আপনার অর্ডার"
+    # Short, human-typable order id — first 8 chars of the UUID. Uniqueness
+    # inside a page is effectively guaranteed at this scale, and the customer
+    # only needs it for status lookups against their own history.
+    short_id = str(order.id).split("-")[0]
+    reply = ORDER_CONFIRMED_REPLY.format(product_name=first_item, order_id=short_id)
     await send_text_message(order.psid, reply, page.meta_page_id, page.meta_page_access_token)
 
     return ok(_serialize_order(order), "Order confirmed.")
