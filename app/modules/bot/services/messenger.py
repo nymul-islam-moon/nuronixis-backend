@@ -500,7 +500,24 @@ async def process_messaging_event(event: dict, page_id: str):
                             if area and area in (_parsed_form.get("address") or "").lower():
                                 charge = override.get("charge", charge)
                                 break
-                        total = Decimal(str(charge)) if charge is not None else Decimal("0")
+
+                        # Resolve the product the customer is ordering from the
+                        # session's last-shown search results (same source the
+                        # order_intent summary used). No fallback: without a
+                        # product we can't record what was actually ordered.
+                        _session_row_for_order = conversation_session_repo.get_for_psid(db, sender_psid, page.id)
+                        _last_for_order = _session_last_products(_session_row_for_order)
+                        _ordered_product = _last_for_order[0] if _last_for_order else None
+                        _unit_price = Decimal(str(
+                            (_ordered_product or {}).get("discount_price")
+                            or (_ordered_product or {}).get("price")
+                            or 0
+                        )) if _ordered_product else Decimal("0")
+                        _qty = 1  # form flow doesn't collect quantity today
+                        _product_subtotal = _unit_price * _qty
+                        _delivery = Decimal(str(charge)) if charge is not None else Decimal("0")
+                        total = _product_subtotal + _delivery
+
                         new_order = models.Order(
                             page_id=page.id,
                             psid=sender_psid,
@@ -515,6 +532,15 @@ async def process_messaging_event(event: dict, page_id: str):
                             status="awaiting_admin_review",
                         )
                         db.add(new_order)
+                        if _ordered_product:
+                            db.flush()  # need new_order.id before linking items
+                            db.add(models.OrderItem(
+                                order_id=new_order.id,
+                                product_id=uuid.UUID(_ordered_product["id"]) if _ordered_product.get("id") else None,
+                                product_name=_ordered_product.get("product_name") or "Unknown product",
+                                price=_unit_price,
+                                quantity=_qty,
+                            ))
                         try:
                             db.commit()
                         except IntegrityError:
