@@ -22,13 +22,14 @@ from app.modules.catalog.repositories import product_repo
 from app.modules.catalog.services.price_extractor import extract_price_constraints
 from app.modules.bot.services import conversation_logger
 from app.modules.customers.repositories import orders_repo
+from app.shared import order_code as order_code_util
 
 # Any http(s) URL in the customer's message triggers the post-link lookup path.
 _URL_RE = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
 
-# Short order id shown to the customer in the confirmation reply — the first
-# 8 hex chars of the UUID. Matches ≥6 to allow for typos / trailing punctuation.
-_ORDER_SHORT_ID_RE = re.compile(r"\b([0-9a-f]{6,12})\b", re.IGNORECASE)
+# Customer-facing order code — 11 numeric digits. Every candidate that matches
+# this regex is Luhn-validated before we touch the DB (see order_code.py).
+_ORDER_CODE_RE = re.compile(r"\b(\d{11})\b")
 
 # Bangla + English status labels the customer sees. Keys mirror Order.status.
 _ORDER_STATUS_LABELS_BN = {
@@ -535,6 +536,7 @@ async def process_messaging_event(event: dict, page_id: str):
 
                         new_order = models.Order(
                             page_id=page.id,
+                            order_code=order_code_util.generate(),
                             psid=sender_psid,
                             customer_name=_parsed_form.get("customer_name"),
                             customer_phone=_parsed_form.get("phone"),
@@ -667,16 +669,17 @@ async def process_messaging_event(event: dict, page_id: str):
                     await send_text_message(sender_psid, reply, page_id, access_token)
                     return
 
-            # Order short-id short-circuit — if the message contains a hex
-            # token that matches an order for this (page, psid), reply with
-            # its current status. Scoped by psid so a prefix collision can
-            # never leak someone else's order.
-            for _candidate in _ORDER_SHORT_ID_RE.findall(text or ""):
-                _order = orders_repo.find_by_short_id_for_psid(db, page.id, sender_psid, _candidate)
+            # Order code short-circuit. Every 11-digit token in the message is
+            # Luhn-verified BEFORE we hit the DB — random 11-digit spam won't
+            # even reach the query. On format match we look up scoped to
+            # (page, psid) so a customer can only ever see their own orders.
+            for _candidate in _ORDER_CODE_RE.findall(text or ""):
+                if not order_code_util.is_valid_format(_candidate):
+                    continue
+                _order = orders_repo.find_by_code_for_psid(db, page.id, sender_psid, _candidate)
                 if _order is not None:
                     convo_log.set_path("intent:order_status_lookup")
                     status_bn = _ORDER_STATUS_LABELS_BN.get(_order.status, _order.status)
-                    _short = str(_order.id).split("-")[0]
                     _item = _order.items[0] if _order.items else None
                     _item_line = f"পণ্য: {_item.product_name}\n" if _item else ""
                     _reject_line = (
@@ -684,13 +687,13 @@ async def process_messaging_event(event: dict, page_id: str):
                         if _order.status == "rejected" and _order.admin_note else ""
                     )
                     reply = (
-                        f"🧾 অর্ডার আইডি: {_short}\n"
+                        f"🧾 অর্ডার আইডি: {_order.order_code}\n"
                         f"{_item_line}"
                         f"স্ট্যাটাস: {status_bn}\n"
                         f"{_reject_line}"
                         f"মোট: ৳{format_currency(_order.total_price)}"
                     )
-                    print(f"[REPLY] to={sender_psid} query={text!r} intent=order_status_lookup order={_order.id} reply={reply!r}", flush=True)
+                    print(f"[REPLY] to={sender_psid} query={text!r} intent=order_status_lookup order={_order.order_code} reply={reply!r}", flush=True)
                     await send_text_message(sender_psid, reply, page_id, access_token)
                     return
 
@@ -750,7 +753,7 @@ async def process_messaging_event(event: dict, page_id: str):
                         "যা করতে পারেন:\n"
                         "• পণ্যের নাম লিখে পাঠান — যেমন \"Chai Spiced Black\"\n"
                         "• পোস্টের লিংক পাঠান — নির্দিষ্ট পণ্য খুঁজে দেব\n"
-                        "• আগের অর্ডারের অবস্থা জানতে অর্ডার আইডি পাঠান (যেমন abc12345)\n\n"
+                        "• আগের অর্ডার ট্র্যাক করতে চান? আপনার ১১-সংখ্যার অর্ডার আইডি পাঠান\n\n"
                         "কী করতে চান বলুন? 😊"
                     )
                 else:
