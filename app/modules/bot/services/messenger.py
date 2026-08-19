@@ -103,14 +103,18 @@ def _llm_gate_check(db, page: models.Page) -> tuple[bool, str]:
 
     from app.modules.billing.services import page_account_service
     acc = page_account_service.get_for_page(db, page.id)
-    if acc is not None:
-        state = acc.subscription_state
-        if state == "halted":
-            return False, "subscription_halted"
-        if state == "grace":
-            return False, "subscription_grace"
-        if state == "inactive":
-            return False, "subscription_inactive"
+    if acc is None:
+        # Brand-new page — no PageAccount row means no BundlePack has ever
+        # been assigned. Treat as inactive so the bot stays silent until an
+        # admin attaches a subscription.
+        return False, "subscription_inactive"
+    state = acc.subscription_state
+    if state == "halted":
+        return False, "subscription_halted"
+    if state == "grace":
+        return False, "subscription_grace"
+    if state == "inactive":
+        return False, "subscription_inactive"
 
     return True, "ok"
 
