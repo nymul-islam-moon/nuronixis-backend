@@ -17,6 +17,7 @@ import io
 import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException, status, Query, UploadFile, File, BackgroundTasks
 from fastapi.responses import JSONResponse
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.modules.catalog.services import ingest
@@ -216,16 +217,41 @@ def page_token_info(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
 
 @router.get("/pages/{page_id}")
 def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
+    """Full admin snapshot of a page — basics, subscription + bundle pack,
+    catalog counts + enrichment cost, order counts, business profile, and
+    purchase history. Powers the admin Pages → View Details modal."""
+    from datetime import datetime, timezone
     from app.modules.catalog.services import product_service
     from app.modules.billing.services import page_account_service
+    from app.modules.billing.repositories import purchase_repo
+
     p = page_service.get_page(db, page_id)
     if not p:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
+
     products_count = product_service.count_products_for_page(db, p.id)
     live_products_count = product_service.count_live_products_for_page(db, p.id)
     cost_usd, cost_bdt = product_service.cost_totals_for_page(db, p.id)
+
     acc = page_account_service.get_for_page(db, p.id)
-    subscription_state = acc.subscription_state if acc is not None else None
+    bundle = acc.bundle_pack if acc and acc.bundle_pack else None
+    server_days_left = None
+    if acc and acc.server_paid_until:
+        delta = acc.server_paid_until - datetime.utcnow()
+        server_days_left = max(0, delta.days)
+
+    orders_q = db.query(models.Order).filter(models.Order.page_id == p.id)
+    orders_total = orders_q.count()
+    orders_by_status: dict[str, int] = {}
+    for status_val, cnt in db.query(models.Order.status, func.count(models.Order.id)).filter(
+        models.Order.page_id == p.id
+    ).group_by(models.Order.status).all():
+        orders_by_status[status_val] = cnt
+
+    bp = p.business_profile
+
+    purchases = purchase_repo.list_for_page(db, p.id, offset=0, limit=100)
+
     return ok(
         {
             "id": p.id,
@@ -236,13 +262,76 @@ def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db: Sess
             "is_meta_connected": p.is_meta_connected,
             "llm_enabled": p.llm_enabled,
             "conversation_log_enabled": p.conversation_log_enabled,
-            "subscription_state": subscription_state,
+            "created_at": p.created_at,
+
+            "subscription": {
+                "state": acc.subscription_state if acc else None,
+                "catalog_status": acc.catalog_status if acc else None,
+                "server_paid_until": acc.server_paid_until if acc else None,
+                "server_days_left": server_days_left,
+                "product_slots_purchased": acc.product_slots_purchased if acc else 0,
+                "product_slots_used": acc.product_slots_used if acc else 0,
+                "messages_remaining": acc.messages_remaining if acc else None,
+                "messages_depleted_at": acc.messages_depleted_at if acc else None,
+                "selected_products": acc.selected_products if acc else None,
+                "grace_started_at": acc.grace_started_at if acc else None,
+                "bundle_pack": {
+                    "id": bundle.id,
+                    "code": bundle.code,
+                    "name": bundle.name,
+                    "price_bdt": bundle.price_bdt,
+                    "duration_days": bundle.duration_days,
+                    "base_messages": bundle.base_messages,
+                    "max_products": bundle.max_products,
+                    "is_trial": bundle.is_trial,
+                } if bundle else None,
+            },
+
+            "catalog": {
+                "products_count": products_count,
+                "live_products_count": live_products_count,
+                "enrichment_cost_usd": cost_usd,
+                "enrichment_cost_bdt": cost_bdt,
+            },
+
+            "orders": {
+                "total": orders_total,
+                "by_status": orders_by_status,
+            },
+
+            "business_profile": ({
+                "address": bp.business_address,
+                "delivery_charge_default": float(bp.delivery_charge_default) if bp.delivery_charge_default is not None else None,
+                "delivery_area_overrides": bp.delivery_area_overrides or [],
+                "cod_enabled": bp.cod_enabled,
+                "business_types": bp.business_types or [],
+                "accepted_payment_methods": bp.accepted_payment_methods or [],
+                "max_delivery_days": bp.max_delivery_days,
+                "return_policy": bp.return_policy,
+            }) if bp else None,
+
+            "purchases": [
+                {
+                    "id": pu.id,
+                    "sku_type": pu.sku_type,
+                    "amount_paid_bdt": pu.amount_paid_cents / 100 if pu.amount_paid_cents else 0,
+                    "payment_method": pu.payment_method,
+                    "payment_ref": pu.payment_ref,
+                    "granted_product_slots": pu.granted_product_slots,
+                    "granted_messages": pu.granted_messages,
+                    "granted_server_days": pu.granted_server_days,
+                    "created_at": pu.created_at,
+                }
+                for pu in purchases
+            ],
+
+            # ---- flat fields kept for backwards compatibility with the list-refresh use case
+            "subscription_state": acc.subscription_state if acc else None,
             "products_count": products_count,
             "live_products_count": live_products_count,
             "enrichment_cost_usd": cost_usd,
             "enrichment_cost_bdt": cost_bdt,
-            "messages_remaining": acc.messages_remaining if acc is not None else None,
-            "created_at": p.created_at,
+            "messages_remaining": acc.messages_remaining if acc else None,
         },
         "Page retrieved.",
     )
