@@ -242,10 +242,9 @@ def bulk_submit_for_review(payload: dict, background_tasks: BackgroundTasks,
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
                           detail=f"{invalid_count} uploads not found or don't belong to your page")
 
-    # S6 slot-cap soft gate — cheap up-front rejection so a runaway 200-item
-    # bulk submit can't queue past the plan's cap. Distinct from the enrichment
-    # hard gate (that one costs no LLM/embed spend either, but this saves a
-    # background job spin-up too).
+    # S6 slot-cap soft gate — truncate the batch to what fits under the plan
+    # cap instead of rejecting the whole submission. Drafts stay as drafts and
+    # can be submitted later once slots free up.
     from app.modules.billing.services import page_account_service
     from app.modules.catalog.repositories import product_repo
     acc = page_account_service.get_for_page(db, page.id)
@@ -255,19 +254,21 @@ def bulk_submit_for_review(payload: dict, background_tasks: BackgroundTasks,
             detail="No active subscription. Ask admin to attach a BundlePack before submitting products.",
         )
     live_count = len(product_repo.list_product_names_for_page(db, page.id))
-    # Uploads already in-flight, minus the ones we're about to re-submit (they
-    # move draft/rejected -> submitted_for_review inside the background job).
     already_inflight = product_upload_repo.count_inflight_for_page(db, page.id)
-    would_use = live_count + already_inflight + len(upload_ids)
-    if would_use > acc.product_slots_purchased:
+    available_slots = acc.product_slots_purchased - live_count - already_inflight
+    if available_slots <= 0:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=(
-                f"Product slot cap would be exceeded: {acc.product_slots_purchased} slot(s) purchased, "
-                f"{live_count} live, {already_inflight} in review, submitting {len(upload_ids)} more. "
-                "Delete a live product, drop items from this submit, or ask admin to upgrade the plan."
+                f"Product slot cap reached: {acc.product_slots_purchased} slot(s) purchased, "
+                f"{live_count} live, {already_inflight} in review. Delete a live product or "
+                "ask admin to upgrade the plan before submitting more."
             ),
         )
+
+    skipped_count = max(0, len(upload_ids) - available_slots)
+    if skipped_count > 0:
+        upload_ids = upload_ids[:available_slots]
 
     # Create job tracker
     job = job_tracker_service.create_job(db, "page_submit", page.id, upload_ids)
@@ -275,14 +276,25 @@ def bulk_submit_for_review(payload: dict, background_tasks: BackgroundTasks,
     # Start background job
     background_tasks.add_task(_bulk_submit_background, job.id, upload_ids, page.id)
 
-    logger.info(f"[BULK SUBMIT STARTED] Page {page.id} starting job {job.id} with {len(upload_ids)} products")
+    logger.info(f"[BULK SUBMIT STARTED] Page {page.id} starting job {job.id} with {len(upload_ids)} products "
+                f"(skipped {skipped_count} over cap)")
+
+    message = f"✅ Bulk submission started for {len(upload_ids)} product(s)."
+    if skipped_count > 0:
+        message = (
+            f"✅ Submitted {len(upload_ids)} of {len(upload_ids) + skipped_count} product(s). "
+            f"Skipped {skipped_count} — plan cap is {acc.product_slots_purchased} slot(s). "
+            "Remaining drafts stay in your list; submit them later once slots free up."
+        )
 
     return ok(
         {
             "job_id": str(job.id),
-            "submitted_count": len(upload_ids)
+            "submitted_count": len(upload_ids),
+            "skipped_count": skipped_count,
+            "available_slots": available_slots,
         },
-        f"✅ Bulk submission started! Track progress via SSE at /api/page/jobs/{job.id}/stream"
+        message,
     )
 
 
