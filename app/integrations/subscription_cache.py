@@ -55,10 +55,7 @@ def get_snapshot(page_id: uuid.UUID) -> Optional[dict]:
 
     if cached is not None:
         try:
-            data = json.loads(cached)
-            if data.get("_marker") == "none":
-                return None
-            return data
+            return json.loads(cached)
         except json.JSONDecodeError:
             pass  # cache poisoned — refetch
 
@@ -70,8 +67,10 @@ def get_snapshot(page_id: uuid.UUID) -> Optional[dict]:
         db.close()
 
     if row is None:
-        snapshot = {"_marker": "none"}
-        _safe_setex(key, json.dumps(snapshot))
+        # No PageAccount row on this page — don't cache a marker. Page never
+        # gets traffic anyway (bot silent), and if admin assigns a plan
+        # later, the assign path already invalidates. Keep Redis clean.
+        _safe_delete(key)
         return None
 
     snapshot = {
@@ -88,6 +87,13 @@ def _safe_setex(key: str, value: str) -> None:
         _redis().setex(key, _TTL_SECONDS, value)
     except Exception as exc:  # noqa: BLE001
         logger.warning("[SUB CACHE] redis SETEX failed for %s: %s", key, exc)
+
+
+def _safe_delete(key: str) -> None:
+    try:
+        _redis().delete(key)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[SUB CACHE] redis DEL failed for %s: %s", key, exc)
 
 
 def invalidate(page_id: uuid.UUID) -> None:
