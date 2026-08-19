@@ -89,7 +89,7 @@ def fetch_meta_page(access_token: str, page_id: str = None) -> dict:
         )
     target = page_id if page_id else "me"
     url = f"https://graph.facebook.com/v25.0/{target}"
-    params = {"fields": "id,name", "access_token": access_token}
+    params = {"fields": "id,name,link", "access_token": access_token}
     try:
         with httpx.Client(timeout=15) as client:
             resp = client.get(url, params=params)

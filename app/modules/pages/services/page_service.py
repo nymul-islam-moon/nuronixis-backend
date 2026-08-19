@@ -178,6 +178,7 @@ def connect_meta(db: Session, page_id: uuid.UUID, data: schemas.PageMetaConnect,
     page_info = fetch_meta_page(data.meta_page_access_token)
     meta_page_name = page_info.get("name")
     meta_page_id = page_info.get("id")
+    meta_page_url = page_info.get("link")
 
     page_repo.update_meta(db, page, {
         "meta_app_id": data.meta_app_id,
@@ -186,6 +187,7 @@ def connect_meta(db: Session, page_id: uuid.UUID, data: schemas.PageMetaConnect,
         "meta_page_access_token": data.meta_page_access_token,
         "meta_webhook_verify_token": data.meta_webhook_verify_token,
         "page_name": meta_page_name,
+        "page_url": meta_page_url,
         "is_meta_connected": True,
         "meta_connection_verified_at": datetime.utcnow(),
     })
