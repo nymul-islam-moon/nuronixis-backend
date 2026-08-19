@@ -155,10 +155,15 @@ def update_price_stock_optimistic(
     product_id: uuid.UUID,
     current_version: int,
     new_price,
+    new_discount_price,
     new_stock: int,
+    new_post_link: str,
 ) -> int:
-    """Optimistic-locking price/stock update. Returns rows_updated (0 on
-    concurrent modification, 1 on success). Caller commits."""
+    """Optimistic-locking update of the safe-to-edit product fields (price,
+    discount_price, stock, post_link). None of these feed the embedding or
+    LLM enrichment pipeline, so vectors stay valid without re-enrichment.
+    Returns rows_updated (0 on concurrent modification, 1 on success).
+    Caller commits."""
     return (
         db.query(models.Product)
         .filter(
@@ -168,7 +173,9 @@ def update_price_stock_optimistic(
         .update(
             {
                 models.Product.price: new_price,
+                models.Product.discount_price: new_discount_price,
                 models.Product.stock: new_stock,
+                models.Product.post_link: new_post_link,
                 models.Product.version: current_version + 1,
                 models.Product.updated_at: datetime.utcnow(),
             }
