@@ -36,6 +36,7 @@ def _serialize(product: models.Product, relevance_score: float, match_layer: str
         "price": product.price,
         "discount_price": product.discount_price,
         "stock": product.stock,
+        "post_link": product.post_link,
         "relevance_score": relevance_score,
         "match_layer": match_layer,
     }
@@ -49,6 +50,7 @@ def _serialize_hit(hit: adaptive_search.SearchHit, layer: str) -> dict:
         "price": hit.price,
         "discount_price": hit.discount_price,
         "stock": hit.stock,
+        "post_link": hit.post_link,
         "relevance_score": hit.combined_score,
         "match_layer": layer,
         "score_breakdown": {

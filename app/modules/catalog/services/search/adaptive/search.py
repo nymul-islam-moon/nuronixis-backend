@@ -54,6 +54,7 @@ class SearchHit:
     price: Any
     discount_price: Any
     stock: int | None
+    post_link: str | None
     score_identity: float
     score_semantic: float
     score_full: float
@@ -134,6 +135,7 @@ def multi_vector_search(
             p.price,
             p.discount_price,
             p.stock,
+            p.post_link,
             COALESCE(1 - (p.vec_identity <=> '{qvec_literal}'::vector), 0) AS score_identity,
             COALESCE(1 - (p.vec_semantic <=> '{qvec_literal}'::vector), 0) AS score_semantic,
             COALESCE(1 - (p.vec_full     <=> '{qvec_literal}'::vector), 0) AS score_full,
@@ -184,6 +186,7 @@ def multi_vector_search(
             price=r["price"],
             discount_price=r["discount_price"],
             stock=r["stock"],
+            post_link=r["post_link"],
             score_identity=s_id,
             score_semantic=s_sem,
             score_full=s_full,
