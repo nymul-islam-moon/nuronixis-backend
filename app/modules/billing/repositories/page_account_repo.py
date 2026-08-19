@@ -65,11 +65,17 @@ def decrement_message(db: Session, page_id: uuid.UUID) -> Optional[models.PageAc
     invalidate_cache = False
     if acc.messages_remaining == 0 and acc.messages_depleted_at is None:
         from datetime import datetime
+        from app import models
         acc.messages_depleted_at = datetime.utcnow()
         if acc.catalog_status == "active":
             acc.catalog_status = "messages_depleted"
         if acc.subscription_state == "active":
             acc.subscription_state = "halted"
+        # Subscription is no longer active → LLM off. `llm_enabled` mirrors
+        # the subscription state end-to-end; there is no manual override.
+        page = db.query(models.Page).filter(models.Page.id == page_id).first()
+        if page is not None and page.llm_enabled:
+            page.llm_enabled = False
         invalidate_cache = True  # state changed → gate cache is now stale
     db.commit()
     db.refresh(acc)

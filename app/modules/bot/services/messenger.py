@@ -168,7 +168,9 @@ def _llm_gate_check(db, page: models.Page) -> tuple[bool, str]:
         if acc is not None and acc.subscription_state != "grace":
             acc.subscription_state = "grace"
             acc.grace_started_at = datetime.utcnow()
-            db.commit()
+        if page.llm_enabled:
+            page.llm_enabled = False
+        db.commit()
         subscription_cache.invalidate(page.id)
         return False, "subscription_grace"
 
