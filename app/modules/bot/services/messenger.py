@@ -18,7 +18,11 @@ from app.modules.bot.repositories import conversation_session_repo
 from app.modules.customers.services import orders
 from app.modules.pages.services import llm_activation_service, page_service
 from app.modules.catalog.services import product_service
+from app.modules.catalog.repositories import product_repo
 from app.modules.catalog.services.price_extractor import extract_price_constraints
+
+# Any http(s) URL in the customer's message triggers the post-link lookup path.
+_URL_RE = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
 from app.modules.pages.services.business_types import build_description
 
 # Canned Bangla reply used when the LLM pre-flight gate blocks a page (LLM disabled,
@@ -241,6 +245,8 @@ def _build_product_reply(p: dict, header: str, lang: str | None = None) -> str:
             f"\nসীমিত সময়ের অফার, দ্রুত অর্ডার করুন! 🔥"
         )
     reply += f"\n\n{'স্টকে আছে (' + str(p['stock']) + ' পিস)' if p['stock'] > 0 else 'এই মুহূর্তে স্টকে নেই, তবে দ্রুত আসছে!'}"
+    if p.get("post_link"):
+        reply += f"\n\n🔗 পোস্ট দেখুন: {p['post_link']}"
     return reply
 
 
@@ -585,6 +591,30 @@ async def process_messaging_event(event: dict, page_id: str):
                     await send_text_message(sender_psid, reply, page_id, access_token)
                     return
 
+            # URL short-circuit — if the customer's message contains a URL that
+            # matches a product's post_link on this page, respond with that
+            # product directly, no LLM classification / vector search needed.
+            for _url in _URL_RE.findall(text or ""):
+                _linked = product_repo.find_by_post_link_for_page(db, page.id, _url)
+                if _linked is not None:
+                    convo_log.set_path("intent:product_search:tier=post_link_match")
+                    session_info = intent.get_or_update_session(db, sender_psid, page.id, "product_search")
+                    lang = session_info.get("preferred_language")
+                    p = {
+                        "id": str(_linked.id),
+                        "product_name": _linked.product_name,
+                        "category": _linked.category,
+                        "price": float(_linked.price) if _linked.price is not None else None,
+                        "discount_price": float(_linked.discount_price) if _linked.discount_price is not None else None,
+                        "stock": _linked.stock or 0,
+                        "post_link": _linked.post_link,
+                    }
+                    intent.set_last_search_results(db, sender_psid, page.id, [p])
+                    reply = _build_product_reply(p, _t(lang, "আপনার লিংকের পণ্য পেয়েছি ✅", "Found the linked product ✅"), lang)
+                    print(f"[REPLY] to={sender_psid} query={text!r} intent=post_link_match reply={reply!r}", flush=True)
+                    await send_text_message(sender_psid, reply, page_id, access_token)
+                    return
+
             intent_result = await intent.classify_intent(db, text)
             convo_log.set_path(f"intent:{intent_result['intent']}")
 
@@ -637,17 +667,33 @@ async def process_messaging_event(event: dict, page_id: str):
                 reply = f"আমি ঠিক বুঝতে পারলাম না। 😊\n\n{catalog_summary}\n\nকী খুঁজছেন বলুন!"
 
             elif intent_result["intent"] in ("order_intent", "cart_modify", "checkout_intent"):
-                # S8.M9 — COD delivery-charge-first payment prompt. Reply with
-                # the page's stored payment methods (from business_profile) +
-                # the strict form template the customer must fill and send
-                # back (S8.M10's parser will consume the reply and materialise
-                # an Order). Falls back to a "contact the page" note if COD
-                # isn't enabled or no payment methods are configured.
+                # Order confirmation flow. Two payment branches:
+                #   • COD enabled  → customer pays only the delivery charge in
+                #                    advance (product paid on delivery).
+                #   • COD disabled → customer pays product price + delivery
+                #                    charge = full amount in advance.
+                # Fallback ("contact the page") is only used when the merchant
+                # has no accepted_payment_methods configured at all.
                 biz = _load_business_settings(db, page_id)
                 cod_on = bool(biz.get("cod_enabled"))
                 methods = biz.get("accepted_payment_methods") or []
-                delivery_charge = biz.get("delivery_charge_default")
-                if not cod_on or not methods:
+                delivery_charge_raw = biz.get("delivery_charge_default")
+                delivery_charge = Decimal(str(delivery_charge_raw)) if delivery_charge_raw is not None else Decimal("0")
+
+                # Resolve the product the customer is ordering from the session's
+                # last_search_results (first item). Quantity comes from the LLM
+                # when it can extract one; default to 1.
+                session_row = conversation_session_repo.get_for_psid(db, sender_psid, page.id)
+                last_products = _session_last_products(session_row)
+                product = last_products[0] if last_products else None
+                try:
+                    qty = int(intent_result.get("quantity") or 1)
+                    if qty < 1:
+                        qty = 1
+                except (TypeError, ValueError):
+                    qty = 1
+
+                if not methods:
                     reply = (
                         "ধন্যবাদ আগ্রহের জন্য! 🙏\n"
                         "এই মুহূর্তে অর্ডার নেওয়ার ব্যবস্থা প্রস্তুত নেই। "
@@ -658,23 +704,49 @@ async def process_messaging_event(event: dict, page_id: str):
                         f"• {(m.get('method') or '').capitalize() or 'Method'}: {m.get('number') or 'নম্বর নেই'}"
                         for m in methods if isinstance(m, dict)
                     )
-                    charge_line = (
-                        f"ডেলিভারি চার্জ: ৳{format_currency(delivery_charge)} (আগাম পরিশোধযোগ্য)\n\n"
-                        if delivery_charge is not None else
-                        "ডেলিভারি চার্জ আগাম পরিশোধযোগ্য।\n\n"
-                    )
+
+                    summary_lines: list[str] = []
+                    unit_price = Decimal("0")
+                    if product is not None:
+                        unit_price = Decimal(str(product.get("discount_price") or product.get("price") or 0))
+                        summary_lines.append("🛒 আপনার অর্ডার সারসংক্ষেপ")
+                        summary_lines.append(f"পণ্য: {product.get('product_name')}")
+                        summary_lines.append(f"একক দাম: ৳{format_currency(unit_price)}")
+                        if qty > 1:
+                            summary_lines.append(f"পরিমাণ: {qty}")
+                            summary_lines.append(f"পণ্যের মোট: ৳{format_currency(unit_price * qty)}")
+                        if product.get("post_link"):
+                            summary_lines.append(f"🔗 পোস্ট: {product['post_link']}")
+                        summary_lines.append("")
+
+                    product_total = unit_price * qty
+                    if cod_on:
+                        advance_amount = delivery_charge
+                        payable_line = (
+                            f"💵 আগাম পরিশোধযোগ্য (ডেলিভারি চার্জ): ৳{format_currency(advance_amount)}\n"
+                            f"বাকিটা ({format_currency(product_total)} টাকা) পণ্য হাতে পেয়ে পরিশোধ করবেন।"
+                        )
+                    else:
+                        advance_amount = product_total + delivery_charge
+                        payable_line = (
+                            f"💵 আগাম পরিশোধযোগ্য মোট: ৳{format_currency(advance_amount)}\n"
+                            f"(পণ্য ৳{format_currency(product_total)} + ডেলিভারি ৳{format_currency(delivery_charge)})\n"
+                            f"এই পেজে ক্যাশ-অন-ডেলিভারি চালু নেই — সম্পূর্ণ টাকা আগাম পাঠাতে হবে।"
+                        )
+
                     reply = (
-                        "অর্ডার নিশ্চিত করতে ডেলিভারি চার্জ আগাম পাঠান নিচের যেকোনো একটি নম্বরে:\n"
-                        f"{method_lines}\n\n"
-                        f"{charge_line}"
-                        "পেমেন্ট সম্পন্ন হলে নিচের ফরমটি হুবহু কপি করে পূরণ করে পাঠান:\n\n"
-                        "Name: \n"
-                        "Phone: \n"
-                        "Address: \n"
-                        "Payer Phone: \n"
-                        "Transaction ID: "
+                        (("\n".join(summary_lines) + "\n") if summary_lines else "")
+                        + f"{payable_line}\n\n"
+                        + "নিচের যেকোনো একটি নম্বরে পাঠান:\n"
+                        + f"{method_lines}\n\n"
+                        + "পেমেন্ট সম্পন্ন হলে নিচের ফরমটি হুবহু কপি করে পূরণ করে পাঠান:\n\n"
+                        + "Name: \n"
+                        + "Phone: \n"
+                        + "Address: \n"
+                        + "Payer Phone: \n"
+                        + "Transaction ID: "
                     )
-                print(f"[REPLY] to={sender_psid} query={text!r} intent={intent_result['intent']} (S8.M9 payment prompt) reply={reply!r}", flush=True)
+                print(f"[REPLY] to={sender_psid} query={text!r} intent={intent_result['intent']} cod={cod_on} reply={reply!r}", flush=True)
                 await send_text_message(sender_psid, reply, page_id, access_token)
                 return
 
