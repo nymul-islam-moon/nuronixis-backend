@@ -41,10 +41,11 @@ def build_description(keys: list[str], lang: str = "en") -> str:
     if not keys:
         return "আমরা বিভিন্ন পণ্য ও সেবা প্রদান করি।" if lang == "bn" else "We offer a variety of products and services."
 
-    labels = get_labels(keys, lang)
+    # Category labels are always shown in English — brand names / product-type
+    # terms read cleaner untranslated, and the surrounding sentence handles the
+    # localised wrapper.
+    labels = get_labels(keys, "en")
+    joined = ", ".join(labels)
     if lang == "bn":
-        joined = "، ".join(labels)
         return f"আমরা বিক্রি করি: {joined}। 🛍️"
-    else:
-        joined = ", ".join(labels)
-        return f"We sell: {joined}. 🛍️"
+    return f"We sell: {joined}. 🛍️"
