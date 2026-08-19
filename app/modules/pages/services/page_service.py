@@ -116,6 +116,18 @@ def bulk_action(db: Session, action: str, page_ids: list[uuid.UUID],
             if action == "delete":
                 delete_page(db, pid, admin)
             elif action == "enable_llm":
+                if not page.is_meta_connected:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail="Meta not connected",
+                    )
+                from app.modules.billing.services import page_account_service
+                acc = page_account_service.get_for_page(db, page.id)
+                if acc is None or acc.subscription_state != "active":
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail="No active subscription",
+                    )
                 page_repo.set_llm_enabled(db, page, True)
             else:  # disable_llm
                 page_repo.set_llm_enabled(db, page, False)
