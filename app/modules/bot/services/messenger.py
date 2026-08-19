@@ -136,23 +136,21 @@ def _gated_reply_for(db, page: models.Page, reason: str) -> str:
 
 def _llm_gate_check(db, page: models.Page) -> tuple[bool, str]:
     """Return (ok, reason). Runs BEFORE any LLM/embedding call in the webhook.
-    LLM is active only when admin has enabled it AND the page's subscription
-    is in the ACTIVE state (S6.M11 / M14 / M16). HALTED (messages_remaining
-    hit 0), GRACE (server expired), and past-expiry (real-time check against
-    server_paid_until — the daily lifecycle sweep may not have run yet) all
-    silence the bot; the customer gets a Bangla halt/grace reply pulled from
-    GlobalConfig."""
+    Reads a cached snapshot (Redis) of PageAccount so the hot path skips
+    Postgres, and does the `active → grace` bookkeeping inline the first
+    time expiry is detected — no scheduler dependence."""
     if not llm_activation_service.is_llm_active(db, page.id):
         return False, "llm_disabled"
 
-    from app.modules.billing.services import page_account_service
-    acc = page_account_service.get_for_page(db, page.id)
-    if acc is None:
+    from app.integrations import subscription_cache
+    snapshot = subscription_cache.get_snapshot(page.id)
+    if snapshot is None:
         # Brand-new page — no PageAccount row means no BundlePack has ever
         # been assigned. Treat as inactive so the bot stays silent until an
         # admin attaches a subscription.
         return False, "subscription_inactive"
-    state = acc.subscription_state
+
+    state = snapshot.get("subscription_state")
     if state == "halted":
         return False, "subscription_halted"
     if state == "grace":
@@ -160,10 +158,18 @@ def _llm_gate_check(db, page: models.Page) -> tuple[bool, str]:
     if state == "inactive":
         return False, "subscription_inactive"
 
-    # Real-time expiry guard — the daily lifecycle sweep may not have
-    # transitioned the row yet. If server_paid_until has passed, treat as
-    # grace so the bot silences immediately.
-    if acc.server_paid_until is None or acc.server_paid_until < datetime.utcnow():
+    # Real-time expiry check. If server_paid_until has passed, transition
+    # the persisted row to `grace` inline so admin views reflect reality
+    # without waiting for the weekly cleanup.
+    expiry = subscription_cache.parse_expiry(snapshot)
+    if expiry is None or expiry < datetime.utcnow():
+        from app.modules.billing.services import page_account_service
+        acc = page_account_service.get_for_page(db, page.id)
+        if acc is not None and acc.subscription_state != "grace":
+            acc.subscription_state = "grace"
+            acc.grace_started_at = datetime.utcnow()
+            db.commit()
+        subscription_cache.invalidate(page.id)
         return False, "subscription_grace"
 
     return True, "ok"

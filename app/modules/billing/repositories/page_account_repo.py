@@ -62,6 +62,7 @@ def decrement_message(db: Session, page_id: uuid.UUID) -> Optional[models.PageAc
     if acc.messages_remaining <= 0:
         return acc
     acc.messages_remaining -= 1
+    invalidate_cache = False
     if acc.messages_remaining == 0 and acc.messages_depleted_at is None:
         from datetime import datetime
         acc.messages_depleted_at = datetime.utcnow()
@@ -69,6 +70,10 @@ def decrement_message(db: Session, page_id: uuid.UUID) -> Optional[models.PageAc
             acc.catalog_status = "messages_depleted"
         if acc.subscription_state == "active":
             acc.subscription_state = "halted"
+        invalidate_cache = True  # state changed → gate cache is now stale
     db.commit()
     db.refresh(acc)
+    if invalidate_cache:
+        from app.integrations import subscription_cache
+        subscription_cache.invalidate(page_id)
     return acc
