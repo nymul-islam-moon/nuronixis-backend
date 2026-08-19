@@ -20,6 +20,7 @@ from app.modules.pages.services import llm_activation_service, page_service
 from app.modules.catalog.services import product_service
 from app.modules.catalog.repositories import product_repo
 from app.modules.catalog.services.price_extractor import extract_price_constraints
+from app.modules.bot.services import conversation_logger
 
 # Any http(s) URL in the customer's message triggers the post-link lookup path.
 _URL_RE = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
@@ -207,11 +208,27 @@ async def send_text_message(recipient_psid: str, message_text: str, page_id: str
         body = resp.json()
         print(f"[SEND OK] to={recipient_psid} message_id={body.get('message_id')}", flush=True)
         convo_log.record_outbound(message_text, kind="text")
+        _log_outbound_if_enabled(page_id, recipient_psid, message_text)
         return body
 
     print(f"[SEND ERROR] to={recipient_psid} status={resp.status_code} body={resp.text}", flush=True)
     convo_log.record_outbound(message_text, kind="text", extra={"send_error": resp.text, "status": resp.status_code})
     return {"error": resp.text}
+
+
+def _log_outbound_if_enabled(meta_page_id: str, psid: str, text: str) -> None:
+    """Resolve the Page from its Meta id and append the outbound reply to the
+    per-page conversation log when the admin toggle is on. Uses a short-lived
+    session because send_text_message is called from async contexts that may
+    or may not have a live DB session."""
+    db = SessionLocal()
+    try:
+        page = page_service.get_page_by_meta_id(db, meta_page_id)
+        conversation_logger.log_outbound(page, psid, text)
+    except Exception as exc:
+        print(f"[CONV LOG] outbound resolve failed page_id={meta_page_id}: {exc}", flush=True)
+    finally:
+        db.close()
 
 
 def format_currency(value) -> str:
@@ -424,6 +441,7 @@ async def process_messaging_event(event: dict, page_id: str):
         # CASE B — text (product search, follow-ups, business info)
         if message.get("text"):
             text = message["text"]
+            conversation_logger.log_inbound(page, sender_psid, text)
             session_row = conversation_session_repo.get_for_psid(db, sender_psid, page.id)
 
             # S8.M10 — payment-form reply parser. Runs BEFORE any intent
