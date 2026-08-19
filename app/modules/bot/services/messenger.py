@@ -21,9 +21,24 @@ from app.modules.catalog.services import product_service
 from app.modules.catalog.repositories import product_repo
 from app.modules.catalog.services.price_extractor import extract_price_constraints
 from app.modules.bot.services import conversation_logger
+from app.modules.customers.repositories import orders_repo
 
 # Any http(s) URL in the customer's message triggers the post-link lookup path.
 _URL_RE = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
+
+# Short order id shown to the customer in the confirmation reply — the first
+# 8 hex chars of the UUID. Matches ≥6 to allow for typos / trailing punctuation.
+_ORDER_SHORT_ID_RE = re.compile(r"\b([0-9a-f]{6,12})\b", re.IGNORECASE)
+
+# Bangla + English status labels the customer sees. Keys mirror Order.status.
+_ORDER_STATUS_LABELS_BN = {
+    "draft": "খসড়া",
+    "pending": "প্রক্রিয়াধীন",
+    "awaiting_admin_review": "যাচাইয়ের অপেক্ষায়",
+    "confirmed": "নিশ্চিত ✅",
+    "rejected": "বাতিল ❌",
+    "cancelled": "বাতিল",
+}
 from app.modules.pages.services.business_types import build_description
 
 # Canned Bangla reply used when the LLM pre-flight gate blocks a page (LLM disabled,
@@ -652,6 +667,33 @@ async def process_messaging_event(event: dict, page_id: str):
                     await send_text_message(sender_psid, reply, page_id, access_token)
                     return
 
+            # Order short-id short-circuit — if the message contains a hex
+            # token that matches an order for this (page, psid), reply with
+            # its current status. Scoped by psid so a prefix collision can
+            # never leak someone else's order.
+            for _candidate in _ORDER_SHORT_ID_RE.findall(text or ""):
+                _order = orders_repo.find_by_short_id_for_psid(db, page.id, sender_psid, _candidate)
+                if _order is not None:
+                    convo_log.set_path("intent:order_status_lookup")
+                    status_bn = _ORDER_STATUS_LABELS_BN.get(_order.status, _order.status)
+                    _short = str(_order.id).split("-")[0]
+                    _item = _order.items[0] if _order.items else None
+                    _item_line = f"পণ্য: {_item.product_name}\n" if _item else ""
+                    _reject_line = (
+                        f"কারণ: {_order.admin_note}\n"
+                        if _order.status == "rejected" and _order.admin_note else ""
+                    )
+                    reply = (
+                        f"🧾 অর্ডার আইডি: {_short}\n"
+                        f"{_item_line}"
+                        f"স্ট্যাটাস: {status_bn}\n"
+                        f"{_reject_line}"
+                        f"মোট: ৳{format_currency(_order.total_price)}"
+                    )
+                    print(f"[REPLY] to={sender_psid} query={text!r} intent=order_status_lookup order={_order.id} reply={reply!r}", flush=True)
+                    await send_text_message(sender_psid, reply, page_id, access_token)
+                    return
+
             # URL short-circuit — if the customer's message contains a URL that
             # matches a product's post_link on this page, respond with that
             # product directly, no LLM classification / vector search needed.
@@ -703,7 +745,14 @@ async def process_messaging_event(event: dict, page_id: str):
                 if session_info["is_new_session"]:
                     catalog_summary = _get_catalog_summary(db, page.id)
                     opener = intent_result.get("cached_reply") or "স্বাগতম!"
-                    reply = f"{opener} {catalog_summary}\n\nআজ কী খুঁজছেন?"
+                    reply = (
+                        f"{opener} {catalog_summary}\n\n"
+                        "যা করতে পারেন:\n"
+                        "• পণ্যের নাম লিখে পাঠান — যেমন \"Chai Spiced Black\"\n"
+                        "• পোস্টের লিংক পাঠান — নির্দিষ্ট পণ্য খুঁজে দেব\n"
+                        "• আগের অর্ডারের অবস্থা জানতে অর্ডার আইডি পাঠান (যেমন abc12345)\n\n"
+                        "কী করতে চান বলুন? 😊"
+                    )
                 else:
                     reply = "হ্যাঁ বলুন, আর কিছু খুঁজছেন? 😊"
 
