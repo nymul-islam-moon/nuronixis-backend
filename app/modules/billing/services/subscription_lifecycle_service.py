@@ -52,12 +52,16 @@ def sweep_lifecycle(db: Session) -> dict:
             continue
 
         # ACTIVE / HALTED → GRACE when server_paid_until falls behind now.
+        # Runtime gate handles this inline for pages that receive messages;
+        # this branch is the safety net for pages that go completely quiet.
         if state in ("active", "halted") and acc.server_paid_until and acc.server_paid_until < now:
             before = state
             acc.subscription_state = "grace"
             acc.grace_started_at = now
             _bump(transitions, f"{before}->grace")
             db.commit()
+            from app.integrations import subscription_cache
+            subscription_cache.invalidate(acc.page_id)
             continue
 
         # GRACE → hard delete
@@ -68,6 +72,8 @@ def sweep_lifecycle(db: Session) -> dict:
             deleted_pages.append(str(page_id))
             for k, v in wipe.items():
                 total_wipe_counts[k] = total_wipe_counts.get(k, 0) + v
+            from app.integrations import subscription_cache
+            subscription_cache.invalidate(page_id)
 
     return {
         "scanned": len(accounts),
