@@ -95,21 +95,24 @@ def enrich_product_upload(db: Session, upload_id, job_id: uuid.UUID = None) -> m
         logger.info(f"[ENRICH] Normalized {upload_id}")
         _update_progress("Generating embeddings...")
 
-        # Step 2: Generate 3 embeddings in memory
-        vec_identity, emb1_cost_usd, emb1_cost_bdt, emb1_tokens = _embed_text(
-            db, upload, f"{upload.product_name} {upload.category}"
-        )
-        vec_semantic, emb2_cost_usd, emb2_cost_bdt, emb2_tokens = _embed_text(
-            db, upload,
-            f"{upload.description}. "
+        # Step 2: Build the three source texts, then embed each.
+        # Persisting the text (not just the vector) is required for the search
+        # cascade — Layer 1.5 keyword ILIKE and Layer 2.5 to_tsvector both
+        # read semantic_text, and the admin re-embed path reads all three.
+        identity_text = f"{upload.product_name} {upload.category or ''}".strip()
+        semantic_text = (
+            f"{upload.description or ''}. "
             f"Synonyms: {', '.join(enriched_metadata.get('synonyms_en', []))}. "
             f"Use cases: {', '.join(enriched_metadata.get('use_cases', []))}"
         )
-        vec_full, emb3_cost_usd, emb3_cost_bdt, emb3_tokens = _embed_text(
-            db, upload,
-            f"{upload.product_name} {upload.category} {upload.description} "
+        full_text = (
+            f"{upload.product_name} {upload.category or ''} {upload.description or ''} "
             + json.dumps(enriched_metadata, ensure_ascii=False)
         )
+
+        vec_identity, emb1_cost_usd, emb1_cost_bdt, emb1_tokens = _embed_text(db, upload, identity_text)
+        vec_semantic, emb2_cost_usd, emb2_cost_bdt, emb2_tokens = _embed_text(db, upload, semantic_text)
+        vec_full, emb3_cost_usd, emb3_cost_bdt, emb3_tokens = _embed_text(db, upload, full_text)
         total_cost_usd += emb1_cost_usd + emb2_cost_usd + emb3_cost_usd
         total_cost_bdt += emb1_cost_bdt + emb2_cost_bdt + emb3_cost_bdt
         total_embedding_tokens += emb1_tokens + emb2_tokens + emb3_tokens
@@ -134,6 +137,9 @@ def enrich_product_upload(db: Session, upload_id, job_id: uuid.UUID = None) -> m
             existing.normalization_tier = "normal"
             existing.normalization_status = "ok"
             existing.normalization_notes = []
+            existing.identity_text = identity_text
+            existing.semantic_text = semantic_text
+            existing.full_text = full_text
             existing.vec_identity = vec_identity
             existing.vec_semantic = vec_semantic
             existing.vec_full = vec_full
@@ -178,6 +184,9 @@ def enrich_product_upload(db: Session, upload_id, job_id: uuid.UUID = None) -> m
                 normalization_tier="normal",
                 normalization_status="ok",
                 normalization_notes=[],
+                identity_text=identity_text,
+                semantic_text=semantic_text,
+                full_text=full_text,
                 vec_identity=vec_identity,
                 vec_semantic=vec_semantic,
                 vec_full=vec_full,
