@@ -441,7 +441,6 @@ def process_upload(job_id: uuid.UUID, page_id, rows: list[dict], column_map: dic
 
                 pname = str(original["product_name"] or "").strip()
                 category_name = str(original["category"] or "").strip()
-                attributes = original["attributes"]
                 discount_price = _to_optional_decimal(_to_native(original_row.get(discount_col))) if discount_col else None
 
                 try:
@@ -454,11 +453,9 @@ def process_upload(job_id: uuid.UUID, page_id, rows: list[dict], column_map: dic
                         stock=_to_int(original["stock"]),
                         description=str(original["description"] or "").strip(),
                         post_link=str(original["post_link"] or "").strip(),
-                        attributes=attributes,
                         # Adaptive multi-vector columns
                         normalization_tier=product_result.tier,
                         normalization_status=product_result.status,
-                        normalization_notes=product_result.notes,
                         identity_text=product_result.identity_text,
                         semantic_text=product_result.semantic_text,
                         full_text=product_result.full_text,

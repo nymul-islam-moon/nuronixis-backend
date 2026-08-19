@@ -119,7 +119,6 @@ class ProductResponse(BaseModel):
     stock: int
     description: str
     post_link: str
-    attributes: dict[str, Any]
     created_at: datetime
 
     model_config = {"from_attributes": True}
@@ -244,7 +243,6 @@ class ProductUploadCreate(BaseModel):
     price: Optional[float] = None
     discount_price: Optional[float] = None
     stock: Optional[int] = None
-    attributes: Optional[dict] = None
 
 
 class ProductUploadResponse(BaseModel):
