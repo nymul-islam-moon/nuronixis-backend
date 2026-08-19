@@ -267,11 +267,24 @@ def _load_business_settings(db, page_id: str) -> dict:
 
 
 def _get_catalog_summary(db, page_id, lang: str | None = None) -> str:
-    """Build a catalog summary from the page owner's selected business types."""
+    """Build a catalog summary from the page owner's selected business types.
+    Appends a Facebook page link so the customer can browse the full catalog
+    when the bot's search didn't hit exactly what they wanted."""
     page = page_service.get_page(db, page_id)
     if page and page.business_profile and page.business_profile.business_types:
-        return build_description(page.business_profile.business_types, "bn")
-    return "আমরা বিভিন্ন পণ্য বিক্রি করি!"
+        summary = build_description(page.business_profile.business_types, "bn")
+    else:
+        summary = "আমরা বিভিন্ন পণ্য বিক্রি করি!"
+
+    page_url = None
+    if page:
+        if page.page_url:
+            page_url = page.page_url
+        elif page.meta_page_id:
+            page_url = f"https://facebook.com/{page.meta_page_id}"
+    if page_url:
+        summary += f"\n\n🛍️ আপনার পছন্দের পণ্য বা আরও অপশন দেখতে আমাদের পেজে ঘুরে আসুন: {page_url}"
+    return summary
 
 
 def _format_charge(value) -> str:
