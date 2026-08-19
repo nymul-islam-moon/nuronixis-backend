@@ -81,6 +81,11 @@ def assign_to_page(
     if page.is_meta_connected and not page.llm_enabled:
         page.llm_enabled = True
 
+    # Drop the cached gate snapshot — expiry, state, and message balance
+    # all just changed. Next inbound message will refill from Postgres.
+    from app.integrations import subscription_cache
+    subscription_cache.invalidate(page_id)
+
     amount_bdt = data.amount_paid_bdt if data.amount_paid_bdt is not None else pack.price_bdt
     purchase = models.Purchase(
         page_id=page_id,
