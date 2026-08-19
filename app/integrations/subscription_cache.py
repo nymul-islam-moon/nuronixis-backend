@@ -21,7 +21,7 @@ from typing import Optional
 import redis
 
 from app.core.database import SessionLocal
-from app.core.settings import get_settings
+from app.core.settings import settings
 from app.modules.billing.repositories import page_account_repo
 
 logger = logging.getLogger(__name__)
@@ -35,7 +35,7 @@ _client: redis.Redis | None = None
 def _redis() -> redis.Redis:
     global _client
     if _client is None:
-        _client = redis.Redis.from_url(get_settings().REDIS_URL, decode_responses=True)
+        _client = redis.Redis.from_url(settings.REDIS_URL, decode_responses=True)
     return _client
 
 
