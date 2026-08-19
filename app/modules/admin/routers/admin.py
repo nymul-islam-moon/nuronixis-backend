@@ -102,6 +102,7 @@ def list_pages(admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_
             "page_name": p.page_name,
             "page_username": p.page_username,
             "meta_page_id": p.meta_page_id,
+            "page_url": p.page_url,
             "is_meta_connected": p.is_meta_connected,
             "llm_enabled": p.llm_enabled,
             "created_at": p.created_at,
