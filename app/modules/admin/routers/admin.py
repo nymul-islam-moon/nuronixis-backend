@@ -216,18 +216,23 @@ def page_token_info(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
 @router.get("/pages/{page_id}")
 def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
     from app.modules.catalog.services import product_service
+    from app.modules.billing.services import page_account_service
     p = page_service.get_page(db, page_id)
     if not p:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
     products_count = product_service.count_products_for_page(db, p.id)
+    acc = page_account_service.get_for_page(db, p.id)
+    subscription_state = acc.subscription_state if acc is not None else None
     return ok(
         {
             "id": p.id,
             "page_name": p.page_name,
             "page_username": p.page_username,
             "meta_page_id": p.meta_page_id,
+            "page_url": p.page_url,
             "is_meta_connected": p.is_meta_connected,
             "llm_enabled": p.llm_enabled,
+            "subscription_state": subscription_state,
             "products_count": products_count,
             "created_at": p.created_at,
         },
