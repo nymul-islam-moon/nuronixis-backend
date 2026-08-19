@@ -52,6 +52,11 @@ class Page(Base):
     # LLM status — toggled by admin only
     llm_enabled = Column(Boolean, default=True, index=True)
 
+    # When true, every inbound customer message + outbound bot reply on this
+    # page is appended to backend/logs/{page_username}/{psid}/conversation.log
+    # for debugging / auditing. Off by default; admin flips it per page.
+    conversation_log_enabled = Column(Boolean, default=False, nullable=False, index=True)
+
     # S2.M2 (pivoted) — monotonically-incrementing session generation.
     # Every access + refresh token issued for this page embeds the current
     # value; auth rejects tokens whose embedded epoch is stale. Bumped on

@@ -105,6 +105,7 @@ def list_pages(admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_
             "page_url": p.page_url,
             "is_meta_connected": p.is_meta_connected,
             "llm_enabled": p.llm_enabled,
+            "conversation_log_enabled": p.conversation_log_enabled,
             "created_at": p.created_at,
         }
         for p in pages
@@ -232,6 +233,7 @@ def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db: Sess
             "page_url": p.page_url,
             "is_meta_connected": p.is_meta_connected,
             "llm_enabled": p.llm_enabled,
+            "conversation_log_enabled": p.conversation_log_enabled,
             "subscription_state": subscription_state,
             "products_count": products_count,
             "created_at": p.created_at,
@@ -275,6 +277,25 @@ def toggle_page_llm(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
     return ok(
         {"page_id": str(page.id), "llm_enabled": page.llm_enabled},
         f"LLM {status_text} for this page."
+    )
+
+
+@router.post("/pages/{page_id}/conversation-log/toggle")
+def toggle_conversation_log(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
+                            db: Session = Depends(get_db)):
+    """Toggle per-page conversation logging on/off. When on, every inbound
+    customer message + outbound bot reply is appended to
+    backend/logs/{page_username}/{psid}/conversation.log."""
+    p = page_service.get_page(db, page_id)
+    if not p:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
+    p.conversation_log_enabled = not bool(p.conversation_log_enabled)
+    db.commit()
+    db.refresh(p)
+    status_text = "enabled" if p.conversation_log_enabled else "disabled"
+    return ok(
+        {"page_id": str(p.id), "conversation_log_enabled": p.conversation_log_enabled},
+        f"Conversation logging {status_text} for this page.",
     )
 
 
