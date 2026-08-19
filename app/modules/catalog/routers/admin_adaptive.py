@@ -69,7 +69,6 @@ def products(
             "category": p.category,
             "normalization_tier": p.normalization_tier,
             "normalization_status": p.normalization_status,
-            "notes_count": len(p.normalization_notes or []),
             "has_identity_vec": p.vec_identity is not None,
             "has_semantic_vec": p.vec_semantic is not None,
             "has_full_vec": p.vec_full is not None,

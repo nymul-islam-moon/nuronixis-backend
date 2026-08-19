@@ -15,7 +15,6 @@ def create(db: Session, page_id: uuid.UUID, data: dict) -> models.ProductUpload:
         discount_price=data.get("discount_price"),
         stock=data.get("stock"),
         post_link=data.get("post_link"),
-        attributes=data.get("attributes", {}),
         is_valid=data.get("is_valid", False),
         validation_errors=data.get("validation_errors", [])
     )

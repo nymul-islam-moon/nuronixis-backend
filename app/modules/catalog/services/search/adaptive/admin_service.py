@@ -80,7 +80,6 @@ def reprocess_products(
 
         product.normalization_tier = result.tier
         product.normalization_status = result.status
-        product.normalization_notes = result.notes
         product.identity_text = result.identity_text
         product.semantic_text = result.semantic_text
         product.full_text = result.full_text

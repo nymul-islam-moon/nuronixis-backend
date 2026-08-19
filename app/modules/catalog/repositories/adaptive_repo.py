@@ -95,5 +95,5 @@ def product_to_prepared_row(product: models.Product) -> dict[str, Any]:
         "price": float(product.price) if product.price is not None else None,
         "stock": product.stock,
         "post_link": product.post_link,
-        "attributes": dict(product.attributes) if isinstance(product.attributes, dict) else {},
+        "attributes": {},
     }

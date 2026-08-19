@@ -249,11 +249,9 @@ class Product(Base):
     stock = Column(Integer)
     description = Column(Text)
     post_link = Column(Text)                             # social media post link (mandatory)
-    attributes = Column(JSONB, default=dict)          # extra CSV columns, as-is
     # Structured LLM enrichment (synonyms/translations/keywords/etc.) —
     # the JSON produced by app.services.adaptive.normalizer.
     enriched_metadata = Column(JSONB, default=dict)
-    is_admin_test = Column(Boolean, default=False, index=True)
 
     # Adaptive multi-vector pipeline
     # tier: thin | normal | heavy — set by the row classifier before normalization
@@ -261,8 +259,6 @@ class Product(Base):
     # status: ok | partial | failed — partial = product saved but with warnings;
     # failed products land in FailedProduct instead
     normalization_status = Column(String, nullable=True, index=True)
-    # non-fatal warnings collected during normalization/embedding (truncation, retries, etc.)
-    normalization_notes = Column(JSONB, default=list)
 
     # Per-tier text inputs to the three embedding vectors — stored so we can
     # reprocess without re-running normalization
@@ -494,7 +490,6 @@ class ProductUpload(Base):
     discount_price = Column(Numeric, nullable=True)
     stock = Column(Integer, nullable=True)
     post_link = Column(Text, nullable=False)
-    attributes = Column(JSONB, default=dict)
 
     # Validation status
     validation_errors = Column(JSONB, default=list)  # [{field, error}]
