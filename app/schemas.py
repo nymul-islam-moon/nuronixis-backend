@@ -125,11 +125,15 @@ class ProductResponse(BaseModel):
 
 
 class PriceStockUpdate(BaseModel):
-    """Lightweight price/stock-only update (no LLM, no embeddings, no enrichment)."""
-    price: Optional[Decimal] = None  # Optional: update price if provided
-    stock: Optional[int] = None      # Optional: update stock if provided
+    """Safe live-product update. Only fields that don't feed identity_text /
+    semantic_text / full_text / enriched_metadata — so vectors and LLM output
+    stay valid without re-enrichment."""
+    price: Optional[Decimal] = None
+    discount_price: Optional[Decimal] = None
+    stock: Optional[int] = None
+    post_link: Optional[str] = None
 
-    @field_validator("price")
+    @field_validator("price", "discount_price")
     @classmethod
     def _price_non_negative(cls, v):
         if v is not None and v < 0:
@@ -142,6 +146,13 @@ class PriceStockUpdate(BaseModel):
         if v is not None and v < 0:
             raise ValueError("stock must be non-negative")
         return v
+
+    @field_validator("post_link")
+    @classmethod
+    def _post_link_non_empty(cls, v):
+        if v is not None and not v.strip():
+            raise ValueError("post_link must not be empty")
+        return v.strip() if v is not None else v
 
 
 # BusinessSettings* removed — replaced by BusinessInfoUpdate/BusinessInfoResponse below.

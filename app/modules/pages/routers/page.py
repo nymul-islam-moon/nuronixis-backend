@@ -550,10 +550,15 @@ def update_product_price_stock(
     page: models.Page = Depends(auth.get_current_page),
     db: Session = Depends(get_db),
 ):
-    if update.price is None and update.stock is None:
+    if (
+        update.price is None
+        and update.discount_price is None
+        and update.stock is None
+        and update.post_link is None
+    ):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="At least one of 'price' or 'stock' must be provided",
+            detail="At least one of 'price', 'discount_price', 'stock', or 'post_link' must be provided",
         )
 
     max_retries = 3
@@ -568,14 +573,18 @@ def update_product_price_stock(
 
             current_version = product.version
             new_price = update.price if update.price is not None else product.price
+            new_discount_price = update.discount_price if update.discount_price is not None else product.discount_price
             new_stock = update.stock if update.stock is not None else product.stock
+            new_post_link = update.post_link if update.post_link is not None else product.post_link
 
             rows_updated = page_operator_repo.update_price_stock_optimistic(
                 db,
                 product_id=product_id,
                 current_version=current_version,
                 new_price=new_price,
+                new_discount_price=new_discount_price,
                 new_stock=new_stock,
+                new_post_link=new_post_link,
             )
             db.commit()
 
