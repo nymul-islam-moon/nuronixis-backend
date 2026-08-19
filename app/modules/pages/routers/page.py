@@ -265,6 +265,7 @@ def _serialize_order(order: models.Order) -> dict:
     ]
     return {
         "id": order.id,
+        "order_code": order.order_code,
         "page_id": order.page_id,
         "psid": order.psid,
         "customer_name": order.customer_name,
