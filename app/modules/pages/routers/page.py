@@ -456,11 +456,7 @@ async def confirm_order(
     db.refresh(order)
 
     first_item = order.items[0].product_name if order.items else "আপনার অর্ডার"
-    # Short, human-typable order id — first 8 chars of the UUID. Uniqueness
-    # inside a page is effectively guaranteed at this scale, and the customer
-    # only needs it for status lookups against their own history.
-    short_id = str(order.id).split("-")[0]
-    reply = ORDER_CONFIRMED_REPLY.format(product_name=first_item, order_id=short_id)
+    reply = ORDER_CONFIRMED_REPLY.format(product_name=first_item, order_id=order.order_code or str(order.id).split("-")[0])
     await send_text_message(order.psid, reply, page.meta_page_id, page.meta_page_access_token)
 
     return ok(_serialize_order(order), "Order confirmed.")

@@ -376,6 +376,11 @@ class Order(Base):
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
     page_id = Column(UUID(as_uuid=True), ForeignKey("pages.id", ondelete="CASCADE"),
                      index=True, nullable=False)
+    # Customer-facing 11-digit self-validating code (Luhn checksum). Used
+    # instead of the UUID for status lookups over Messenger — see
+    # app/shared/order_code.py. UNIQUE so `is_valid_format()` + DB lookup
+    # resolves a customer's message unambiguously.
+    order_code = Column(String(11), unique=True, index=True, nullable=True)
     psid = Column(Text, index=True, nullable=False)          # Meta PSID — how we message the customer back
     customer_name = Column(Text, nullable=True)
     customer_phone = Column(Text, nullable=True)
