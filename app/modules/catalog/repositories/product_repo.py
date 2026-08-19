@@ -48,6 +48,45 @@ def get_by_name_for_page(
     )
 
 
+def find_by_post_link_for_page(
+    db: Session, page_id: uuid.UUID, url: str
+) -> models.Product | None:
+    """Match a customer-supplied URL against stored product post_links on this
+    page. Case-insensitive, two-way substring match so a shortened or
+    query-string variant still resolves to the same product."""
+    from sqlalchemy import func
+    needle = (url or "").strip()
+    if not needle:
+        return None
+    lowered = needle.lower()
+    exact = (
+        db.query(models.Product)
+        .filter(
+            models.Product.page_id == page_id,
+            models.Product.normalization_status == "ok",
+            models.Product.post_link.isnot(None),
+            func.lower(models.Product.post_link) == lowered,
+        )
+        .first()
+    )
+    if exact is not None:
+        return exact
+    candidates = (
+        db.query(models.Product)
+        .filter(
+            models.Product.page_id == page_id,
+            models.Product.normalization_status == "ok",
+            models.Product.post_link.isnot(None),
+        )
+        .all()
+    )
+    for product in candidates:
+        stored = (product.post_link or "").lower()
+        if stored and (stored in lowered or lowered in stored):
+            return product
+    return None
+
+
 def list_product_names_for_page(db: Session, page_id: uuid.UUID) -> list[str]:
     """Return every product_name already stored for a page — used by the upload
     pipeline to dedup rows before spending any LLM/embedding budget."""

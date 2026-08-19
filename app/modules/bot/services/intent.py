@@ -486,6 +486,7 @@ def set_last_search_results(db, psid: str, page_id, products: list[dict]):
             "price": float(p["price"]) if p.get("price") is not None else None,
             "discount_price": float(p["discount_price"]) if p.get("discount_price") is not None else None,
             "stock": p.get("stock"),
+            "post_link": p.get("post_link"),
         }
         for p in products
     ]
