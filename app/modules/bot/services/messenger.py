@@ -138,8 +138,10 @@ def _llm_gate_check(db, page: models.Page) -> tuple[bool, str]:
     """Return (ok, reason). Runs BEFORE any LLM/embedding call in the webhook.
     LLM is active only when admin has enabled it AND the page's subscription
     is in the ACTIVE state (S6.M11 / M14 / M16). HALTED (messages_remaining
-    hit 0) and GRACE (server expired, deletion pending) both silence the bot;
-    the customer gets a Bangla halt/grace reply pulled from GlobalConfig."""
+    hit 0), GRACE (server expired), and past-expiry (real-time check against
+    server_paid_until — the daily lifecycle sweep may not have run yet) all
+    silence the bot; the customer gets a Bangla halt/grace reply pulled from
+    GlobalConfig."""
     if not llm_activation_service.is_llm_active(db, page.id):
         return False, "llm_disabled"
 
@@ -157,6 +159,12 @@ def _llm_gate_check(db, page: models.Page) -> tuple[bool, str]:
         return False, "subscription_grace"
     if state == "inactive":
         return False, "subscription_inactive"
+
+    # Real-time expiry guard — the daily lifecycle sweep may not have
+    # transitioned the row yet. If server_paid_until has passed, treat as
+    # grace so the bot silences immediately.
+    if acc.server_paid_until is None or acc.server_paid_until < datetime.utcnow():
+        return False, "subscription_grace"
 
     return True, "ok"
 
