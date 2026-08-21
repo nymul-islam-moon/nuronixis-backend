@@ -118,7 +118,7 @@ app.include_router(bot_webhook.router)          # /webhook, /webhook/test-messag
 
 @app.get("/health")
 def health_check():
-    return ok(None, "Service is healthy.")
+    return ok({}, "Service is healthy.")
 
 
 _frontend_logger = logging.getLogger("frontend")
