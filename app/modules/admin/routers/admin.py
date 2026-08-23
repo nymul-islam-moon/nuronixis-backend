@@ -362,9 +362,7 @@ async def admin_upload_products(
 @router.post("/pages/{page_id}/conversation-log/toggle")
 def toggle_conversation_log(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
                             db: Session = Depends(get_db)):
-    """Toggle per-page conversation logging on/off. When on, every inbound
-    customer message + outbound bot reply is appended to
-    backend/logs/{page_username}/{psid}/conversation.log."""
+    """Toggle per-page conversation logging on/off."""
     p = page_service.get_page(db, page_id)
     if not p:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
@@ -376,6 +374,61 @@ def toggle_conversation_log(page_id: uuid.UUID, admin: models.Admin = Depends(_A
         {"page_id": str(p.id), "conversation_log_enabled": p.conversation_log_enabled},
         f"Conversation logging {status_text} for this page.",
     )
+
+
+@router.get("/pages/{page_id}/conversations")
+def list_conversation_logs(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
+                           db: Session = Depends(get_db)):
+    """List all PSIDs that have conversation logs for this page."""
+    from app.modules.bot.services import conversation_log_service
+    p = page_service.get_page(db, page_id)
+    if not p:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
+    page_username = p.page_username or p.page_name or str(p.id)
+    items = conversation_log_service.list_psids(page_username)
+    return ok({"items": items, "total": len(items)}, "Conversation logs listed.")
+
+
+@router.get("/pages/{page_id}/conversations/{psid}")
+def get_conversation_log(page_id: uuid.UUID, psid: str,
+                         offset: int = 0, limit: int = 200,
+                         admin: models.Admin = Depends(_ADMIN),
+                         db: Session = Depends(get_db)):
+    """Get paginated log entries for a specific customer (by PSID)."""
+    from app.modules.bot.services import conversation_log_service
+    p = page_service.get_page(db, page_id)
+    if not p:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
+    page_username = p.page_username or p.page_name or str(p.id)
+    result = conversation_log_service.get_entries(page_username, psid, offset=offset, limit=limit)
+    return ok(result, "Conversation entries retrieved.")
+
+
+@router.delete("/pages/{page_id}/conversations/{psid}")
+def delete_conversation_log(page_id: uuid.UUID, psid: str,
+                            admin: models.Admin = Depends(_ADMIN),
+                            db: Session = Depends(get_db)):
+    """Delete all log entries for a single customer (by PSID)."""
+    from app.modules.bot.services import conversation_log_service
+    p = page_service.get_page(db, page_id)
+    if not p:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
+    page_username = p.page_username or p.page_name or str(p.id)
+    deleted = conversation_log_service.delete_psid_log(page_username, psid)
+    return ok({"deleted": deleted, "psid": psid}, "Log deleted." if deleted else "No log found.")
+
+
+@router.delete("/pages/{page_id}/conversations")
+def delete_all_conversation_logs(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
+                                 db: Session = Depends(get_db)):
+    """Delete all conversation logs for a page (bulk clear)."""
+    from app.modules.bot.services import conversation_log_service
+    p = page_service.get_page(db, page_id)
+    if not p:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
+    page_username = p.page_username or p.page_name or str(p.id)
+    count = conversation_log_service.delete_all_logs(page_username)
+    return ok({"deleted_count": count}, f"Cleared {count} conversation log(s).")
 
 
 @router.get("/upload-status/{job_id}")

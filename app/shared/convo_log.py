@@ -107,6 +107,21 @@ def set_path(path: str) -> None:
         state["response_path"] = path
 
 
+def get_llm_summary() -> dict:
+    """Return the accumulated LLM usage for the current event without resetting.
+    Called by conversation_logger to embed cost data into the per-page JSONL log."""
+    state = _ctx.get()
+    if state is None:
+        return {"used_llm": False, "cost_usd": 0.0, "llm_calls": [], "response_path": None}
+    llm_calls = state.get("llm_calls", [])
+    return {
+        "used_llm": len(llm_calls) > 0,
+        "cost_usd": round(sum(c["cost_usd"] for c in llm_calls), 6),
+        "llm_calls": llm_calls,
+        "response_path": state.get("response_path"),
+    }
+
+
 def record_outbound(text: str, kind: str = "text", response_path: str | None = None, extra: dict | None = None) -> None:
     state = _ctx.get()
     llm_calls = state["llm_calls"] if state else []
