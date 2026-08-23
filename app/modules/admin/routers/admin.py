@@ -146,18 +146,6 @@ def admin_reset_page_password(page_id: uuid.UUID,
     return ok(result, result.get("message", "Password reset."))
 
 
-@router.post("/pages/bulk")
-def bulk_page_action(payload: schemas.BulkPageAction,
-                     admin: models.Admin = Depends(_ADMIN),
-                     db: Session = Depends(get_db)):
-    """S3.M1 — one action across N pages. Reports per-id success/failure so
-    the UI can render partial results."""
-    result = page_service.bulk_action(db, payload.action, payload.page_ids, admin)
-    system_log("admin_pages_bulk", action=result["action"],
-               succeeded=result["succeeded_count"], failed=result["failed_count"],
-               by_admin=admin.email)
-    return ok(result, f"{result['succeeded_count']} succeeded, {result['failed_count']} failed.")
-
 
 @router.post("/products/bulk")
 def bulk_product_action(payload: schemas.BulkProductAction,

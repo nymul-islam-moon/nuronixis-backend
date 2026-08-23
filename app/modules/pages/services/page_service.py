@@ -91,43 +91,6 @@ def admin_reset_page_password(db: Session, page_id: uuid.UUID) -> dict:
 
 # ── Bulk admin actions (S3.M1) ────────────────────────────────────────────
 
-def bulk_action(db: Session, action: str, page_ids: list[uuid.UUID],
-                admin: models.Admin) -> dict:
-    """Apply one action across many pages. Missing / unauthorized ids are
-    reported per-id so the UI can show partial success.
-
-    Supported action: 'delete'. (LLM enable/disable removed — LLM state now
-    follows the subscription lifecycle automatically.)
-    """
-    action = (action or "").lower().strip()
-    if action != "delete":
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
-                            detail=f"Unknown bulk action: '{action}'")
-
-    succeeded: list[str] = []
-    failed: list[dict] = []
-    for pid in page_ids:
-        page = page_repo.get_by_id(db, pid)
-        if not page:
-            failed.append({"page_id": str(pid), "error": "not_found"})
-            continue
-        try:
-            delete_page(db, pid, admin)
-            succeeded.append(str(pid))
-        except HTTPException as exc:
-            failed.append({"page_id": str(pid), "error": exc.detail})
-        except Exception as exc:  # defensive — service should not leak
-            failed.append({"page_id": str(pid), "error": str(exc)})
-
-    return {
-        "action": action,
-        "succeeded_count": len(succeeded),
-        "failed_count": len(failed),
-        "succeeded": succeeded,
-        "failed": failed,
-    }
-
-
 def register_page(db: Session, data: schemas.PageCreate,
                   admin: models.Admin) -> dict:
     """Register a page without Meta or business profile. Meta is connected separately via connect_meta().
