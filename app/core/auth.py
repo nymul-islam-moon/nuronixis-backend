@@ -1,5 +1,6 @@
 import os
 import uuid
+import logging
 from datetime import datetime, timedelta
 import bcrypt
 from jose import JWTError, jwt
@@ -8,6 +9,8 @@ from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app import models
+
+logger = logging.getLogger(__name__)
 
 SECRET_KEY = os.getenv("SECRET_KEY", "your-very-secret-random-key-minimum-32-characters-make-it-very-random-and-secure")
 ALGORITHM = os.getenv("ALGORITHM", "HS256")
@@ -92,7 +95,8 @@ def verify_token(token: str) -> dict:
     try:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
         return payload
-    except JWTError:
+    except JWTError as e:
+        logger.error(f"JWT decode failed: {str(e)}, token_prefix: {token[:20] if token else 'None'}, secret_len: {len(SECRET_KEY)}, algorithm: {ALGORITHM}")
         return None
 
 
