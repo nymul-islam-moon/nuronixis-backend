@@ -197,7 +197,14 @@ def webhook_health(db: Session, page_id: uuid.UUID) -> dict:
             "status": "not_connected",
             "message": "Meta is not connected yet. Use POST /admin/pages/{id}/meta first.",
         }
-    result = get_subscribed_apps(page.meta_page_id, page.meta_page_access_token)
+    # Use app access token (app_id|app_secret) for the subscribed_apps GET call.
+    # The page token requires pages_manage_metadata for this endpoint, but the
+    # app token can read its own subscriptions without that page-level permission.
+    if page.meta_app_id and page.meta_app_secret:
+        check_token = f"{page.meta_app_id}|{page.meta_app_secret}"
+    else:
+        check_token = page.meta_page_access_token
+    result = get_subscribed_apps(page.meta_page_id, check_token)
     if result.get("error"):
         return {
             "page_id": str(page.id),
