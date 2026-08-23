@@ -266,6 +266,7 @@ async def send_text_message(recipient_psid: str, message_text: str, page_id: str
         print(f"[SEND OK] to={recipient_psid} message_id={body.get('message_id')}", flush=True)
         convo_log.record_outbound(message_text, kind="text")
         _log_outbound_if_enabled(page_id, recipient_psid, message_text)
+        _decrement_message_count(page_id)
         return body
 
     print(f"[SEND ERROR] to={recipient_psid} status={resp.status_code} body={resp.text}", flush=True)
@@ -284,6 +285,23 @@ def _log_outbound_if_enabled(meta_page_id: str, psid: str, text: str) -> None:
         conversation_logger.log_outbound(page, psid, text)
     except Exception as exc:
         print(f"[CONV LOG] outbound resolve failed page_id={meta_page_id}: {exc}", flush=True)
+    finally:
+        db.close()
+
+
+def _decrement_message_count(meta_page_id: str) -> None:
+    """Decrement messages_remaining by 1 for the page after each successful
+    outbound send. Handles the active→halted transition and LLM auto-disable
+    when the balance hits 0. Uses its own short-lived session for the same
+    reason as _log_outbound_if_enabled."""
+    from app.modules.billing.repositories import page_account_repo
+    db = SessionLocal()
+    try:
+        page = page_service.get_page_by_meta_id(db, meta_page_id)
+        if page is not None:
+            page_account_repo.decrement_message(db, page.id)
+    except Exception as exc:
+        print(f"[MSG DECREMENT] failed page_id={meta_page_id}: {exc}", flush=True)
     finally:
         db.close()
 
