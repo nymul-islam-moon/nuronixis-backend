@@ -44,10 +44,31 @@ def get_business_profile(db: Session, page_id: uuid.UUID) -> Optional[models.Bus
 
 
 def toggle_llm(db: Session, page_id: uuid.UUID) -> models.Page:
-    """Flip llm_enabled on a page. 404 if the page doesn't exist."""
+    """Flip llm_enabled on a page. Enabling requires Meta connected + active subscription.
+
+    LLM active rule: Meta must be connected AND subscription must be active.
+    Disabling is always allowed.
+    """
     page = page_repo.get_by_id(db, page_id)
     if not page:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
+
+    # Only allow enabling if conditions are met
+    if not page.llm_enabled:  # trying to enable
+        if not page.is_meta_connected:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="LLM cannot be enabled without Meta connection"
+            )
+        # Check subscription status
+        from app.modules.billing.services import page_account_service
+        acc = page_account_service.get_for_page(db, page_id)
+        if not acc or acc.subscription_state != "active":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="LLM cannot be enabled without active subscription"
+            )
+
     page_repo.set_llm_enabled(db, page, not page.llm_enabled)
     return page
 

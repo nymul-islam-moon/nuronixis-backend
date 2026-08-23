@@ -96,9 +96,12 @@ def connect_page_meta(page_id: uuid.UUID, data: schemas.PageMetaConnect,
 
 @router.get("/pages")
 def list_pages(admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
+    from app.modules.billing.services import page_account_service
     pages = page_service.list_pages(db)
-    items = [
-        {
+    items = []
+    for p in pages:
+        acc = page_account_service.get_for_page(db, p.id)
+        items.append({
             "id": p.id,
             "page_name": p.page_name,
             "page_username": p.page_username,
@@ -108,9 +111,9 @@ def list_pages(admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_
             "llm_enabled": p.llm_enabled,
             "conversation_log_enabled": p.conversation_log_enabled,
             "created_at": p.created_at,
-        }
-        for p in pages
-    ]
+            "subscription_state": acc.subscription_state if acc else None,
+            "server_paid_until": acc.server_paid_until if acc else None,
+        })
     return paginated(items, len(items), 0, len(items), "Pages retrieved.")
 
 
