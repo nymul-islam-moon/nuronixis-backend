@@ -6,7 +6,7 @@ See docs/runbooks/arch-lint.md for the module-boundary rules.
 import logging
 import os
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from slowapi.errors import RateLimitExceeded
 from dotenv import load_dotenv
@@ -125,7 +125,7 @@ _frontend_logger = logging.getLogger("frontend")
 
 
 @app.post("/api/log/frontend")
-async def log_frontend(request):
+async def log_frontend(request: Request):
     """Relay frontend log entries to Python logging so they appear in docker logs."""
     try:
         body = await request.json()
