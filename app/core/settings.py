@@ -64,5 +64,18 @@ class Settings(BaseSettings):
     DAILY_OPENAI_USD_CAP: float = 10.0
     COST_CAP_REFRESH_SECONDS: int = 60
 
+    # --- Search overhaul flags (see docs/reports/product-search-gap-analysis-20260827.md) ---
+    # Every flag defaults to the pre-overhaul behavior so shipping is a no-op
+    # until each flag is deliberately flipped. Rollback = revert one env var.
+    SEARCH_HYBRID_ENABLED: bool = False              # A3 — parallel keyword + vector via RRF
+    SEARCH_TYPE_GATE_MODE: str = "hard"              # A1 — "hard" (legacy) | "penalty"
+    QUERY_REWRITER_ENABLED: bool = False             # B1 — LLM query rewrite in messenger
+    SEARCH_FUZZY_BACKFILL_ENABLED: bool = False      # C2 — relaxed pg_trgm second pass
+    SEARCH_RESULT_CACHE_ENABLED: bool = False        # C1 — in-process per-page cache
+    SEARCH_PRE_EXPAND_ENABLED: bool = False          # B2 — feed expanded terms to keyword layers
+    SEARCH_CACHE_TTL_SECONDS: int = 600              # C1 — 10 minutes
+    SEARCH_CACHE_PER_PAGE: int = 500                 # C1 — LRU cap per page
+    SEARCH_CACHE_PAGES: int = 500                    # C1 — LRU cap on tracked pages
+
 
 settings = Settings()

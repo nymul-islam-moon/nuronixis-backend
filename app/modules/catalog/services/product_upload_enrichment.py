@@ -77,12 +77,29 @@ def enrich_product(db: Session, product_id, job_id: uuid.UUID = None) -> models.
             product.product_name,
             product.category or "",
         ])).strip()
+
+        # Read every synonym bucket the enrichment JSON actually populates.
+        # Earlier revisions read `synonyms_en` which the LLM never returns —
+        # semantic_text silently lost all synonym signal. Accept both key
+        # spellings for older rows that may still carry the legacy alias.
+        english_syns   = enriched_metadata.get("synonyms_english") or enriched_metadata.get("synonyms_en") or []
+        bangla_syns    = enriched_metadata.get("synonyms_bangla") or []
+        banglish_syns  = enriched_metadata.get("synonyms_banglish") or []
+        use_cases      = enriched_metadata.get("use_cases") or []
+        bangla_terms   = enriched_metadata.get("bangla_search_terms") or []
+        banglish_terms = enriched_metadata.get("banglish_search_terms") or []
+        use_case_bn    = (enriched_metadata.get("use_case_bn") or "").strip()
+
+        all_synonyms = english_syns + bangla_syns + banglish_syns
+
         semantic_text = (
             f"{' '.join(type_synonyms)} "
             f"{product.description or ''}. "
-            f"Synonyms: {', '.join(enriched_metadata.get('synonyms_en', []))}. "
-            f"Use cases: {', '.join(enriched_metadata.get('use_cases', []))}"
-        )
+            f"Synonyms: {', '.join(all_synonyms)}. "
+            f"Use cases: {', '.join(use_cases)}. "
+            f"বাংলা: {', '.join(bangla_terms + banglish_terms)}. "
+            f"{use_case_bn}"
+        ).strip()
         full_text = (
             f"{product.product_name} {product.category or ''} {product.description or ''} "
             + json.dumps(enriched_metadata, ensure_ascii=False)
