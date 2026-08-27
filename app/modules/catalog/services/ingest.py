@@ -462,10 +462,7 @@ def process_upload(job_id: uuid.UUID, page_id, rows: list[dict], column_map: dic
                         vec_identity=product_result.vec_identity,
                         vec_semantic=product_result.vec_semantic,
                         vec_full=product_result.vec_full,
-                        # enriched_metadata holds the structured LLM output
-                        # (synonyms/translations/keywords). semantic_text is the
-                        # bilingual concatenation of the same content used for
-                        # both the vec_semantic embedding and Layer 2.5 fulltext.
+                        product_type_synonyms=product_result.product_type_synonyms or [],
                         enriched_metadata=product_result.normalized_meta,
                         llm_model_used=NORMALIZER_MODEL,
                         embedding_model_used=ADAPTIVE_EMBED_MODEL,

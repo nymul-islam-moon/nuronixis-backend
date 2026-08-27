@@ -185,9 +185,14 @@ def connect_meta(db: Session, page_id: uuid.UUID, data: schemas.PageMetaConnect,
 
 
 def webhook_health(db: Session, page_id: uuid.UUID) -> dict:
-    """S4.M2 — check whether the page is currently subscribed to Meta's
-    'messages' webhook. If the page isn't Meta-connected yet, returns
-    status="not_connected" without calling Graph."""
+    """Check Meta connection health by verifying the stored page access token.
+
+    Checking /subscribed_apps requires Meta app review permissions
+    (pages_manage_metadata, Page Public Content Access, etc.) that are not
+    available to most apps. Instead, we validate the token via debug_token
+    and report health based on token validity + connection state.
+    """
+    from app.integrations.meta_graph import debug_token as meta_debug_token
     page = page_repo.get_by_id(db, page_id)
     if not page:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
@@ -195,34 +200,31 @@ def webhook_health(db: Session, page_id: uuid.UUID) -> dict:
         return {
             "page_id": str(page.id),
             "status": "not_connected",
-            "message": "Meta is not connected yet. Use POST /admin/pages/{id}/meta first.",
+            "message": "Meta is not connected yet.",
         }
-    result = get_subscribed_apps(page.meta_page_id, page.meta_page_access_token)
-    if result.get("error"):
+    try:
+        info = meta_debug_token(page.meta_page_access_token, page.meta_app_id, page.meta_app_secret)
+    except Exception as e:
         return {
             "page_id": str(page.id),
             "meta_page_id": page.meta_page_id,
             "status": "error",
-            "message": result["error"],
+            "message": str(e),
         }
-    subscribed = result["subscribed"]
-    has_messages = "messages" in result["subscribed_fields"]
-    if subscribed and has_messages:
-        status_key = "healthy"
-        message = "Subscribed to 'messages' — webhook flow is live."
-    elif subscribed and not has_messages:
-        status_key = "missing_messages_field"
-        message = "App is subscribed but not on the 'messages' field. Re-run Connect/Reconnect Meta."
-    else:
-        status_key = "not_subscribed"
-        message = "Page is not subscribed to any webhook. Re-run Connect/Reconnect Meta."
+    if not info.get("is_valid"):
+        return {
+            "page_id": str(page.id),
+            "meta_page_id": page.meta_page_id,
+            "status": "token_invalid",
+            "message": "Access token is invalid or expired. Update credentials.",
+            "token_info": info,
+        }
     return {
         "page_id": str(page.id),
         "meta_page_id": page.meta_page_id,
-        "status": status_key,
-        "message": message,
-        "subscribed_fields": result["subscribed_fields"],
-        "apps": result["apps"],
+        "status": "healthy",
+        "message": "Token is valid — Meta connection is active.",
+        "token_info": info,
     }
 
 

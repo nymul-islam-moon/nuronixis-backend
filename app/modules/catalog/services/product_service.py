@@ -4,7 +4,7 @@ import uuid
 from decimal import Decimal
 from sqlalchemy.orm import Session
 from app import models
-from app.modules.catalog.repositories import product_repo, product_upload_repo
+from app.modules.catalog.repositories import product_repo
 
 
 def count_products_for_page(db: Session, page_id: uuid.UUID) -> int:
@@ -43,20 +43,26 @@ def get_page_product(
 
 
 def find_duplicate_for_page(
-    db: Session, page_id: uuid.UUID, product_name: str, exclude_upload_id: uuid.UUID | None = None
+    db: Session, page_id: uuid.UUID, product_name: str, exclude_product_id: uuid.UUID | None = None
 ) -> dict | None:
-    """S7.M2 — return the first matching live product OR active upload by
-    product_name on the given page, case-insensitively. Live product wins
-    over upload if both exist (live is what the bot actually serves).
+    """Return a product with the same name on this page, if one exists.
     Returns None if no duplicate."""
-    live = product_repo.get_by_name_for_page(db, page_id, product_name)
-    if live is not None:
-        return {"match_type": "live_product", "record": live}
-    upload = product_upload_repo.get_active_by_name_for_page(
-        db, page_id, product_name, exclude_id=exclude_upload_id
+    from sqlalchemy import func
+    needle = (product_name or "").strip()
+    if not needle:
+        return None
+    q = (
+        db.query(models.Product)
+        .filter(
+            models.Product.page_id == page_id,
+            func.lower(models.Product.product_name) == needle.lower(),
+        )
     )
-    if upload is not None:
-        return {"match_type": "upload", "record": upload}
+    if exclude_product_id:
+        q = q.filter(models.Product.id != exclude_product_id)
+    existing = q.first()
+    if existing is not None:
+        return {"match_type": "product", "record": existing}
     return None
 
 
@@ -117,7 +123,7 @@ def list_products_by_category(
 
 def bulk_action(db: Session, action: str, product_ids: list[uuid.UUID]) -> dict:
     """Admin-only bulk operation. Supported actions:
-    - delete         → remove the row (cascade removes linked ProductUpload)
+    - delete         → remove the row
     - deactivate     → set stock = 0 (product exists, out-of-stock filters hide)
     - activate       → set stock = 1 (placeholder minimum; page owner edits)
 

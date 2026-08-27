@@ -12,6 +12,7 @@ so results never leak across pages.
 """
 from __future__ import annotations
 
+import re
 from decimal import Decimal
 
 from sqlalchemy import func, or_
@@ -20,7 +21,13 @@ from app import models
 
 
 def _base_query(db, page_id, category: str | None):
-    q = db.query(models.Product).filter(models.Product.page_id == page_id)
+    q = (
+        db.query(models.Product)
+        .filter(
+            models.Product.page_id == page_id,
+            models.Product.review_status == "live",
+        )
+    )
     if category:
         q = q.filter(func.lower(models.Product.category) == category.strip().lower())
     return q
@@ -37,6 +44,33 @@ def _apply_price_filter(q, min_price, max_price):
     if max_price is not None:
         q = q.filter(effective <= Decimal(str(max_price)))
     return q
+
+
+def find_by_type_synonyms(
+    db,
+    page_id,
+    query_terms: list[str],
+    category: str | None,
+    min_price,
+    max_price,
+    limit: int,
+) -> list[models.Product]:
+    """Layer 0: GIN array-overlap (&&) on product_type_synonyms.
+
+    Returns products whose type synonym list overlaps the query terms — i.e.,
+    at least one term the customer used is an exact match for a stored synonym.
+    Runs in < 5ms via the idx_products_type_synonyms_gin index.
+
+    Falls back gracefully when the column is NULL (products enriched before
+    this feature was deployed return empty, so the cascade continues)."""
+    if not query_terms:
+        return []
+    return (
+        _apply_price_filter(_base_query(db, page_id, category), min_price, max_price)
+        .filter(models.Product.product_type_synonyms.overlap(query_terms))
+        .limit(limit)
+        .all()
+    )
 
 
 def find_exact(
@@ -74,8 +108,12 @@ def find_keyword_contains(
 
     keyword_filters = []
     for word in query_words:
-        keyword_filters.append(func.lower(models.Product.product_name).contains(word))
-        keyword_filters.append(func.lower(models.Product.category).contains(word))
+        # Word-boundary regex on name/category — prevents "honey" matching "honeybush".
+        # \m / \M are POSIX word-boundary anchors supported by PostgreSQL.
+        pattern = rf'\m{re.escape(word)}\M'
+        keyword_filters.append(models.Product.product_name.op('~*')(pattern))
+        keyword_filters.append(models.Product.category.op('~*')(pattern))
+        # Substring is fine for semantic_text (enriched prose where adjacency is expected).
         keyword_filters.append(func.lower(models.Product.semantic_text).contains(word))
 
     q = _apply_price_filter(

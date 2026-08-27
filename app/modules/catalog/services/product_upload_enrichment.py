@@ -1,7 +1,9 @@
-"""Product enrichment via LLM + embeddings after admin approval.
+"""Enrich a Product row: normalize (LLM) + embed (OpenAI) → mark review_status=live.
 
-Flow: approve → normalize (LLM) → embed (OpenAI) → create Product row → delete ProductUpload row
-On failure: mark ProductUpload as processing_failed + log to failed_products (admin only)
+Flow: admin approves product (review_status=requested) → enrich_product() called →
+      LLM normalise → 3×embed → update Product row in place → review_status=live.
+
+On failure: review_status stays 'requested' (admin can retry), FailedProduct logged.
 """
 import json
 import logging
@@ -11,7 +13,7 @@ from decimal import Decimal
 from app.integrations.openai_client import get_client
 from sqlalchemy.orm import Session
 from app import models
-from app.modules.catalog.repositories import product_upload_repo, failed_product_repo, product_repo
+from app.modules.catalog.repositories import failed_product_repo, product_repo
 from app.shared.cost_logger import log_cost
 from app.modules.catalog.services.cost_calculator import calculate_actual_costs
 
@@ -24,21 +26,20 @@ if not api_key:
 client = get_client()
 
 
-def enrich_product_upload(db: Session, upload_id, job_id: uuid.UUID = None) -> models.Product | None:
-    """Enrich a product upload: normalize → embed → create Product row → delete upload row.
+def enrich_product(db: Session, product_id, job_id: uuid.UUID = None) -> models.Product | None:
+    """Enrich a Product row: normalize → embed → update in place → review_status=live.
 
-    On success: ProductUpload row is deleted. Product lives in products table only.
-    On failure: ProductUpload row stays with submission_status=processing_failed.
-                FailedProduct row created for admin visibility with technical details.
+    On success: product.review_status = 'live', all vector columns populated.
+    On failure: review_status stays 'requested', FailedProduct logged for admin.
     """
-    logger.info(f"[ENRICH] Starting enrichment for upload {upload_id}")
-    upload = product_upload_repo.get_by_id(db, upload_id)
-    if not upload:
-        logger.error(f"Upload {upload_id} not found")
+    logger.info(f"[ENRICH] Starting enrichment for product {product_id}")
+    product = db.query(models.Product).filter(models.Product.id == product_id).first()
+    if not product:
+        logger.error(f"[ENRICH] Product {product_id} not found")
         return None
 
-    if upload.approval_status != "approved":
-        logger.error(f"Upload {upload_id} not approved")
+    if product.review_status not in ("requested",):
+        logger.error(f"[ENRICH] Product {product_id} not in requested state (got {product.review_status})")
         return None
 
     total_cost_usd = Decimal("0")
@@ -47,181 +48,86 @@ def enrich_product_upload(db: Session, upload_id, job_id: uuid.UUID = None) -> m
     total_output_tokens = 0
     total_embedding_tokens = 0
 
-    # Snapshot product data before any DB changes (used in except block if upload row is gone)
-    product_name = upload.product_name
-    category = upload.category
-    page_id = upload.page_id
+    product_name = product.product_name
+    category = product.category
+    page_id = product.page_id
 
     def _update_progress(status_msg: str):
         if job_id:
             from app.modules.catalog.services import job_tracker_service
-            job_tracker_service.update_item_status(db, job_id, str(upload_id), "processing", status_msg)
+            job_tracker_service.update_item_status(db, job_id, str(product_id), "processing", status_msg)
 
     try:
-        # S6 slot-cap pre-check — fail fast BEFORE spending any LLM/embedding
-        # budget when the page has no free product slot AND this isn't an
-        # update to an already-live product with the same name.
-        from app.modules.billing.services import page_account_service
-        pre_existing = product_repo.get_by_name_for_page(db, upload.page_id, upload.product_name)
-        if pre_existing is None:
-            ok_slot, _remaining, purchased = page_account_service.product_slots_available(db, upload.page_id, 1)
-            if not ok_slot:
-                logger.error(
-                    f"[ENRICH] Slot cap exceeded for page {upload.page_id}: "
-                    f"purchased={purchased}, no free slot for upload {upload_id}"
-                )
-                failed_product_repo.create(
-                    db, page_id=upload.page_id, upload_id=upload_id,
-                    product_name=product_name, category=category,
-                    stage="slot_cap",
-                    reason=(
-                        f"Product slot cap reached ({purchased} slot(s) purchased, "
-                        "all in use). Delete a live product or upgrade the plan."
-                    ),
-                    error_type="permanent",
-                )
-                product_upload_repo.mark_processing_failed(db, upload_id)
-                return None
-
-        product_upload_repo.update_enrichment_status(db, upload_id, "processing")
         _update_progress("LLM normalization in progress...")
 
-        # Step 1: Normalize via LLM
-        enriched_metadata, llm_cost_usd, llm_cost_bdt, llm_input_tokens, llm_output_tokens = _normalize(db, upload)
+        enriched_metadata, llm_cost_usd, llm_cost_bdt, llm_in, llm_out = _normalize(db, product)
         total_cost_usd += llm_cost_usd
         total_cost_bdt += llm_cost_bdt
-        total_input_tokens += llm_input_tokens
-        total_output_tokens += llm_output_tokens
-        logger.info(f"[ENRICH] Normalized {upload_id}")
+        total_input_tokens += llm_in
+        total_output_tokens += llm_out
+        logger.info(f"[ENRICH] Normalized {product_id}")
         _update_progress("Generating embeddings...")
 
-        # Step 2: Build the three source texts, then embed each.
-        # Persisting the text (not just the vector) is required for the search
-        # cascade — Layer 1.5 keyword ILIKE and Layer 2.5 to_tsvector both
-        # read semantic_text, and the admin re-embed path reads all three.
-        identity_text = f"{upload.product_name} {upload.category or ''}".strip()
+        type_synonyms = enriched_metadata.get("product_type_synonyms") or []
+        type_synonyms = [str(t).strip() for t in type_synonyms if str(t).strip()]
+
+        type_prefix = " ".join(type_synonyms[:8])
+        identity_text = " | ".join(filter(None, [
+            type_prefix,
+            product.product_name,
+            product.category or "",
+        ])).strip()
         semantic_text = (
-            f"{upload.description or ''}. "
+            f"{' '.join(type_synonyms)} "
+            f"{product.description or ''}. "
             f"Synonyms: {', '.join(enriched_metadata.get('synonyms_en', []))}. "
             f"Use cases: {', '.join(enriched_metadata.get('use_cases', []))}"
         )
         full_text = (
-            f"{upload.product_name} {upload.category or ''} {upload.description or ''} "
+            f"{product.product_name} {product.category or ''} {product.description or ''} "
             + json.dumps(enriched_metadata, ensure_ascii=False)
         )
 
-        vec_identity, emb1_cost_usd, emb1_cost_bdt, emb1_tokens = _embed_text(db, upload, identity_text)
-        vec_semantic, emb2_cost_usd, emb2_cost_bdt, emb2_tokens = _embed_text(db, upload, semantic_text)
-        vec_full, emb3_cost_usd, emb3_cost_bdt, emb3_tokens = _embed_text(db, upload, full_text)
-        total_cost_usd += emb1_cost_usd + emb2_cost_usd + emb3_cost_usd
-        total_cost_bdt += emb1_cost_bdt + emb2_cost_bdt + emb3_cost_bdt
-        total_embedding_tokens += emb1_tokens + emb2_tokens + emb3_tokens
-        logger.info(f"[ENRICH] Embeddings generated for {upload_id}")
-        _update_progress("Creating product record...")
+        vec_identity, emb1_usd, emb1_bdt, emb1_tok = _embed_text(db, product, identity_text)
+        vec_semantic, emb2_usd, emb2_bdt, emb2_tok = _embed_text(db, product, semantic_text)
+        vec_full,     emb3_usd, emb3_bdt, emb3_tok = _embed_text(db, product, full_text)
+        total_cost_usd += emb1_usd + emb2_usd + emb3_usd
+        total_cost_bdt += emb1_bdt + emb2_bdt + emb3_bdt
+        total_embedding_tokens += emb1_tok + emb2_tok + emb3_tok
+        logger.info(f"[ENRICH] Embeddings generated for {product_id}")
+        _update_progress("Saving product...")
 
-        # Step 3: Create or update Product row — vectors go directly here, never to product_uploads.
-        # Idempotent against uq_products_page_product_name: if a Product with the same
-        # (page_id, product_name) already exists, treat this enrichment as a re-approval and
-        # UPDATE the existing row in place (keeps id + downstream FK references intact,
-        # bumps version). Prevents psycopg2 UniqueViolation on approve-then-reapprove flows.
-        existing = product_repo.get_by_name_for_page(db, upload.page_id, upload.product_name)
-        if existing is not None:
-            existing.category = upload.category
-            existing.price = upload.price
-            existing.discount_price = upload.discount_price
-            existing.stock = upload.stock
-            existing.description = upload.description
-            existing.post_link = upload.post_link
-            existing.enriched_metadata = enriched_metadata
-            existing.normalization_tier = "normal"
-            existing.normalization_status = "ok"
-            existing.identity_text = identity_text
-            existing.semantic_text = semantic_text
-            existing.full_text = full_text
-            existing.vec_identity = vec_identity
-            existing.vec_semantic = vec_semantic
-            existing.vec_full = vec_full
-            existing.llm_model_used = "gpt-4o-mini"
-            existing.embedding_model_used = "text-embedding-3-small"
-            existing.cost_usd = total_cost_usd
-            existing.cost_bdt = total_cost_bdt
-            existing.version = (existing.version or 0) + 1
-            product = existing
-            logger.info(f"[ENRICH] Product {product.id} already existed — updated in place (v{product.version})")
-        else:
-            # S6 slot-cap race guard — atomically consume a slot; if another
-            # concurrent enrichment took the last one after our pre-check
-            # passed, back out cleanly instead of hitting the DB and leaking a
-            # slot count off.
-            slot_acc = page_account_service.consume_product_slot(db, upload.page_id)
-            if slot_acc is None:
-                logger.error(
-                    f"[ENRICH] Slot cap reached mid-enrichment for page {upload.page_id} "
-                    f"(upload {upload_id}) — aborting insert after LLM/embed spend"
-                )
-                failed_product_repo.create(
-                    db, page_id=upload.page_id, upload_id=upload_id,
-                    product_name=product_name, category=category,
-                    stage="slot_cap",
-                    reason="Slot cap consumed by another concurrent upload. Delete a live product or upgrade the plan.",
-                    error_type="permanent",
-                )
-                product_upload_repo.mark_processing_failed(db, upload_id)
-                return None
-            product = models.Product(
-                page_id=upload.page_id,
-                product_name=upload.product_name,
-                category=upload.category,
-                price=upload.price,
-                discount_price=upload.discount_price,
-                stock=upload.stock,
-                description=upload.description,
-                post_link=upload.post_link,
-                enriched_metadata=enriched_metadata,
-                normalization_tier="normal",
-                normalization_status="ok",
-                identity_text=identity_text,
-                semantic_text=semantic_text,
-                full_text=full_text,
-                vec_identity=vec_identity,
-                vec_semantic=vec_semantic,
-                vec_full=vec_full,
-                llm_model_used="gpt-4o-mini",
-                embedding_model_used="text-embedding-3-small",
-                cost_usd=total_cost_usd,
-                cost_bdt=total_cost_bdt
-            )
-            db.add(product)
-        db.flush()  # get product.id before deleting the upload row
-
-        # Step 4: Save actual costs then delete the upload row — product is the single source of truth
-        product_upload_repo.save_actual_costs(
-            db, upload_id,
-            actual_tokens_input=total_input_tokens,
-            actual_tokens_output=total_output_tokens,
-            actual_cost_usd=float(total_cost_usd),
-            actual_cost_bdt=float(total_cost_bdt)
-        )
+        product.enriched_metadata = enriched_metadata
+        product.normalization_tier = "normal"
+        product.normalization_status = "ok"
+        product.identity_text = identity_text
+        product.semantic_text = semantic_text
+        product.full_text = full_text
+        product.vec_identity = vec_identity
+        product.vec_semantic = vec_semantic
+        product.vec_full = vec_full
+        product.product_type_synonyms = type_synonyms
+        product.llm_model_used = "gpt-4o-mini"
+        product.embedding_model_used = "text-embedding-3-small"
+        product.cost_usd = total_cost_usd
+        product.cost_bdt = total_cost_bdt
+        product.review_status = "live"
+        product.version = (product.version or 0) + 1
         db.commit()
+        db.refresh(product)
 
-        product_upload_repo.delete(db, upload_id)
-        logger.info(f"[ENRICH] Product {product.id} created. Upload {upload_id} deleted.")
+        logger.info(f"[ENRICH] Product {product_id} enriched and marked live.")
         _update_progress("Done!")
-
         return product
 
     except Exception as e:
-        logger.error(f"[ENRICH] Failed for upload {upload_id}: {e}")
+        logger.error(f"[ENRICH] Failed for product {product_id}: {e}")
         db.rollback()
 
-        # Mark the upload row so page owner sees it as "not published"
-        product_upload_repo.mark_processing_failed(db, upload_id)
-
-        # Log full technical details for admin only
         failed_product_repo.create(
             db,
             page_id=page_id,
-            upload_id=upload_id,
+            upload_id=product_id,
             product_name=product_name,
             category=category,
             stage="enrichment",
@@ -233,20 +139,21 @@ def enrich_product_upload(db: Session, upload_id, job_id: uuid.UUID = None) -> m
 
         if job_id:
             from app.modules.catalog.services import job_tracker_service
-            job_tracker_service.update_item_status(db, job_id, str(upload_id), "failed", str(e))
+            job_tracker_service.update_item_status(db, job_id, str(product_id), "failed", str(e))
 
         return None
 
 
-def _normalize(db: Session, upload: models.ProductUpload) -> tuple[dict, Decimal, Decimal, int, int]:
+def _normalize(db: Session, product: models.Product) -> tuple[dict, Decimal, Decimal, int, int]:
     prompt = f"""Enrich this product data with multilingual synonyms and use cases.
 
-Product: {upload.product_name}
-Category: {upload.category}
-Description: {upload.description}
+Product: {product.product_name}
+Category: {product.category}
+Description: {product.description}
 
 Generate JSON output:
 {{
+  "product_type_synonyms": ["exact type term", "Bengali term", "Banglish term", ...],
   "synonyms_bangla": ["নাম1", "নাম2"],
   "synonyms_english": ["name1", "name2"],
   "synonyms_banglish": ["name_banglish1", "name_banglish2"],
@@ -254,7 +161,14 @@ Generate JSON output:
   "keywords": ["keyword1", "keyword2"],
   "material": "material if applicable",
   "season": "applicable season"
-}}"""
+}}
+
+product_type_synonyms rules: 10-20 SPECIFIC terms naming only what this product physically IS.
+Include English, Bengali script, and Banglish phonetic. No attributes (premium/fresh/organic),
+no generics (product/item/goods). Examples:
+"Keemun Black Tea" → ["black tea","tea","কালো চা","চা","keemun","kalo cha"]
+"iPhone 15 Pro" → ["iphone","smartphone","mobile phone","ফোন","মোবাইল"]
+"Dark Chocolate" → ["chocolate","dark chocolate","চকোলেট","cocoa","candy"]"""
 
     response = client.chat.completions.create(
         model="gpt-4o-mini",
@@ -272,7 +186,7 @@ Generate JSON output:
     output_tokens = response.usage.completion_tokens
     cost_usd, cost_bdt = calculate_actual_costs(input_tokens, output_tokens, 0)
 
-    log_cost(db=db, page_id=upload.page_id, operation="product_enrich_normalize",
+    log_cost(db=db, page_id=product.page_id, operation="product_enrich_normalize",
              model="gpt-4o-mini", tokens_input=input_tokens, tokens_output=output_tokens,
              cost_usd=float(cost_usd), cost_bdt=float(cost_bdt))
 
@@ -281,13 +195,13 @@ Generate JSON output:
         return metadata, cost_usd, cost_bdt, input_tokens, output_tokens
     except (json.JSONDecodeError, AttributeError, IndexError):
         return {
-            "synonyms_english": [upload.product_name],
+            "synonyms_english": [product.product_name],
             "synonyms_bangla": [], "synonyms_banglish": [],
             "use_cases": [], "keywords": []
         }, cost_usd, cost_bdt, input_tokens, output_tokens
 
 
-def _embed_text(db: Session, upload: models.ProductUpload, text: str) -> tuple[list, Decimal, Decimal, int]:
+def _embed_text(db: Session, product: models.Product, text: str) -> tuple[list, Decimal, Decimal, int]:
     response = client.embeddings.create(
         model="text-embedding-3-small",
         input=text,
@@ -297,7 +211,7 @@ def _embed_text(db: Session, upload: models.ProductUpload, text: str) -> tuple[l
     tokens = response.usage.prompt_tokens
     cost_usd, cost_bdt = calculate_actual_costs(0, 0, tokens)
 
-    log_cost(db=db, page_id=upload.page_id, operation="product_embed_vector",
+    log_cost(db=db, page_id=product.page_id, operation="product_embed_vector",
              model="text-embedding-3-small", tokens_input=tokens, tokens_output=0,
              cost_usd=float(cost_usd), cost_bdt=float(cost_bdt))
 

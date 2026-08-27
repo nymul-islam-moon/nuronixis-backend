@@ -19,6 +19,7 @@ from sqlalchemy.engine import Engine
 from app.bootstrap.postgres import enable_extensions, create_indexes
 from app.bootstrap.admin import sync_admin_from_env
 from app.bootstrap.subscription import seed_subscription
+from app.bootstrap.jobs import kill_orphaned_jobs
 
 __all__ = ["enable_extensions", "run_startup"]
 
@@ -36,5 +37,6 @@ def run_startup(engine: Engine, session_factory) -> None:
     try:
         sync_admin_from_env(db)
         seed_subscription(db)
+        kill_orphaned_jobs(db)
     finally:
         db.close()

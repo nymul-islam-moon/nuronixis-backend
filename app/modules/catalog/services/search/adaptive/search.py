@@ -38,9 +38,10 @@ W_SEMANTIC = 0.50
 W_FULL = 0.15
 W_KEYWORD = 0.05
 
-# Minimum combined score to include a result. Set below the "found" bar of
-# app/search.py's Layer 3 (0.4) since combined scores are averaged.
-MIN_COMBINED_SCORE = 0.25
+# Minimum combined score to include a result.
+# 0.38 filters cross-category noise (e.g. tea scoring on a chocolate query)
+# while keeping legitimate weak matches that should surface as tier=similar.
+MIN_COMBINED_SCORE = 0.38
 
 # Per-query HNSW ef_search. Higher = better recall, more CPU. See docs.
 HNSW_EF_SEARCH = int(os.getenv("HNSW_EF_SEARCH", "80"))
@@ -60,6 +61,7 @@ class SearchHit:
     score_full: float
     score_keyword: float
     combined_score: float
+    product_type_synonyms: list[str] = field(default_factory=list)
     match_reason: str = field(default="")
 
 
@@ -136,6 +138,7 @@ def multi_vector_search(
             p.discount_price,
             p.stock,
             p.post_link,
+            p.product_type_synonyms,
             COALESCE(1 - (p.vec_identity <=> '{qvec_literal}'::vector), 0) AS score_identity,
             COALESCE(1 - (p.vec_semantic <=> '{qvec_literal}'::vector), 0) AS score_semantic,
             COALESCE(1 - (p.vec_full     <=> '{qvec_literal}'::vector), 0) AS score_full,
@@ -146,6 +149,7 @@ def multi_vector_search(
             ) AS score_keyword
         FROM products p
         WHERE p.page_id = :page_id
+          AND p.review_status = 'live'
           AND p.vec_semantic IS NOT NULL
           {"AND lower(p.category) = lower(:category)" if category else ""}{price_clause}
         ORDER BY p.vec_semantic <=> '{qvec_literal}'::vector
@@ -192,6 +196,7 @@ def multi_vector_search(
             score_full=s_full,
             score_keyword=s_kw,
             combined_score=combined,
+            product_type_synonyms=list(r["product_type_synonyms"] or []),
             match_reason="+".join(reason_parts) or "weak",
         ))
 

@@ -240,9 +240,9 @@ class BusinessInfoResponse(BaseModel):
 
 
 class ProductUploadCreate(BaseModel):
-    """Page owner submits sparse product data for validation."""
-    product_name: str  # required
-    post_link: str  # required
+    """Page owner uploads a product (sparse input)."""
+    product_name: str
+    post_link: str
     category: Optional[str] = None
     description: Optional[str] = None
     price: Optional[float] = None
@@ -251,45 +251,24 @@ class ProductUploadCreate(BaseModel):
 
 
 class ProductUploadResponse(BaseModel):
-    """Upload request status with validation results."""
+    """Product with review workflow status (page owner view)."""
     id: uuid.UUID
     page_id: uuid.UUID
     product_name: str
-    category: Optional[str]
-    description: Optional[str]
-    price: Optional[float]
+    category: Optional[str] = None
+    description: Optional[str] = None
+    price: Optional[float] = None
     discount_price: Optional[float] = None
-    stock: Optional[int]
+    stock: Optional[int] = None
     post_link: str
-    is_valid: bool
-    validation_errors: list = []
-    submission_status: str  # draft | submitted_for_review | under_review | approved | rejected | enriching | live
-    approval_status: str  # pending | approved | rejected
-    rejection_reason: Optional[str] = None  # Why admin rejected
-    enrichment_status: str  # pending | processing | done | failed
-
-    # ESTIMATED (at submission time)
-    estimated_tokens: Optional[int] = None  # Estimated total tokens
-    estimated_cost_usd: Optional[float] = 0  # Estimated cost in USD
-    estimated_cost_bdt: Optional[float] = 0  # Estimated cost in BDT
-
-    # ACTUAL (after enrichment completes)
-    actual_tokens_input: Optional[int] = 0  # Real LLM input tokens used
-    actual_tokens_output: Optional[int] = 0  # Real LLM output tokens generated
-    actual_cost_usd: Optional[float] = 0  # Real cost in USD (after approval)
-    actual_cost_bdt: Optional[float] = 0  # Real cost in BDT (after approval)
-
+    review_status: str  # pending | requested | live | rejected
+    rejection_reason: Optional[str] = None
     created_at: datetime
     updated_at: datetime
 
     model_config = {"from_attributes": True}
 
 
-class ProductUploadApproveRequest(BaseModel):
-    """Admin approves an upload for enrichment."""
-    pass
-
-
 class ProductUploadRejectRequest(BaseModel):
-    """Admin rejects an upload with feedback."""
+    """Admin rejects a product with feedback."""
     rejection_reason: str

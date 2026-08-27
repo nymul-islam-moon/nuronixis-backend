@@ -16,12 +16,12 @@ from decimal import Decimal
 
 from sqlalchemy.orm import Session
 from app import models
-from app.modules.catalog.repositories import product_upload_repo, failed_product_repo
+from app.modules.catalog.repositories import failed_product_repo
 from app.modules.catalog.services import job_tracker_service
 from app.modules.catalog.services.cost_calculator import calculate_actual_costs, get_cost_breakdown
 from app.modules.catalog.services.error_classifier import ErrorType, ErrorStage, classify_error, get_error_details
 from app.modules.catalog.services.job_queue_manager import JobQueueManager
-from app.modules.catalog.services.product_upload_enrichment import enrich_product_upload
+from app.modules.catalog.services.product_upload_enrichment import enrich_product
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +47,7 @@ class BatchEnrichmentOrchestrator:
 
     async def enrich_batch(
         self,
-        batch: List[models.ProductUpload],
+        batch: List[models.Product],
         job_id: uuid.UUID,
         batch_index: int = 0,
         max_retries: int = 3
@@ -56,7 +56,7 @@ class BatchEnrichmentOrchestrator:
         Enrich a single batch of products with concurrency + rate limiting.
 
         Args:
-            batch: List of ProductUpload objects to enrich
+            batch: List of Product objects to enrich
             job_id: JobTracker ID for progress updates
             batch_index: Index of this batch (for logging)
             max_retries: Max retries per product
@@ -101,7 +101,7 @@ class BatchEnrichmentOrchestrator:
 
     async def _enrich_product_with_retry(
         self,
-        upload: models.ProductUpload,
+        upload: models.Product,
         job_id: uuid.UUID,
         batch_index: int,
         max_retries: int
@@ -188,11 +188,9 @@ class BatchEnrichmentOrchestrator:
                             error_details=get_error_details(e),
                         )
 
-                        # Auto-reject the upload
-                        upload.submission_status = "rejected"
-                        upload.approval_status = "rejected"
+                        # Mark product as rejected on permanent error
+                        upload.review_status = "rejected"
                         upload.rejection_reason = f"⚠️ {user_msg}"
-                        upload.rejected_at = datetime.utcnow()
                         self.db.commit()
 
                         job_tracker_service.update_item_status(
@@ -243,45 +241,27 @@ class BatchEnrichmentOrchestrator:
 
     async def _enrich_with_cost_tracking(
         self,
-        upload: models.ProductUpload,
+        upload: models.Product,
         job_id: uuid.UUID
     ) -> Optional[models.Product]:
-        """
-        Enrich product and capture actual costs.
-
-        This wraps the existing enrich_product_upload() but captures costs.
-
-        Returns:
-            Product object if successful, None otherwise
-        """
-        from app.modules.catalog.services.product_upload_enrichment import enrich_product_upload
-
-        # Rate limit LLM call
+        """Enrich product via LLM + embeddings and update in place."""
         await self.queue_manager.acquire_llm_quota()
 
-        # Call the enrichment function (synchronous, but we're in async context)
-        # This will call LLM and embeddings
-        product = enrich_product_upload(self.db, upload.id, job_id=job_id)
+        product = enrich_product(self.db, upload.id, job_id=job_id)
 
         if product:
-            # Extract costs from response headers / API responses
-            # For now, costs are already tracked by enrich_product_upload()
-            # This will be enhanced when we refactor enrich_product_upload
-
-            # Log the actual costs
             logger.info(
                 f"[COST] {upload.product_name}: "
-                f"${float(upload.actual_cost_usd)} USD, "
-                f"৳{float(upload.actual_cost_bdt)} BDT"
+                f"${float(product.cost_usd or 0)} USD, "
+                f"৳{float(product.cost_bdt or 0)} BDT"
             )
-
             return product
 
         return None
 
     async def enrich_multiple_batches(
         self,
-        batches: List[List[models.ProductUpload]],
+        batches: List[List[models.Product]],
         job_id: uuid.UUID,
         max_retries: int = 3
     ) -> dict:
@@ -291,7 +271,7 @@ class BatchEnrichmentOrchestrator:
         Batches are processed one at a time to avoid overwhelming the system.
 
         Args:
-            batches: List of batches (each batch is a list of ProductUpload)
+            batches: List of batches (each batch is a list of Product)
             job_id: JobTracker ID for progress updates
             max_retries: Max retries per product
 

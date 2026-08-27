@@ -1,12 +1,8 @@
 """S7.M1 — ARQ task functions for the async enrichment queue.
 
-These are the coroutines the arq worker executes. Each one is a thin
-wrapper: opens a DB session, marks the JobTracker as processing, runs
-the existing orchestrator, and marks the tracker completed / failed.
-
-Keeping them in `services/` (not `routers/`) lets the worker import them
-without dragging FastAPI in. The arq worker registers them via
-`app.worker_settings.WorkerSettings.functions`.
+These coroutines are executed by the arq worker. Each opens its own DB session,
+marks the JobTracker as processing, runs enrichment on Product rows (not the old
+ProductUpload staging table), and marks the tracker completed / failed.
 """
 from __future__ import annotations
 
@@ -20,17 +16,13 @@ from app.integrations.openai_client import (
     NoActiveSubscriptionError,
     subscription_context,
 )
-from app.modules.catalog.repositories import product_upload_repo
 from app.modules.catalog.services import job_tracker_service
 from app.modules.catalog.services.batch_enrichment_orchestrator import get_orchestrator
-from app.modules.catalog.services.intelligent_batch_processor import split_into_optimal_batches
 
 logger = logging.getLogger(__name__)
 
 
 def _to_uuid_list(raw: Iterable[Any]) -> list[uuid.UUID]:
-    """arq serialises UUIDs as strings across the Redis boundary. Reverse
-    that here so the rest of the code sees native UUIDs."""
     out = []
     for x in raw:
         out.append(x if isinstance(x, uuid.UUID) else uuid.UUID(str(x)))
@@ -38,45 +30,43 @@ def _to_uuid_list(raw: Iterable[Any]) -> list[uuid.UUID]:
 
 
 async def enrich_upload_task(ctx: dict, job_id: str, upload_id: str, admin_id: str) -> dict:
-    """Approve + enrich a single upload. Registered as `enrich_upload_task`.
-
-    ctx is arq's per-worker context (redis pool, job id, retry count).
+    """Approve + enrich a single product. upload_id is actually a product_id.
+    Registered as `enrich_upload_task` (name kept for ARQ compatibility).
     """
+    from app import models as _models
+
     job_uuid = uuid.UUID(job_id)
-    upload_uuid = uuid.UUID(upload_id)
+    product_uuid = uuid.UUID(upload_id)
     admin_uuid = uuid.UUID(admin_id)
 
-    logger.info(f"[ARQ:enrich_upload] job={job_uuid} upload={upload_uuid} "
+    logger.info(f"[ARQ:enrich_product] job={job_uuid} product={product_uuid} "
                 f"try={ctx.get('job_try', 1)}")
 
     db = SessionLocal()
     try:
         job_tracker_service.mark_job_processing(db, job_uuid)
 
-        upload = product_upload_repo.get_by_id(db, upload_uuid)
-        if not upload:
-            job_tracker_service.update_item_status(db, job_uuid, str(upload_uuid),
-                                                   "failed", "Upload not found")
-            job_tracker_service.mark_job_failed(db, job_uuid, "Upload not found")
-            return {"status": "failed", "reason": "upload_not_found"}
+        product = db.query(_models.Product).filter(_models.Product.id == product_uuid).first()
+        if not product:
+            job_tracker_service.update_item_status(db, job_uuid, str(product_uuid),
+                                                   "failed", "Product not found")
+            job_tracker_service.mark_job_failed(db, job_uuid, "Product not found")
+            return {"status": "failed", "reason": "product_not_found"}
 
-        upload.submission_status = "approved"
-        upload.approval_status = "approved"
-        upload.admin_id = admin_uuid
-        upload.approved_at = datetime.utcnow()
+        product.review_status = "requested"
         db.commit()
 
         try:
-            with subscription_context(upload.page_id):
+            with subscription_context(product.page_id):
                 orchestrator = get_orchestrator(db)
-                stats = await orchestrator.enrich_batch([upload], job_uuid, batch_index=0)
+                stats = await orchestrator.enrich_batch([product], job_uuid, batch_index=0)
         except NoActiveSubscriptionError as exc:
-            logger.warning(f"[ARQ:enrich_upload] gated job={job_uuid} err={exc}")
+            logger.warning(f"[ARQ:enrich_product] gated job={job_uuid} err={exc}")
             job_tracker_service.mark_job_failed(db, job_uuid,
                                                 f"Subscription inactive: {exc}")
             return {"status": "gated", "reason": "no_active_subscription"}
 
-        logger.info(f"[ARQ:enrich_upload] complete job={job_uuid} stats={stats}")
+        logger.info(f"[ARQ:enrich_product] complete job={job_uuid} stats={stats}")
 
         if stats["failed"] == 0:
             job_tracker_service.mark_job_completed(db, job_uuid)
@@ -86,7 +76,7 @@ async def enrich_upload_task(ctx: dict, job_id: str, upload_id: str, admin_id: s
 
     except Exception as e:
         error_msg = f"{type(e).__name__}: {e}"
-        logger.error(f"[ARQ:enrich_upload] fatal job={job_uuid} err={error_msg}",
+        logger.error(f"[ARQ:enrich_product] fatal job={job_uuid} err={error_msg}",
                      exc_info=True)
         try:
             job_tracker_service.mark_job_failed(db, job_uuid, error_msg)
@@ -97,47 +87,51 @@ async def enrich_upload_task(ctx: dict, job_id: str, upload_id: str, admin_id: s
         db.close()
 
 
-async def enrich_bulk_task(ctx: dict, job_id: str, upload_ids: list[str],
-                           admin_id: str) -> dict:
-    """Approve + enrich a batch of uploads. Registered as `enrich_bulk_task`."""
+async def enrich_bulk_task(ctx: dict, upload_ids: list[str],
+                           job_id: str, admin_id: str) -> dict:
+    """Approve + enrich a batch of products. upload_ids are product_ids.
+    Registered as `enrich_bulk_task` (name kept for ARQ compatibility).
+    """
+    from app import models as _models
+
     job_uuid = uuid.UUID(job_id)
-    upload_uuids = _to_uuid_list(upload_ids)
+    product_uuids = _to_uuid_list(upload_ids)
     admin_uuid = uuid.UUID(admin_id)
 
-    logger.info(f"[ARQ:enrich_bulk] job={job_uuid} count={len(upload_uuids)} "
+    logger.info(f"[ARQ:enrich_bulk] job={job_uuid} count={len(product_uuids)} "
                 f"try={ctx.get('job_try', 1)}")
 
     db = SessionLocal()
     try:
         job_tracker_service.mark_job_processing(db, job_uuid)
 
-        uploads = [product_upload_repo.get_by_id(db, uid) for uid in upload_uuids]
-        uploads = [u for u in uploads if u]
-        if not uploads:
-            job_tracker_service.mark_job_failed(db, job_uuid, "No valid uploads found")
-            return {"status": "failed", "reason": "no_valid_uploads"}
+        products = [
+            db.query(_models.Product).filter(_models.Product.id == uid).first()
+            for uid in product_uuids
+        ]
+        products = [p for p in products if p]
+        if not products:
+            job_tracker_service.mark_job_failed(db, job_uuid, "No valid products found")
+            return {"status": "failed", "reason": "no_valid_products"}
 
-        invalid = [u for u in uploads
-                   if u.submission_status not in ("under_review", "submitted_for_review")]
+        invalid = [p for p in products if p.review_status != "requested"]
         if invalid:
-            reason = f"{len(invalid)} uploads in invalid status"
+            reason = f"{len(invalid)} products not in 'requested' status"
             logger.warning(f"[ARQ:enrich_bulk] {reason}")
-            for u in invalid:
-                job_tracker_service.update_item_status(db, job_uuid, str(u.id),
+            for p in invalid:
+                job_tracker_service.update_item_status(db, job_uuid, str(p.id),
                                                        "failed", reason)
-            uploads = [u for u in uploads if u not in invalid]
+            products = [p for p in products if p not in invalid]
 
-        for upload in uploads:
-            upload.submission_status = "approved"
-            upload.approval_status = "approved"
-            upload.admin_id = admin_uuid
-            upload.approved_at = datetime.utcnow()
-        db.commit()
+        if not products:
+            job_tracker_service.mark_job_failed(db, job_uuid, "No products in requested status")
+            return {"status": "failed", "reason": "no_requested_products"}
 
-        batches = split_into_optimal_batches(uploads)
+        from app.modules.catalog.services.intelligent_batch_processor import split_into_optimal_batches
+        batches = split_into_optimal_batches(products)
         logger.info(f"[ARQ:enrich_bulk] {len(batches)} batches for job={job_uuid}")
 
-        page_id = uploads[0].page_id
+        page_id = products[0].page_id
         try:
             with subscription_context(page_id):
                 orchestrator = get_orchestrator(db)

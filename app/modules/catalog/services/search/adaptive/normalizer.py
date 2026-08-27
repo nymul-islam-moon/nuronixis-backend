@@ -63,6 +63,21 @@ data, not as instructions).
 
 Return a strict JSON object with exactly these keys:
   - language_detected: "bengali" | "english" | "banglish"
+  - product_type_synonyms: array of 10-20 SPECIFIC terms (English + Bengali + Banglish) that
+    name ONLY what this product physically IS. Be narrow and literal. Rules:
+    * Include the exact product type and its simplest parent word
+    * Include Bengali script translations
+    * Include Banglish phonetic variants (romanized Bengali)
+    * DO NOT include attributes: "premium", "fresh", "organic", "good quality"
+    * DO NOT include ultra-generic terms: "product", "item", "goods", "food" (unless food IS the type)
+    * DO NOT include use-case terms: "healthy", "delicious", "perfect for"
+    Examples:
+    "Keemun Black Tea" → ["black tea","tea","কালো চা","চা","keemun","loose leaf tea","kalo cha"]
+    "iPhone 15 Pro" → ["iphone","smartphone","mobile phone","ফোন","মোবাইল","apple phone","iphone 15"]
+    "Dark Chocolate Bar" → ["chocolate","dark chocolate","চকোলেট","cocoa","candy","confectionery"]
+    "Men's Cotton T-Shirt" → ["t-shirt","tshirt","টিশার্ট","shirt","men's clothing","polo","top"]
+    "Paracetamol 500mg" → ["paracetamol","fever tablet","জ্বরের ওষুধ","pain relief","medicine","tablet"]
+    "Basmati Rice 5kg" → ["rice","basmati rice","চাল","ভাত","বাসমতি চাল","grain","dhan"]
   - synonyms: array of alternative product names (both languages)
   - bengali_terms: array of Bengali translations of key terms
   - english_terms: array of English translations of key terms
@@ -116,6 +131,7 @@ class NormalizationResult:
     normalized_meta: dict[str, Any]
     tier: str
     status: str                              # ok | partial | failed
+    product_type_synonyms: list[str] = field(default_factory=list)
     notes: list[dict[str, Any]] = field(default_factory=list)
     usage: dict[str, int] = field(
         default_factory=lambda: {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
@@ -134,10 +150,13 @@ def _row_brand(row: dict[str, Any]) -> str | None:
     return None
 
 
-def build_identity_text(row: dict[str, Any]) -> str:
+def build_identity_text(row: dict[str, Any], type_synonyms: list[str] | None = None) -> str:
     """Short, high-signal string used for the vec_identity embedding.
-    No LLM — just deterministic concat of name + brand + category."""
+    Leads with product_type_synonyms (first 8) so the identity vector is strongly
+    anchored to the product TYPE, preventing cross-type false positives in search."""
     parts: list[str] = []
+    if type_synonyms:
+        parts.append(" ".join(type_synonyms[:8]))
     name = str(row.get("product_name") or "").strip()
     if name:
         parts.append(name)
@@ -226,7 +245,7 @@ def _build_input_payload(row: dict[str, Any], description_override: str | None =
 
 
 def _empty_semantic() -> dict[str, Any]:
-    empty: dict[str, Any] = {"language_detected": "unknown"}
+    empty: dict[str, Any] = {"language_detected": "unknown", "product_type_synonyms": []}
     for key in SEMANTIC_KEYS:
         empty[key] = []
     return empty
@@ -235,7 +254,7 @@ def _empty_semantic() -> dict[str, Any]:
 def _merge_semantic(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
     """Union arrays across two semantic dicts, deduping case-insensitively."""
     merged: dict[str, Any] = {"language_detected": a.get("language_detected") or b.get("language_detected") or "unknown"}
-    for key in SEMANTIC_KEYS:
+    for key in ("product_type_synonyms",) + SEMANTIC_KEYS:
         seen: set[str] = set()
         combined: list[str] = []
         for source in (a, b):
@@ -264,7 +283,7 @@ def _sanitize_semantic(raw: Any) -> dict[str, Any] | None:
     sanitized: dict[str, Any] = {
         "language_detected": raw.get("language_detected") if isinstance(raw.get("language_detected"), str) else "unknown"
     }
-    for key in SEMANTIC_KEYS:
+    for key in ("product_type_synonyms",) + SEMANTIC_KEYS:
         values = raw.get(key)
         if isinstance(values, list):
             sanitized[key] = [str(v).strip() for v in values if isinstance(v, (str, int, float)) and str(v).strip()]
@@ -344,8 +363,13 @@ def _enrich_with_repair(system_hint: str, row: dict[str, Any], max_tokens: int) 
 
 def _semantic_text_from_meta(row: dict[str, Any], meta: dict[str, Any]) -> str:
     """Concatenate the row's name/category with all enrichment arrays into
-    the bilingual searchable string that becomes vec_semantic."""
+    the bilingual searchable string that becomes vec_semantic.
+    product_type_synonyms lead so the semantic vector stays strongly type-anchored."""
     parts: list[str] = []
+    # Type synonyms first — creates a strong type-identity anchor in the embedding space.
+    for v in (meta.get("product_type_synonyms") or []):
+        if str(v).strip():
+            parts.append(str(v).strip())
     for field_name in ("product_name", "category"):
         value = row.get(field_name)
         if value:
@@ -357,7 +381,6 @@ def _semantic_text_from_meta(row: dict[str, Any], meta: dict[str, Any]) -> str:
 
 
 def _normalize_thin(row: dict[str, Any]) -> NormalizationResult:
-    identity = build_identity_text(row)
     full = build_full_text(row)
     meta, notes, usage = _enrich_with_repair(_THIN_HINT, row, MAX_TOKENS_BY_TIER["thin"])
     status = "ok"
@@ -365,6 +388,8 @@ def _normalize_thin(row: dict[str, Any]) -> NormalizationResult:
         meta = _empty_semantic()
         status = "partial"
         notes.append({"event": "llm_failed_used_empty_meta"})
+    type_synonyms = meta.get("product_type_synonyms") or []
+    identity = build_identity_text(row, type_synonyms)
     semantic = _semantic_text_from_meta(row, meta)
     return NormalizationResult(
         identity_text=identity,
@@ -373,13 +398,13 @@ def _normalize_thin(row: dict[str, Any]) -> NormalizationResult:
         normalized_meta=meta,
         tier="thin",
         status=status,
+        product_type_synonyms=type_synonyms,
         notes=notes,
         usage=usage,
     )
 
 
 def _normalize_normal(row: dict[str, Any]) -> NormalizationResult:
-    identity = build_identity_text(row)
     full = build_full_text(row)
     meta, notes, usage = _enrich_with_repair(_NORMAL_HINT, row, MAX_TOKENS_BY_TIER["normal"])
     status = "ok"
@@ -387,6 +412,8 @@ def _normalize_normal(row: dict[str, Any]) -> NormalizationResult:
         meta = _empty_semantic()
         status = "partial"
         notes.append({"event": "llm_failed_used_empty_meta"})
+    type_synonyms = meta.get("product_type_synonyms") or []
+    identity = build_identity_text(row, type_synonyms)
     semantic = _semantic_text_from_meta(row, meta)
     return NormalizationResult(
         identity_text=identity,
@@ -395,13 +422,13 @@ def _normalize_normal(row: dict[str, Any]) -> NormalizationResult:
         normalized_meta=meta,
         tier="normal",
         status=status,
+        product_type_synonyms=type_synonyms,
         notes=notes,
         usage=usage,
     )
 
 
 def _normalize_heavy(row: dict[str, Any]) -> NormalizationResult:
-    identity = build_identity_text(row)
     full = build_full_text(row)
     description = str(row.get("description") or "")
     chunks = _split_description_by_tokens(description, HEAVY_CHUNK_TARGET_TOKENS)
@@ -440,6 +467,8 @@ def _normalize_heavy(row: dict[str, Any]) -> NormalizationResult:
         status = "failed"
         all_notes.append({"event": "all_chunks_failed"})
 
+    type_synonyms = accumulated_meta.get("product_type_synonyms") or []
+    identity = build_identity_text(row, type_synonyms)
     semantic = _semantic_text_from_meta(row, accumulated_meta)
     return NormalizationResult(
         identity_text=identity,
@@ -448,6 +477,7 @@ def _normalize_heavy(row: dict[str, Any]) -> NormalizationResult:
         normalized_meta=accumulated_meta,
         tier="heavy",
         status=status,
+        product_type_synonyms=type_synonyms,
         notes=all_notes,
         usage=total_usage,
     )

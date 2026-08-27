@@ -41,10 +41,6 @@ def wipe_for_page(db: Session, page_id: uuid.UUID) -> dict[str, int]:
         db,
         delete(models.FailedProduct).where(models.FailedProduct.page_id == page_id),
     )
-    counts["product_uploads"] = _bulk_delete(
-        db,
-        delete(models.ProductUpload).where(models.ProductUpload.page_id == page_id),
-    )
     counts["job_trackers"] = _bulk_delete(
         db, delete(models.JobTracker).where(models.JobTracker.page_id == page_id)
     )
