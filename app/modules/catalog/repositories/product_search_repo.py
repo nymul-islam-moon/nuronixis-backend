@@ -15,9 +15,10 @@ from __future__ import annotations
 import re
 from decimal import Decimal
 
-from sqlalchemy import func, or_
+from sqlalchemy import func, or_, text as sa_text
 
 from app import models
+from app.modules.catalog.services.search.query_normalizer import normalize_query_variants
 
 
 def _base_query(db, page_id, category: str | None):
@@ -82,10 +83,33 @@ def find_exact(
     max_price,
     limit: int,
 ) -> list[models.Product]:
-    """Layer 1: case-insensitive product_name equality."""
+    """Layer 1: case-insensitive product_name equality with cross-script fallback.
+
+    A2 — Products upload in English only, but customers may type the name in
+    Bangla script or Banglish. Enrichment stores those forms in
+    `enriched_metadata->>'name_bn'` and `->>'name_banglish'`; Layer 1 checks
+    all three so a Bangla-script query for "আরং মিল্ক" resolves without falling
+    all the way to Layer 3.
+
+    Rows enriched before this feature simply have NULL JSONB keys and the
+    English-name equality still fires."""
+    variants = normalize_query_variants(normalized)
+
+    # `func.lower` of a JSONB path expression is awkward in SQLAlchemy —
+    # emit the paths as text expressions instead.
+    name_bn_lower = sa_text("LOWER(enriched_metadata->>'name_bn')")
+    name_banglish_lower = sa_text("LOWER(enriched_metadata->>'name_banglish')")
+
+    conditions = [
+        func.lower(models.Product.product_name) == variants.en_form,
+        name_banglish_lower == variants.en_form,
+    ]
+    if variants.bn_form:
+        conditions.append(name_bn_lower == variants.bn_form.lower())
+
     return (
         _apply_price_filter(_base_query(db, page_id, category), min_price, max_price)
-        .filter(func.lower(models.Product.product_name) == normalized)
+        .filter(or_(*conditions))
         .limit(limit)
         .all()
     )
