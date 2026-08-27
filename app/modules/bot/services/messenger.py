@@ -748,9 +748,10 @@ async def process_messaging_event(event: dict, page_id: str):
                                 flush=True,
                             )
                             reply = (
-                                "ধন্যবাদ! 🙏 আপনার অর্ডার তথ্য পেয়েছি।\n"
-                                "আমাদের টিম আপনার পেমেন্ট যাচাই করে অর্ডার নিশ্চিত করবে।\n"
-                                "নিশ্চিত হলে ডেলিভারি সময় ও ঠিকানা আপনাকে জানানো হবে। 😊"
+                                f"ধন্যবাদ! 🙏 আপনার অর্ডার পেয়েছি।\n"
+                                f"📦 অর্ডার আইডি: {new_order.order_code}\n\n"
+                                "আমাদের টিম পেমেন্ট যাচাই করে অর্ডার নিশ্চিত করবে — সাধারণত ২–৪ ঘন্টার মধ্যে।\n"
+                                "নিশ্চিত হলে ডেলিভারি সময় ও ঠিকানা জানানো হবে। 😊"
                             )
                 await send_text_message(sender_psid, reply, page_id, access_token)
                 return
@@ -850,7 +851,8 @@ async def process_messaging_event(event: dict, page_id: str):
                     if _budget_result["tier"] in ("found", "choose", "similar"):
                         if _budget_result["tier"] == "choose":
                             names = "\n".join(
-                                f"- {p['product_name']} ({_price_line(p)})" for p in _budget_result["results"]
+                                f"- {p['product_name']} ({_price_line(p)})" + (f"\n  🔗 {p['post_link']}" if p.get("post_link") else "")
+                                for p in _budget_result["results"]
                             )
                             reply = f"হ্যাঁ, {bl} আমাদের কাছে আছে! 😊\n{names}\n\nকোনটা নেবেন?"
                             intent.set_last_search_results(db, sender_psid, page.id, _budget_result["results"])
@@ -875,7 +877,7 @@ async def process_messaging_event(event: dict, page_id: str):
                 _order = orders_repo.find_by_code_for_psid(db, page.id, sender_psid, _candidate)
                 if _order is not None:
                     convo_log.set_path("intent:order_status_lookup")
-                    reply = _format_order_status_reply(_order)
+                    reply = _format_order_status_reply(_order) + "\n\nআর কিছু সাহায্য করতে পারি? 😊"
                     print(f"[REPLY] to={sender_psid} query={text!r} intent=order_status_lookup order={_order.order_code} reply={reply!r}", flush=True)
                     await send_text_message(sender_psid, reply, page_id, access_token)
                     return
@@ -890,7 +892,7 @@ async def process_messaging_event(event: dict, page_id: str):
                 _recent = orders_repo.find_recent_by_psid(db, page.id, sender_psid)
                 if _recent is not None:
                     convo_log.set_path("intent:order_status_inquiry")
-                    reply = _format_order_status_reply(_recent)
+                    reply = _format_order_status_reply(_recent) + "\n\nআর কিছু সাহায্য করতে পারি? 😊"
                 else:
                     convo_log.set_path("intent:order_status_inquiry:none")
                     reply = (
@@ -1102,7 +1104,8 @@ async def process_messaging_event(event: dict, page_id: str):
 
                 if result["tier"] == "choose":
                     names = "\n".join(
-                        f"- {p['product_name']} ({_price_line(p)})" for p in result["results"]
+                        f"- {p['product_name']} ({_price_line(p)})" + (f"\n  🔗 {p['post_link']}" if p.get("post_link") else "")
+                        for p in result["results"]
                     )
                     if has_budget:
                         bl = _budget_label()
