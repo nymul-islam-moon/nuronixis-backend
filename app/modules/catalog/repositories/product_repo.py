@@ -21,12 +21,12 @@ def count_for_page(db: Session, page_id: uuid.UUID) -> int:
 
 
 def count_live_for_page(db: Session, page_id: uuid.UUID) -> int:
-    """Products the bot will actually serve — normalization_status = 'ok'."""
+    """Products the bot will actually serve — review_status = 'live'."""
     return (
         db.query(models.Product)
         .filter(
             models.Product.page_id == page_id,
-            models.Product.normalization_status == "ok",
+            models.Product.review_status == "live",
         )
         .count()
     )
@@ -91,7 +91,7 @@ def find_by_post_link_for_page(
         db.query(models.Product)
         .filter(
             models.Product.page_id == page_id,
-            models.Product.normalization_status == "ok",
+            models.Product.review_status == "live",
             models.Product.post_link.isnot(None),
             func.lower(models.Product.post_link) == lowered,
         )
@@ -103,7 +103,7 @@ def find_by_post_link_for_page(
         db.query(models.Product)
         .filter(
             models.Product.page_id == page_id,
-            models.Product.normalization_status == "ok",
+            models.Product.review_status == "live",
             models.Product.post_link.isnot(None),
         )
         .all()
@@ -116,12 +116,14 @@ def find_by_post_link_for_page(
 
 
 def list_product_names_for_page(db: Session, page_id: uuid.UUID) -> list[str]:
-    """Return every product_name already stored for a page — used by the upload
-    pipeline to dedup rows before spending any LLM/embedding budget."""
+    """Return every live product_name for a page (used for slot counting)."""
     return [
         pname for (pname,) in
         db.query(models.Product.product_name)
-        .filter(models.Product.page_id == page_id)
+        .filter(
+            models.Product.page_id == page_id,
+            models.Product.review_status == "live",
+        )
         .all()
     ]
 
@@ -133,11 +135,10 @@ def list_for_page(
     limit: int = 20,
     only_ok: bool = False,
 ) -> list[models.Product]:
-    """List products for a page, newest first. If only_ok, filter to
-    normalization_status == 'ok' (used by the page-owner view)."""
+    """List products for a page, newest first. If only_ok, filter to review_status='live'."""
     q = db.query(models.Product).filter(models.Product.page_id == page_id)
     if only_ok:
-        q = q.filter(models.Product.normalization_status == "ok")
+        q = q.filter(models.Product.review_status == "live")
     return q.order_by(models.Product.created_at.desc()).offset(offset).limit(limit).all()
 
 
@@ -153,11 +154,13 @@ def list_all_for_page(db: Session, page_id: uuid.UUID) -> list[models.Product]:
 def list_distinct_categories_for_page(
     db: Session, page_id: uuid.UUID
 ) -> list[str | None]:
-    """Return each distinct category value present on a page's products.
-    Used by the bot's category-anchor detection to decide whether to filter."""
+    """Return each distinct category value present on a page's live products."""
     rows = (
         db.query(models.Product.category)
-        .filter(models.Product.page_id == page_id)
+        .filter(
+            models.Product.page_id == page_id,
+            models.Product.review_status == "live",
+        )
         .distinct()
         .all()
     )
@@ -170,14 +173,14 @@ def list_by_category_for_page(
     category: str,
     limit: int = 6,
 ) -> list[models.Product]:
-    """Return up to `limit` products in a specific category for a page,
-    highest-stock first (ties broken by id). Used by the bot's category
-    upsell when the exact-product search misses."""
+    """Return up to `limit` live products in a specific category for a page,
+    highest-stock first (ties broken by id). Used by the bot's category upsell."""
     return (
         db.query(models.Product)
         .filter(
             models.Product.page_id == page_id,
             models.Product.category == category,
+            models.Product.review_status == "live",
         )
         .order_by(models.Product.stock.desc(), models.Product.id)
         .limit(limit)
@@ -220,32 +223,17 @@ def delete_by_id(db: Session, product_id: uuid.UUID) -> str | None:
     if not product:
         return None
     name = product.product_name
-    upload = (
-        db.query(models.ProductUpload)
-        .filter(models.ProductUpload.final_product_id == product_id)
-        .first()
-    )
-    if upload:
-        db.delete(upload)
     db.delete(product)
     db.commit()
     return name
 
 
 def delete_with_upload_cleanup(db: Session, product_id: uuid.UUID, page_id: uuid.UUID) -> str | None:
-    """Delete a product and its linked ProductUpload record. Returns product_name or None if not found."""
+    """Delete a product by page-scoped id. Returns product_name or None if not found."""
     product = get_by_id_for_page(db, product_id, page_id)
     if not product:
         return None
     name = product.product_name
-    # Clean up the linked ProductUpload if one exists
-    upload = (
-        db.query(models.ProductUpload)
-        .filter(models.ProductUpload.final_product_id == product_id)
-        .first()
-    )
-    if upload:
-        db.delete(upload)
     db.delete(product)
     db.commit()
     return name

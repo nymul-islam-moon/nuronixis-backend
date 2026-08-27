@@ -87,6 +87,7 @@ def reprocess_products(
         product.vec_semantic = result.vec_semantic
         product.vec_full = result.vec_full
         product.enriched_metadata = result.normalized_meta
+        product.product_type_synonyms = result.product_type_synonyms or []
         product.version = (product.version or 0) + 1
         db.add(product)
         updated += 1

@@ -1,6 +1,6 @@
 import uuid
 from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Text, Numeric, Boolean, UniqueConstraint
-from sqlalchemy.dialects.postgresql import UUID, JSONB
+from sqlalchemy.dialects.postgresql import UUID, JSONB, ARRAY
 from sqlalchemy.orm import relationship
 from datetime import datetime
 from pgvector.sqlalchemy import Vector
@@ -279,6 +279,11 @@ class Product(Base):
     vec_semantic = Column(Vector(EMBEDDING_DIM), nullable=True)
     vec_full = Column(Vector(EMBEDDING_DIM), nullable=True)
 
+    # Type identity tags — specific terms naming what this product IS (English + Bengali + Banglish).
+    # GIN-indexed for fast &&-overlap (Layer 0 search). Separate from semantic_text which is
+    # too generic (all food items share "beverage", "flavor", etc.).
+    product_type_synonyms = Column(ARRAY(Text), nullable=True)
+
     # Model version tracking for audit trail and compatibility
     llm_model_used = Column(String, nullable=True)      # e.g., "gpt-4o-mini", set during normalize+enrich
     embedding_model_used = Column(String, nullable=True)  # e.g., "text-embedding-3-small", set during embedding
@@ -289,6 +294,14 @@ class Product(Base):
     # Cost tracking (LLM enrichment + embeddings) — admin-only visibility
     cost_usd = Column(Numeric(12, 6), nullable=True, default=0)  # LLM + embedding cost in USD
     cost_bdt = Column(Numeric(12, 4), nullable=True, default=0)  # LLM + embedding cost in BDT
+
+    # Review workflow — replaces the product_uploads staging table
+    # pending: just uploaded, awaiting page-owner review submission
+    # requested: page owner sent for admin review
+    # live: admin approved + enrichment done (bot can serve this product)
+    # rejected: admin rejected (page owner sees rejection_reason)
+    review_status = Column(String, default="pending", nullable=False, index=True)
+    rejection_reason = Column(Text, nullable=True)
 
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
@@ -452,14 +465,13 @@ class UploadJob(Base):
 
 class FailedProduct(Base):
     """Admin-only log of products that failed enrichment or embedding after admin approval.
-    Page owners never see this table — they see submission_status='processing_failed' on their upload row."""
+    Page owners see the product as review_status='rejected' when enrichment fails."""
     __tablename__ = "failed_products"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
     page_id = Column(UUID(as_uuid=True), ForeignKey("pages.id", ondelete="CASCADE"),
                      nullable=False, index=True)
-    upload_id = Column(UUID(as_uuid=True), ForeignKey("product_uploads.id", ondelete="SET NULL"),
-                       nullable=True, index=True)  # Link to source ProductUpload (SET NULL so deleting upload doesn't cascade)
+    upload_id = Column(UUID(as_uuid=True), nullable=True, index=True)  # product_id reference (no FK — table-free)
     upload_job_id = Column(UUID(as_uuid=True), ForeignKey("job_trackers.id", ondelete="SET NULL"),
                            nullable=True, index=True)  # Which job failed it
 
@@ -482,63 +494,6 @@ class FailedProduct(Base):
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
     soft_deleted_at = Column(DateTime, nullable=True)  # Soft-delete for old records
 
-
-class ProductUpload(Base):
-    """Staging table for product submissions awaiting admin review.
-
-    Workflow: draft → submitted_for_review → under_review → approved | rejected
-    On approved: enrichment runs → row DELETED (product lands in products table)
-    On enrichment failure: submission_status = processing_failed (row stays, page owner notified)
-    """
-    __tablename__ = "product_uploads"
-
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
-    page_id = Column(UUID(as_uuid=True), ForeignKey("pages.id", ondelete="CASCADE"),
-                     nullable=False, index=True)
-
-    # Raw product data (sparse input from page owner)
-    product_name = Column(Text, nullable=False, index=True)
-    category = Column(Text, nullable=True)
-    description = Column(Text, nullable=True)
-    price = Column(Numeric, nullable=True)
-    discount_price = Column(Numeric, nullable=True)
-    stock = Column(Integer, nullable=True)
-    post_link = Column(Text, nullable=False)
-
-    # Validation status
-    validation_errors = Column(JSONB, default=list)  # [{field, error}]
-    is_valid = Column(Boolean, default=False, index=True)
-
-    # Submission workflow
-    # draft → submitted_for_review → under_review → (approved | rejected | processing_failed)
-    # approved rows are DELETED after successful enrichment — they never stay as "live"
-    submission_status = Column(String, default="draft", index=True)
-    rejection_reason = Column(Text, nullable=True)  # set by admin on rejection
-    rejected_at = Column(DateTime, nullable=True)
-    soft_deleted_at = Column(DateTime, nullable=True)
-
-    # Admin approval
-    approval_status = Column(String, default="pending", index=True)  # pending | approved | rejected
-    admin_id = Column(UUID(as_uuid=True), ForeignKey("admins.id"), nullable=True)
-    approved_at = Column(DateTime, nullable=True)
-
-    # Enrichment tracking (after approval)
-    enrichment_status = Column(String, default="pending", index=True)  # pending | processing | done | failed
-
-    # Cost tracking: ESTIMATED (at submission time, shown to admin before approval)
-    estimated_tokens = Column(Integer, nullable=True)
-    estimated_cost_usd = Column(Numeric(12, 6), nullable=True, default=0)
-    estimated_cost_bdt = Column(Numeric(12, 4), nullable=True, default=0)
-
-    # Cost tracking: ACTUAL (captured from API responses, written before row is deleted on success)
-    actual_tokens_input = Column(Integer, nullable=True, default=0)
-    actual_tokens_output = Column(Integer, nullable=True, default=0)
-    actual_cost_usd = Column(Numeric(12, 6), nullable=True, default=0)
-    actual_cost_bdt = Column(Numeric(12, 4), nullable=True, default=0)
-
-    # Tracking
-    created_at = Column(DateTime, default=datetime.utcnow, index=True)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
 class JobTracker(Base):

@@ -46,6 +46,10 @@ def create_indexes(engine: Engine) -> None:
         # Full-text on the adaptive semantic_text column (Layer 2.5).
         "CREATE INDEX IF NOT EXISTS idx_products_semantic_text_gin "
         "ON products USING gin (to_tsvector('simple', COALESCE(semantic_text, '')))",
+        # GIN array index on product_type_synonyms for Layer 0 type-identity lookup.
+        # Enables: product_type_synonyms && ARRAY['chocolate','চকোলেট'] in < 5ms.
+        "CREATE INDEX IF NOT EXISTS idx_products_type_synonyms_gin "
+        "ON products USING gin (product_type_synonyms)",
     ]
     with engine.begin() as conn:
         for stmt in statements:

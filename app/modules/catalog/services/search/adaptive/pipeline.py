@@ -38,6 +38,7 @@ class ProcessedProduct:
     vec_identity: list[float] | None
     vec_semantic: list[float] | None
     vec_full: list[float] | None
+    product_type_synonyms: list[str] = field(default_factory=list)
     notes: list[dict[str, Any]] = field(default_factory=list)
     llm_usage: dict[str, int] = field(
         default_factory=lambda: {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
@@ -90,6 +91,7 @@ def process_row(prepared_row: dict[str, Any]) -> ProcessedProduct:
         vec_identity=vectors.vec_identity,
         vec_semantic=vectors.vec_semantic,
         vec_full=vectors.vec_full,
+        product_type_synonyms=norm.product_type_synonyms,
         notes=all_notes,
         llm_usage=norm.usage,
         embed_tokens=vectors.tokens_used,
@@ -126,6 +128,7 @@ def process_batch(prepared_rows: list[dict[str, Any]]) -> list[ProcessedProduct]
             vec_identity=vectors.vec_identity,
             vec_semantic=vectors.vec_semantic,
             vec_full=vectors.vec_full,
+            product_type_synonyms=norm.product_type_synonyms,
             notes=notes,
             llm_usage=norm.usage,
             embed_tokens=vectors.tokens_used,

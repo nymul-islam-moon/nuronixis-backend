@@ -1,14 +1,8 @@
-"""S7.M5 — ARQ task for async CSV imports.
+"""ARQ task for async CSV imports.
 
-Same pattern as `enrichment_worker.py`: a thin coroutine that opens its
-own DB session, marks the JobTracker as processing, walks each row, and
-records success/failure into the tracker so the existing SSE stream can
-surface progress to the page owner without any router-side polling.
-
-CSV imports create draft ProductUpload rows — they do NOT auto-approve
-or auto-enrich. Reaching LIVE still requires the page owner to submit
-the drafts (S7.M3 batch flow) and the admin to approve them (which
-enqueues the S7.M1 enrichment task).
+Creates Product rows directly (review_status='pending') — no staging table.
+Page owner still needs to request review; admin still needs to approve for
+the product to become live. This replaces the old ProductUpload draft creation.
 """
 from __future__ import annotations
 
@@ -17,7 +11,7 @@ import uuid
 from typing import Any
 
 from app.core.database import SessionLocal
-from app.modules.catalog.repositories import product_upload_repo
+from app import models
 from app.modules.catalog.services import job_tracker_service
 from app.modules.catalog.services.product_upload_validation import validate_product_upload
 
@@ -26,13 +20,12 @@ logger = logging.getLogger(__name__)
 
 async def import_csv_rows_task(ctx: dict, job_id: str, page_id: str,
                                rows: list[dict[str, Any]]) -> dict:
-    """Ingest a batch of CSV-derived product rows into ProductUpload drafts.
+    """Ingest CSV-derived product rows directly into the products table as pending.
 
-    `rows` is the pre-parsed list produced by the router — each dict has
-    the same shape ProductUploadCreate expects, plus a `_row_num` slot the
-    tracker uses so the frontend can point at the specific line that
-    failed. Synthetic upload_ids of the form `csv-row-N` were seeded into
-    the JobTracker by the router; this task updates each of those slots.
+    Each row lands with review_status='pending'. The page owner then requests review
+    and admin approves for the product to go live. Synthetic slot IDs of the form
+    `csv-row-N` are used for SSE progress tracking (matches the JobTracker seeded
+    by the router).
     """
     job_uuid = uuid.UUID(job_id)
     page_uuid = uuid.UUID(page_id)
@@ -56,19 +49,28 @@ async def import_csv_rows_task(ctx: dict, job_id: str, page_id: str,
                 )
 
                 is_valid, errors = validate_product_upload(payload)
-                product_upload_repo.create(db, page_uuid, {
-                    **payload,
-                    "is_valid": is_valid,
-                    "validation_errors": errors,
-                    "submission_status": "draft",
-                })
+                product = models.Product(
+                    page_id=page_uuid,
+                    product_name=payload.get("product_name"),
+                    category=payload.get("category"),
+                    description=payload.get("description"),
+                    price=payload.get("price"),
+                    discount_price=payload.get("discount_price"),
+                    stock=payload.get("stock"),
+                    post_link=payload.get("post_link"),
+                    review_status="pending",
+                )
+                db.add(product)
+                db.commit()
                 created += 1
+                warning = "" if is_valid else f" (validation issues: {', '.join(e.get('error','') for e in errors)})"
                 job_tracker_service.update_item_status(
                     db, job_uuid, slot_id, "completed",
-                    f"✅ Row {row_num}: draft created" + ("" if is_valid else " (validation issues)"),
+                    f"✅ Row {row_num}: created as pending{warning}",
                 )
             except Exception as exc:
                 failed += 1
+                db.rollback()
                 error_msg = f"{type(exc).__name__}: {exc}"
                 logger.warning(f"[ARQ:csv_import] row {row_num} failed: {error_msg}")
                 job_tracker_service.update_item_status(
