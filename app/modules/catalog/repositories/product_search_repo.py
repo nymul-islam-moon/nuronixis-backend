@@ -148,6 +148,25 @@ def find_keyword_contains(
     return q.limit(limit * 3).all()
 
 
+# C2 — relaxed threshold for the backfill pass. Chosen so genuine near-matches
+# (typos, missing spaces) still surface while cross-category noise stays out.
+_FUZZY_BACKFILL_THRESHOLD = 0.20
+
+
+def _run_fuzzy_pass(
+    db, page_id, normalized, category, min_price, max_price, threshold, limit,
+) -> list[tuple[models.Product, float]]:
+    similarity = func.similarity(models.Product.product_name, normalized)
+    return (
+        _apply_price_filter(_base_query(db, page_id, category), min_price, max_price)
+        .with_entities(models.Product, similarity.label("sim"))
+        .filter(similarity > threshold)
+        .order_by(similarity.desc())
+        .limit(limit)
+        .all()
+    )
+
+
 def find_fuzzy(
     db,
     page_id,
@@ -159,16 +178,35 @@ def find_fuzzy(
     limit: int,
 ) -> list[tuple[models.Product, float]]:
     """Layer 2: pg_trgm similarity on product_name — returns (product, sim) pairs
-    ordered by similarity desc."""
-    similarity = func.similarity(models.Product.product_name, normalized)
-    return (
-        _apply_price_filter(_base_query(db, page_id, category), min_price, max_price)
-        .with_entities(models.Product, similarity.label("sim"))
-        .filter(similarity > threshold)
-        .order_by(similarity.desc())
-        .limit(limit)
-        .all()
+    ordered by similarity desc.
+
+    C2 — when SEARCH_FUZZY_BACKFILL_ENABLED and the strict pass returns fewer
+    than 2 rows, run a second relaxed pass at a lower threshold to surface
+    near-matches. Backfill hits keep the same shape and are appended after
+    strict ones so cascade tier logic stays untouched."""
+    # Lazy import — settings is imported here (not at module top) to keep this
+    # module cheap to import from workers that don't need config.
+    from app.core.settings import settings
+
+    strict = _run_fuzzy_pass(
+        db, page_id, normalized, category, min_price, max_price, threshold, limit,
     )
+    if not settings.SEARCH_FUZZY_BACKFILL_ENABLED or len(strict) >= 2:
+        return strict
+
+    already = {row[0].id for row in strict}
+    relaxed = _run_fuzzy_pass(
+        db, page_id, normalized, category, min_price, max_price,
+        _FUZZY_BACKFILL_THRESHOLD, limit,
+    )
+    merged = list(strict)
+    for product, sim in relaxed:
+        if product.id in already:
+            continue
+        merged.append((product, sim))
+        if len(merged) >= limit:
+            break
+    return merged
 
 
 def find_fulltext(
