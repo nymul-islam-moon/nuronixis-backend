@@ -65,14 +65,15 @@ class Settings(BaseSettings):
     COST_CAP_REFRESH_SECONDS: int = 60
 
     # --- Search overhaul flags (see docs/reports/product-search-gap-analysis-20260827.md) ---
-    # Every flag defaults to the pre-overhaul behavior so shipping is a no-op
-    # until each flag is deliberately flipped. Rollback = revert one env var.
-    SEARCH_HYBRID_ENABLED: bool = False              # A3 — parallel keyword + vector via RRF
-    SEARCH_TYPE_GATE_MODE: str = "hard"              # A1 — "hard" (legacy) | "penalty"
-    QUERY_REWRITER_ENABLED: bool = False             # B1 — LLM query rewrite in messenger
-    SEARCH_FUZZY_BACKFILL_ENABLED: bool = False      # C2 — relaxed pg_trgm second pass
-    SEARCH_RESULT_CACHE_ENABLED: bool = False        # C1 — in-process per-page cache
-    SEARCH_PRE_EXPAND_ENABLED: bool = False          # B2 — feed expanded terms to keyword layers
+    # Defaults tuned for correctness of live-user follow-up flow (Bangla / Banglish
+    # customer transcripts confirm the legacy defaults broke pronoun resolution and
+    # use-case queries). Override any single flag via .env if regression appears.
+    SEARCH_HYBRID_ENABLED: bool = False              # A3 — parallel keyword + vector via RRF (heavier change, off)
+    SEARCH_TYPE_GATE_MODE: str = "penalty"           # A1 — "penalty" fixes over-rejection of use-case queries
+    QUERY_REWRITER_ENABLED: bool = True              # B1 — fixes pronoun follow-ups like "i want this", "ami ata nite chai"
+    SEARCH_FUZZY_BACKFILL_ENABLED: bool = True       # C2 — cheap, additive; surfaces typo matches
+    SEARCH_RESULT_CACHE_ENABLED: bool = True         # C1 — pure win; invalidated on approve/reject/enrich
+    SEARCH_PRE_EXPAND_ENABLED: bool = False          # B2 — off until we validate expansion terms don't over-fetch
     SEARCH_CACHE_TTL_SECONDS: int = 600              # C1 — 10 minutes
     SEARCH_CACHE_PER_PAGE: int = 500                 # C1 — LRU cap per page
     SEARCH_CACHE_PAGES: int = 500                    # C1 — LRU cap on tracked pages
