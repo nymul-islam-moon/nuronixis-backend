@@ -168,6 +168,11 @@ Product: {product.product_name}
 Category: {product.category}
 Description: {product.description}
 
+Context (fixed system constraints):
+- The product name is always English (upload rule).
+- End customers ask in English, Bangla (Bengali script), or Banglish (romanized Bangla).
+- The bot always replies in Bangla.
+
 Generate JSON output:
 {{
   "product_type_synonyms": ["exact type term", "Bengali term", "Banglish term", ...],
@@ -177,7 +182,12 @@ Generate JSON output:
   "use_cases": ["use1", "use2"],
   "keywords": ["keyword1", "keyword2"],
   "material": "material if applicable",
-  "season": "applicable season"
+  "season": "applicable season",
+  "name_bn": "Bengali-script transliteration of the product name (phonetic, NOT a translation)",
+  "name_banglish": "canonical Banglish form of the product name (lowercased, no diacritics)",
+  "bangla_search_terms": ["8-12 Bengali-script phrases a customer might type"],
+  "banglish_search_terms": ["6-8 romanized Bangla phrases the same customer might type"],
+  "use_case_bn": "2-3 sentences (Bangla) describing when/why someone buys this product"
 }}
 
 product_type_synonyms rules: 10-20 SPECIFIC terms naming only what this product physically IS.
@@ -185,7 +195,19 @@ Include English, Bengali script, and Banglish phonetic. No attributes (premium/f
 no generics (product/item/goods). Examples:
 "Keemun Black Tea" → ["black tea","tea","কালো চা","চা","keemun","kalo cha"]
 "iPhone 15 Pro" → ["iphone","smartphone","mobile phone","ফোন","মোবাইল"]
-"Dark Chocolate" → ["chocolate","dark chocolate","চকোলেট","cocoa","candy"]"""
+"Dark Chocolate" → ["chocolate","dark chocolate","চকোলেট","cocoa","candy"]
+
+name_bn / name_banglish examples:
+"Arong Full Cream Milk" → name_bn: "আরং ফুল ক্রিম মিল্ক", name_banglish: "arong full cream milk"
+"Dark Chocolate 70%"    → name_bn: "ডার্ক চকোলেট ৭০%",       name_banglish: "dark chocolate 70%"
+
+bangla_search_terms example (for Arong Full Cream Milk):
+  ["শিশুর দুধ","সকালের নাস্তা","পুষ্টিকর দুধ","ডেইরি পণ্য","ফুল ক্রিম মিল্ক"]
+banglish_search_terms example:
+  ["shishur dudh","sokaler nasta","dairy product","full cream milk"]
+use_case_bn example:
+  "সকালের নাস্তায় বা শিশুদের জন্য পুষ্টিকর দুধ। প্রোটিন ও ক্যালসিয়ামের ভালো উৎস।"
+"""
 
     response = client.chat.completions.create(
         model="gpt-4o-mini",
@@ -194,7 +216,7 @@ no generics (product/item/goods). Examples:
             {"role": "system", "content": "You are a product enrichment AI. Generate multilingual product metadata in valid JSON."},
             {"role": "user", "content": prompt}
         ],
-        max_tokens=300,
+        max_tokens=600,
         temperature=0.3,
         timeout=30
     )
