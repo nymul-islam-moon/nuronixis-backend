@@ -74,6 +74,28 @@ def find_by_code_for_psid(
     )
 
 
+def find_recent_by_psid(
+    db: Session, page_id: uuid.UUID, psid: str,
+) -> Optional[models.Order]:
+    """Return the customer's most recent non-draft order on this page.
+
+    Used when a customer asks about their order status without giving an
+    11-digit code (e.g. "amar order ta ki confirm hoyeche?"). Drafts are
+    excluded — they're payment-form starts that never completed, not real
+    orders, and telling a customer their draft is "under review" would be
+    misleading."""
+    return (
+        db.query(models.Order)
+        .filter(
+            models.Order.page_id == page_id,
+            models.Order.psid == psid,
+            models.Order.status != "draft",
+        )
+        .order_by(models.Order.created_at.desc())
+        .first()
+    )
+
+
 def find_by_txn(
     db: Session, page_id: uuid.UUID, psid: str, transaction_id: str
 ) -> Optional[models.Order]:

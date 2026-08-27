@@ -58,6 +58,41 @@ def _collect_urls(message: dict) -> list[str]:
 # this regex is Luhn-validated before we touch the DB (see order_code.py).
 _ORDER_CODE_RE = re.compile(r"\b(\d{11})\b")
 
+# Keyword patterns that signal the customer is asking about the status of
+# an existing order (not trying to place a new one). Match is case-insensitive
+# on the raw incoming text so a rewritten English form still trips it too.
+# Kept intentionally narrow — every phrase pairs a status question with an
+# order reference, so "I want to order milk" (fresh purchase intent) never
+# false-positives.
+_ORDER_STATUS_INQUIRY_RE = re.compile(
+    r"("
+    # English
+    r"\border\s+status\b|"
+    r"\bmy\s+order\b|"
+    r"\btrack(?:ing)?\s+(?:my\s+)?order\b|"
+    r"\bcheck\s+(?:my\s+)?order\b|"
+    r"\border\s+confirm\w*\b|"
+    r"\border\s+update\b|"
+    # Banglish
+    r"\bamar\s+order\b|"
+    r"\border\s+ta\s+ki\b|"
+    r"\border\s+konfirm\b|"
+    r"\bconfirm\s+hoye\w*\b|"     # covers "confirm hoyeche" and typos like "hoyece"
+    r"\bkobe\s+pabo\b|"
+    r"\bkobe\s+ashbe\b|"
+    r"\bdelivery\s+kobe\b|"
+    # Bangla (Bengali script)
+    r"অর্ডার\s*(?:টা|টার)?\s*(?:কি|কী)|"
+    r"অর্ডার\s+হয়েছে|"
+    r"অর্ডার\s+কনফার্ম|"
+    r"অর্ডার\s+কোথায়|"
+    r"কনফার্ম\s+হয়েছে|"
+    r"কবে\s+পাব|"
+    r"কবে\s+আসবে"
+    r")",
+    re.IGNORECASE,
+)
+
 # Bangla + English status labels the customer sees. Keys mirror Order.status.
 _ORDER_STATUS_LABELS_BN = {
     "draft": "খসড়া",
@@ -67,6 +102,26 @@ _ORDER_STATUS_LABELS_BN = {
     "rejected": "বাতিল ❌",
     "cancelled": "বাতিল",
 }
+
+
+def _format_order_status_reply(order) -> str:
+    """Bangla reply summarizing an order's current state. Shared between the
+    11-digit-code lookup and the keyword-based status inquiry paths so both
+    surface the same shape to the customer."""
+    status_bn = _ORDER_STATUS_LABELS_BN.get(order.status, order.status)
+    item = order.items[0] if order.items else None
+    item_line = f"পণ্য: {item.product_name}\n" if item else ""
+    reject_line = (
+        f"কারণ: {order.admin_note}\n"
+        if order.status == "rejected" and order.admin_note else ""
+    )
+    return (
+        f"🧾 অর্ডার আইডি: {order.order_code}\n"
+        f"{item_line}"
+        f"স্ট্যাটাস: {status_bn}\n"
+        f"{reject_line}"
+        f"মোট: ৳{format_currency(order.total_price)}"
+    )
 from app.modules.pages.services.business_types import build_description
 
 # Canned Bangla reply used when the LLM pre-flight gate blocks a page (LLM disabled,
@@ -820,23 +875,31 @@ async def process_messaging_event(event: dict, page_id: str):
                 _order = orders_repo.find_by_code_for_psid(db, page.id, sender_psid, _candidate)
                 if _order is not None:
                     convo_log.set_path("intent:order_status_lookup")
-                    status_bn = _ORDER_STATUS_LABELS_BN.get(_order.status, _order.status)
-                    _item = _order.items[0] if _order.items else None
-                    _item_line = f"পণ্য: {_item.product_name}\n" if _item else ""
-                    _reject_line = (
-                        f"কারণ: {_order.admin_note}\n"
-                        if _order.status == "rejected" and _order.admin_note else ""
-                    )
-                    reply = (
-                        f"🧾 অর্ডার আইডি: {_order.order_code}\n"
-                        f"{_item_line}"
-                        f"স্ট্যাটাস: {status_bn}\n"
-                        f"{_reject_line}"
-                        f"মোট: ৳{format_currency(_order.total_price)}"
-                    )
+                    reply = _format_order_status_reply(_order)
                     print(f"[REPLY] to={sender_psid} query={text!r} intent=order_status_lookup order={_order.order_code} reply={reply!r}", flush=True)
                     await send_text_message(sender_psid, reply, page_id, access_token)
                     return
+
+            # Keyword-based order-status inquiry — customer asks about their
+            # order without giving an 11-digit code ("amar order ta ki
+            # confirm hoyeche?", "what is my order status?"). Runs on the
+            # raw text (not text_for_search) because the rewriter could
+            # strip the status-question tone; the regex covers all three
+            # languages we support.
+            if _ORDER_STATUS_INQUIRY_RE.search(text or ""):
+                _recent = orders_repo.find_recent_by_psid(db, page.id, sender_psid)
+                if _recent is not None:
+                    convo_log.set_path("intent:order_status_inquiry")
+                    reply = _format_order_status_reply(_recent)
+                else:
+                    convo_log.set_path("intent:order_status_inquiry:none")
+                    reply = (
+                        "আপনার কোনো সাম্প্রতিক অর্ডার আমাদের কাছে খুঁজে পাচ্ছি না। 🙏\n"
+                        "অর্ডার নম্বরটি (১১-সংখ্যার) পাঠালে আমরা তথ্য দিতে পারি।"
+                    )
+                print(f"[REPLY] to={sender_psid} query={text!r} intent=order_status_inquiry reply={reply!r}", flush=True)
+                await send_text_message(sender_psid, reply, page_id, access_token)
+                return
 
             intent_result = await intent.classify_intent(db, text_for_search)
             convo_log.set_path(f"intent:{intent_result['intent']}")
@@ -897,6 +960,22 @@ async def process_messaging_event(event: dict, page_id: str):
                 reply = f"আমি ঠিক বুঝতে পারলাম না। 😊\n\n{catalog_summary}\n\nকী খুঁজছেন বলুন!"
 
             elif intent_result["intent"] in ("order_intent", "cart_modify", "checkout_intent"):
+                # Duplicate-order guard: if the customer already submitted an
+                # order that's still under review, don't re-prompt a payment
+                # form — that's the bug where "amar order ta ki confirm
+                # hoyeche?" got interpreted as fresh order intent and the bot
+                # cheerfully asked for payment again. Show status instead.
+                _pending = orders_repo.find_recent_by_psid(db, page.id, sender_psid)
+                if _pending is not None and _pending.status == "awaiting_admin_review":
+                    convo_log.set_path("intent:order_intent:has_pending")
+                    reply = (
+                        "আপনার আগের অর্ডারটি এখনো যাচাইয়ের অপেক্ষায় রয়েছে — "
+                        "নিশ্চিত হলে আপনাকে জানানো হবে। 🙏\n\n"
+                    ) + _format_order_status_reply(_pending)
+                    print(f"[REPLY] to={sender_psid} query={text!r} intent=order_intent (blocked — has_pending) reply={reply!r}", flush=True)
+                    await send_text_message(sender_psid, reply, page_id, access_token)
+                    return
+
                 # Order confirmation flow. Two payment branches:
                 #   • COD enabled  → customer pays only the delivery charge in
                 #                    advance (product paid on delivery).
