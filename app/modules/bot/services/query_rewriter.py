@@ -35,24 +35,40 @@ from app.shared.cost_logger import log_cost
 from app.modules.catalog.services.cost_calculator import calculate_actual_costs
 
 
-_SYSTEM_PROMPT = """You rewrite customer chat queries into a standalone English product search query.
+_SYSTEM_PROMPT = """You rewrite customer chat queries into a standalone English product search / purchase query.
 
 Rules:
 - The input may be English, Bangla (Bengali script), or Banglish (romanized Bangla).
 - Output MUST be plain English — the product catalog is English-only.
-- Resolve pronouns (this, that, এটা, ওটা, oita, eta) and ordinals (first, প্রথম,
-  second, দ্বিতীয়) using the recent conversation turns.
+- Resolve pronouns (this, that, এটা, ওটা, ata, ota, oita, eta, seita) and ordinals
+  (first, প্রথম, second, দ্বিতীয়) using the recent conversation turns and the last
+  products shown.
+- PRESERVE purchase intent verbs: if the customer says "want" / "buy" / "order" /
+  "নিতে চাই" / "নিব" / "nite chai" / "nibo" / "kinbo" / "kinte chai",
+  keep an English purchase verb in the output ("I want to buy X", "buy X",
+  "order X"). Do NOT drop the purchase intent — it drives downstream order flow.
 - Preserve size, color, quantity, and price constraints from the new query.
 - If the new query is unrelated to prior turns, just translate it to English.
-- Output ONLY the rewritten query — no JSON, no quotes, no explanation."""
+- Output ONLY the rewritten query — no JSON, no quotes, no explanation.
+
+Examples:
+Recent turns: [{"role":"user","text":"আপনার কাছে কি ডাল আছে?"}]
+Last products shown: ["Chana Dal / Chickpea Pulses (1kg)","Red Lentil / Deshi Masoor Dal (1kg)"]
+New query: "i want this"                → "I want to buy Chana Dal Chickpea Pulses 1kg"
+New query: "ami ata nite chai"          → "I want to buy Chana Dal Chickpea Pulses 1kg"
+New query: "ami dal ta kivabe order korbo?"  → "how do I order Chana Dal Chickpea Pulses 1kg"
+New query: "এটার ছোট সাইজ আছে?"          → "does Chana Dal Chickpea Pulses have a small size"
+New query: "দ্বিতীয়টা দাও"                → "give me Red Lentil Deshi Masoor Dal 1kg"
+"""
 
 
-# Cheap heuristic — reference / ordinal / price words that suggest a follow-up.
-# Only these tokens trigger the LLM call; otherwise we save the money.
+# Cheap heuristic — reference / ordinal / price / purchase words that suggest a
+# follow-up. Only these tokens trigger the LLM call; otherwise we save the money.
 _REFERENCE_WORDS = frozenset({
     "this", "that", "it", "these", "those", "one", "them",
-    "এটা", "ওটা", "এটার", "ওটার", "এই", "ওই", "সেটা", "টা",
-    "eta", "ota", "oita", "otar", "etar",
+    "এটা", "ওটা", "এটার", "ওটার", "এই", "ওই", "সেটা", "টা", "এইটা", "ওইটা", "সেইটা",
+    # Banglish variants — customers spell "এটা" as any of these
+    "eta", "ata", "eita", "ota", "oita", "otar", "etar", "atar", "seta", "seita",
 })
 _ORDINAL_WORDS = frozenset({
     "first", "second", "third", "fourth", "fifth", "last",
@@ -64,6 +80,15 @@ _PRICE_WORDS = frozenset({
     "cheap", "cheaper", "cheapest", "expensive", "costly", "budget",
     "সস্তা", "দামি", "কম", "বাজেট", "কম দামের",
     "shosta", "dami", "budget",
+})
+# Purchase intent verbs — when combined with any session context, the customer
+# is asking to buy something. Rewriter needs to fire so intent classifier can
+# distinguish "I want to buy X" (order_intent) from "I want to know X" (product_search).
+_PURCHASE_WORDS = frozenset({
+    "want", "buy", "order", "get", "take", "purchase",
+    "নিব", "নিতে", "নিতে চাই", "কিনব", "কিনতে", "চাই", "দাও",
+    "nibo", "nite", "chai", "kinbo", "kinte", "dao", "nitay", "nite chai",
+    "korbo", "korte",
 })
 
 
@@ -93,6 +118,10 @@ def _should_rewrite(session, text: str) -> bool:
     if token_set & _ORDINAL_WORDS:
         return True
     if token_set & _PRICE_WORDS:
+        return True
+    if token_set & _PURCHASE_WORDS:
+        # Bare purchase intent without a product name — e.g. "ami nibo",
+        # "i want to buy". Rewrite to resolve the target from session.
         return True
     # Very short queries are usually refinements ("ছোট size?", "লাল টা"), so
     # attempt to rewrite them even without an explicit follow-up word.
