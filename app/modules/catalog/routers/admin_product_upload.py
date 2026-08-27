@@ -12,6 +12,7 @@ from app.core.auth import get_current_admin
 from app import models
 from app.core.api_response import ok
 from app.modules.catalog.services import job_tracker_service
+from app.modules.catalog.services.search import search_cache
 from app.integrations.arq_queue import get_arq_pool
 
 logger = logging.getLogger(__name__)
@@ -92,6 +93,11 @@ async def approve_upload(upload_id: uuid.UUID,
     await pool.enqueue_job("enrich_upload_task", str(job.id), str(upload_id), str(admin.id))
     logger.info(f"[APPROVE] enqueued enrich_upload_task job={job.id}")
 
+    # C1 — approval will publish new/updated searchable content shortly; drop
+    # any cached results for this page so customers see the new catalog on
+    # their next query.
+    search_cache.invalidate_page(str(product.page_id))
+
     return ok(
         {"job_id": str(job.id)},
         f"✅ Approval queued. Track progress at /api/admin/jobs/{job.id}/stream",
@@ -122,6 +128,10 @@ def reject_upload(upload_id: uuid.UUID, req: dict,
     product.rejection_reason = rejection_reason
     db.commit()
     db.refresh(product)
+
+    # C1 — a rejected product could previously have appeared in search
+    # results if it was ever `live`. Drop the page cache so it disappears.
+    search_cache.invalidate_page(str(product.page_id))
 
     return ok(_serialize(product), "✗ Rejected. Page owner can now edit and resubmit.")
 
@@ -167,6 +177,11 @@ async def bulk_approve_uploads(payload: dict,
         str(admin.id),
     )
     logger.info(f"[BULK APPROVE] enqueued enrich_bulk_task job={job.id} count={len(product_ids)}")
+
+    # C1 — bulk approvals will republish this page's catalog; drop cache
+    # for every distinct page in the batch (usually one, but code is safe).
+    for _page_id in {str(p.page_id) for p in valid_products}:
+        search_cache.invalidate_page(_page_id)
 
     return ok(
         {"job_id": str(job.id), "approved_count": len(product_ids)},

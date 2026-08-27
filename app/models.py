@@ -360,6 +360,11 @@ class ConversationSession(Base):
                                                           # used by app.intent.try_resolve_followup() to
                                                           # answer "cheap"/"expensive"/"this one" follow-ups
                                                           # without re-classifying or re-searching
+    # B1 — short rolling turn history for the query rewriter. List of
+    # {"role":"user"|"bot", "text": <=400 chars, "ts": ISO8601}. Capped at
+    # the last 5 turns on append. NULL for legacy rows — rewriter treats
+    # NULL / empty as "no history to resolve against" and skips.
+    recent_turns = Column(JSONB, default=list, nullable=True)
     phase = Column(Text, default="discovery")            # "discovery"|"product_search"|"checkout" —
                                                           # drives the checkout-lock in messenger.py
     awaiting_cancel_confirmation = Column(Boolean, default=False)  # set while the bot is waiting for the

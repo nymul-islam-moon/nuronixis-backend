@@ -50,6 +50,15 @@ def create_indexes(engine: Engine) -> None:
         # Enables: product_type_synonyms && ARRAY['chocolate','চকোলেট'] in < 5ms.
         "CREATE INDEX IF NOT EXISTS idx_products_type_synonyms_gin "
         "ON products USING gin (product_type_synonyms)",
+        # A2 — functional indexes on JSONB name variants for Layer 1 exact
+        # match on Bangla-script and Banglish forms of the product name.
+        # No schema change; enrichment populates the JSONB keys.
+        "CREATE INDEX IF NOT EXISTS ix_products_name_bn_lower "
+        "ON products (LOWER(enriched_metadata->>'name_bn')) "
+        "WHERE enriched_metadata ? 'name_bn'",
+        "CREATE INDEX IF NOT EXISTS ix_products_name_banglish_lower "
+        "ON products (LOWER(enriched_metadata->>'name_banglish')) "
+        "WHERE enriched_metadata ? 'name_banglish'",
     ]
     with engine.begin() as conn:
         for stmt in statements:

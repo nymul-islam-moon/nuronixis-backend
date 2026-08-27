@@ -15,9 +15,10 @@ from __future__ import annotations
 import re
 from decimal import Decimal
 
-from sqlalchemy import func, or_
+from sqlalchemy import func, or_, text as sa_text
 
 from app import models
+from app.modules.catalog.services.search.query_normalizer import normalize_query_variants
 
 
 def _base_query(db, page_id, category: str | None):
@@ -82,10 +83,33 @@ def find_exact(
     max_price,
     limit: int,
 ) -> list[models.Product]:
-    """Layer 1: case-insensitive product_name equality."""
+    """Layer 1: case-insensitive product_name equality with cross-script fallback.
+
+    A2 — Products upload in English only, but customers may type the name in
+    Bangla script or Banglish. Enrichment stores those forms in
+    `enriched_metadata->>'name_bn'` and `->>'name_banglish'`; Layer 1 checks
+    all three so a Bangla-script query for "আরং মিল্ক" resolves without falling
+    all the way to Layer 3.
+
+    Rows enriched before this feature simply have NULL JSONB keys and the
+    English-name equality still fires."""
+    variants = normalize_query_variants(normalized)
+
+    # `func.lower` of a JSONB path expression is awkward in SQLAlchemy —
+    # emit the paths as text expressions instead.
+    name_bn_lower = sa_text("LOWER(enriched_metadata->>'name_bn')")
+    name_banglish_lower = sa_text("LOWER(enriched_metadata->>'name_banglish')")
+
+    conditions = [
+        func.lower(models.Product.product_name) == variants.en_form,
+        name_banglish_lower == variants.en_form,
+    ]
+    if variants.bn_form:
+        conditions.append(name_bn_lower == variants.bn_form.lower())
+
     return (
         _apply_price_filter(_base_query(db, page_id, category), min_price, max_price)
-        .filter(func.lower(models.Product.product_name) == normalized)
+        .filter(or_(*conditions))
         .limit(limit)
         .all()
     )
@@ -124,6 +148,25 @@ def find_keyword_contains(
     return q.limit(limit * 3).all()
 
 
+# C2 — relaxed threshold for the backfill pass. Chosen so genuine near-matches
+# (typos, missing spaces) still surface while cross-category noise stays out.
+_FUZZY_BACKFILL_THRESHOLD = 0.20
+
+
+def _run_fuzzy_pass(
+    db, page_id, normalized, category, min_price, max_price, threshold, limit,
+) -> list[tuple[models.Product, float]]:
+    similarity = func.similarity(models.Product.product_name, normalized)
+    return (
+        _apply_price_filter(_base_query(db, page_id, category), min_price, max_price)
+        .with_entities(models.Product, similarity.label("sim"))
+        .filter(similarity > threshold)
+        .order_by(similarity.desc())
+        .limit(limit)
+        .all()
+    )
+
+
 def find_fuzzy(
     db,
     page_id,
@@ -135,16 +178,35 @@ def find_fuzzy(
     limit: int,
 ) -> list[tuple[models.Product, float]]:
     """Layer 2: pg_trgm similarity on product_name — returns (product, sim) pairs
-    ordered by similarity desc."""
-    similarity = func.similarity(models.Product.product_name, normalized)
-    return (
-        _apply_price_filter(_base_query(db, page_id, category), min_price, max_price)
-        .with_entities(models.Product, similarity.label("sim"))
-        .filter(similarity > threshold)
-        .order_by(similarity.desc())
-        .limit(limit)
-        .all()
+    ordered by similarity desc.
+
+    C2 — when SEARCH_FUZZY_BACKFILL_ENABLED and the strict pass returns fewer
+    than 2 rows, run a second relaxed pass at a lower threshold to surface
+    near-matches. Backfill hits keep the same shape and are appended after
+    strict ones so cascade tier logic stays untouched."""
+    # Lazy import — settings is imported here (not at module top) to keep this
+    # module cheap to import from workers that don't need config.
+    from app.core.settings import settings
+
+    strict = _run_fuzzy_pass(
+        db, page_id, normalized, category, min_price, max_price, threshold, limit,
     )
+    if not settings.SEARCH_FUZZY_BACKFILL_ENABLED or len(strict) >= 2:
+        return strict
+
+    already = {row[0].id for row in strict}
+    relaxed = _run_fuzzy_pass(
+        db, page_id, normalized, category, min_price, max_price,
+        _FUZZY_BACKFILL_THRESHOLD, limit,
+    )
+    merged = list(strict)
+    for product, sim in relaxed:
+        if product.id in already:
+            continue
+        merged.append((product, sim))
+        if len(merged) >= limit:
+            break
+    return merged
 
 
 def find_fulltext(

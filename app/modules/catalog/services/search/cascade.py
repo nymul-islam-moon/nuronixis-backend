@@ -20,7 +20,9 @@ import re
 
 from app import models
 from app.shared import convo_log
+from app.shared.cost_logger import log_cost
 from app.core import cache
+from app.core.settings import settings
 from app.modules.catalog.repositories import product_search_repo
 from app.modules.catalog.services.search.adaptive import search as adaptive_search
 from app.modules.catalog.services.search.adaptive import query_expansion
@@ -28,6 +30,23 @@ from app.modules.catalog.services.search.adaptive import query_expansion
 FUZZY_THRESHOLD = 0.35
 SEMANTIC_SIMILAR_THRESHOLD = 0.30
 CLOSE_SCORE_MARGIN = 0.1
+
+# A1 — score penalty applied when the top hit's type synonyms don't overlap
+# the query nouns. Calibrated against the 0.65 / 0.70 tier boundaries: a
+# 0.72 real match becomes 0.57 (still surfaces as `similar`); a 0.68 weak
+# match becomes 0.53 (correctly demoted).
+_SYNONYM_GATE_PENALTY = 0.15
+# A1 — queries longer than this look use-case / descriptive; skip the type
+# gate entirely under penalty mode.
+_USE_CASE_QUERY_TOKENS = 5
+
+# Unicode range for Bengali script (used by Q3 metrics + downstream normalizer).
+_BENGALI_RANGE_START = 0x0980
+_BENGALI_RANGE_END = 0x09FF
+
+
+def _has_bangla_script(text: str) -> bool:
+    return any(_BENGALI_RANGE_START <= ord(c) <= _BENGALI_RANGE_END for c in text or "")
 
 # Stop words stripped when extracting product-type nouns for Layer 0 / type gate.
 _NOUN_STOP_WORDS = frozenset({
@@ -169,6 +188,75 @@ async def search_products(
     min_price: float | None = None,
     max_price: float | None = None,
 ) -> dict:
+    """Public entry — thin wrapper around _run_cascade that owns caching + metrics.
+
+    Keeps every internal return path free of logging concerns; every resolved
+    search now produces one `product_search_decision` row for admin analytics
+    (Q3) without touching the individual layer resolvers."""
+    context: dict = {}
+
+    # C1 — check search-result cache first.
+    cache_key = None
+    if settings.SEARCH_RESULT_CACHE_ENABLED:
+        from app.modules.catalog.services.search import search_cache
+        cache_key = search_cache.build_key(query, category, min_price, max_price)
+        cached = search_cache.get(str(page_id), cache_key)
+        if cached is not None:
+            context["cache_hit"] = True
+            _emit_decision_log(db, page_id, query, cached, context)
+            return cached
+
+    result = await _run_cascade(
+        db, page_id, query, category, limit, min_price, max_price, context
+    )
+
+    if settings.SEARCH_RESULT_CACHE_ENABLED and cache_key is not None and result.get("tier") != "none":
+        from app.modules.catalog.services.search import search_cache
+        search_cache.set(str(page_id), cache_key, result)
+
+    _emit_decision_log(db, page_id, query, result, context)
+    return result
+
+
+def _emit_decision_log(db, page_id, query: str, result: dict, context: dict) -> None:
+    """Q3 — one row per resolved search, non-blocking, cost=0.
+    Errors are swallowed inside log_cost so a logging hiccup never fails a search."""
+    try:
+        top_score = None
+        if result.get("results"):
+            top_score = result["results"][0].get("relevance_score")
+        log_cost(
+            db=db,
+            page_id=page_id,
+            operation="product_search_decision",
+            cost_usd=0, cost_bdt=0,
+            extra={
+                "tier": result.get("tier"),
+                "match_layer": result.get("match_layer"),
+                "query_length": len((query or "").split()),
+                "query_has_bangla": _has_bangla_script(query or ""),
+                "rewriter_fired": bool(context.get("rewriter_fired")),
+                "type_gate_penalized": bool(context.get("type_gate_penalized")),
+                "type_gate_bypassed": bool(context.get("type_gate_bypassed")),
+                "cache_hit": bool(context.get("cache_hit")),
+                "top_score": float(top_score) if top_score is not None else None,
+            },
+            commit=False,
+        )
+    except Exception:  # noqa: BLE001
+        pass  # never let metrics kill the reply
+
+
+async def _run_cascade(
+    db,
+    page_id,
+    query: str,
+    category: str | None,
+    limit: int,
+    min_price: float | None,
+    max_price: float | None,
+    context: dict,
+) -> dict:
     normalized = query.strip().lower()
     query_words = [
         w for w in normalized.split()
@@ -180,6 +268,19 @@ async def search_products(
     # Extract product-type nouns (includes bigrams) for the type synonym layer and type gate.
     query_nouns = _extract_query_nouns(query)
 
+    # B2 — resolve expansion once so keyword layers can reuse it AND
+    # Layer 3 avoids computing it a second time. Only feeds keyword layers
+    # when the flag is on; Layer 3 always uses the expanded text for its
+    # embedding.
+    expansion = query_expansion.expand_query_cached(query)
+    expanded_text = expansion.get("expanded_text", query)
+    expanded_keywords = list(expansion.get("keywords") or [])
+    if settings.SEARCH_PRE_EXPAND_ENABLED and expanded_keywords:
+        # Fold cheap expanded terms into keyword-layer inputs. Preserve original
+        # words at the front so name-match scoring still favors exact matches.
+        merged = list(dict.fromkeys([w for w in query_words] + [k.lower() for k in expanded_keywords if len(k) >= 3]))
+        query_words = merged
+
     # ---- Layer 1: EXACT ----
     exact_matches = product_search_repo.find_exact(
         db, page_id, normalized, category, min_price, max_price, limit
@@ -187,6 +288,19 @@ async def search_products(
     if exact_matches:
         scored = [(p, 1.0) for p in exact_matches]
         return _resolve_tier(scored, "exact", "found", limit)
+
+    # ---- A3: Hybrid parallel branch (keyword + vector) via RRF ----
+    # When enabled, skip the sequential 1.5 → 2 → 2.5 → 2.7 → 3 chain and let
+    # both signals arbitrate the winner. When disabled, the legacy cascade
+    # below runs unchanged.
+    if settings.SEARCH_HYBRID_ENABLED:
+        from app.modules.catalog.services.search import hybrid_search
+        return await hybrid_search.run(
+            db, page_id, query, category, limit, min_price, max_price,
+            query_words=query_words,
+            query_nouns=query_nouns,
+            expanded_text=expanded_text,
+        )
 
     # ---- Layer 1.5: KEYWORD CONTAINS ----
     # Searches product_name, category, AND semantic_text so Bengali/Banglish queries
@@ -213,9 +327,13 @@ async def search_products(
         return _resolve_tier(scored, "fuzzy", "found", limit)
 
     # ---- Layer 2.5: FULLTEXT SEARCH on semantic_text ----
+    # B2 — when pre-expansion is enabled, feed plainto_tsquery the expanded
+    # text so Bangla / Banglish variants can hit the ts_vector without a
+    # separate LLM call at this layer.
+    fulltext_query = expanded_text if settings.SEARCH_PRE_EXPAND_ENABLED else normalized
     try:
         fulltext_matches = product_search_repo.find_fulltext(
-            db, page_id, normalized, category, min_price, max_price, limit
+            db, page_id, fulltext_query, category, min_price, max_price, limit
         )
 
         if fulltext_matches:
@@ -238,9 +356,7 @@ async def search_products(
             return _resolve_tier(scored, "type_synonym", "found", limit)
 
     # ---- Layer 3: ADAPTIVE HYBRID MULTI-VECTOR ----
-    expansion = query_expansion.expand_query_cached(query)
-    expanded_text = expansion.get("expanded_text", query)
-
+    # expansion already computed above (B2 fold).
     query_vector = cache.get_cached_embedding(str(page_id), expanded_text, category)
     if query_vector is None:
         query_vector = adaptive_search.embed_query(expanded_text)
@@ -259,21 +375,43 @@ async def search_products(
     )
 
     if hits:
-        # Type gate: if the top hit's type synonyms don't overlap with the query nouns,
-        # the vector matched on semantic similarity alone (e.g. tea matching a
-        # chocolate query). Force tier=none so the customer isn't told we have
-        # something we don't. Only applies to products that have been enriched with
-        # type synonyms; products with empty synonyms bypass the gate (legacy data).
+        # A1 — Type gate: if the top hit's type synonyms don't overlap the
+        # query nouns, the vector matched on semantic similarity alone. Under
+        # `hard` mode we discard entirely (legacy behavior). Under `penalty`
+        # mode we shrink the top hit's combined_score by a small margin so
+        # the tier decision can still surface a strong semantic match, and
+        # skip the gate for descriptive (use-case) queries.
         if query_nouns:
             top = hits[0]
             top_syns = set(s.lower() for s in top.product_type_synonyms)
-            if top_syns and not any(n in top_syns for n in query_nouns):
-                return {
-                    "results": [],
-                    "match_layer": "adaptive",
-                    "tier": "none",
-                    "message": "No matching products found",
-                }
+            has_overlap = bool(top_syns) and any(n in top_syns for n in query_nouns)
+
+            if top_syns and not has_overlap:
+                mode = settings.SEARCH_TYPE_GATE_MODE
+                if mode == "penalty":
+                    if len(query.split()) > _USE_CASE_QUERY_TOKENS:
+                        # Long / descriptive query — skip the gate entirely.
+                        context["type_gate_bypassed"] = True
+                    else:
+                        top.combined_score = max(0.0, top.combined_score - _SYNONYM_GATE_PENALTY)
+                        context["type_gate_penalized"] = True
+                        # Keep the list sorted after penalizing the top hit.
+                        hits.sort(key=lambda h: h.combined_score, reverse=True)
+                        # If the top hit fell below the noise floor, refuse.
+                        if hits[0].combined_score < SEMANTIC_SIMILAR_THRESHOLD:
+                            return {
+                                "results": [],
+                                "match_layer": "adaptive",
+                                "tier": "none",
+                                "message": "No matching products found",
+                            }
+                else:  # legacy "hard" mode
+                    return {
+                        "results": [],
+                        "match_layer": "adaptive",
+                        "tier": "none",
+                        "message": "No matching products found",
+                    }
         return _resolve_multi_vector_hits(hits, limit)
 
     return {
