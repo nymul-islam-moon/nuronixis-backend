@@ -133,6 +133,15 @@ def enrich_product(db: Session, product_id, job_id: uuid.UUID = None) -> models.
         db.commit()
         db.refresh(product)
 
+        # C1 — the product is now searchable; drop any stale cached hits
+        # for this page. Lazy import keeps enrichment independent of the
+        # search subpackage at module load time (worker-friendly).
+        try:
+            from app.modules.catalog.services.search import search_cache as _search_cache
+            _search_cache.invalidate_page(str(product.page_id))
+        except Exception:  # noqa: BLE001
+            pass  # cache is a soft optimization; never fail the enrichment
+
         logger.info(f"[ENRICH] Product {product_id} enriched and marked live.")
         _update_progress("Done!")
         return product
