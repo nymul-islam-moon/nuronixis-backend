@@ -14,7 +14,9 @@ from app import models
 from app.shared import convo_log
 from app.modules.catalog.services.search import cascade as search
 from app.modules.bot.services import intent
+from app.modules.bot.services import query_rewriter
 from app.modules.bot.repositories import conversation_session_repo
+from app.core.settings import settings as app_settings
 from app.modules.customers.services import orders
 from app.modules.pages.services import llm_activation_service, page_service
 from app.modules.catalog.services import product_service
@@ -698,9 +700,41 @@ async def process_messaging_event(event: dict, page_id: str):
                 await send_text_message(sender_psid, reply, page_id, access_token)
                 return
 
+            # B1 — LLM query rewriter. Runs BEFORE follow-up matcher + intent
+            # classifier so pronoun-heavy queries like "এটার ছোট সাইজ" resolve
+            # to a standalone English search query. Guarded by
+            # QUERY_REWRITER_ENABLED — off = passthrough. Skip conditions live
+            # inside query_rewriter._should_rewrite (no LLM cost when nothing
+            # to resolve).
+            text_for_search = text
+            rewriter_fired = False
+            if app_settings.QUERY_REWRITER_ENABLED:
+                text_for_search, rewriter_fired = await query_rewriter.rewrite_query(
+                    db, page.id, session_row, text,
+                )
+                if rewriter_fired:
+                    print(
+                        f"[QUERY_REWRITER] psid={sender_psid} raw={text!r} rewritten={text_for_search!r}",
+                        flush=True,
+                    )
+
+            # B1 — append the current inbound turn to session.recent_turns so
+            # the NEXT message's rewriter has more context. Cap at last 5. Only
+            # appends when a session row exists (created lazily by intent
+            # classification on first message from a PSID); first-message
+            # rewrites simply skip on empty history.
+            if session_row is not None:
+                _turns = list(session_row.recent_turns or [])[-4:]
+                _turns.append({"role": "user", "text": (text or "")[:400]})
+                session_row.recent_turns = _turns
+                try:
+                    db.commit()
+                except Exception:  # noqa: BLE001
+                    db.rollback()
+
             # Checked FIRST, before any intent classification — session-specific context
             # (what was just shown to THIS customer), not a general language pattern.
-            followup_result = await intent.try_resolve_followup(db, sender_psid, page.id, text)
+            followup_result = await intent.try_resolve_followup(db, sender_psid, page.id, text_for_search)
             if followup_result:
                 convo_log.set_path("followup")
                 session_info = intent.get_or_update_session(db, sender_psid, page.id, "product_search")
@@ -804,7 +838,7 @@ async def process_messaging_event(event: dict, page_id: str):
                     await send_text_message(sender_psid, reply, page_id, access_token)
                     return
 
-            intent_result = await intent.classify_intent(db, text)
+            intent_result = await intent.classify_intent(db, text_for_search)
             convo_log.set_path(f"intent:{intent_result['intent']}")
 
             # S9.M3 — OpenAI circuit breaker fired. Serve the deterministic
