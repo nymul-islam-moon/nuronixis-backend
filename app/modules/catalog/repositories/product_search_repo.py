@@ -124,21 +124,30 @@ def find_keyword_contains(
     max_price,
     limit: int,
 ) -> list[models.Product]:
-    """Layer 1.5: ILIKE match on product_name + category + semantic_text.
+    """Layer 1.5: ILIKE match on product_name + category + semantic_text + name_bn + bangla_search_terms.
 
     Over-fetches (limit * 3) so the service can rerank by keyword-hit ratio."""
     if not query_words:
         return []
 
     keyword_filters = []
-    for word in query_words:
+    for idx, word in enumerate(query_words):
         # Word-boundary regex on name/category — prevents "honey" matching "honeybush".
         # \m / \M are POSIX word-boundary anchors supported by PostgreSQL.
         pattern = rf'\m{re.escape(word)}\M'
         keyword_filters.append(models.Product.product_name.op('~*')(pattern))
         keyword_filters.append(models.Product.category.op('~*')(pattern))
-        # Substring is fine for semantic_text (enriched prose where adjacency is expected).
+        # Substring is fine for prose/JSONB fields where adjacency is expected.
         keyword_filters.append(func.lower(models.Product.semantic_text).contains(word))
+        # Gap 5 — Bangla script queries match enriched_metadata name fields.
+        # JSONB text operators don't support word-boundary regex; substring is
+        # safe for Bangla because word boundaries differ from Latin script.
+        keyword_filters.append(
+            sa_text(f"LOWER(enriched_metadata->>'name_bn') LIKE :bn{idx}").bindparams(**{f"bn{idx}": f"%{word}%"})
+        )
+        keyword_filters.append(
+            sa_text(f"LOWER(enriched_metadata->>'bangla_search_terms') LIKE :bst{idx}").bindparams(**{f"bst{idx}": f"%{word}%"})
+        )
 
     q = _apply_price_filter(
         _base_query(db, page_id, category).filter(or_(*keyword_filters)),

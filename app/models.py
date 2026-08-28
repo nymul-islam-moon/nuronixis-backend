@@ -369,6 +369,11 @@ class ConversationSession(Base):
                                                           # drives the checkout-lock in messenger.py
     awaiting_cancel_confirmation = Column(Boolean, default=False)  # set while the bot is waiting for the
                                                           # customer to answer "cancel your draft order?"
+    # Gap 12 — stores soft session preferences that carry across turns.
+    # Currently used for {"budget": {"min_price": <float|null>, "max_price": <float|null>}}
+    # Written after a product_search that included a price filter; cleared when
+    # the customer mentions a new budget or starts a fresh query with no price.
+    session_context = Column(JSONB, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
 

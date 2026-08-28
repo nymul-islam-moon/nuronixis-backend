@@ -468,6 +468,38 @@ def get_preferred_language(db, psid: str, page_id) -> str | None:
     return None
 
 
+def save_session_budget(db, psid: str, page_id, min_price: float | None, max_price: float | None) -> None:
+    """Gap 12 — persist the active price filter into session_context so it carries
+    forward to subsequent product_search turns that don't re-state a budget."""
+    row = conversation_session_repo.get_for_psid(db, psid, page_id)
+    if not row:
+        return
+    ctx = dict(row.session_context or {})
+    ctx["budget"] = {"min_price": min_price, "max_price": max_price}
+    row.session_context = ctx
+    db.commit()
+
+
+def clear_session_budget(db, psid: str, page_id) -> None:
+    """Clear a previously remembered budget (called when customer starts a fresh
+    non-budget query or explicitly overrides the budget)."""
+    row = conversation_session_repo.get_for_psid(db, psid, page_id)
+    if not row or not row.session_context:
+        return
+    ctx = dict(row.session_context)
+    ctx.pop("budget", None)
+    row.session_context = ctx
+    db.commit()
+
+
+def get_session_budget(db, psid: str, page_id) -> dict | None:
+    """Return the remembered budget dict {"min_price", "max_price"} or None."""
+    row = conversation_session_repo.get_for_psid(db, psid, page_id)
+    if not row or not row.session_context:
+        return None
+    return row.session_context.get("budget")
+
+
 def set_last_search_results(db, psid: str, page_id, products: list[dict]):
     """Overwrite the session's last_search_results with the products just shown
     in a resolved product_search reply (found/similar/choose tiers only) — read
