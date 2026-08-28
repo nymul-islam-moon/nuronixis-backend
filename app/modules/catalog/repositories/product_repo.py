@@ -151,6 +151,30 @@ def list_all_for_page(db: Session, page_id: uuid.UUID) -> list[models.Product]:
     )
 
 
+def find_cheapest_for_page(
+    db: Session,
+    page_id: uuid.UUID,
+    max_price: float | None = None,
+    limit: int = 5,
+) -> list[models.Product]:
+    """Return live products sorted by effective price ascending. Optionally capped at max_price."""
+    from sqlalchemy import case, func  # noqa: PLC0415
+    effective_price = case(
+        (models.Product.discount_price.isnot(None), models.Product.discount_price),
+        else_=models.Product.price,
+    )
+    q = (
+        db.query(models.Product)
+        .filter(
+            models.Product.page_id == page_id,
+            models.Product.review_status == "live",
+        )
+    )
+    if max_price is not None:
+        q = q.filter(effective_price <= max_price)
+    return q.order_by(effective_price.asc()).limit(limit).all()
+
+
 def list_distinct_categories_for_page(
     db: Session, page_id: uuid.UUID
 ) -> list[str | None]:

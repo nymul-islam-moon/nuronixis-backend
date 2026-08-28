@@ -54,6 +54,36 @@ def _collect_urls(message: dict) -> list[str]:
             _add(payload.get("url"))
     return out
 
+# Customer complaint patterns — detects frustration / negative feedback so the
+# bot can acknowledge before doing anything else. Intentionally broad: a few
+# false positives that get an apology are far less harmful than ignoring a
+# real complaint.
+_COMPLAINT_RE = re.compile(
+    r"("
+    # English
+    r"\bwhy\s+(?:didn[''t]t?|don[''t]t?|not|never|no)\b|"
+    r"\byou\s+should\b|"
+    r"\byou\s+(?:didn[''t]t?|don[''t]t?|never|forgot|missed)\b|"
+    r"\bthis\s+is\s+(?:bad|wrong|terrible|awful|annoying)\b|"
+    r"\bnot\s+(?:good|right|ok|okay|acceptable|helpful)\b|"
+    r"\bwasted\s+(?:my\s+)?time\b|"
+    r"\bpoor\s+service\b|"
+    # Banglish
+    r"\bkeno\s+(?:deni|dilena|janano|boloni|bolena)\b|"
+    r"\bjanano\s+uchit\b|"
+    r"\bkhub\s+kharap\b|"
+    r"\bthik\s+na\b|"
+    # Bangla (Bengali script)
+    r"কেন\s+(?:দিলে?না?|জানালে?না?|বললে?না?)|"
+    r"জানানো\s+উচিত|"
+    r"দেওয়া\s+উচিত|"
+    r"খুব\s+খারাপ|"
+    r"ঠিক\s+না|"
+    r"সার্ভিস\s+ভালো\s+না"
+    r")",
+    re.IGNORECASE,
+)
+
 # Customer-facing order code — 11 numeric digits. Every candidate that matches
 # this regex is Luhn-validated before we touch the DB (see order_code.py).
 _ORDER_CODE_RE = re.compile(r"\b(\d{11})\b")
@@ -903,6 +933,18 @@ async def process_messaging_event(event: dict, page_id: str):
                 await send_text_message(sender_psid, reply, page_id, access_token)
                 return
 
+            # Gap 7: complaint detection — acknowledge before doing anything else.
+            # Runs on raw text so sentiment words aren't stripped by the rewriter.
+            if _COMPLAINT_RE.search(text or ""):
+                convo_log.set_path("intent:complaint")
+                reply = (
+                    "দুঃখিত! 🙏 আপনার অসুবিধার জন্য আমরা সত্যিই দুঃখিত।\n"
+                    "আমরা আরও ভালো সেবা দেওয়ার চেষ্টা করব। আপনার কোনো প্রশ্ন বা সমস্যা থাকলে বলুন — সাহায্য করতে পারলে খুশি হব। 😊"
+                )
+                print(f"[REPLY] to={sender_psid} query={text!r} intent=complaint reply={reply!r}", flush=True)
+                await send_text_message(sender_psid, reply, page_id, access_token)
+                return
+
             intent_result = await intent.classify_intent(db, text_for_search)
             convo_log.set_path(f"intent:{intent_result['intent']}")
 
@@ -990,6 +1032,8 @@ async def process_messaging_event(event: dict, page_id: str):
                 methods = biz.get("accepted_payment_methods") or []
                 delivery_charge_raw = biz.get("delivery_charge_default")
                 delivery_charge = Decimal(str(delivery_charge_raw)) if delivery_charge_raw is not None else Decimal("0")
+                # Gap 13: if area overrides exist, flag that the final charge may differ
+                _has_area_overrides = bool(biz.get("delivery_area_overrides"))
 
                 # Resolve the product the customer is ordering from the session's
                 # last_search_results (first item). Quantity comes from the LLM
@@ -1031,17 +1075,21 @@ async def process_messaging_event(event: dict, page_id: str):
                         summary_lines.append("")
 
                     product_total = unit_price * qty
+                    _delivery_label = (
+                        f"৳{format_currency(delivery_charge)} (এলাকাভেদে পরিবর্তন হতে পারে)"
+                        if _has_area_overrides else f"৳{format_currency(delivery_charge)}"
+                    )
                     if cod_on:
                         advance_amount = delivery_charge
                         payable_line = (
-                            f"💵 আগাম পরিশোধযোগ্য (ডেলিভারি চার্জ): ৳{format_currency(advance_amount)}\n"
+                            f"💵 আগাম পরিশোধযোগ্য (ডেলিভারি চার্জ): {_delivery_label}\n"
                             f"বাকিটা ({format_currency(product_total)} টাকা) পণ্য হাতে পেয়ে পরিশোধ করবেন।"
                         )
                     else:
                         advance_amount = product_total + delivery_charge
                         payable_line = (
                             f"💵 আগাম পরিশোধযোগ্য মোট: ৳{format_currency(advance_amount)}\n"
-                            f"(পণ্য ৳{format_currency(product_total)} + ডেলিভারি ৳{format_currency(delivery_charge)})\n"
+                            f"(পণ্য ৳{format_currency(product_total)} + ডেলিভারি {_delivery_label})\n"
                             f"এই পেজে ক্যাশ-অন-ডেলিভারি চালু নেই — সম্পূর্ণ টাকা আগাম পাঠাতে হবে।"
                         )
 
@@ -1143,53 +1191,94 @@ async def process_messaging_event(event: dict, page_id: str):
                     intent.set_last_search_results(db, sender_psid, page.id, result["results"])
 
                 else:  # tier == "none"
-                    # When a budget filter was active and returned nothing, check if the
-                    # product EXISTS outside the budget — then we can say "we have it but
-                    # not within your budget" instead of a generic "not found".
-                    budget_fallback_result = None
-                    if has_budget:
-                        budget_fallback_result = await search.search_products(
-                            db, page.id, search_query, category=target_category, limit=5
-                        )
-
-                    if has_budget and budget_fallback_result and budget_fallback_result["tier"] != "none":
-                        # Product exists but not within budget — show what IS available
-                        bl = _budget_label()
-                        out_names = "\n".join(
-                            f"- {p['product_name']} ({_price_line(p)})"
-                            for p in budget_fallback_result["results"]
-                        )
-                        reply = _t(
-                            lang,
-                            f"দুঃখিত, {bl} কোনো পণ্য পাওয়া যাচ্ছে না। তবে আমাদের কাছে আছে:\n{out_names}\n\nবাজেট একটু বাড়ালে হয়তো হবে? 😊",
-                            f"Sorry, nothing found {bl}. But we do have:\n{out_names}\n\nWould a slightly higher budget work? 😊",
-                        )
-                        intent.set_last_search_results(db, sender_psid, page.id, budget_fallback_result["results"])
-                        convo_log.set_path(f"intent:product_search:tier=none:budget_exceeded")
-                    else:
-                        # No products at all — try category upsell then catalog summary
-                        category_items = []
-                        if target_category:
-                            category_items = product_service.list_products_by_category(
-                                db, page.id, target_category, limit=6
+                    # Gap 4: budget-only query — customer asked for products within a
+                    # price range without naming a specific product. Surface cheapest
+                    # options from the full catalog instead of "not found".
+                    _is_budget_only = has_budget and not search_query.strip()
+                    if _is_budget_only:
+                        _cheap = product_repo.find_cheapest_for_page(db, page.id, max_price=max_price, limit=5)
+                        if _cheap:
+                            bl = _budget_label()
+                            _cheap_lines = "\n".join(
+                                f"- {p.product_name} (৳{format_currency(p.discount_price if p.discount_price else p.price)})"
+                                + (" 🎉" if p.discount_price else "")
+                                for p in _cheap
                             )
-
-                        if category_items:
-                            lines = "\n".join(
-                                f"- {p.product_name} (৳{format_currency(p.discount_price if p.discount_price else p.price)})" + (" 🎉" if p.discount_price else "") for p in category_items
+                            reply = _t(
+                                lang,
+                                f"{bl} আমাদের কাছে এগুলো পাওয়া যাচ্ছে:\n{_cheap_lines}\n\nকোনটা নেবেন?",
+                                f"Here's what we have {bl}:\n{_cheap_lines}\n\nWhich one would you like?",
                             )
-                            reply = (
-                                f"ঠিক এই পণ্যটি আমাদের কাছে নেই, তবে {target_category} ক্যাটাগরিতে আমাদের কাছে আছে:\n"
-                                f"{lines}\n\nএর মধ্যে কিছু আপনার কাজে আসবে?"
-                            )
-                            convo_log.set_path(f"intent:product_search:tier=none:cat_upsell={target_category}")
+                            _cheap_dicts = [
+                                {"id": str(p.id), "product_name": p.product_name,
+                                 "price": float(p.price),
+                                 "discount_price": float(p.discount_price) if p.discount_price else None,
+                                 "post_link": p.post_link}
+                                for p in _cheap
+                            ]
+                            intent.set_last_search_results(db, sender_psid, page.id, _cheap_dicts)
+                            convo_log.set_path(f"intent:product_search:tier=none:budget_catalog_dump")
                         else:
-                            catalog_summary = _get_catalog_summary(db, page.id)
-                            reply = (
-                                f"এই মুহূর্তে ঠিক এই পণ্যটি আমাদের কাছে নেই, তবে দুঃখিত হবেন না! 😊\n\n"
-                                f"{catalog_summary}\n\n"
-                                f"এর মধ্যে থেকে কিছু খুঁজছেন কি, বলুন সাহায্য করি!"
+                            bl = _budget_label()
+                            # Show the cheapest item we DO have so the customer has a reference
+                            _any_cheap = product_repo.find_cheapest_for_page(db, page.id, limit=1)
+                            if _any_cheap:
+                                _p = _any_cheap[0]
+                                _ep = _p.discount_price or _p.price
+                                reply = _t(
+                                    lang,
+                                    f"দুঃখিত, {bl} কোনো পণ্য নেই। আমাদের সবচেয়ে সাশ্রয়ী পণ্য: {_p.product_name} — ৳{format_currency(_ep)}। বাজেট একটু বাড়ালে হয়তো হবে? 😊",
+                                    f"Sorry, nothing within {bl}. Our cheapest item is {_p.product_name} at ৳{format_currency(_ep)}. Would a slightly higher budget work? 😊",
+                                )
+                            else:
+                                reply = _t(lang, "এই মুহূর্তে কোনো পণ্য পাওয়া যাচ্ছে না। 😊", "No products available right now. 😊")
+                            convo_log.set_path(f"intent:product_search:tier=none:budget_none")
+                    else:
+                        # Named-product miss — check if product exists outside budget first
+                        budget_fallback_result = None
+                        if has_budget:
+                            budget_fallback_result = await search.search_products(
+                                db, page.id, search_query, category=target_category, limit=5
                             )
+
+                        if has_budget and budget_fallback_result and budget_fallback_result["tier"] != "none":
+                            # Product exists but not within budget — show what IS available
+                            bl = _budget_label()
+                            out_names = "\n".join(
+                                f"- {p['product_name']} ({_price_line(p)})"
+                                for p in budget_fallback_result["results"]
+                            )
+                            reply = _t(
+                                lang,
+                                f"দুঃখিত, {bl} কোনো পণ্য পাওয়া যাচ্ছে না। তবে আমাদের কাছে আছে:\n{out_names}\n\nবাজেট একটু বাড়ালে হয়তো হবে? 😊",
+                                f"Sorry, nothing found {bl}. But we do have:\n{out_names}\n\nWould a slightly higher budget work? 😊",
+                            )
+                            intent.set_last_search_results(db, sender_psid, page.id, budget_fallback_result["results"])
+                            convo_log.set_path(f"intent:product_search:tier=none:budget_exceeded")
+                        else:
+                            # No products at all — try category upsell then catalog summary
+                            category_items = []
+                            if target_category:
+                                category_items = product_service.list_products_by_category(
+                                    db, page.id, target_category, limit=6
+                                )
+
+                            if category_items:
+                                lines = "\n".join(
+                                    f"- {p.product_name} (৳{format_currency(p.discount_price if p.discount_price else p.price)})" + (" 🎉" if p.discount_price else "") for p in category_items
+                                )
+                                reply = (
+                                    f"ঠিক এই পণ্যটি আমাদের কাছে নেই, তবে {target_category} ক্যাটাগরিতে আমাদের কাছে আছে:\n"
+                                    f"{lines}\n\nএর মধ্যে কিছু আপনার কাজে আসবে?"
+                                )
+                                convo_log.set_path(f"intent:product_search:tier=none:cat_upsell={target_category}")
+                            else:
+                                catalog_summary = _get_catalog_summary(db, page.id)
+                                reply = (
+                                    f"এই মুহূর্তে এই পণ্যটি আমাদের কাছে নেই, তবে দুঃখিত হবেন না! 😊\n\n"
+                                    f"{catalog_summary}\n\n"
+                                    f"এর মধ্যে থেকে কিছু খুঁজছেন কি, বলুন সাহায্য করি!"
+                                )
 
             print(f"[REPLY] to={sender_psid} query={text!r} intent={intent_result['intent']} reply={reply!r}", flush=True)
             await send_text_message(sender_psid, reply, page_id, access_token)
