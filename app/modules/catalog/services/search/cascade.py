@@ -122,11 +122,16 @@ def _score_keyword_match(product: models.Product, words: list[str]) -> float:
     query is a specific product name."""
     name_cat = " ".join(filter(None, [product.product_name, product.category])).lower()
     semantic = (product.semantic_text or "").lower()
+    # Gap 5 — also score against Bangla name fields so Bengali queries rank
+    # correctly when the product was found via enriched_metadata.
+    em = product.enriched_metadata or {}
+    name_bn = (em.get("name_bn") or "").lower()
+    bangla_terms = (em.get("bangla_search_terms") or "").lower()
     name_hits = 0
     sem_hits = 0
     for w in words:
         boundary = re.compile(r'(?<![a-z])' + re.escape(w) + r'(?![a-z])')
-        if boundary.search(name_cat):
+        if boundary.search(name_cat) or w in name_bn or w in bangla_terms:
             name_hits += 1
         elif w in semantic:
             sem_hits += 1

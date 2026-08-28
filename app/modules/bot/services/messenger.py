@@ -1120,8 +1120,21 @@ async def process_messaging_event(event: dict, page_id: str):
                 min_price = price_constraints["min_price"]
                 max_price = price_constraints["max_price"]
                 has_budget = min_price is not None or max_price is not None
+
+                # Gap 12 — if the message doesn't carry a budget, fall back to the
+                # session-remembered budget from a previous turn. If a new budget IS
+                # present, save it (overwriting any previous one).
                 if has_budget:
+                    intent.save_session_budget(db, sender_psid, page.id, min_price, max_price)
                     print(f"[PRICE FILTER] min={min_price} max={max_price} query={text!r}", flush=True)
+                else:
+                    _remembered = intent.get_session_budget(db, sender_psid, page.id)
+                    if _remembered:
+                        min_price = _remembered.get("min_price")
+                        max_price = _remembered.get("max_price")
+                        has_budget = min_price is not None or max_price is not None
+                        if has_budget:
+                            print(f"[PRICE FILTER] (from session) min={min_price} max={max_price} query={text!r}", flush=True)
 
                 # Use pre-loaded search results if available (from Stage 1.5b), otherwise search
                 if "search_results" in intent_result and intent_result["search_results"] and not has_budget:
@@ -1182,10 +1195,13 @@ async def process_messaging_event(event: dict, page_id: str):
 
                 elif result["tier"] == "similar":
                     p = result["results"][0]
+                    # Gap 6 — "similar" means close match found, not that the product is
+                    # unavailable. Old template "এই মুহূর্তে ঠিক এটি নেই" was factually wrong
+                    # when the product IS in stock (e.g. "পেঁয়াজ" → "Onion / Deshi Piyaj").
                     header = _t(
                         lang,
-                        "এই মুহূর্তে ঠিক এটি নেই, তবে এটা আপনার পছন্দ হতে পারে:",
-                        "We don't have that exact item, but you might like this:",
+                        "এটা কি খুঁজছেন? 🔍",
+                        "Is this what you're looking for? 🔍",
                     )
                     reply = _build_product_reply(p, header, lang)
                     intent.set_last_search_results(db, sender_psid, page.id, result["results"])
