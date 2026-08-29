@@ -88,36 +88,6 @@ def _clear_cart(db, session_row) -> None:
         db.rollback()
 
 
-# Customer complaint patterns — detects frustration / negative feedback so the
-# bot can acknowledge before doing anything else. Intentionally broad: a few
-# false positives that get an apology are far less harmful than ignoring a
-# real complaint.
-_COMPLAINT_RE = re.compile(
-    r"("
-    # English
-    r"\bwhy\s+(?:didn[''t]t?|don[''t]t?|not|never|no)\b|"
-    r"\byou\s+should\b|"
-    r"\byou\s+(?:didn[''t]t?|don[''t]t?|never|forgot|missed)\b|"
-    r"\bthis\s+is\s+(?:bad|wrong|terrible|awful|annoying)\b|"
-    r"\bnot\s+(?:good|right|ok|okay|acceptable|helpful)\b|"
-    r"\bwasted\s+(?:my\s+)?time\b|"
-    r"\bpoor\s+service\b|"
-    # Banglish
-    r"\bkeno\s+(?:deni|dilena|janano|boloni|bolena)\b|"
-    r"\bjanano\s+uchit\b|"
-    r"\bkhub\s+kharap\b|"
-    r"\bthik\s+na\b|"
-    # Bangla (Bengali script)
-    r"কেন\s+(?:দিলে?না?|জানালে?না?|বললে?না?)|"
-    r"জানানো\s+উচিত|"
-    r"দেওয়া\s+উচিত|"
-    r"খুব\s+খারাপ|"
-    r"ঠিক\s+না|"
-    r"সার্ভিস\s+ভালো\s+না"
-    r")",
-    re.IGNORECASE,
-)
-
 # Customer-facing order code — 11 numeric digits. Every candidate that matches
 # this regex is Luhn-validated before we touch the DB (see order_code.py).
 _ORDER_CODE_RE = re.compile(r"\b(\d{11})\b")
@@ -1149,18 +1119,6 @@ async def process_messaging_event(event: dict, page_id: str):
                 await send_text_message(sender_psid, reply, page_id, access_token)
                 return
 
-            # Gap 7: complaint detection — acknowledge before doing anything else.
-            # Runs on raw text so sentiment words aren't stripped by the rewriter.
-            if _COMPLAINT_RE.search(text or ""):
-                convo_log.set_path("intent:complaint")
-                reply = (
-                    "দুঃখিত! 🙏 আপনার অসুবিধার জন্য আমরা সত্যিই দুঃখিত।\n"
-                    "আমরা আরও ভালো সেবা দেওয়ার চেষ্টা করব। আপনার কোনো প্রশ্ন বা সমস্যা থাকলে বলুন — সাহায্য করতে পারলে খুশি হব। 😊"
-                )
-                print(f"[REPLY] to={sender_psid} query={text!r} intent=complaint reply={reply!r}", flush=True)
-                await send_text_message(sender_psid, reply, page_id, access_token)
-                return
-
             _recent_turns = list(session_row.recent_turns or []) if session_row else []
             intent_result = await intent.classify_intent(db, text_for_search, recent_turns=_recent_turns)
             convo_log.set_path(f"intent:{intent_result['intent']}")
@@ -1215,6 +1173,13 @@ async def process_messaging_event(event: dict, page_id: str):
 
             elif intent_result["intent"] == "off_topic":
                 reply = intent_result.get("cached_reply") or "আমরা মূলত পণ্য বিক্রি নিয়ে সাহায্য করি! কিছু খুঁজছেন কি?"
+
+            elif intent_result["intent"] == "complaint":
+                reply = (
+                    intent_result.get("cached_reply")
+                    or "দুঃখিত! 🙏 আপনার অসুবিধার জন্য আমরা সত্যিই দুঃখিত।\n"
+                    "আমরা আরও ভালো সেবা দেওয়ার চেষ্টা করব। কোনো প্রশ্ন বা সমস্যা থাকলে বলুন — সাহায্য করতে পারলে খুশি হব। 😊"
+                )
 
             elif intent_result["intent"] == "unrecognized":
                 catalog_summary = _get_catalog_summary(db, page.id)
