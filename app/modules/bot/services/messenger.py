@@ -866,34 +866,6 @@ async def process_messaging_event(event: dict, page_id: str):
                 await send_text_message(sender_psid, reply, page_id, access_token)
                 return
 
-            # Fix 6 — Re-display previous search results if customer asks for them.
-            _PREV_LIST_PATTERNS = re.compile(
-                r"আগের\s*(?:লিস্ট|তালিকা|পণ্য)|"
-                r"previous\s+(?:list|results?|products?)|"
-                r"show\s+(?:again|those|the\s+list)|"
-                r"আবার\s+দেখান|"
-                r"আগের\s+গুলো",
-                re.IGNORECASE,
-            )
-            if _PREV_LIST_PATTERNS.search(text or ""):
-                _prev_row = conversation_session_repo.get_for_psid(db, sender_psid, page.id)
-                _prev_results = _session_last_products(_prev_row)
-                if _prev_results:
-                    session_info = intent.get_or_update_session(db, sender_psid, page.id, "product_search")
-                    lang = session_info.get("preferred_language")
-                    if len(_prev_results) == 1:
-                        p = _prev_results[0]
-                        reply = _build_product_reply(p, "আগে দেখানো পণ্য 🔁", lang)
-                    else:
-                        names = "\n".join(
-                            f"- {p['product_name']} ({_price_line(p)})" + (f"\n  🔗 {p['post_link']}" if p.get("post_link") else "")
-                            for p in _prev_results
-                        )
-                        reply = f"আগে দেখানো পণ্যগুলো 🔁\n{names}\n\nকোনটা নেবেন?"
-                    print(f"[REPLY] to={sender_psid} query={text!r} intent=prev_results_redisplay reply={reply!r}", flush=True)
-                    await send_text_message(sender_psid, reply, page_id, access_token)
-                    return
-
             # "Add Wishlist" — add the last shown product to the session cart.
             # No payment form; the customer can keep browsing and accumulate items.
             if _WISHLIST_ADD_RE.search(text or ""):
@@ -1180,6 +1152,20 @@ async def process_messaging_event(event: dict, page_id: str):
                     or "দুঃখিত! 🙏 আপনার অসুবিধার জন্য আমরা সত্যিই দুঃখিত।\n"
                     "আমরা আরও ভালো সেবা দেওয়ার চেষ্টা করব। কোনো প্রশ্ন বা সমস্যা থাকলে বলুন — সাহায্য করতে পারলে খুশি হব। 😊"
                 )
+
+            elif intent_result["intent"] == "show_previous":
+                _sp_row = conversation_session_repo.get_for_psid(db, sender_psid, page.id)
+                _sp_results = _session_last_products(_sp_row)
+                if not _sp_results:
+                    reply = "আগে কোনো পণ্য দেখানো হয়নি। কী খুঁজছেন বলুন! 😊"
+                elif len(_sp_results) == 1:
+                    reply = _build_product_reply(_sp_results[0], "আগে দেখানো পণ্য 🔁", lang)
+                else:
+                    names = "\n".join(
+                        f"- {p['product_name']} ({_price_line(p)})" + (f"\n  🔗 {p['post_link']}" if p.get("post_link") else "")
+                        for p in _sp_results
+                    )
+                    reply = f"আগে দেখানো পণ্যগুলো 🔁\n{names}"
 
             elif intent_result["intent"] == "unrecognized":
                 catalog_summary = _get_catalog_summary(db, page.id)
