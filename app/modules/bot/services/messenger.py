@@ -199,42 +199,30 @@ from app.modules.pages.services.business_types import build_description
 GATED_REPLY_BN = "দুঃখিত, এই মুহূর্তে আমরা আপনার বার্তার উত্তর দিতে পারছি না। শীঘ্রই আবার চেষ্টা করুন।"
 
 
-# Category anchors — each group is one concept expressed across English, Bangla,
-# and Banglish. If any variant appears in the query, we look for a customer
-# category matching any variant from the SAME group. Stops "baby dress" from
-# bleeding into "Women's Floral Print Summer Maxi Dress".
-_CATEGORY_ANCHOR_GROUPS = [
-    ["baby", "infant", "শিশু", "বেবি"],
-    ["kid", "kids", "children", "child", "বাচ্চা"],
-    ["women", "woman", "ladies", "female", "মহিলা", "মেয়ে"],
-    ["men", "man", "male", "gents", "পুরুষ", "ছেলে"],
-    ["grocery", "food", "গ্রোসারি", "খাবার", "খাদ্য"],
-    ["beauty", "cosmetic", "skincare", "সৌন্দর্য"],
-    ["computer", "pc", "laptop", "কম্পিউটার", "ল্যাপটপ"],
-    ["clothing", "clothes", "dress", "shirt", "পোশাক", "কাপড়"],
-]
-
-
 def _detect_target_category(db, page_id, query_text: str) -> str | None:
-    """If the query contains an anchor from a concept group AND exactly one of
-    the page's categories matches any variant in the SAME group, return that
-    category name. Multiple/zero matches → None (don't guess)."""
+    """Match the query against the page's actual category names from the DB.
+    Returns a category only when exactly one category matches — multiple or
+    zero matches both return None so we never guess wrong."""
     if not query_text:
         return None
-    q_low = query_text.lower()
-    hit_group: list[str] | None = None
-    for group in _CATEGORY_ANCHOR_GROUPS:
-        if any(v in q_low for v in group):
-            hit_group = group
-            break
-    if hit_group is None:
-        return None
     categories = product_service.list_distinct_categories_for_page(db, page_id)
+    if not categories:
+        return None
+
+    q_low = query_text.lower()
+    q_words = {w for w in re.sub(r"[^\w\s]", " ", q_low).split() if len(w) >= 3}
+
     matches = set()
     for cat in categories:
-        cat_low = (cat or "").lower()
-        if any(v in cat_low for v in hit_group):
+        if not cat:
+            continue
+        cat_low = cat.lower()
+        cat_words = {w for w in re.sub(r"[^\w\s]", " ", cat_low).split() if len(w) >= 3}
+        # Hit if: a category word appears in the query OR the full category
+        # name is a substring of the query (handles multi-word categories).
+        if cat_words & q_words or cat_low in q_low:
             matches.add(cat)
+
     if len(matches) == 1:
         return next(iter(matches))
     return None
