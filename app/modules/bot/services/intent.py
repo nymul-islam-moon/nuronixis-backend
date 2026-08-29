@@ -64,7 +64,8 @@ CACHE_CLEANUP_AGE_DAYS = 90
 CACHE_CLEANUP_BATCH_SIZE = 500
 
 VALID_INTENTS = {"greeting", "identity_probe", "business_info", "catalog_overview", "off_topic", "product_search",
-                 "switch_to_english", "unrecognized", "order_intent", "cart_modify", "checkout_intent"}
+                 "switch_to_english", "unrecognized", "order_intent", "cart_modify", "checkout_intent",
+                 "complaint"}
 
 # Follow-up resolution word lists (Part 2) — plain grammatical/referential function words,
 # not product vocabulary, so a code-level check is appropriate here (like stopwords), unlike
@@ -142,6 +143,9 @@ these keys: intent, normalized_query, suggested_reply
   "কোন কোন প্রোডাক্ট আছে". Distinct from product_search (which asks for a SPECIFIC item type).
 - "off_topic": clearly unrelated to shopping/business (random philosophical questions, spam, abuse) — still
   gets a polite generic deflection, never blocked/ignored.
+- "complaint": the customer is expressing frustration, dissatisfaction, or a negative experience — e.g.
+  "why didn't you deliver?", "this is wrong", "keno dilena", "khub kharap service", "আপনারা দেননি কেন",
+  "সার্ভিস খারাপ". Use this instead of off_topic when the customer is clearly upset about the shop/service.
 - "product_search": anything expressing a want/need for an item, in any phrasing, in Bangla/English/Banglish
   — i.e. the customer is still BROWSING/asking whether you have something. INCLUDES: bare product names
   ("Rice", "Chocolate Chip Cookies", "ডালিম"), product names with descriptors ("basmati rice", "organically
@@ -181,14 +185,15 @@ filler words and question phrasing stripped, kept in whichever language the user
 "do you have any rice or are you selling rice?" -> "rice"; "মিনিকেট চাল আছে?" -> "মিনিকেট চাল". Omit/null
 for other intents.
 
-suggested_reply: ONLY when intent is "greeting", "identity_probe", "business_info", or "off_topic" — a
-short, warm, generic reply in Bangla suitable as a Facebook auto-reply. Tone rules:
+suggested_reply: ONLY when intent is "greeting", "identity_probe", "business_info", "off_topic", or
+"complaint" — a short, warm, generic reply in Bangla suitable as a Facebook auto-reply. Tone rules:
   - greeting: a soft prompt like "আজ কী খুঁজছেন?"
   - identity_probe: ALWAYS deflect and redirect toward shopping — NEVER confirm ("yes, I'm a bot/AI") and
     NEVER falsely deny ("no, I'm human"). Always something like "আমরা সবসময় আপনার সেবায় আছি! আজ কী
     খুঁজছেন বলুন?"
   - business_info: a short generic placeholder since the real description is filled in separately
   - off_topic: a polite redirect toward shopping, never hostile
+  - complaint: a sincere short apology acknowledging the frustration, then redirect to helping
 Omit/null for product_search, catalog_overview, order_intent, cart_modify, checkout_intent, and unrecognized (the caller builds those replies itself).
 
 quantity: ONLY when intent is "order_intent" — an integer (at least 1, usually extracted from the message).
@@ -392,7 +397,7 @@ async def classify_intent(db, text: str, recent_turns: list | None = None) -> di
             except IntegrityError:
                 db.rollback()
                 print(f"[INTENT] UnrecognizedQuery insert skipped — query_text already exists (concurrent write): '{normalized}'", flush=True)
-    elif intent not in ("product_search", "order_intent", "cart_modify", "checkout_intent"):
+    elif intent not in ("product_search", "order_intent", "cart_modify", "checkout_intent", "complaint"):
         # order_intent, product_search, cart_modify, and checkout_intent are never cached: they depend on
         # THIS customer's session context (cart state, products shown, pending orders) — the cache is global,
         # so a cached hit for a different psid would be incorrect.
@@ -417,7 +422,7 @@ async def classify_intent(db, text: str, recent_turns: list | None = None) -> di
     result = {
         "intent": intent,
         "normalized_query": normalized_query,
-        "cached_reply": suggested_reply if intent not in ("product_search", "order_intent", "cart_modify", "checkout_intent", "unrecognized") else None,
+        "cached_reply": suggested_reply if intent not in ("product_search", "order_intent", "cart_modify", "checkout_intent", "unrecognized", "complaint") else None,
         "source": "llm",
     }
 
