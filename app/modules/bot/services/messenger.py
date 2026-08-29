@@ -92,41 +92,6 @@ def _clear_cart(db, session_row) -> None:
 # this regex is Luhn-validated before we touch the DB (see order_code.py).
 _ORDER_CODE_RE = re.compile(r"\b(\d{11})\b")
 
-# Keyword patterns that signal the customer is asking about the status of
-# an existing order (not trying to place a new one). Match is case-insensitive
-# on the raw incoming text so a rewritten English form still trips it too.
-# Kept intentionally narrow — every phrase pairs a status question with an
-# order reference, so "I want to order milk" (fresh purchase intent) never
-# false-positives.
-_ORDER_STATUS_INQUIRY_RE = re.compile(
-    r"("
-    # English
-    r"\border\s+status\b|"
-    r"\bmy\s+order\b|"
-    r"\btrack(?:ing)?\s+(?:my\s+)?order\b|"
-    r"\bcheck\s+(?:my\s+)?order\b|"
-    r"\border\s+confirm\w*\b|"
-    r"\border\s+update\b|"
-    # Banglish
-    r"\bamar\s+order\b|"
-    r"\border\s+ta\s+ki\b|"
-    r"\border\s+konfirm\b|"
-    r"\bconfirm\s+hoye\w*\b|"     # covers "confirm hoyeche" and typos like "hoyece"
-    r"\bkobe\s+pabo\b|"
-    r"\bkobe\s+ashbe\b|"
-    r"\bdelivery\s+kobe\b|"
-    # Bangla (Bengali script)
-    r"অর্ডার\s*(?:টা|টার)?\s*(?:কি|কী)|"
-    r"অর্ডার\s+হয়েছে|"
-    r"অর্ডার\s+কনফার্ম|"
-    r"অর্ডার\s+কোথায়|"
-    r"কনফার্ম\s+হয়েছে|"
-    r"কবে\s+পাব|"
-    r"কবে\s+আসবে"
-    r")",
-    re.IGNORECASE,
-)
-
 # Exact-phrase triggers — only these two strings open the wishlist/order paths.
 # No Bangla equivalents, no synonyms, no fuzzy matching. The customer reads the
 # copy-paste prompt under every product reply and sends the phrase verbatim.
@@ -1070,27 +1035,6 @@ async def process_messaging_event(event: dict, page_id: str):
                     await send_text_message(sender_psid, reply, page_id, access_token)
                     return
 
-            # Keyword-based order-status inquiry — customer asks about their
-            # order without giving an 11-digit code ("amar order ta ki
-            # confirm hoyeche?", "what is my order status?"). Runs on the
-            # raw text (not text_for_search) because the rewriter could
-            # strip the status-question tone; the regex covers all three
-            # languages we support.
-            if _ORDER_STATUS_INQUIRY_RE.search(text or ""):
-                _recent = orders_repo.find_recent_by_psid(db, page.id, sender_psid)
-                if _recent is not None:
-                    convo_log.set_path("intent:order_status_inquiry")
-                    reply = _format_order_status_reply(_recent) + "\n\nআর কিছু সাহায্য করতে পারি? 😊"
-                else:
-                    convo_log.set_path("intent:order_status_inquiry:none")
-                    reply = (
-                        "আপনার কোনো সাম্প্রতিক অর্ডার আমাদের কাছে খুঁজে পাচ্ছি না। 🙏\n"
-                        "অর্ডার নম্বরটি (১১-সংখ্যার) পাঠালে আমরা তথ্য দিতে পারি।"
-                    )
-                print(f"[REPLY] to={sender_psid} query={text!r} intent=order_status_inquiry reply={reply!r}", flush=True)
-                await send_text_message(sender_psid, reply, page_id, access_token)
-                return
-
             _recent_turns = list(session_row.recent_turns or []) if session_row else []
             intent_result = await intent.classify_intent(db, text_for_search, recent_turns=_recent_turns)
             convo_log.set_path(f"intent:{intent_result['intent']}")
@@ -1152,6 +1096,16 @@ async def process_messaging_event(event: dict, page_id: str):
                     or "দুঃখিত! 🙏 আপনার অসুবিধার জন্য আমরা সত্যিই দুঃখিত।\n"
                     "আমরা আরও ভালো সেবা দেওয়ার চেষ্টা করব। কোনো প্রশ্ন বা সমস্যা থাকলে বলুন — সাহায্য করতে পারলে খুশি হব। 😊"
                 )
+
+            elif intent_result["intent"] == "order_status_inquiry":
+                _os_recent = orders_repo.find_recent_by_psid(db, page.id, sender_psid)
+                if _os_recent is not None:
+                    reply = _format_order_status_reply(_os_recent) + "\n\nআর কিছু সাহায্য করতে পারি? 😊"
+                else:
+                    reply = (
+                        "আপনার কোনো সাম্প্রতিক অর্ডার আমাদের কাছে খুঁজে পাচ্ছি না। 🙏\n"
+                        "অর্ডার নম্বরটি (১১-সংখ্যার) পাঠালে আমরা তথ্য দিতে পারি।"
+                    )
 
             elif intent_result["intent"] == "show_previous":
                 _sp_row = conversation_session_repo.get_for_psid(db, sender_psid, page.id)
