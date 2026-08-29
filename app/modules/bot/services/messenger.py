@@ -157,6 +157,34 @@ _ORDER_STATUS_INQUIRY_RE = re.compile(
     re.IGNORECASE,
 )
 
+# "Add Wishlist" — customer saves last shown product to session cart without
+# triggering the payment form. Explicit keyword only; runs before LLM classification.
+_WISHLIST_ADD_RE = re.compile(
+    r"("
+    r"\badd\s+(?:to\s+)?wishlist\b|"
+    r"\bwishlist\s*(?:add|e\s*add|te\s*add|te\s*jog)\b|"
+    r"\bwishlist\b|"
+    r"উইশলিস্টে\s+(?:যোগ|রাখ|add)|"
+    r"উইশলিস্ট\s*(?:এ|তে)\s+(?:যোগ|রাখ)"
+    r")",
+    re.IGNORECASE,
+)
+
+# "Place Order" — the ONLY keyword that opens the payment/order form.
+_PLACE_ORDER_RE = re.compile(
+    r"("
+    r"\bplace\s+order\b|"
+    r"\border\s+place\b|"
+    r"\border\s+d[ei]b[oa]?\b|"
+    r"\border\s+korbo?\b|"
+    r"\border\s+dite?\s+chai\b|"
+    r"অর্ডার\s+দেব|"
+    r"অর্ডার\s+করব|"
+    r"এখন\s+অর্ডার\s+দ"
+    r")",
+    re.IGNORECASE,
+)
+
 # Bangla + English status labels the customer sees. Keys mirror Order.status.
 _ORDER_STATUS_LABELS_BN = {
     "draft": "খসড়া",
@@ -514,6 +542,47 @@ def _format_charge(value) -> str:
 
 def _session_last_products(session_row):
     return session_row.last_search_results if session_row and session_row.last_search_results else []
+
+
+def _format_wishlist_summary(cart: list[dict]) -> str:
+    """One line per cart item with price and qty; total appended when >1 item."""
+    lines = []
+    total = Decimal("0")
+    for item in cart:
+        price = Decimal(str(item.get("discount_price") or item.get("price") or 0))
+        qty = int(item.get("qty") or 1)
+        subtotal = price * qty
+        total += subtotal
+        line = f"• {item['product_name']} — ৳{format_currency(price)}"
+        if qty > 1:
+            line += f" × {qty} = ৳{format_currency(subtotal)}"
+        lines.append(line)
+    summary = "\n".join(lines)
+    if len(cart) > 1:
+        summary += f"\n\nমোট: ৳{format_currency(total)}"
+    return summary
+
+
+def _cart_add_product(db, session_row, product: dict, qty: int = 1) -> list[dict]:
+    """Add a product to the session cart; increment qty if it already exists."""
+    cart = _get_cart(session_row)
+    existing_idx = next(
+        (i for i, c in enumerate(cart) if c.get("id") == product.get("id")), None
+    )
+    if existing_idx is not None:
+        cart[existing_idx]["qty"] = cart[existing_idx].get("qty", 1) + qty
+    else:
+        cart.append({
+            "id": product.get("id"),
+            "product_name": product.get("product_name"),
+            "price": product.get("price"),
+            "discount_price": product.get("discount_price"),
+            "qty": qty,
+            "post_link": product.get("post_link"),
+            "category": product.get("category"),
+        })
+    _save_cart(db, session_row, cart)
+    return cart
 
 
 
@@ -889,6 +958,127 @@ async def process_messaging_event(event: dict, page_id: str):
                     await send_text_message(sender_psid, reply, page_id, access_token)
                     return
 
+            # "Add Wishlist" — add the last shown product to the session cart.
+            # No payment form; the customer can keep browsing and accumulate items.
+            if _WISHLIST_ADD_RE.search(text or ""):
+                convo_log.set_path("intent:wishlist_add")
+                _ws_row = conversation_session_repo.get_for_psid(db, sender_psid, page.id)
+                _ws_last = _session_last_products(_ws_row)
+                if not _ws_last:
+                    reply = "প্রথমে পণ্য খুঁজুন, তারপর 'Add Wishlist' লিখলে সেটি উইশলিস্টে যাবে। 😊"
+                else:
+                    _to_add = _ws_last[0]
+                    _updated_cart = _cart_add_product(db, _ws_row, _to_add)
+                    _p_price = format_currency(_to_add.get("discount_price") or _to_add.get("price") or 0)
+                    reply = (
+                        f"✅ {_to_add['product_name']} (৳{_p_price}) উইশলিস্টে যোগ হয়েছে!\n\n"
+                        f"🛒 উইশলিস্ট ({len(_updated_cart)} টি পণ্য):\n"
+                        + _format_wishlist_summary(_updated_cart)
+                        + "\n\nআরও পণ্য খুঁজুন, বা 'Place Order' লিখে অর্ডার দিন।"
+                    )
+                print(f"[REPLY] to={sender_psid} query={text!r} intent=wishlist_add reply={reply!r}", flush=True)
+                await send_text_message(sender_psid, reply, page_id, access_token)
+                return
+
+            # "Place Order" — the only explicit trigger for the payment/order form.
+            if _PLACE_ORDER_RE.search(text or ""):
+                convo_log.set_path("intent:place_order")
+                _po_row = conversation_session_repo.get_for_psid(db, sender_psid, page.id)
+                _po_cart = _get_cart(_po_row)
+                _po_last = _session_last_products(_po_row)
+                if not _po_cart and not _po_last:
+                    reply = (
+                        "উইশলিস্টে কোনো পণ্য নেই। 😊\n"
+                        "প্রথমে পণ্য খুঁজুন, তারপর 'Add Wishlist' দিয়ে যোগ করুন।"
+                    )
+                    print(f"[REPLY] to={sender_psid} query={text!r} intent=place_order:empty reply={reply!r}", flush=True)
+                    await send_text_message(sender_psid, reply, page_id, access_token)
+                    return
+                # Build and send the payment form (same logic as checkout_intent below)
+                biz = _load_business_settings(db, page_id)
+                cod_on = bool(biz.get("cod_enabled"))
+                methods = biz.get("accepted_payment_methods") or []
+                delivery_charge_raw = biz.get("delivery_charge_default")
+                delivery_charge = Decimal(str(delivery_charge_raw)) if delivery_charge_raw is not None else Decimal("0")
+                _has_area_overrides = bool(biz.get("delivery_area_overrides"))
+                _pending = orders_repo.find_recent_by_psid(db, page.id, sender_psid)
+                _pending_reminder = ""
+                if _pending is not None and _pending.status == "awaiting_admin_review":
+                    _pending_reminder = (
+                        "⚠️ আপনার আগের একটি অর্ডার যাচাইয়ের অপেক্ষায়:\n"
+                        + _format_order_status_reply(_pending)
+                        + "\n\n---\n\n"
+                    )
+                if not methods:
+                    reply = _pending_reminder + (
+                        "ধন্যবাদ আগ্রহের জন্য! 🙏\n"
+                        "এই মুহূর্তে অর্ডার নেওয়ার ব্যবস্থা প্রস্তুত নেই। "
+                        "দয়া করে পেজে সরাসরি মেসেজ করুন।"
+                    )
+                else:
+                    method_lines = "\n".join(
+                        f"• {(m.get('method') or '').capitalize() or 'Method'}: {m.get('number') or 'নম্বর নেই'}"
+                        for m in methods if isinstance(m, dict)
+                    )
+                    summary_lines: list[str] = []
+                    product_total = Decimal("0")
+                    if _po_cart:
+                        summary_lines.append("🛒 আপনার উইশলিস্ট")
+                        for _ci in _po_cart:
+                            _ci_price = Decimal(str(_ci.get("discount_price") or _ci.get("price") or 0))
+                            _ci_qty = int(_ci.get("qty") or 1)
+                            _ci_subtotal = _ci_price * _ci_qty
+                            product_total += _ci_subtotal
+                            _ci_line = f"পণ্য: {_ci.get('product_name')} — ৳{format_currency(_ci_price)}"
+                            if _ci_qty > 1:
+                                _ci_line += f" × {_ci_qty} = ৳{format_currency(_ci_subtotal)}"
+                            summary_lines.append(_ci_line)
+                        summary_lines.append("")
+                    else:
+                        _p0 = _po_last[0]
+                        unit_price = Decimal(str(_p0.get("discount_price") or _p0.get("price") or 0))
+                        product_total = unit_price
+                        summary_lines.append("🛒 আপনার অর্ডার")
+                        summary_lines.append(f"পণ্য: {_p0.get('product_name')} — ৳{format_currency(unit_price)}")
+                        summary_lines.append("")
+                    _delivery_label = (
+                        f"৳{format_currency(delivery_charge)} (এলাকাভেদে পরিবর্তন হতে পারে)"
+                        if _has_area_overrides else f"৳{format_currency(delivery_charge)}"
+                    )
+                    _delivery_zones_text = ""
+                    if _has_area_overrides:
+                        _overrides = biz.get("delivery_area_overrides") or []
+                        _zone_lines = "\n".join(
+                            f"  • {ov.get('area', '?')}: ৳{format_currency(ov.get('charge', 0))}"
+                            for ov in _overrides if isinstance(ov, dict)
+                        )
+                        if _zone_lines:
+                            _delivery_zones_text = f"\n📍 ডেলিভারি চার্জ (এলাকাভেদে):\n{_zone_lines}\n"
+                    if cod_on:
+                        payable_line = (
+                            f"💵 আগাম পরিশোধযোগ্য (ডেলিভারি চার্জ): {_delivery_label}\n"
+                            f"বাকিটা ({format_currency(product_total)} টাকা) পণ্য হাতে পেয়ে পরিশোধ করবেন।"
+                        )
+                    else:
+                        advance_amount = product_total + delivery_charge
+                        payable_line = (
+                            f"💵 আগাম পরিশোধযোগ্য মোট: ৳{format_currency(advance_amount)}\n"
+                            f"(পণ্য ৳{format_currency(product_total)} + ডেলিভারি {_delivery_label})\n"
+                            f"এই পেজে ক্যাশ-অন-ডেলিভারি চালু নেই — সম্পূর্ণ টাকা আগাম পাঠাতে হবে।"
+                        )
+                    reply = (
+                        _pending_reminder
+                        + (("\n".join(summary_lines) + "\n") if summary_lines else "")
+                        + f"{payable_line}{_delivery_zones_text}\n\n"
+                        + "নিচের যেকোনো একটি নম্বরে পাঠান:\n"
+                        + f"{method_lines}\n\n"
+                        + "পেমেন্ট সম্পন্ন হলে নিচের ফরমটি হুবহু কপি করে পূরণ করে পাঠান:\n\n"
+                        + "Name: \nPhone: \nAddress: \nPayer Phone: \nTransaction ID: "
+                    )
+                print(f"[REPLY] to={sender_psid} query={text!r} intent=place_order reply={reply!r}", flush=True)
+                await send_text_message(sender_psid, reply, page_id, access_token)
+                return
+
             # Budget follow-up: customer replies with ONLY a price/budget after seeing products.
             # E.g. "my budget is 400 taka" or "400 taka" after seeing a product list.
             # Skip if the message has product keywords (e.g. "tea between 400 to 500") —
@@ -900,6 +1090,12 @@ async def process_messaging_event(event: dict, page_id: str):
                 "budget", "price", "range", "taka", "tk", "টাকা", "বাজেট",
                 "under", "below", "above", "over", "between", "around", "about",
                 "within", "theke", "to", "and", "er", "থেকে", "নিচে", "মধ্যে", "উপরে",
+                # Bangla/Banglish fillers+purchase verbs common in budget phrases
+                # e.g. "ami 200 taka r modde nibo" = pure budget filter, not order
+                "ami", "r", "modde", "modhye", "diye",
+                "nibo", "নিব", "নিবো", "নেব", "নেবো",
+                "kinbo", "কিনব", "কিনবো",
+                "chai", "চাই", "lagbe", "লাগবে",
             })
             _product_words = [
                 w for w in re.sub(r"[^\w\s]", " ", text.lower()).split()
@@ -931,6 +1127,12 @@ async def process_messaging_event(event: dict, page_id: str):
                             return f"৳{format_currency(_max_p)}-এর মধ্যে"
                         return f"৳{format_currency(_min_p)}-এর উপরে"
 
+                    _WL_HINT = (
+                        "\n\n💡 উইশলিস্টে যোগ করতে কপি করুন:\n"
+                        "Add Wishlist\n\n"
+                        "অর্ডার দিতে কপি করুন:\n"
+                        "Place Order"
+                    )
                     bl = _bl()
                     if _budget_result["tier"] in ("found", "choose", "similar"):
                         if _budget_result["tier"] == "choose":
@@ -938,11 +1140,11 @@ async def process_messaging_event(event: dict, page_id: str):
                                 f"- {p['product_name']} ({_price_line(p)})" + (f"\n  🔗 {p['post_link']}" if p.get("post_link") else "")
                                 for p in _budget_result["results"]
                             )
-                            reply = f"হ্যাঁ, {bl} আমাদের কাছে আছে! 😊\n{names}\n\nকোনটা নেবেন?"
+                            reply = f"হ্যাঁ, {bl} আমাদের কাছে আছে! 😊\n{names}\n\nকোনটা চান?" + _WL_HINT
                             intent.set_last_search_results(db, sender_psid, page.id, _budget_result["results"])
                         else:
                             p = _budget_result["results"][0]
-                            reply = _build_product_reply(p, f"{bl} পাওয়া গেছে ✅", lang)
+                            reply = _build_product_reply(p, f"{bl} পাওয়া গেছে ✅", lang) + _WL_HINT
                             intent.set_last_search_results(db, sender_psid, page.id, _budget_result["results"])
                     else:
                         reply = f"দুঃখিত, {bl} এই মুহূর্তে কোনো পণ্য পাওয়া যাচ্ছে না। বাজেট একটু বাড়ালে আরও অপশন দেখাতে পারব! 😊"
@@ -1066,18 +1268,44 @@ async def process_messaging_event(event: dict, page_id: str):
                         _new_p = _cm_result["results"][0]
                         intent.set_last_search_results(db, sender_psid, page.id, [_new_p])
                         reply = (
-                            f"ঠিক আছে! অর্ডার আপডেট করা হয়েছে। ✅\n"
+                            f"ঠিক আছে! উইশলিস্ট আপডেট করা হয়েছে। ✅\n"
                             f"পণ্য: {_new_p['product_name']} ({_price_line(_new_p)})\n\n"
-                            "অর্ডার দিতে চাইলে 'নিব' লিখুন।"
+                            "💡 উইশলিস্টে যোগ করতে কপি করুন:\nAdd Wishlist\n\n"
+                            "অর্ডার দিতে কপি করুন:\nPlace Order"
                         )
                     else:
                         reply = f"দুঃখিত, '{_product_ref}' পাওয়া যাচ্ছে না। অন্য পণ্যের নাম দিন।"
                 else:
                     reply = "কোন পণ্য পরিবর্তন করতে চান? পণ্যের নাম লিখুন।"
 
-            elif intent_result["intent"] in ("order_intent", "checkout_intent"):
-                # Soft pending-order reminder — show status as a prefix but
-                # still continue to the order form (doesn't hard-block).
+            elif intent_result["intent"] == "order_intent":
+                # "nibo"/"kinbo" and similar purchase signals → add to wishlist cart.
+                # The payment form is ONLY shown when the customer explicitly says
+                # "Place Order" (caught by _PLACE_ORDER_RE above) or "checkout_intent".
+                _oi_row = conversation_session_repo.get_for_psid(db, sender_psid, page.id)
+                _oi_last = _session_last_products(_oi_row)
+                if not _oi_last:
+                    reply = "কোনো পণ্য দেখানো হয়নি। প্রথমে পণ্য খুঁজুন, তারপর উইশলিস্টে যোগ করুন।"
+                else:
+                    _oi_product = _oi_last[0]
+                    try:
+                        _oi_qty = max(1, int(intent_result.get("quantity") or 1))
+                    except (TypeError, ValueError):
+                        _oi_qty = 1
+                    _oi_cart = _cart_add_product(db, _oi_row, _oi_product, _oi_qty)
+                    _oi_price = format_currency(_oi_product.get("discount_price") or _oi_product.get("price") or 0)
+                    reply = (
+                        f"✅ {_oi_product['product_name']} (৳{_oi_price}) উইশলিস্টে যোগ হয়েছে!\n\n"
+                        f"🛒 উইশলিস্ট ({len(_oi_cart)} টি পণ্য):\n"
+                        + _format_wishlist_summary(_oi_cart)
+                        + "\n\nআরও পণ্য খুঁজুন, বা 'Place Order' লিখে অর্ডার দিন।"
+                    )
+                print(f"[REPLY] to={sender_psid} query={text!r} intent=order_intent(wishlist_add) reply={reply!r}", flush=True)
+                await send_text_message(sender_psid, reply, page_id, access_token)
+                return
+
+            elif intent_result["intent"] == "checkout_intent":
+                # checkout_intent (e.g. "checkout korbo") → same as "Place Order".
                 _pending = orders_repo.find_recent_by_psid(db, page.id, sender_psid)
                 _pending_reminder = ""
                 if _pending is not None and _pending.status == "awaiting_admin_review":
@@ -1086,51 +1314,24 @@ async def process_messaging_event(event: dict, page_id: str):
                         + _format_order_status_reply(_pending)
                         + "\n\n---\n\n"
                     )
-
-                # Order confirmation flow. Two payment branches:
-                #   • COD enabled  → customer pays only the delivery charge in
-                #                    advance (product paid on delivery).
-                #   • COD disabled → customer pays product price + delivery
-                #                    charge = full amount in advance.
-                # Fallback ("contact the page") is only used when the merchant
-                # has no accepted_payment_methods configured at all.
                 biz = _load_business_settings(db, page_id)
                 cod_on = bool(biz.get("cod_enabled"))
                 methods = biz.get("accepted_payment_methods") or []
                 delivery_charge_raw = biz.get("delivery_charge_default")
                 delivery_charge = Decimal(str(delivery_charge_raw)) if delivery_charge_raw is not None else Decimal("0")
-                # Gap 13: if area overrides exist, flag that the final charge may differ
                 _has_area_overrides = bool(biz.get("delivery_area_overrides"))
-
-                # Resolve the product the customer is ordering from the session's
-                # last_search_results (first item). Quantity comes from the LLM
-                # when it can extract one; default to 1.
                 session_row = conversation_session_repo.get_for_psid(db, sender_psid, page.id)
                 last_products = _session_last_products(session_row)
-                product = last_products[0] if last_products else None
-                try:
-                    qty = int(intent_result.get("quantity") or 1)
-                    if qty < 1:
-                        qty = 1
-                except (TypeError, ValueError):
-                    qty = 1
+                _checkout_cart = _get_cart(session_row)
 
-                # Fix 3B — on order_intent, add the product to the cart first
-                if intent_result["intent"] == "order_intent":
-                    _fresh_row = conversation_session_repo.get_for_psid(db, sender_psid, page.id)
-                    _cart = _get_cart(_fresh_row)
-                    if product:
-                        _cart_item = {
-                            "id": product.get("id"),
-                            "product_name": product.get("product_name"),
-                            "price": product.get("price"),
-                            "discount_price": product.get("discount_price"),
-                            "qty": qty,
-                            "post_link": product.get("post_link"),
-                            "category": product.get("category"),
-                        }
-                        _cart.append(_cart_item)
-                        _save_cart(db, _fresh_row, _cart)
+                if not _checkout_cart and not last_products:
+                    reply = (
+                        "উইশলিস্টে কোনো পণ্য নেই। 😊\n"
+                        "প্রথমে পণ্য খুঁজুন, তারপর 'Add Wishlist' দিয়ে যোগ করুন।"
+                    )
+                    print(f"[REPLY] to={sender_psid} query={text!r} intent=checkout_intent:empty reply={reply!r}", flush=True)
+                    await send_text_message(sender_psid, reply, page_id, access_token)
+                    return
 
                 if not methods:
                     reply = _pending_reminder + (
@@ -1143,16 +1344,10 @@ async def process_messaging_event(event: dict, page_id: str):
                         f"• {(m.get('method') or '').capitalize() or 'Method'}: {m.get('number') or 'নম্বর নেই'}"
                         for m in methods if isinstance(m, dict)
                     )
-
-                    # Fix 3B — for checkout, use the full cart if available
-                    _checkout_row = conversation_session_repo.get_for_psid(db, sender_psid, page.id)
-                    _checkout_cart = _get_cart(_checkout_row)
-
                     summary_lines: list[str] = []
                     product_total = Decimal("0")
-                    unit_price = Decimal("0")
                     if _checkout_cart:
-                        summary_lines.append("🛒 আপনার কার্ট")
+                        summary_lines.append("🛒 আপনার উইশলিস্ট")
                         for _ci in _checkout_cart:
                             _ci_price = Decimal(str(_ci.get("discount_price") or _ci.get("price") or 0))
                             _ci_qty = int(_ci.get("qty") or 1)
@@ -1163,25 +1358,19 @@ async def process_messaging_event(event: dict, page_id: str):
                                 _ci_line += f" × {_ci_qty} = ৳{format_currency(_ci_subtotal)}"
                             summary_lines.append(_ci_line)
                         summary_lines.append("")
-                        unit_price = product_total  # used for advance_amount calc below
-                    elif product is not None:
-                        unit_price = Decimal(str(product.get("discount_price") or product.get("price") or 0))
-                        product_total = unit_price * qty
-                        summary_lines.append("🛒 আপনার অর্ডার সারসংক্ষেপ")
-                        summary_lines.append(f"পণ্য: {product.get('product_name')}")
-                        summary_lines.append(f"একক দাম: ৳{format_currency(unit_price)}")
-                        if qty > 1:
-                            summary_lines.append(f"পরিমাণ: {qty}")
-                            summary_lines.append(f"পণ্যের মোট: ৳{format_currency(product_total)}")
-                        if product.get("post_link"):
-                            summary_lines.append(f"🔗 পোস্ট: {product['post_link']}")
+                    else:
+                        _p0 = last_products[0]
+                        unit_price = Decimal(str(_p0.get("discount_price") or _p0.get("price") or 0))
+                        product_total = unit_price
+                        summary_lines.append("🛒 আপনার অর্ডার")
+                        summary_lines.append(f"পণ্য: {_p0.get('product_name')} — ৳{format_currency(unit_price)}")
+                        if _p0.get("post_link"):
+                            summary_lines.append(f"🔗 পোস্ট: {_p0['post_link']}")
                         summary_lines.append("")
-
                     _delivery_label = (
                         f"৳{format_currency(delivery_charge)} (এলাকাভেদে পরিবর্তন হতে পারে)"
                         if _has_area_overrides else f"৳{format_currency(delivery_charge)}"
                     )
-                    # Fix 7 — list delivery area overrides explicitly when present
                     _delivery_zones_text = ""
                     if _has_area_overrides:
                         _overrides = biz.get("delivery_area_overrides") or []
@@ -1192,7 +1381,6 @@ async def process_messaging_event(event: dict, page_id: str):
                         if _zone_lines:
                             _delivery_zones_text = f"\n📍 ডেলিভারি চার্জ (এলাকাভেদে):\n{_zone_lines}\n"
                     if cod_on:
-                        advance_amount = delivery_charge
                         payable_line = (
                             f"💵 আগাম পরিশোধযোগ্য (ডেলিভারি চার্জ): {_delivery_label}\n"
                             f"বাকিটা ({format_currency(product_total)} টাকা) পণ্য হাতে পেয়ে পরিশোধ করবেন।"
@@ -1204,7 +1392,6 @@ async def process_messaging_event(event: dict, page_id: str):
                             f"(পণ্য ৳{format_currency(product_total)} + ডেলিভারি {_delivery_label})\n"
                             f"এই পেজে ক্যাশ-অন-ডেলিভারি চালু নেই — সম্পূর্ণ টাকা আগাম পাঠাতে হবে।"
                         )
-
                     reply = (
                         _pending_reminder
                         + (("\n".join(summary_lines) + "\n") if summary_lines else "")
@@ -1212,13 +1399,9 @@ async def process_messaging_event(event: dict, page_id: str):
                         + "নিচের যেকোনো একটি নম্বরে পাঠান:\n"
                         + f"{method_lines}\n\n"
                         + "পেমেন্ট সম্পন্ন হলে নিচের ফরমটি হুবহু কপি করে পূরণ করে পাঠান:\n\n"
-                        + "Name: \n"
-                        + "Phone: \n"
-                        + "Address: \n"
-                        + "Payer Phone: \n"
-                        + "Transaction ID: "
+                        + "Name: \nPhone: \nAddress: \nPayer Phone: \nTransaction ID: "
                     )
-                print(f"[REPLY] to={sender_psid} query={text!r} intent={intent_result['intent']} cod={cod_on} reply={reply!r}", flush=True)
+                print(f"[REPLY] to={sender_psid} query={text!r} intent=checkout_intent cod={cod_on} reply={reply!r}", flush=True)
                 await send_text_message(sender_psid, reply, page_id, access_token)
                 return
 
@@ -1285,6 +1468,13 @@ async def process_messaging_event(event: dict, page_id: str):
                         return f"৳{format_currency(min_price)}-এর উপরে"
                     return ""
 
+                _WISHLIST_HINT = (
+                    "\n\n💡 উইশলিস্টে যোগ করতে কপি করুন:\n"
+                    "Add Wishlist\n\n"
+                    "অর্ডার দিতে কপি করুন:\n"
+                    "Place Order"
+                )
+
                 if result["tier"] == "choose":
                     names = "\n".join(
                         f"- {p['product_name']} ({_price_line(p)})" + (f"\n  🔗 {p['post_link']}" if p.get("post_link") else "")
@@ -1294,14 +1484,14 @@ async def process_messaging_event(event: dict, page_id: str):
                         bl = _budget_label()
                         reply = _t(
                             lang,
-                            f"হ্যাঁ, {bl} আমাদের কাছে আছে! 😊\n{names}\n\nকোনটা নেবেন?",
-                            f"Yes! Here's what we have {bl}:\n{names}\n\nWhich one would you like?",
+                            f"হ্যাঁ, {bl} আমাদের কাছে আছে! 😊\n{names}\n\nকোনটা চান?" + _WISHLIST_HINT,
+                            f"Yes! Here's what we have {bl}:\n{names}\n\nWhich one would you like?" + _WISHLIST_HINT,
                         )
                     else:
                         reply = _t(
                             lang,
-                            f"হ্যাঁ, আমাদের কাছে আছে! 😊 এই মুহূর্তে পাওয়া যাচ্ছে:\n{names}\n\nকোনটা চান, বা আপনার বাজেট বলুন?",
-                            f"Yes, we have it! 😊 Here's what's available:\n{names}\n\nWhich one would you like, or tell us your budget?",
+                            f"হ্যাঁ, আমাদের কাছে আছে! 😊 এই মুহূর্তে পাওয়া যাচ্ছে:\n{names}\n\nকোনটা চান, বা আপনার বাজেট বলুন?" + _WISHLIST_HINT,
+                            f"Yes, we have it! 😊 Here's what's available:\n{names}\n\nWhich one would you like, or tell us your budget?" + _WISHLIST_HINT,
                         )
                     intent.set_last_search_results(db, sender_psid, page.id, result["results"])
 
@@ -1312,7 +1502,7 @@ async def process_messaging_event(event: dict, page_id: str):
                         header = _t(lang, f"{bl} পাওয়া গেছে ✅", f"Found within {bl} ✅")
                     else:
                         header = _t(lang, "হ্যাঁ! আমরা এটি পেয়েছি ✅", "Yes! We have this ✅")
-                    reply = _build_product_reply(p, header, lang)
+                    reply = _build_product_reply(p, header, lang) + _WISHLIST_HINT
                     intent.set_last_search_results(db, sender_psid, page.id, result["results"])
 
                 elif result["tier"] == "similar":
@@ -1325,7 +1515,7 @@ async def process_messaging_event(event: dict, page_id: str):
                         "এটা কি খুঁজছেন? 🔍",
                         "Is this what you're looking for? 🔍",
                     )
-                    reply = _build_product_reply(p, header, lang)
+                    reply = _build_product_reply(p, header, lang) + _WISHLIST_HINT
                     intent.set_last_search_results(db, sender_psid, page.id, result["results"])
 
                 else:  # tier == "none"
@@ -1344,8 +1534,8 @@ async def process_messaging_event(event: dict, page_id: str):
                             )
                             reply = _t(
                                 lang,
-                                f"{bl} আমাদের কাছে এগুলো পাওয়া যাচ্ছে:\n{_cheap_lines}\n\nকোনটা নেবেন?",
-                                f"Here's what we have {bl}:\n{_cheap_lines}\n\nWhich one would you like?",
+                                f"{bl} আমাদের কাছে এগুলো পাওয়া যাচ্ছে:\n{_cheap_lines}\n\nকোনটা চান?" + _WISHLIST_HINT,
+                                f"Here's what we have {bl}:\n{_cheap_lines}\n\nWhich one would you like?" + _WISHLIST_HINT,
                             )
                             _cheap_dicts = [
                                 {"id": str(p.id), "product_name": p.product_name,
