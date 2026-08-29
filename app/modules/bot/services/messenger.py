@@ -157,33 +157,11 @@ _ORDER_STATUS_INQUIRY_RE = re.compile(
     re.IGNORECASE,
 )
 
-# "Add Wishlist" — customer saves last shown product to session cart without
-# triggering the payment form. Explicit keyword only; runs before LLM classification.
-_WISHLIST_ADD_RE = re.compile(
-    r"("
-    r"\badd\s+(?:to\s+)?wishlist\b|"
-    r"\bwishlist\s*(?:add|e\s*add|te\s*add|te\s*jog)\b|"
-    r"\bwishlist\b|"
-    r"উইশলিস্টে\s+(?:যোগ|রাখ|add)|"
-    r"উইশলিস্ট\s*(?:এ|তে)\s+(?:যোগ|রাখ)"
-    r")",
-    re.IGNORECASE,
-)
-
-# "Place Order" — the ONLY keyword that opens the payment/order form.
-_PLACE_ORDER_RE = re.compile(
-    r"("
-    r"\bplace\s+order\b|"
-    r"\border\s+place\b|"
-    r"\border\s+d[ei]b[oa]?\b|"
-    r"\border\s+korbo?\b|"
-    r"\border\s+dite?\s+chai\b|"
-    r"অর্ডার\s+দেব|"
-    r"অর্ডার\s+করব|"
-    r"এখন\s+অর্ডার\s+দ"
-    r")",
-    re.IGNORECASE,
-)
+# Exact-phrase triggers — only these two strings open the wishlist/order paths.
+# No Bangla equivalents, no synonyms, no fuzzy matching. The customer reads the
+# copy-paste prompt under every product reply and sends the phrase verbatim.
+_WISHLIST_ADD_RE = re.compile(r"\badd\s+wishlist\b", re.IGNORECASE)
+_PLACE_ORDER_RE = re.compile(r"\bplace\s+order\b", re.IGNORECASE)
 
 # Bangla + English status labels the customer sees. Keys mirror Order.status.
 _ORDER_STATUS_LABELS_BN = {
@@ -1090,12 +1068,6 @@ async def process_messaging_event(event: dict, page_id: str):
                 "budget", "price", "range", "taka", "tk", "টাকা", "বাজেট",
                 "under", "below", "above", "over", "between", "around", "about",
                 "within", "theke", "to", "and", "er", "থেকে", "নিচে", "মধ্যে", "উপরে",
-                # Bangla/Banglish fillers+purchase verbs common in budget phrases
-                # e.g. "ami 200 taka r modde nibo" = pure budget filter, not order
-                "ami", "r", "modde", "modhye", "diye",
-                "nibo", "নিব", "নিবো", "নেব", "নেবো",
-                "kinbo", "কিনব", "কিনবো",
-                "chai", "চাই", "lagbe", "লাগবে",
             })
             _product_words = [
                 w for w in re.sub(r"[^\w\s]", " ", text.lower()).split()
