@@ -126,7 +126,8 @@ def _score_keyword_match(product: models.Product, words: list[str]) -> float:
     # correctly when the product was found via enriched_metadata.
     em = product.enriched_metadata or {}
     name_bn = (em.get("name_bn") or "").lower()
-    bangla_terms = (em.get("bangla_search_terms") or "").lower()
+    _bt = em.get("bangla_search_terms") or ""
+    bangla_terms = (" ".join(_bt) if isinstance(_bt, list) else _bt).lower()
     name_hits = 0
     sem_hits = 0
     for w in words:

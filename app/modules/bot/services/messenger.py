@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 import json
 import os
 import re
+import traceback
 import uuid
 
 import httpx
@@ -53,6 +54,39 @@ def _collect_urls(message: dict) -> list[str]:
         if isinstance(payload, dict):
             _add(payload.get("url"))
     return out
+
+def _get_cart(session_row) -> list[dict]:
+    """Return the active cart from session_context, or empty list."""
+    if not session_row or not session_row.session_context:
+        return []
+    return list(session_row.session_context.get("cart") or [])
+
+
+def _save_cart(db, session_row, cart: list[dict]) -> None:
+    """Persist cart back to session_context."""
+    if not session_row:
+        return
+    ctx = dict(session_row.session_context or {})
+    ctx["cart"] = cart
+    session_row.session_context = ctx
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+
+
+def _clear_cart(db, session_row) -> None:
+    """Remove cart from session_context after order is placed."""
+    if not session_row or not session_row.session_context:
+        return
+    ctx = dict(session_row.session_context)
+    ctx.pop("cart", None)
+    session_row.session_context = ctx
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+
 
 # Customer complaint patterns — detects frustration / negative feedback so the
 # bot can acknowledge before doing anything else. Intentionally broad: a few
@@ -482,39 +516,6 @@ def _session_last_products(session_row):
     return session_row.last_search_results if session_row and session_row.last_search_results else []
 
 
-async def _check_direct_product_match(db, text: str, page_id, limit: int = 1):
-    """Check if text directly matches a product name (without purchase language signals).
-    Returns the product dict if match found, None otherwise.
-
-    Used in order_intent handler to detect bare product names that would otherwise be
-    misclassified by LLM when session memory has context."""
-    import re
-
-    normalized = text.strip().lower()
-    # Check for purchase language signals
-    has_purchase_signal = any(
-        word in normalized for word in intent.PURCHASE_LANGUAGE
-    ) or bool(re.search(intent.QUANTITY_PATTERN, normalized))
-
-    if has_purchase_signal:
-        # Has explicit purchase intent language — let order_intent handler use session memory
-        print(f"[SEARCH] direct_match_skip: has_purchase_signal for {text!r}", flush=True)
-        return None
-
-    # No purchase signal — probe for direct product match via search cascade
-    try:
-        result = await search.search_products(db, page_id, text, limit=limit)
-        print(f"[SEARCH] direct_match_probe: query={text!r} results={len(result.get('results', []))} tier={result.get('tier')}", flush=True)
-        if result and result.get("results"):
-            # Found a match — return the first result
-            product = result["results"][0]
-            print(f"[SEARCH] direct_product_match={product['product_name']!r} from message={text!r}", flush=True)
-            return product
-    except Exception as e:
-        # Search failed or no match — return None, let order_intent use session memory
-        print(f"[SEARCH] direct_match_error: {e}", flush=True)
-
-    return None
 
 
 # S8.C6 — _handle_checkout_flow removed. The whole "collect Name/Phone/Address/
@@ -544,12 +545,14 @@ async def process_messaging_event(event: dict, page_id: str):
         return
 
     db = SessionLocal()
+    _err_access_token = None
     try:
         page = page_service.get_page_by_meta_id(db, page_id)
         if not page:
             print(f"[WEBHOOK] Unregistered page_id={page_id} — message dropped", flush=True)
             return
         access_token = page.meta_page_access_token
+        _err_access_token = access_token
 
         convo_log.start_event(
             customer_id=None,
@@ -711,22 +714,29 @@ async def process_messaging_event(event: dict, page_id: str):
                                 charge = override.get("charge", charge)
                                 break
 
-                        # Resolve the product the customer is ordering from the
-                        # session's last-shown search results (same source the
-                        # order_intent summary used). No fallback: without a
-                        # product we can't record what was actually ordered.
+                        # Resolve what was ordered: prefer the accumulated cart
+                        # (Fix 3C), fall back to last_search_results[0] for
+                        # single-product sessions that predate cart support.
                         _session_row_for_order = conversation_session_repo.get_for_psid(db, sender_psid, page.id)
+                        _order_cart = _get_cart(_session_row_for_order)
                         _last_for_order = _session_last_products(_session_row_for_order)
-                        _ordered_product = _last_for_order[0] if _last_for_order else None
-                        _unit_price = Decimal(str(
-                            (_ordered_product or {}).get("discount_price")
-                            or (_ordered_product or {}).get("price")
-                            or 0
-                        )) if _ordered_product else Decimal("0")
-                        _qty = 1  # form flow doesn't collect quantity today
-                        _product_subtotal = _unit_price * _qty
                         _delivery = Decimal(str(charge)) if charge is not None else Decimal("0")
-                        total = _product_subtotal + _delivery
+
+                        if _order_cart:
+                            _cart_subtotal = sum(
+                                Decimal(str(ci.get("discount_price") or ci.get("price") or 0))
+                                * int(ci.get("qty") or 1)
+                                for ci in _order_cart
+                            )
+                            total = _cart_subtotal + _delivery
+                        else:
+                            _ordered_product = _last_for_order[0] if _last_for_order else None
+                            _unit_price = Decimal(str(
+                                (_ordered_product or {}).get("discount_price")
+                                or (_ordered_product or {}).get("price")
+                                or 0
+                            )) if _ordered_product else Decimal("0")
+                            total = _unit_price + _delivery
 
                         new_order = models.Order(
                             page_id=page.id,
@@ -743,14 +753,28 @@ async def process_messaging_event(event: dict, page_id: str):
                             status="awaiting_admin_review",
                         )
                         db.add(new_order)
-                        if _ordered_product:
-                            db.flush()  # need new_order.id before linking items
+                        db.flush()  # need new_order.id before linking items
+                        if _order_cart:
+                            for _ci in _order_cart:
+                                _ci_price = Decimal(str(_ci.get("discount_price") or _ci.get("price") or 0))
+                                db.add(models.OrderItem(
+                                    order_id=new_order.id,
+                                    product_id=uuid.UUID(_ci["id"]) if _ci.get("id") else None,
+                                    product_name=_ci.get("product_name") or "Unknown product",
+                                    price=_ci_price,
+                                    quantity=int(_ci.get("qty") or 1),
+                                ))
+                        elif _last_for_order:
+                            _ordered_product = _last_for_order[0]
+                            _unit_price = Decimal(str(
+                                _ordered_product.get("discount_price") or _ordered_product.get("price") or 0
+                            ))
                             db.add(models.OrderItem(
                                 order_id=new_order.id,
                                 product_id=uuid.UUID(_ordered_product["id"]) if _ordered_product.get("id") else None,
                                 product_name=_ordered_product.get("product_name") or "Unknown product",
                                 price=_unit_price,
-                                quantity=_qty,
+                                quantity=1,
                             ))
                         try:
                             db.commit()
@@ -771,6 +795,8 @@ async def process_messaging_event(event: dict, page_id: str):
                             )
                         else:
                             db.refresh(new_order)
+                            intent.clear_session_budget(db, sender_psid, page.id)
+                            _clear_cart(db, _session_row_for_order)
                             print(
                                 f"[S8.M10] Order created id={new_order.id} psid={sender_psid} "
                                 f"page={page.id} txn={_txn!r} "
@@ -834,6 +860,34 @@ async def process_messaging_event(event: dict, page_id: str):
                 print(f"[REPLY] to={sender_psid} query={text!r} intent=followup reply={reply!r}", flush=True)
                 await send_text_message(sender_psid, reply, page_id, access_token)
                 return
+
+            # Fix 6 — Re-display previous search results if customer asks for them.
+            _PREV_LIST_PATTERNS = re.compile(
+                r"আগের\s*(?:লিস্ট|তালিকা|পণ্য)|"
+                r"previous\s+(?:list|results?|products?)|"
+                r"show\s+(?:again|those|the\s+list)|"
+                r"আবার\s+দেখান|"
+                r"আগের\s+গুলো",
+                re.IGNORECASE,
+            )
+            if _PREV_LIST_PATTERNS.search(text or ""):
+                _prev_row = conversation_session_repo.get_for_psid(db, sender_psid, page.id)
+                _prev_results = _session_last_products(_prev_row)
+                if _prev_results:
+                    session_info = intent.get_or_update_session(db, sender_psid, page.id, "product_search")
+                    lang = session_info.get("preferred_language")
+                    if len(_prev_results) == 1:
+                        p = _prev_results[0]
+                        reply = _build_product_reply(p, "আগে দেখানো পণ্য 🔁", lang)
+                    else:
+                        names = "\n".join(
+                            f"- {p['product_name']} ({_price_line(p)})" + (f"\n  🔗 {p['post_link']}" if p.get("post_link") else "")
+                            for p in _prev_results
+                        )
+                        reply = f"আগে দেখানো পণ্যগুলো 🔁\n{names}\n\nকোনটা নেবেন?"
+                    print(f"[REPLY] to={sender_psid} query={text!r} intent=prev_results_redisplay reply={reply!r}", flush=True)
+                    await send_text_message(sender_psid, reply, page_id, access_token)
+                    return
 
             # Budget follow-up: customer replies with ONLY a price/budget after seeing products.
             # E.g. "my budget is 400 taka" or "400 taka" after seeing a product list.
@@ -945,7 +999,8 @@ async def process_messaging_event(event: dict, page_id: str):
                 await send_text_message(sender_psid, reply, page_id, access_token)
                 return
 
-            intent_result = await intent.classify_intent(db, text_for_search)
+            _recent_turns = list(session_row.recent_turns or []) if session_row else []
+            intent_result = await intent.classify_intent(db, text_for_search, recent_turns=_recent_turns)
             convo_log.set_path(f"intent:{intent_result['intent']}")
 
             # S9.M3 — OpenAI circuit breaker fired. Serve the deterministic
@@ -1003,22 +1058,34 @@ async def process_messaging_event(event: dict, page_id: str):
                 catalog_summary = _get_catalog_summary(db, page.id)
                 reply = f"আমি ঠিক বুঝতে পারলাম না। 😊\n\n{catalog_summary}\n\nকী খুঁজছেন বলুন!"
 
-            elif intent_result["intent"] in ("order_intent", "cart_modify", "checkout_intent"):
-                # Duplicate-order guard: if the customer already submitted an
-                # order that's still under review, don't re-prompt a payment
-                # form — that's the bug where "amar order ta ki confirm
-                # hoyeche?" got interpreted as fresh order intent and the bot
-                # cheerfully asked for payment again. Show status instead.
+            elif intent_result["intent"] == "cart_modify":
+                _product_ref = (intent_result.get("product_reference") or "").strip()
+                if _product_ref:
+                    _cm_result = await search.search_products(db, page.id, _product_ref, limit=1)
+                    if _cm_result and _cm_result.get("results"):
+                        _new_p = _cm_result["results"][0]
+                        intent.set_last_search_results(db, sender_psid, page.id, [_new_p])
+                        reply = (
+                            f"ঠিক আছে! অর্ডার আপডেট করা হয়েছে। ✅\n"
+                            f"পণ্য: {_new_p['product_name']} ({_price_line(_new_p)})\n\n"
+                            "অর্ডার দিতে চাইলে 'নিব' লিখুন।"
+                        )
+                    else:
+                        reply = f"দুঃখিত, '{_product_ref}' পাওয়া যাচ্ছে না। অন্য পণ্যের নাম দিন।"
+                else:
+                    reply = "কোন পণ্য পরিবর্তন করতে চান? পণ্যের নাম লিখুন।"
+
+            elif intent_result["intent"] in ("order_intent", "checkout_intent"):
+                # Soft pending-order reminder — show status as a prefix but
+                # still continue to the order form (doesn't hard-block).
                 _pending = orders_repo.find_recent_by_psid(db, page.id, sender_psid)
+                _pending_reminder = ""
                 if _pending is not None and _pending.status == "awaiting_admin_review":
-                    convo_log.set_path("intent:order_intent:has_pending")
-                    reply = (
-                        "আপনার আগের অর্ডারটি এখনো যাচাইয়ের অপেক্ষায় রয়েছে — "
-                        "নিশ্চিত হলে আপনাকে জানানো হবে। 🙏\n\n"
-                    ) + _format_order_status_reply(_pending)
-                    print(f"[REPLY] to={sender_psid} query={text!r} intent=order_intent (blocked — has_pending) reply={reply!r}", flush=True)
-                    await send_text_message(sender_psid, reply, page_id, access_token)
-                    return
+                    _pending_reminder = (
+                        "⚠️ আপনার আগের একটি অর্ডার যাচাইয়ের অপেক্ষায়:\n"
+                        + _format_order_status_reply(_pending)
+                        + "\n\n---\n\n"
+                    )
 
                 # Order confirmation flow. Two payment branches:
                 #   • COD enabled  → customer pays only the delivery charge in
@@ -1048,8 +1115,25 @@ async def process_messaging_event(event: dict, page_id: str):
                 except (TypeError, ValueError):
                     qty = 1
 
+                # Fix 3B — on order_intent, add the product to the cart first
+                if intent_result["intent"] == "order_intent":
+                    _fresh_row = conversation_session_repo.get_for_psid(db, sender_psid, page.id)
+                    _cart = _get_cart(_fresh_row)
+                    if product:
+                        _cart_item = {
+                            "id": product.get("id"),
+                            "product_name": product.get("product_name"),
+                            "price": product.get("price"),
+                            "discount_price": product.get("discount_price"),
+                            "qty": qty,
+                            "post_link": product.get("post_link"),
+                            "category": product.get("category"),
+                        }
+                        _cart.append(_cart_item)
+                        _save_cart(db, _fresh_row, _cart)
+
                 if not methods:
-                    reply = (
+                    reply = _pending_reminder + (
                         "ধন্যবাদ আগ্রহের জন্য! 🙏\n"
                         "এই মুহূর্তে অর্ডার নেওয়ার ব্যবস্থা প্রস্তুত নেই। "
                         "দয়া করে পেজে সরাসরি মেসেজ করুন।"
@@ -1060,25 +1144,53 @@ async def process_messaging_event(event: dict, page_id: str):
                         for m in methods if isinstance(m, dict)
                     )
 
+                    # Fix 3B — for checkout, use the full cart if available
+                    _checkout_row = conversation_session_repo.get_for_psid(db, sender_psid, page.id)
+                    _checkout_cart = _get_cart(_checkout_row)
+
                     summary_lines: list[str] = []
+                    product_total = Decimal("0")
                     unit_price = Decimal("0")
-                    if product is not None:
+                    if _checkout_cart:
+                        summary_lines.append("🛒 আপনার কার্ট")
+                        for _ci in _checkout_cart:
+                            _ci_price = Decimal(str(_ci.get("discount_price") or _ci.get("price") or 0))
+                            _ci_qty = int(_ci.get("qty") or 1)
+                            _ci_subtotal = _ci_price * _ci_qty
+                            product_total += _ci_subtotal
+                            _ci_line = f"পণ্য: {_ci.get('product_name')} — ৳{format_currency(_ci_price)}"
+                            if _ci_qty > 1:
+                                _ci_line += f" × {_ci_qty} = ৳{format_currency(_ci_subtotal)}"
+                            summary_lines.append(_ci_line)
+                        summary_lines.append("")
+                        unit_price = product_total  # used for advance_amount calc below
+                    elif product is not None:
                         unit_price = Decimal(str(product.get("discount_price") or product.get("price") or 0))
+                        product_total = unit_price * qty
                         summary_lines.append("🛒 আপনার অর্ডার সারসংক্ষেপ")
                         summary_lines.append(f"পণ্য: {product.get('product_name')}")
                         summary_lines.append(f"একক দাম: ৳{format_currency(unit_price)}")
                         if qty > 1:
                             summary_lines.append(f"পরিমাণ: {qty}")
-                            summary_lines.append(f"পণ্যের মোট: ৳{format_currency(unit_price * qty)}")
+                            summary_lines.append(f"পণ্যের মোট: ৳{format_currency(product_total)}")
                         if product.get("post_link"):
                             summary_lines.append(f"🔗 পোস্ট: {product['post_link']}")
                         summary_lines.append("")
 
-                    product_total = unit_price * qty
                     _delivery_label = (
                         f"৳{format_currency(delivery_charge)} (এলাকাভেদে পরিবর্তন হতে পারে)"
                         if _has_area_overrides else f"৳{format_currency(delivery_charge)}"
                     )
+                    # Fix 7 — list delivery area overrides explicitly when present
+                    _delivery_zones_text = ""
+                    if _has_area_overrides:
+                        _overrides = biz.get("delivery_area_overrides") or []
+                        _zone_lines = "\n".join(
+                            f"  • {ov.get('area', '?')}: ৳{format_currency(ov.get('charge', 0))}"
+                            for ov in _overrides if isinstance(ov, dict)
+                        )
+                        if _zone_lines:
+                            _delivery_zones_text = f"\n📍 ডেলিভারি চার্জ (এলাকাভেদে):\n{_zone_lines}\n"
                     if cod_on:
                         advance_amount = delivery_charge
                         payable_line = (
@@ -1094,8 +1206,9 @@ async def process_messaging_event(event: dict, page_id: str):
                         )
 
                     reply = (
-                        (("\n".join(summary_lines) + "\n") if summary_lines else "")
-                        + f"{payable_line}\n\n"
+                        _pending_reminder
+                        + (("\n".join(summary_lines) + "\n") if summary_lines else "")
+                        + f"{payable_line}{_delivery_zones_text}\n\n"
                         + "নিচের যেকোনো একটি নম্বরে পাঠান:\n"
                         + f"{method_lines}\n\n"
                         + "পেমেন্ট সম্পন্ন হলে নিচের ফরমটি হুবহু কপি করে পূরণ করে পাঠান:\n\n"
@@ -1120,6 +1233,15 @@ async def process_messaging_event(event: dict, page_id: str):
                 min_price = price_constraints["min_price"]
                 max_price = price_constraints["max_price"]
                 has_budget = min_price is not None or max_price is not None
+
+                # Fix 1B — Category switch: clear stale budget so oil budget doesn't filter sugar.
+                # Only when no new budget is stated and a different category is detected.
+                if target_category and not has_budget:
+                    _prev_prods = _session_last_products(conversation_session_repo.get_for_psid(db, sender_psid, page.id))
+                    _prev_cats = {(p.get("category") or "").lower() for p in _prev_prods} - {""}
+                    if _prev_cats and target_category.lower() not in _prev_cats:
+                        intent.clear_session_budget(db, sender_psid, page.id)
+                        print(f"[BUDGET CLEAR] category switched to {target_category!r}", flush=True)
 
                 # Gap 12 — if the message doesn't carry a budget, fall back to the
                 # session-remembered budget from a previous turn. If a new budget IS
@@ -1304,5 +1426,16 @@ async def process_messaging_event(event: dict, page_id: str):
         if event.get("postback"):
             payload = event["postback"].get("payload")
             await send_text_message(sender_psid, f"Postback received: {payload}", page_id, access_token)
+    except Exception as _exc:
+        print(f"[UNHANDLED ERROR] psid={sender_psid} page={page_id} error={_exc}\n{traceback.format_exc()}", flush=True)
+        if sender_psid and _err_access_token:
+            try:
+                await send_text_message(
+                    sender_psid,
+                    "দুঃখিত! 🙏 একটু সমস্যা হয়েছে। আবার চেষ্টা করুন।",
+                    page_id, _err_access_token,
+                )
+            except Exception:
+                pass
     finally:
         db.close()

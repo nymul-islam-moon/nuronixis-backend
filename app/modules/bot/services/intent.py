@@ -60,8 +60,6 @@ SESSION_TIMEOUT = timedelta(minutes=30)
 CACHE_ROW_CAP = 100_000
 
 # Purchase language signals — used to distinguish order_intent from product_search
-PURCHASE_LANGUAGE = {"nibo", "kinbo", "নিব", "কিনব", "confirm", "order", "add", "নেব", "লাগবে", "purchase", "buy"}
-QUANTITY_PATTERN = r'\d+\s*(kg|g|packet|bottle|piece|pcs|টা|কেজি|গ্রাম|পিস)'
 CACHE_CLEANUP_AGE_DAYS = 90
 CACHE_CLEANUP_BATCH_SIZE = 500
 
@@ -243,7 +241,7 @@ def _log(source: str, intent: str, text: str):
     print(f'[INTENT] source={source} intent={intent} query="{text}"', flush=True)
 
 
-async def classify_intent(db, text: str) -> dict:
+async def classify_intent(db, text: str, recent_turns: list | None = None) -> dict:
     normalized = text.strip().lower()
 
     # ---- Stage -1: SEED TABLE fuzzy match (cheapest — no embedding/LLM call) ----
@@ -318,16 +316,7 @@ async def classify_intent(db, text: str) -> dict:
                 "source": "unrecognized_cache",
             }
 
-    # ---- Stage 1.5b: Deterministic product-name match before LLM (fixes misclassification bug) ----
-    # Check if message contains explicit purchase language; if NOT, probe via search cascade
-    has_purchase_signal = any(word in normalized for word in PURCHASE_LANGUAGE) or bool(re.search(QUANTITY_PATTERN, normalized))
-
-    # NOTE: Stage 1.5b product detection cannot run here because classify_intent() has no customer_id context.
-    # Product search requires customer_id to filter catalog correctly. Detection is moved to messenger.py's
-    # order_intent handler instead, where customer_id is available. This maintains architectural separation:
-    # classify_intent stays global/cacheable, product matching happens at handler layer.
-
-    # ---- Stage 2: LLM classification ----
+    # ---- Stage 2: LLM classification with conversation context ----
     # Single-word inputs are wrapped into a natural question for the LLM ONLY — Stage -1/0/1/1.5
     # above always matched against the raw original text, unwrapped.
     llm_input_text = text
@@ -335,13 +324,18 @@ async def classify_intent(db, text: str) -> dict:
         llm_input_text = f"do you have {normalized}?"
         print(f'[INTENT] single-word wrapped: "{normalized}" -> "{llm_input_text}"', flush=True)
 
+    # Build message list with up to 4 recent turns so the LLM understands
+    # context ("only this?" after a product reply is browsing, not an order).
+    messages: list[dict] = [{"role": "system", "content": INTENT_SYSTEM_PROMPT}]
+    for turn in (recent_turns or [])[-4:]:
+        role = "user" if turn.get("role") == "user" else "assistant"
+        messages.append({"role": role, "content": (turn.get("text") or "")[:400]})
+    messages.append({"role": "user", "content": llm_input_text})
+
     try:
         response = call_openai(lambda: get_client_with_timeout().chat.completions.create(
             model="gpt-4o",
-            messages=[
-                {"role": "system", "content": INTENT_SYSTEM_PROMPT},
-                {"role": "user", "content": llm_input_text},
-            ],
+            messages=messages,
             temperature=0.2,
         ), critical=True)
         from app.shared import convo_log
@@ -447,6 +441,9 @@ def get_or_update_session(db, psid: str, page_id, intent: str | None) -> dict:
     is_new_session = not row or (now - row.last_message_at) > SESSION_TIMEOUT
 
     if row:
+        if is_new_session:
+            row.session_context = None
+            row.last_search_results = None
         row.last_message_at = now
         row.last_intent = intent
     else:
