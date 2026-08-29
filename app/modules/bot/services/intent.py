@@ -65,7 +65,7 @@ CACHE_CLEANUP_BATCH_SIZE = 500
 
 VALID_INTENTS = {"greeting", "identity_probe", "business_info", "catalog_overview", "off_topic", "product_search",
                  "switch_to_english", "unrecognized", "order_intent", "cart_modify", "checkout_intent",
-                 "complaint"}
+                 "complaint", "show_previous"}
 
 # Follow-up resolution word lists (Part 2) — plain grammatical/referential function words,
 # not product vocabulary, so a code-level check is appropriate here (like stopwords), unlike
@@ -146,6 +146,9 @@ these keys: intent, normalized_query, suggested_reply
 - "complaint": the customer is expressing frustration, dissatisfaction, or a negative experience — e.g.
   "why didn't you deliver?", "this is wrong", "keno dilena", "khub kharap service", "আপনারা দেননি কেন",
   "সার্ভিস খারাপ". Use this instead of off_topic when the customer is clearly upset about the shop/service.
+- "show_previous": the customer is asking to see the previous search results again — e.g. "show again",
+  "previous list", "আগেরগুলো দেখান", "আবার দেখাও", "ওগুলো দেখাও". Only use this when the conversation
+  context shows products were recently shown and the customer wants to see them again.
 - "product_search": anything expressing a want/need for an item, in any phrasing, in Bangla/English/Banglish
   — i.e. the customer is still BROWSING/asking whether you have something. INCLUDES: bare product names
   ("Rice", "Chocolate Chip Cookies", "ডালিম"), product names with descriptors ("basmati rice", "organically
