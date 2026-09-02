@@ -5,6 +5,7 @@ from datetime import datetime
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 from app import models
+from app.constants import FailedProductErrorType
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +36,7 @@ def create(
         error_details=error_details or {},
         raw_row=raw_row or {},
         retry_count=0,
-        can_retry=(error_type == "transient"),
+        can_retry=error_type == FailedProductErrorType.TRANSIENT,
     )
     db.add(fp)
     db.commit()
@@ -90,7 +91,7 @@ def get_retryable(db: Session, page_id: uuid.UUID) -> List[models.FailedProduct]
     """Get all retryable failed products for a page."""
     return db.query(models.FailedProduct).filter(
         models.FailedProduct.page_id == page_id,
-        models.FailedProduct.can_retry == True,
+        models.FailedProduct.can_retry.is_(True),
         models.FailedProduct.soft_deleted_at.is_(None),
     ).all()
 

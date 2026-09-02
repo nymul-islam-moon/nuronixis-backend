@@ -13,6 +13,7 @@ from datetime import datetime
 from sqlalchemy.orm import Session
 
 from app import models
+from app.constants import JobTrackerStatus
 
 logger = logging.getLogger(__name__)
 
@@ -21,7 +22,7 @@ def kill_orphaned_jobs(db: Session) -> None:
     """Mark every pending/processing job as failed at process start."""
     orphans = (
         db.query(models.JobTracker)
-        .filter(models.JobTracker.status.in_(["pending", "processing"]))
+        .filter(models.JobTracker.status.in_([JobTrackerStatus.PENDING, JobTrackerStatus.PROCESSING]))
         .all()
     )
     if not orphans:
@@ -29,7 +30,7 @@ def kill_orphaned_jobs(db: Session) -> None:
 
     now = datetime.utcnow()
     for job in orphans:
-        job.status = "failed"
+        job.status = JobTrackerStatus.FAILED
         job.error_message = "Server restarted while job was running. Please retry."
         job.completed_at = now
         for item in job.items_progress:

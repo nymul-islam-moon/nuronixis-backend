@@ -4,6 +4,7 @@ from typing import Optional
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 from app import models, schemas
+from app.constants import SubscriptionState
 from app.core import auth
 from app.integrations.meta_graph import fetch_meta_page, subscribe_page_to_webhook, get_subscribed_apps
 from app.modules.pages.repositories import page_repo, page_operator_repo, business_profile_repo
@@ -63,7 +64,7 @@ def toggle_llm(db: Session, page_id: uuid.UUID) -> models.Page:
         # Check subscription status
         from app.modules.billing.services import page_account_service
         acc = page_account_service.get_for_page(db, page_id)
-        if not acc or acc.subscription_state != "active":
+        if not acc or acc.subscription_state != SubscriptionState.ACTIVE:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="LLM cannot be enabled without active subscription"

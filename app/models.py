@@ -1,5 +1,5 @@
 import uuid
-from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Text, Numeric, Boolean, UniqueConstraint
+from sqlalchemy import Column, Integer, Boolean, String, DateTime, ForeignKey, Text, Numeric, UniqueConstraint, Enum as SAEnum
 from sqlalchemy.dialects.postgresql import UUID, JSONB, ARRAY
 from sqlalchemy.orm import relationship
 from datetime import datetime
@@ -127,7 +127,6 @@ class BundlePack(Base):
     base_messages = Column(Integer, nullable=False)         # messages when slider at max_products
     max_products = Column(Integer, nullable=False)          # slider upper bound (upload slots)
     msg_per_skipped_product = Column(Integer, nullable=False, default=0)  # bonus msg per unused slot
-    is_trial = Column(Boolean, default=False, nullable=False)
     is_active = Column(Boolean, default=True, nullable=False)   # show on purchase page
     sort_order = Column(Integer, default=0, nullable=False)     # display order
     description = Column(Text, nullable=True)
@@ -169,21 +168,30 @@ class PageAccount(Base):
     messages_depleted_at = Column(DateTime, nullable=True)
 
     # Catalog lifecycle
-    catalog_status = Column(String, default="new", nullable=False, index=True)
+    catalog_status = Column(
+        SAEnum("new", "active", "messages_depleted", "access_lapsed", "deleted",
+               name="catalog_status_enum"),
+        default="new", nullable=False, index=True,
+    )
     # new | active | messages_depleted | access_lapsed | deleted
 
-    # Subscription (S6.M10 — Appendix F). Populated when admin assigns a
-    # BundlePack via POST /api/admin/pages/{id}/subscription.
-    bundle_pack_id = Column(UUID(as_uuid=True), ForeignKey("bundle_packs.id"), nullable=True)
-    subscription_state = Column(String, default="inactive", nullable=False, index=True)
+    # Subscription snapshot (S6.M10 — Appendix F). Populated when admin assigns
+    # a BundlePack via POST /api/admin/pages/{id}/subscription. Stored as plain
+    # strings so bundle pack edits/deletes never affect live page data.
+    bundle_pack_code = Column(String, nullable=True)
+    bundle_pack_name = Column(String, nullable=True)
+    messages_total_granted = Column(Integer, nullable=True)  # full grant at last assignment (for progress bar)
+    subscription_state = Column(
+        SAEnum("inactive", "active", "halted", "grace",
+               name="subscription_state_enum"),
+        default="inactive", nullable=False, index=True,
+    )
     # inactive | active | halted | grace
     selected_products = Column(Integer, nullable=True)      # slider value at last assignment
     grace_started_at = Column(DateTime, nullable=True)      # set when subscription_state → grace (S6.M14)
 
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
-
-    bundle_pack = relationship("BundlePack")
 
 
 class Purchase(Base):
@@ -198,7 +206,11 @@ class Purchase(Base):
     sku_ref_id = Column(UUID(as_uuid=True), nullable=False)  # loose FK to the catalog table
 
     amount_paid_cents = Column(Integer, nullable=False)
-    payment_method = Column(String, nullable=False)   # cash | bkash | nagad | bank_transfer | other
+    payment_method = Column(
+        SAEnum("cash", "bkash", "nagad", "bank_transfer", "other",
+               name="payment_method_enum"),
+        nullable=False,
+    )   # cash | bkash | nagad | bank_transfer | other
     payment_ref = Column(String, nullable=True)
     payment_note = Column(Text, nullable=True)
 
@@ -264,10 +276,16 @@ class Product(Base):
 
     # Adaptive multi-vector pipeline
     # tier: thin | normal | heavy — set by the row classifier before normalization
-    normalization_tier = Column(String, nullable=True, index=True)
+    normalization_tier = Column(
+        SAEnum("thin", "normal", "heavy", name="normalization_tier_enum"),
+        nullable=True, index=True,
+    )
     # status: ok | partial | failed — partial = product saved but with warnings;
     # failed products land in FailedProduct instead
-    normalization_status = Column(String, nullable=True, index=True)
+    normalization_status = Column(
+        SAEnum("ok", "partial", "failed", name="normalization_status_enum"),
+        nullable=True, index=True,
+    )
 
     # Per-tier text inputs to the three embedding vectors — stored so we can
     # reprocess without re-running normalization
@@ -297,10 +315,18 @@ class Product(Base):
 
     # Review workflow — replaces the product_uploads staging table
     # pending: just uploaded, awaiting page-owner review submission
-    # requested: page owner sent for admin review
-    # live: admin approved + enrichment done (bot can serve this product)
-    # rejected: admin rejected (page owner sees rejection_reason)
-    review_status = Column(String, default="pending", nullable=False, index=True)
+    # submitted: page owner sent for admin review
+    # processing: admin approved, ARQ enrichment running
+    # live: enrichment done, searchable by customers
+    # rejected: admin decision — page owner must fix and resubmit
+    # failed: enrichment system failure — admin can retry
+    review_status = Column(
+        SAEnum("pending", "submitted", "processing", "live", "rejected", "failed",
+               name="review_status_enum"),
+        default="pending",
+        nullable=False,
+        index=True,
+    )
     rejection_reason = Column(Text, nullable=True)
 
     created_at = Column(DateTime, default=datetime.utcnow)
@@ -365,7 +391,10 @@ class ConversationSession(Base):
     # the last 5 turns on append. NULL for legacy rows — rewriter treats
     # NULL / empty as "no history to resolve against" and skips.
     recent_turns = Column(JSONB, default=list, nullable=True)
-    phase = Column(Text, default="discovery")            # "discovery"|"product_search"|"checkout" —
+    phase = Column(
+        SAEnum("discovery", "product_search", "checkout", name="conversation_phase_enum"),
+        default="discovery",
+    )            # "discovery"|"product_search"|"checkout" —
                                                           # drives the checkout-lock in messenger.py
     awaiting_cancel_confirmation = Column(Boolean, default=False)  # set while the bot is waiting for the
                                                           # customer to answer "cancel your draft order?"
@@ -420,7 +449,11 @@ class Order(Base):
     payer_phone = Column(Text, nullable=True)                # customer's bKash/Rocket number
     payment_method = Column(Text, nullable=True)             # matched against BusinessProfile at admin-review time
     # status: draft | pending | awaiting_admin_review | confirmed | rejected | cancelled
-    status = Column(Text, default="draft")
+    status = Column(
+        SAEnum("draft", "pending", "awaiting_admin_review", "confirmed", "rejected", "cancelled",
+               name="order_status_enum"),
+        default="draft",
+    )
     # S8.M11 page-owner decision (page_id already on the row identifies who acted)
     admin_note = Column(Text, nullable=True)                 # rejection reason (required on reject) — kept name for schema stability
     reviewed_at = Column(DateTime, nullable=True)
@@ -463,7 +496,11 @@ class UploadJob(Base):
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
     page_id = Column(UUID(as_uuid=True), ForeignKey("pages.id", ondelete="CASCADE"),
                      nullable=False, index=True)
-    status = Column(String, default="pending")          # pending/processing/done/failed
+    status = Column(
+        SAEnum("pending", "processing", "done", "failed",
+               name="upload_job_status_enum"),
+        default="pending",
+    )          # pending/processing/done/failed
     total = Column(Integer, default=0)
     processed = Column(Integer, default=0)
     failed = Column(Integer, default=0)                 # rows sent to failed_products
@@ -475,7 +512,7 @@ class UploadJob(Base):
 
 class FailedProduct(Base):
     """Admin-only log of products that failed enrichment or embedding after admin approval.
-    Page owners see the product as review_status='rejected' when enrichment fails."""
+    Page owners see the product as review_status='failed' when enrichment fails."""
     __tablename__ = "failed_products"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
@@ -490,9 +527,17 @@ class FailedProduct(Base):
     raw_row = Column(JSONB, default=dict)    # the merchant's original CSV row, verbatim
 
     # Error classification
-    stage = Column(String, nullable=False, index=True)    # validation | enrichment | embedding | storage
+    stage = Column(
+        SAEnum("validation", "enrichment", "embedding", "storage",
+               name="failed_product_stage_enum"),
+        nullable=False, index=True,
+    )    # validation | enrichment | embedding | storage
     reason = Column(Text, nullable=False)                  # human-readable explanation
-    error_type = Column(String, default="transient", index=True)  # transient | permanent | system
+    error_type = Column(
+        SAEnum("transient", "permanent", "system",
+               name="failed_product_error_type_enum"),
+        default="transient", index=True,
+    )  # transient | permanent | system
     error_details = Column(JSONB, nullable=True)  # {traceback, response_status, error_code, ...}
     llm_model_attempted = Column(String, nullable=True)
 
@@ -524,7 +569,11 @@ class JobTracker(Base):
     admin_id = Column(UUID(as_uuid=True), ForeignKey("admins.id", ondelete="SET NULL"),
                       nullable=True, index=True)
 
-    status = Column(String, default="pending", nullable=False, index=True)  # pending | processing | completed | failed
+    status = Column(
+        SAEnum("pending", "processing", "completed", "failed",
+               name="job_tracker_status_enum"),
+        default="pending", nullable=False, index=True,
+    )  # pending | processing | completed | failed
     total_items = Column(Integer, nullable=False)
     processed_items = Column(Integer, default=0, nullable=False)
     failed_items = Column(Integer, default=0, nullable=False)
@@ -550,7 +599,11 @@ class WebhookEvent(Base):
     event_type = Column(String, nullable=False)  # message | postback | delivery | read | etc
     sender_psid = Column(String, nullable=True)  # Customer PSID
     message_text = Column(Text, nullable=True)
-    status = Column(String, nullable=False)  # received | processing | processed | failed
+    status = Column(
+        SAEnum("received", "processing", "processed", "failed",
+               name="webhook_event_status_enum"),
+        nullable=False,
+    )  # received | processing | processed | failed
     error_message = Column(Text, nullable=True)
     error_details = Column(JSONB, nullable=True)
 

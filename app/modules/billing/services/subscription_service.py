@@ -26,6 +26,7 @@ from app.modules.billing.repositories import (
 )
 from app.modules.billing.services import bundle_pack_service
 from app.modules.pages.services import page_service
+from app.constants import SubscriptionState, CatalogStatus
 from app.schemas_admin import SubscriptionAssignRequest
 
 
@@ -63,16 +64,18 @@ def assign_to_page(
     acc = page_account_repo.get_or_create(db, page_id)
 
     now = datetime.utcnow()
-    acc.bundle_pack_id = pack.id
+    acc.bundle_pack_code = pack.code
+    acc.bundle_pack_name = pack.name
     acc.selected_products = data.selected_products
     acc.server_paid_until = now + timedelta(days=grant["duration_days_granted"])
     acc.messages_remaining = grant["messages_granted"]
+    acc.messages_total_granted = grant["messages_granted"]
     acc.messages_depleted_at = None
     acc.product_slots_purchased = grant["upload_slots_granted"]
     acc.product_slots_used = 0
-    acc.subscription_state = "active"
+    acc.subscription_state = SubscriptionState.ACTIVE
     acc.grace_started_at = None
-    acc.catalog_status = "active" if grant["upload_slots_granted"] > 0 else "new"
+    acc.catalog_status = CatalogStatus.ACTIVE if grant["upload_slots_granted"] > 0 else CatalogStatus.NEW
 
     # Assigning a subscription is an explicit "make this page live" signal —
     # flip llm_enabled on unconditionally. Meta not being connected yet is
@@ -113,20 +116,15 @@ def assign_to_page(
 
 def get_subscription_summary(db: Session, page_id: uuid.UUID) -> dict:
     """Return the page's current subscription snapshot enriched with
-    BundlePack code + name + grace-days-remaining. Used by both admin
-    and merchant subscription views (S6.M17 / S6.M18)."""
+    BundlePack code + name + grace-days-remaining."""
     page_service.get_page_or_404(db, page_id)
     acc = page_account_repo.get_or_create(db, page_id)
-    pack = None
-    if acc.bundle_pack_id:
-        pack = bundle_pack_repo.get_by_id(db, acc.bundle_pack_id)
     grace_days = None
-    if acc.subscription_state == "grace" and acc.grace_started_at:
+    if acc.subscription_state == SubscriptionState.GRACE and acc.grace_started_at:
         window = global_config.grace_period_days(db)
         elapsed = (datetime.utcnow() - acc.grace_started_at).days
         grace_days = max(0, window - elapsed)
     return {
         "account": acc,
-        "pack": pack,
         "grace_days_remaining": grace_days,
     }

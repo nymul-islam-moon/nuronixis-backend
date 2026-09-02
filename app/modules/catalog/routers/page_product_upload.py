@@ -1,12 +1,13 @@
 """Product upload workflow for page owners (page login).
 
 Products go directly into the products table as review_status='pending'.
-Status flow: pending → requested → live / rejected
+Status flow: pending → submitted → processing → live / rejected / failed
 
 1. Page owner uploads one-by-one or via CSV (product lands as pending)
-2. Page owner sends for review (pending → requested)
-3. Admin approves → enrichment runs → live
+2. Page owner sends for review (pending → submitted)
+3. Admin approves → enrichment runs (processing) → live
 4. Admin rejects → rejected (page owner can fix and re-request)
+5. Enrichment failure → failed (admin can retry; page owner can edit and resubmit)
 """
 import uuid
 import io
@@ -23,6 +24,7 @@ from app.core.api_response import ok
 from pydantic import BaseModel
 from typing import Optional
 from decimal import Decimal
+from app.constants import ReviewStatus
 
 logger = logging.getLogger(__name__)
 
@@ -82,12 +84,12 @@ def _serialize(product: models.Product) -> dict:
 
 
 def _count_occupied_slots(db: Session, page_id: uuid.UUID) -> int:
-    """Count products that occupy a plan slot: pending + requested + live."""
+    """Count products that occupy a plan slot: pending + submitted + live + failed."""
     return (
         db.query(models.Product)
         .filter(
             models.Product.page_id == page_id,
-            models.Product.review_status.in_(["pending", "requested", "live"]),
+            models.Product.review_status.in_([ReviewStatus.PENDING, ReviewStatus.SUBMITTED, ReviewStatus.LIVE, ReviewStatus.FAILED]),
         )
         .count()
     )
@@ -127,7 +129,7 @@ def create_product(data: ProductCreate,
         discount_price=data.discount_price,
         stock=data.stock,
         post_link=data.post_link,
-        review_status="pending",
+        review_status=ReviewStatus.PENDING,
     )
     db.add(product)
     db.commit()
@@ -147,7 +149,7 @@ def edit_product(product_id: uuid.UUID, data: ProductCreate,
     )
     if not product:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
-    if product.review_status not in ("pending", "rejected"):
+    if product.review_status not in (ReviewStatus.PENDING, ReviewStatus.REJECTED, ReviewStatus.FAILED):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Cannot edit a product with status '{product.review_status}'. Only pending or rejected products can be edited.",
@@ -160,8 +162,8 @@ def edit_product(product_id: uuid.UUID, data: ProductCreate,
     product.discount_price = data.discount_price
     product.stock = data.stock
     product.post_link = data.post_link
-    if product.review_status == "rejected":
-        product.review_status = "pending"
+    if product.review_status in (ReviewStatus.REJECTED, ReviewStatus.FAILED):
+        product.review_status = ReviewStatus.PENDING
         product.rejection_reason = None
     db.commit()
     db.refresh(product)
@@ -180,7 +182,7 @@ def request_review(product_id: uuid.UUID,
     )
     if not product:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
-    if product.review_status not in ("pending",):
+    if product.review_status not in (ReviewStatus.PENDING,):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Cannot request review from '{product.review_status}' status. Only pending products can be submitted.",
@@ -217,7 +219,7 @@ def request_review(product_id: uuid.UUID,
             ),
         )
 
-    product.review_status = "requested"
+    product.review_status = ReviewStatus.SUBMITTED
     db.commit()
     db.refresh(product)
     return ok(_serialize(product), "✅ Submitted for admin review.")
@@ -259,10 +261,10 @@ def bulk_request_review(payload: dict,
         if not product:
             skipped.append({"id": str(pid), "reason": "not_found"})
             continue
-        if product.review_status != "pending":
+        if product.review_status != ReviewStatus.PENDING:
             skipped.append({"id": str(pid), "reason": f"status_{product.review_status}"})
             continue
-        product.review_status = "requested"
+        product.review_status = ReviewStatus.SUBMITTED
         submitted.append(str(pid))
 
     db.commit()
@@ -320,10 +322,10 @@ def delete_product(product_id: uuid.UUID,
     )
     if not product:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
-    if product.review_status not in ("pending", "rejected"):
+    if product.review_status not in (ReviewStatus.PENDING, ReviewStatus.SUBMITTED, ReviewStatus.REJECTED, ReviewStatus.FAILED):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Cannot delete a product with status '{product.review_status}'. Only pending or rejected products can be deleted.",
+            detail=f"Cannot delete a product with status '{product.review_status}'. Products under processing or already live cannot be deleted here.",
         )
 
     db.delete(product)

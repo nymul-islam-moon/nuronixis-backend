@@ -1,9 +1,9 @@
 """Enrich a Product row: normalize (LLM) + embed (OpenAI) → mark review_status=live.
 
-Flow: admin approves product (review_status=requested) → enrich_product() called →
+Flow: admin approves product (review_status=submitted) → enrich_product() called →
       LLM normalise → 3×embed → update Product row in place → review_status=live.
 
-On failure: review_status stays 'requested' (admin can retry), FailedProduct logged.
+On failure: review_status set to 'failed' (admin can retry), FailedProduct logged.
 """
 import json
 import logging
@@ -11,11 +11,13 @@ import os
 import uuid
 from decimal import Decimal
 from app.integrations.openai_client import get_client
+from app.integrations.redis_rate_limiter import acquire_llm_sync, acquire_embed_sync
 from sqlalchemy.orm import Session
 from app import models
 from app.modules.catalog.repositories import failed_product_repo, product_repo
 from app.shared.cost_logger import log_cost
 from app.modules.catalog.services.cost_calculator import calculate_actual_costs
+from app.constants import ReviewStatus, NormalizationTier, NormalizationStatus, FailedProductErrorType
 
 logger = logging.getLogger(__name__)
 
@@ -30,7 +32,7 @@ def enrich_product(db: Session, product_id, job_id: uuid.UUID = None) -> models.
     """Enrich a Product row: normalize → embed → update in place → review_status=live.
 
     On success: product.review_status = 'live', all vector columns populated.
-    On failure: review_status stays 'requested', FailedProduct logged for admin.
+    On failure: review_status set to 'failed', FailedProduct logged for admin.
     """
     logger.info(f"[ENRICH] Starting enrichment for product {product_id}")
     product = db.query(models.Product).filter(models.Product.id == product_id).first()
@@ -38,8 +40,8 @@ def enrich_product(db: Session, product_id, job_id: uuid.UUID = None) -> models.
         logger.error(f"[ENRICH] Product {product_id} not found")
         return None
 
-    if product.review_status not in ("requested",):
-        logger.error(f"[ENRICH] Product {product_id} not in requested state (got {product.review_status})")
+    if product.review_status not in (ReviewStatus.SUBMITTED, ReviewStatus.PROCESSING):
+        logger.error(f"[ENRICH] Product {product_id} not in enrichable state (got {product.review_status})")
         return None
 
     total_cost_usd = Decimal("0")
@@ -115,8 +117,8 @@ def enrich_product(db: Session, product_id, job_id: uuid.UUID = None) -> models.
         _update_progress("Saving product...")
 
         product.enriched_metadata = enriched_metadata
-        product.normalization_tier = "normal"
-        product.normalization_status = "ok"
+        product.normalization_tier = NormalizationTier.NORMAL
+        product.normalization_status = NormalizationStatus.OK
         product.identity_text = identity_text
         product.semantic_text = semantic_text
         product.full_text = full_text
@@ -128,7 +130,7 @@ def enrich_product(db: Session, product_id, job_id: uuid.UUID = None) -> models.
         product.embedding_model_used = "text-embedding-3-small"
         product.cost_usd = total_cost_usd
         product.cost_bdt = total_cost_bdt
-        product.review_status = "live"
+        product.review_status = ReviewStatus.LIVE
         product.version = (product.version or 0) + 1
         db.commit()
         db.refresh(product)
@@ -150,6 +152,15 @@ def enrich_product(db: Session, product_id, job_id: uuid.UUID = None) -> models.
         logger.error(f"[ENRICH] Failed for product {product_id}: {e}")
         db.rollback()
 
+        # Mark as failed so admin can see it and retry from the failed list.
+        try:
+            stale = db.query(models.Product).filter(models.Product.id == product_id).first()
+            if stale and stale.review_status == ReviewStatus.PROCESSING:
+                stale.review_status = ReviewStatus.FAILED
+                db.commit()
+        except Exception:
+            pass
+
         failed_product_repo.create(
             db,
             page_id=page_id,
@@ -158,7 +169,7 @@ def enrich_product(db: Session, product_id, job_id: uuid.UUID = None) -> models.
             category=category,
             stage="enrichment",
             reason=str(e),
-            error_type="transient",
+            error_type=FailedProductErrorType.TRANSIENT,
             error_details={"exception": type(e).__name__, "message": str(e)},
             upload_job_id=job_id,
         )
@@ -218,6 +229,7 @@ use_case_bn example:
   "সকালের নাস্তায় বা শিশুদের জন্য পুষ্টিকর দুধ। প্রোটিন ও ক্যালসিয়ামের ভালো উৎস।"
 """
 
+    acquire_llm_sync()
     response = client.chat.completions.create(
         model="gpt-4o-mini",
         response_format={"type": "json_object"},
@@ -250,10 +262,12 @@ use_case_bn example:
 
 
 def _embed_text(db: Session, product: models.Product, text: str) -> tuple[list, Decimal, Decimal, int]:
+    acquire_embed_sync()
     response = client.embeddings.create(
         model="text-embedding-3-small",
         input=text,
-        dimensions=1536
+        dimensions=1536,
+        timeout=30,
     )
 
     tokens = response.usage.prompt_tokens

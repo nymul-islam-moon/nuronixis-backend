@@ -23,6 +23,7 @@ import pandas as pd
 from app.integrations.openai_client import get_client
 from app.core.database import SessionLocal
 from app import models
+from app.constants import UploadJobStatus
 from app.shared.system_log import system_log
 
 REQUIRED_FIELDS = ["product_name", "category", "price", "stock", "description", "post_link"]
@@ -283,7 +284,7 @@ def process_upload(job_id: uuid.UUID, page_id, rows: list[dict], column_map: dic
     db = SessionLocal()
     try:
         job = upload_job_repo.get_by_id(db, job_id)
-        job.status = "processing"
+        job.status = UploadJobStatus.PROCESSING
         db.commit()
 
         # ONE DB call — fetch every product_name already stored for this page.
@@ -300,7 +301,7 @@ def process_upload(job_id: uuid.UUID, page_id, rows: list[dict], column_map: dic
                    total=len(rows), new=len(new_rows), skipped=skipped)
 
         if not new_rows:
-            job.status = "done"
+            job.status = UploadJobStatus.DONE
             job.error = f"skipped:{skipped}"
             db.commit()
             system_log("upload", stage="complete", job_id=str(job_id), result="success",  # SYSTEM_LOG
@@ -480,7 +481,7 @@ def process_upload(job_id: uuid.UUID, page_id, rows: list[dict], column_map: dic
 
         system_log("upload", stage="embed_and_insert_done", job_id=str(job_id),  # SYSTEM_LOG
                    processed=job.processed, total=job.total)
-        job.status = "done"
+        job.status = UploadJobStatus.DONE
         db.commit()
         system_log("upload", stage="complete", job_id=str(job_id), result="success",  # SYSTEM_LOG
                    processed=job.processed, total=job.total,
@@ -489,7 +490,7 @@ def process_upload(job_id: uuid.UUID, page_id, rows: list[dict], column_map: dic
         db.rollback()
         job = upload_job_repo.get_by_id(db, job_id)
         if job:
-            job.status = "failed"
+            job.status = UploadJobStatus.FAILED
             job.error = str(e)
             db.commit()
         print(f"[UPLOAD ERROR] job={job_id} {e}", flush=True)

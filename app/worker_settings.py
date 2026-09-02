@@ -44,8 +44,9 @@ class WorkerSettings:
     # A single approve can spawn a long-running enrichment (many LLM +
     # embedding calls). Give jobs generous headroom; the orchestrator has
     # its own per-item timeouts.
-    max_jobs = 4              # matches the existing orchestrator concurrency
-    job_timeout = 60 * 30     # 30 min per job
+    # 500 products × ~4s each ≈ 35 min; 2 h covers large bulk uploads safely.
+    max_jobs = 4              # page-level parallelism: up to 4 pages enriching simultaneously
+    job_timeout = 60 * 120    # 2 hours per job
     keep_result = 60 * 60     # keep job result 1h for debugging
     max_tries = 3             # ARQ handles retries with backoff
 

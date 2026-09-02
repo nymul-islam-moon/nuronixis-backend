@@ -24,6 +24,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.constants import NormalizationStatus
 from app.modules.catalog.services.search.adaptive import classifier, embedder, normalizer
 
 
@@ -55,7 +56,7 @@ def _combine_status(normalization_status: str, vectors) -> tuple[str, list[dict]
     """Roll the normalization status and the embedding outcome into a single
     Product.normalization_status value + collected notes."""
     notes = list(vectors.notes)
-    if normalization_status == "failed":
+    if normalization_status == NormalizationStatus.FAILED:
         return "failed", notes
 
     if not vectors.complete:

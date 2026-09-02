@@ -16,3 +16,4 @@ slowapi
 reportlab
 arq
 redis
+alembic

@@ -7,6 +7,7 @@ import uuid
 from datetime import datetime
 from typing import Optional
 from pydantic import BaseModel, Field, field_validator
+from app.constants import PaymentMethod
 
 
 def _clean(v: str) -> str:
@@ -18,21 +19,19 @@ def _clean(v: str) -> str:
 # ── BundlePack (S6.M6, unified subscription SKU per Appendix F) ───────────
 
 class BundlePackCreate(BaseModel):
-    """Code is unique — admin picks a slug (trial/starter/growth/pro/...).
-    All numeric fields are BDT integers or plain counts (no cents)."""
-    code: str
+    """Code is auto-generated from name by the service (slugified, unique).
+    All numeric fields are BDT integers or plain counts (no cents).
+    msg_per_skipped_product is auto-computed by the service; do not send it."""
     name: str
     price_bdt: int = Field(ge=0)
     duration_days: int = Field(gt=0)
     base_messages: int = Field(ge=0)
     max_products: int = Field(ge=0)
-    msg_per_skipped_product: int = Field(ge=0, default=0)
-    is_trial: bool = False
     is_active: bool = True
     sort_order: int = 0
     description: Optional[str] = None
 
-    @field_validator("code", "name")
+    @field_validator("name")
     @classmethod
     def _v(cls, v): return _clean(v)
 
@@ -43,8 +42,6 @@ class BundlePackUpdate(BaseModel):
     duration_days: Optional[int] = Field(default=None, gt=0)
     base_messages: Optional[int] = Field(default=None, ge=0)
     max_products: Optional[int] = Field(default=None, ge=0)
-    msg_per_skipped_product: Optional[int] = Field(default=None, ge=0)
-    is_trial: Optional[bool] = None
     is_active: Optional[bool] = None
     sort_order: Optional[int] = None
     description: Optional[str] = None
@@ -59,7 +56,6 @@ class BundlePackOut(BaseModel):
     base_messages: int
     max_products: int
     msg_per_skipped_product: int
-    is_trial: bool
     is_active: bool
     sort_order: int
     description: Optional[str] = None
@@ -71,7 +67,6 @@ class BundlePackOut(BaseModel):
 
 # ── Page Accounts + Purchases + Cost Logs ─────────────────────────────────
 
-_PAYMENT_METHODS = {"cash", "bkash", "nagad", "bank_transfer", "other"}
 
 
 class PageAccountOut(BaseModel):
@@ -85,9 +80,9 @@ class PageAccountOut(BaseModel):
     messages_depleted_at: Optional[datetime] = None
     catalog_status: str
     # S6.M10 subscription lifecycle
-    bundle_pack_id: Optional[uuid.UUID] = None
     bundle_pack_code: Optional[str] = None
     bundle_pack_name: Optional[str] = None
+    messages_total_granted: Optional[int] = None
     subscription_state: str = "inactive"
     selected_products: Optional[int] = None
     grace_started_at: Optional[datetime] = None
@@ -117,8 +112,8 @@ class SubscriptionAssignRequest(BaseModel):
     @field_validator("payment_method")
     @classmethod
     def _pay(cls, v):
-        if v not in _PAYMENT_METHODS:
-            raise ValueError(f"payment_method must be one of {sorted(_PAYMENT_METHODS)}")
+        if v not in [m.value for m in PaymentMethod]:
+            raise ValueError(f"payment_method must be one of {sorted(m.value for m in PaymentMethod)}")
         return v
 
 
@@ -151,8 +146,8 @@ class PurchaseCreate(BaseModel):
     @field_validator("payment_method")
     @classmethod
     def _pay(cls, v):
-        if v not in _PAYMENT_METHODS:
-            raise ValueError(f"payment_method must be one of {sorted(_PAYMENT_METHODS)}")
+        if v not in [m.value for m in PaymentMethod]:
+            raise ValueError(f"payment_method must be one of {sorted(m.value for m in PaymentMethod)}")
         return v
 
 

@@ -107,12 +107,14 @@ class ProductResponse(BaseModel):
     id: uuid.UUID
     page_id: uuid.UUID
     product_name: str
-    category: str
-    price: Decimal
+    category: Optional[str] = None
+    price: Optional[Decimal] = None
     discount_price: Optional[Decimal] = None
-    stock: int
-    description: str
+    stock: Optional[int] = None
+    description: Optional[str] = None
     post_link: str
+    review_status: Optional[str] = None
+    rejection_reason: Optional[str] = None
     created_at: datetime
 
     model_config = {"from_attributes": True}
@@ -261,7 +263,7 @@ class ProductUploadResponse(BaseModel):
     discount_price: Optional[float] = None
     stock: Optional[int] = None
     post_link: str
-    review_status: str  # pending | requested | live | rejected
+    review_status: str  # pending | submitted | processing | live | rejected | failed
     rejection_reason: Optional[str] = None
     created_at: datetime
     updated_at: datetime

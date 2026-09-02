@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 from app.modules.catalog.services import ingest
 
 from app import models, schemas
+from app.constants import UploadJobStatus
 from app.core import auth
 from app.core.database import get_db
 from app.integrations.meta_graph import fetch_meta_page, debug_token as meta_debug_token
@@ -225,7 +226,6 @@ def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db: Sess
     cost_usd, cost_bdt = product_service.cost_totals_for_page(db, p.id)
 
     acc = page_account_service.get_for_page(db, p.id)
-    bundle = acc.bundle_pack if acc and acc.bundle_pack else None
     server_days_left = None
     if acc and acc.server_paid_until:
         delta = acc.server_paid_until - datetime.utcnow()
@@ -267,15 +267,10 @@ def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db: Sess
                 "selected_products": acc.selected_products if acc else None,
                 "grace_started_at": acc.grace_started_at if acc else None,
                 "bundle_pack": {
-                    "id": bundle.id,
-                    "code": bundle.code,
-                    "name": bundle.name,
-                    "price_bdt": bundle.price_bdt,
-                    "duration_days": bundle.duration_days,
-                    "base_messages": bundle.base_messages,
-                    "max_products": bundle.max_products,
-                    "is_trial": bundle.is_trial,
-                } if bundle else None,
+                    "code": acc.bundle_pack_code,
+                    "name": acc.bundle_pack_name,
+                    "messages_total": acc.messages_total_granted,
+                } if (acc and acc.bundle_pack_code) else None,
             },
 
             "catalog": {
@@ -366,7 +361,7 @@ def toggle_conversation_log(page_id: uuid.UUID, admin: models.Admin = Depends(_A
     p = page_service.get_page(db, page_id)
     if not p:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
-    p.conversation_log_enabled = not bool(p.conversation_log_enabled)
+    p.conversation_log_enabled = not p.conversation_log_enabled
     db.commit()
     db.refresh(p)
     status_text = "enabled" if p.conversation_log_enabled else "disabled"
@@ -447,7 +442,7 @@ def admin_upload_status(job_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN)
     if not job:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Upload job not found")
     skipped_note = job.error if job.error and job.error.startswith("skipped:") else None
-    skipped = int(skipped_note.split(":")[1]) if skipped_note else (job.total - job.processed if job.status == "done" else None)
+    skipped = int(skipped_note.split(":")[1]) if skipped_note else (job.total - job.processed if job.status == UploadJobStatus.DONE else None)
     return ok(
         {
             "id": job.id,

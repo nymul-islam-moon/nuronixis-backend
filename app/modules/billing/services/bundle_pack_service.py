@@ -1,3 +1,4 @@
+import re
 import uuid
 from typing import List, Optional, Tuple
 from fastapi import HTTPException, status
@@ -22,16 +23,43 @@ def get_pack(db: Session, pack_id: uuid.UUID) -> models.BundlePack:
     return p
 
 
+def _slugify(name: str) -> str:
+    slug = name.lower().strip()
+    slug = re.sub(r"[^\w\s-]", "", slug)
+    slug = re.sub(r"[\s_-]+", "_", slug)
+    return slug.strip("_") or "pack"
+
+
+def _unique_code(db: Session, base: str) -> str:
+    code = base
+    n = 1
+    while bundle_pack_repo.get_by_code(db, code):
+        code = f"{base}_{n}"
+        n += 1
+    return code
+
+
+def _auto_ratio(base_messages: int, max_products: int) -> int:
+    """Bonus messages per skipped slot = 25% of (base_messages / max_products).
+    Worst case extra API cost is always ~2-3% of any pack price — always profitable."""
+    if max_products == 0:
+        return 0
+    return round(base_messages / max_products * 0.25)
+
+
 def create_pack(db: Session, data: BundlePackCreate) -> models.BundlePack:
-    if bundle_pack_repo.get_by_code(db, data.code):
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
-                            detail=f"Bundle pack with code '{data.code}' already exists")
-    return bundle_pack_repo.create(db, models.BundlePack(**data.model_dump()))
+    pack_data = data.model_dump()
+    pack_data["code"] = _unique_code(db, _slugify(data.name))
+    pack_data["msg_per_skipped_product"] = _auto_ratio(data.base_messages, data.max_products)
+    return bundle_pack_repo.create(db, models.BundlePack(**pack_data))
 
 
 def update_pack(db: Session, pack_id: uuid.UUID, data: BundlePackUpdate) -> models.BundlePack:
     pack = get_pack(db, pack_id)
     changes = data.model_dump(exclude_unset=True)
+    new_messages = changes.get("base_messages", pack.base_messages)
+    new_products = changes.get("max_products", pack.max_products)
+    changes["msg_per_skipped_product"] = _auto_ratio(new_messages, new_products)
     return bundle_pack_repo.update(db, pack, changes)
 
 

@@ -2,6 +2,7 @@ import uuid
 from typing import List, Optional
 from sqlalchemy.orm import Session
 from app import models
+from app.constants import SubscriptionState, CatalogStatus
 
 
 def get_by_page_id(db: Session, page_id: uuid.UUID) -> Optional[models.PageAccount]:
@@ -67,10 +68,10 @@ def decrement_message(db: Session, page_id: uuid.UUID) -> Optional[models.PageAc
         from datetime import datetime
         from app import models
         acc.messages_depleted_at = datetime.utcnow()
-        if acc.catalog_status == "active":
-            acc.catalog_status = "messages_depleted"
-        if acc.subscription_state == "active":
-            acc.subscription_state = "halted"
+        if acc.catalog_status == CatalogStatus.ACTIVE:
+            acc.catalog_status = CatalogStatus.MESSAGES_DEPLETED
+        if acc.subscription_state == SubscriptionState.ACTIVE:
+            acc.subscription_state = SubscriptionState.HALTED
         # Subscription is no longer active → LLM off. `llm_enabled` mirrors
         # the subscription state end-to-end; there is no manual override.
         page = db.query(models.Page).filter(models.Page.id == page_id).first()

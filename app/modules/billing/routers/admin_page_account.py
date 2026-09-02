@@ -70,7 +70,7 @@ def list_page_subscriptions(admin: models.Admin = Depends(_ADMIN),
             "product_slots_purchased": 0,
             "server_paid_until": None,
             "grace_days_remaining": None,
-            "catalog_status": "inactive",
+            "catalog_status": "new",
         }
         if acc is not None:
             snap = page_account_service.as_out_dict(acc, db)

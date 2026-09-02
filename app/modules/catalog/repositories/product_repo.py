@@ -10,6 +10,7 @@ import uuid
 from sqlalchemy.orm import Session
 
 from app import models
+from app.constants import ReviewStatus
 
 
 def count_for_page(db: Session, page_id: uuid.UUID) -> int:
@@ -26,7 +27,7 @@ def count_live_for_page(db: Session, page_id: uuid.UUID) -> int:
         db.query(models.Product)
         .filter(
             models.Product.page_id == page_id,
-            models.Product.review_status == "live",
+            models.Product.review_status == ReviewStatus.LIVE,
         )
         .count()
     )
@@ -91,7 +92,7 @@ def find_by_post_link_for_page(
         db.query(models.Product)
         .filter(
             models.Product.page_id == page_id,
-            models.Product.review_status == "live",
+            models.Product.review_status == ReviewStatus.LIVE,
             models.Product.post_link.isnot(None),
             func.lower(models.Product.post_link) == lowered,
         )
@@ -103,7 +104,7 @@ def find_by_post_link_for_page(
         db.query(models.Product)
         .filter(
             models.Product.page_id == page_id,
-            models.Product.review_status == "live",
+            models.Product.review_status == ReviewStatus.LIVE,
             models.Product.post_link.isnot(None),
         )
         .all()
@@ -122,7 +123,7 @@ def list_product_names_for_page(db: Session, page_id: uuid.UUID) -> list[str]:
         db.query(models.Product.product_name)
         .filter(
             models.Product.page_id == page_id,
-            models.Product.review_status == "live",
+            models.Product.review_status == ReviewStatus.LIVE,
         )
         .all()
     ]
@@ -138,7 +139,7 @@ def list_for_page(
     """List products for a page, newest first. If only_ok, filter to review_status='live'."""
     q = db.query(models.Product).filter(models.Product.page_id == page_id)
     if only_ok:
-        q = q.filter(models.Product.review_status == "live")
+        q = q.filter(models.Product.review_status == ReviewStatus.LIVE)
     return q.order_by(models.Product.created_at.desc()).offset(offset).limit(limit).all()
 
 
@@ -167,7 +168,7 @@ def find_cheapest_for_page(
         db.query(models.Product)
         .filter(
             models.Product.page_id == page_id,
-            models.Product.review_status == "live",
+            models.Product.review_status == ReviewStatus.LIVE,
         )
     )
     if max_price is not None:
@@ -183,7 +184,7 @@ def list_distinct_categories_for_page(
         db.query(models.Product.category)
         .filter(
             models.Product.page_id == page_id,
-            models.Product.review_status == "live",
+            models.Product.review_status == ReviewStatus.LIVE,
         )
         .distinct()
         .all()
@@ -204,7 +205,7 @@ def list_by_category_for_page(
         .filter(
             models.Product.page_id == page_id,
             models.Product.category == category,
-            models.Product.review_status == "live",
+            models.Product.review_status == ReviewStatus.LIVE,
         )
         .order_by(models.Product.stock.desc(), models.Product.id)
         .limit(limit)

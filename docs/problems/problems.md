@@ -1,104 +1,533 @@
-# CueBee Bot — Known Problems (Go-Live Blockers)
+# CueBee Chatbot — Problems & Solution Proposals
 
-Identified from live conversation log analysis on 2026-08-28.
+> Source: `logs/pageone/27289540357383236/conversations.jsonl`
+> Session date: 2026-08-31 | Analyst review: 2026-08-31
 
 ---
 
-1. Budget filter sticks permanently in session — even after an order is placed or the customer explicitly names a different product by full name, every subsequent product search keeps filtering by the budget the customer mentioned once, returning wrong products forever.
-   Reason: Budget value is stored in session state and never cleared — not after an order, not after a new explicit product request, not after any event.
-   Solution: Meet **Rahul**, who runs an online grocery shop called *Deshi Bazaar*. He built an AI chatbot using GPT-4 and vector search to help people order quickly via  chat. But in the early days, his chatbot had a massive, embarrassing flaw: **it suffered from "budget amnesia" and stuck to price limits forever.**
+## Foundational Design Changes
 
-      Here is how the story unfolded, covering every single edge case, and how Rahul finally solved it once and for all.
+Three core changes cascade through and auto-resolve multiple problems. Every problem below is annotated with what it needs beyond these three.
 
-      ---
+### FD1 — LLM sees last 3 conversation turns (not 5)
 
-      ### The Incident: A Shopping Nightmare
+`recent_turns` in `session_context` is fixed at **3 turns** (3 inbound + 3 outbound pairs). The LLM classifier receives these on every Stage 2 call. This gives the LLM enough context to understand follow-ups ("show me cheaper ones", "same price") without carrying stale context from too far back.
 
-      One evening, a customer named **Tania** messaged the shop.
+**Update required everywhere in the codebase:** change the rolling-window size from 5 to 3. Search for the constant or the slice that trims `recent_turns`.
 
-      * **Scenario 1 (Category Budget):** Tania asked, *"Do you have soybean oil under 500 taka?"* The bot saved `max_price: 500` and `category: oil` in its session memory. It returned the top 5 best-selling oils under 500 taka. Perfect so far.
-      * **Scenario 2 (Refining within the same category):** Tania asked, *"Show me mustard oil instead."* Because Tania was still talking about *oil*, the bot kept the `max_price: 500` filter and showed top 5 mustard oils under 500 taka. This worked as intended.
-      * **Scenario 3 (The System Break Down — Category Switch):** Next, Tania decided to buy sugar. She typed, *"Show me sugar options."* But the system's hardcoded memory forced the 500 taka filter onto sugar! Even worse, when she later asked for premium spices (*"Show me saffron"*), the bot kept filtering saffron under 500 taka and kept replying, *"Sorry, we have no products available,"* because organic saffron costs much more!
-      * **Scenario 4 (Post-Order Leak):** Tania gave up on saffron, bought salt, and completed her order. But 2 minutes later, when she asked, *"What green teas do you have?"*, the chatbot *still* restricted her to under 500 taka because the session state was never wiped after checkout.
+**What this auto-resolves:** gives the LLM the context it needs to extract budget fresh per query (FD2), understand product follow-ups, and classify intent correctly without relying on stored state.
 
-      Tania got frustrated and left. Rahul realized his AI was treating temporary constraints like permanent law.
+---
 
-      ---
+### FD2 — Budget is never stored; LLM extracts it fresh from recent_turns per query
 
-      ### The Fix: How Rahul Built the Dynamic Context Engine
+Remove `save_session_budget()`, `get_session_budget()`, and all `session_context["budget"]` reads/writes. Budget is extracted fresh on every query:
 
-      Rahul redesigned his system's state engine to behave like an intelligent human clerk who listens carefully, remembers what matters, and forgets what is no longer relevant.
+- **Stage 0/1 (no LLM):** `extract_price_constraints(current_message)` — regex on the current message only.
+- **Stage 2 (LLM):** Add `budget_min: float | null` and `budget_max: float | null` to the LLM output schema. The LLM sees `recent_turns` (3 turns) + current message and returns these when contextually appropriate. It decides whether a prior price range still applies or not.
 
-      Here is the step-by-step logic Rahul implemented to cover every edge case:
+Budget used for that one query → discarded. Never written to session.
 
-      ```
-      [ User Message ] ──> [ GPT-4 Intent & Category Classifier ]
-                                    │
-            ┌───────────────────────┴───────────────────────┐
-            ▼                                               ▼
-      (Category Changed OR                             (Same Category)
-      Order Completed OR                                    │
-      Inactivity > 2 Mins)                                  ▼
-            │                                     Retain Active Filters
-            ▼                                     (e.g., max_price = 500)
-      Clear State Memory
-      (Reset max_price to null)
+**What this auto-resolves:** P1 (stale budget), P3's second failure mode (stale budget applied to mis-classified intent).
 
-      ```
+---
 
-      **1. Intent & Context Parser (Before Vector Search)**
-      Before running any database query, Rahul routed the message through GPT-4 Function Calling to analyze the user's *intent*:
+### FD3 — Product resolution then wishlist-first lookup, before any search
 
-      * Is the user changing the product category?
-      * Did the user explicitly state a new budget, remove a budget, or change their mind?
+Every inbound message that could refer to a product follows a single unified resolution pipeline:
 
-      **2. Automatic Memory Wipe Rules (Context Flushing)**
+```
+Step 1 — Resolve the product identity
+  ├── Message contains a URL?
+  │     YES → DB lookup by link slug/URL → get product record (id + name + price)
+  │     NO  → Extract candidate product name from message text
+  │
+Step 2 — Wishlist-first check (same for both paths)
+  ├── Fuzzy-match resolved product name against items in session_context["cart"] (≥ 0.90)
+  │     MATCH → show that product's current wishlist state + Wishlist Command Protocol options
+  │             (no DB search needed, no budget filter, no wrong variant possible)
+  │     NO MATCH → proceed to normal database search cascade
+```
 
-      * **Rule A (Category Switch):** The exact moment the parsed `category` changes (e.g., from `oil` to `sugar`), the system immediately executes a **Memory Wipe** on `max_price`. Sugar searches default to standard sorting (e.g., Top 5 Best Sellers or Top 5 Lowest Price) without any price cap.
-      * **Rule B (Order Confirmation):** Once the user clicks "Confirm Order" or completes checkout, the entire session state (category, budget, cart intent) is instantly wiped clean to `null`.
-      * **Rule C (Inactivity Timeout):** If the user stops typing for 2–3 minutes, the session memory automatically expires. A fresh query after 3 minutes starts with a clean slate.
+**Link resolution detail:**
+When the message contains a URL, do a single exact lookup against the `post_link` column in the products table:
+```sql
+SELECT * FROM products WHERE post_link = '<url>'
+```
+If found → you have the product record (name, price, id). Run Step 2 (wishlist check) with that name — identical to the typed-name path from this point forward.
+If not found → treat the message as an unrecognised query.
 
-      **3. Handling General vs. Specific Queries**
+No slug extraction, no URL parsing, no special handling — a link is just another way to arrive at a product record. Once the record is in hand, everything is the same as searching by name.
 
-      * **General queries without a category:** If a user opens with *"What products do you have under 300 taka?"*, the system avoids dumping 500 random items. Instead, it politely informs the user: *"We have hundreds of products across different categories! Please name a specific item (like rice, oil, or lentils) or visit our Facebook page [Link] to browse our catalog."*
+This unifies `post_link_match` and the normal product lookup into one pipeline. There is no longer a separate `post_link_match` handler branch.
 
-      ---
+**What this auto-resolves:**
+- P2 for any product already in the wishlist (no DB search = no budget filter = no wrong variant)
+- P5 for products already in the wishlist (intercepted before `_cart_add_product()`)
+- P6's main trigger (re-add of existing item caught before it reaches cart logic)
+- P10 (`post_link_match` missing Add Wishlist / Place Order prompts) — since link-resolved products now go through the same product card display as typed-name matches, which already include the prompts
 
-      ### The Outcome
+---
 
-      Now, when Tania returns:
+### FD4 — Wishlist Command Protocol (embedded in every wishlist message)
 
-      1. She asks for **500 taka oil** $\rightarrow$ Bot shows top 5 oils under 500 taka.
-      2. She refines to **mustard oil** $\rightarrow$ Bot remembers `500 taka` because she is still in the `oil` category.
-      3. She switches to **sugar** $\rightarrow$ Bot recognizes the category switch, instantly wipes `500 taka`, and displays the top 5 sugars across all price ranges.
-      4. She places an order $\rightarrow$ Session wipes automatically.
+Every wishlist display appends an instruction footer:
 
-      By replacing static session variables with **Dynamic Context Flushing**, Rahul permanently eliminated wrong search results, lowered server overhead, and dramatically increased his store's conversion rate.
+```
+🛒 উইশলিস্ট (3 টি পণ্য):
+• Onions - Local Red (5kg/L) — ৳317
+• Onions - Imported (1kg/L) — ৳69 × 10 = ৳690
+• Noodles - Masala (60g/ml) — ৳31 × 2 = ৳62
 
-2. Product locked in session — cart_modify intent is detected but does nothing, so once a product enters the session context it cannot be changed no matter what the customer says.
-   Reason: The cart_modify handler reads the intent label but does not actually update the active product in the session with the newly requested product.
-   Solution: Fix the cart_modify handler to resolve the product from the customer's message and replace the current session product with it.
+মোট: ৳1069
 
-3. No multi-product / cart support — when a customer says they want to order another product, the bot repeats the same single-item order form and ignores the request.
-   Reason: The session model holds only one active product at a time; there is no cart structure to accumulate multiple items.
-   Solution: Introduce a cart list in session state so multiple products can be added, and update the order summary and payment form to reflect all cart items.
+আরও পণ্য খুঁজুন, বা 'Place Order' লিখে অর্ডার দিন।
 
-4. Pending order blocks all new orders — after a customer places one order (status: pending verification), any subsequent purchase attempt is rejected and the bot shows the old pending order instead of helping with the new request.
-   Reason: The order_intent handler checks for a pending order and returns early if one exists, treating a single unverified order as a hard lock on the entire conversation.
-   Solution: Remove the hard lock. A pending order should show a soft reminder only, then continue to process the new request normally.
+✏️ পরিমাণ বাড়াতে/কমাতে:  ProductName (new_qty)
+🗑️ পণ্য মুছতে:             ProductName (0)
+```
 
-5. Browse intent misclassified as order intent, and wrong product shown — when the customer said "i want rice under 200 taka" (browsing), the bot jumped straight to a payment order form for Nazirshail Rice (5kg) at ৳395, which is above the stated ৳200 budget.
-   Reason: Two separate bugs: (a) the intent classifier treated a budget-scoped browse query as an order intent; (b) the product selected for the order form violated the budget constraint.
-   Solution: Treat budget-scoped queries as product_search, not order_intent. Add a post-selection guard that verifies the chosen product price is within the stated budget before presenting it.
+**Parser (Stage 0, before intent classification):**
+```
+regex per line: ^(.+?)\s*\((\d+)\)\s*$
+```
+- Split message by newlines, apply regex to each line
+- Fuzzy-match captured product name against cart items (≥ 0.85)
+- qty=0 → remove; qty≥1 → set absolutely (never increment)
+- Multiple lines processed in one pass
+- Zero regex matches on any line → fall through to normal intent classification
 
-6. Session loses previous search results — when the customer asked "i want the previous rice list", the bot had no memory of the earlier tier=choose result set and instead showed the locked order form again.
-   Reason: Search result lists are not stored in session; once the conversation moves past a result set there is no way to retrieve or re-display it.
-   Solution: Store the last search result set (product list) in session state so it can be re-shown on request.
+Quantity is always **absolute** — `Name (3)` sets to 3 whether the current qty is 1 or 10.
 
-7. Delivery charge is hardcoded and incorrect — every order form shows a single fixed delivery charge of ৳150 regardless of delivery zone, but the business has multiple zone-based charges.
-   Reason: The order form template uses a single hardcoded delivery charge constant instead of reading the actual zone configuration from the page/business settings.
-   Solution: Pull delivery charge options from the page's delivery zone configuration and either show all zones or ask the customer for their area before quoting a charge.
+**What this auto-resolves:** P7 (multi-item quantity update — send multiple lines), P8 (cart modify multi-step flow — no flow needed), individual-item remove from P9.
 
-8. Crash causes silent 2-minute dead zone for customer — the first "do you have any rice products?" message crashed with AttributeError and no response was sent; the customer had to resend the message two minutes later.
-   Reason: bangla_search_terms in enriched_metadata is stored as a list but the code called .lower() on it directly (fixed 2026-08-28). No fallback or error reply was sent to the customer when the task failed.
-   Solution: Bug is fixed. Additionally, add a generic fallback reply in the webhook worker so that if a task raises an unhandled exception, the customer receives an apology message instead of silence.
+---
+
+## Problems
+
+---
+
+### P1 — Price Range Filter Persists Across New Queries
+
+**Severity:** Critical | **Log lines:** 18–25, 47–48
+**Root cause:** `get_session_budget()` reads stored budget and applies it to every subsequent query with no judgment about relevance.
+**Resolved by:** FD2 entirely. No additional fix needed beyond deleting the budget storage functions.
+
+---
+
+### P2 — Price Filter Returns Wrong Product Variant on Exact Name
+
+**Severity:** Critical | **Log lines:** 28–30
+**Root cause:** EXACT tier match found but budget filter eliminates it; system falls through to FUZZY and returns wrong size variant. A second `post_link_match` handler also fires, sending two responses.
+
+**After FD2 + FD3:**
+- FD2 removes stale budget from session — the lingering budget that caused the wrong variant is gone.
+- FD3 catches exact-name messages where the product is already in the wishlist — shows wishlist state directly, no DB search.
+- For products NOT in the wishlist: the EXACT tier must still bypass budget as a safety net.
+
+**Remaining fix — in `cascade.py`:**
+```
+if exact_match_found:
+    return exact_match   # skip budget check entirely
+else:
+    apply budget to keyword/fuzzy/adaptive tiers
+```
+
+**Remaining fix — double response:** Add a `response_sent` flag per incoming message in the handler dispatch. First handler to send a reply sets it; all others skip.
+
+| Scenario | Behaviour |
+|---|---|
+| Exact name, product in wishlist | FD3: wishlist state shown directly, no DB |
+| Exact name, product NOT in wishlist, price outside budget | EXACT tier bypass: shown regardless of budget |
+| Exact name, not in catalog | Falls to FUZZY; budget applies there |
+| Post link pasted | Resolved by link; no budget applied |
+
+---
+
+### P3 — Price-Budget Query Misclassified as `order_intent`
+
+**Severity:** Critical | **Log lines:** 20–21
+**Root cause:** LLM sees "I want milk under 100 taka" → returns `order_intent` because "I want" is a strong purchase signal. Price qualifier ignored. Code then applies stale budget to the wrong intent.
+
+**After FD2:** The stale budget no longer exists, so the second failure (applying old budget) is gone.
+**Still needed:** The mis-classification itself must be caught before Stage 0.
+
+**Fix — price-qualifier guard (runs before everything, zero LLM cost):**
+```python
+# In classify_intent(), first line:
+budget = extract_price_constraints(text)
+if budget.get("min_price") or budget.get("max_price"):
+    return IntentResult(intent="product_search", budget=budget)
+```
+
+If the current message contains any price qualifier → always `product_search`. Price qualifiers are unambiguous: a message with "under 100 taka" is a search query, never a buy instruction.
+
+| Input | Classification |
+|---|---|
+| "I want milk" | LLM → `order_intent` (guard doesn't fire) |
+| "I want milk under 100 taka" | Guard → `product_search`, budget_max=100 |
+| "I want 3 packets of milk" | LLM → `order_intent`, qty=3 |
+| "milk under 50?" | Guard → `product_search`, budget_max=50 |
+| "I want to order milk under 100" | Guard → `product_search` (price wins) |
+
+---
+
+### P4 — Duplicate Concurrent Responses (Race Condition)
+
+**Severity:** High | **Log lines:** 9–11 (two responses at 09:14:22.652Z and 09:14:22.872Z)
+**Root cause:** Meta webhook retries deliver the same event twice. Both deliveries are processed and both produce a response.
+**Not auto-resolved by any FD.**
+
+**Fix — idempotency dedup keyed on `message.mid`:**
+Before processing any inbound message:
+1. Check DB or Redis for `mid`.
+2. If exists → drop silently, return 200.
+3. If new → write with TTL=120s → process.
+
+```sql
+-- DB approach (no Redis needed):
+CREATE TABLE processed_message_ids (
+    mid TEXT PRIMARY KEY,
+    received_at TIMESTAMPTZ DEFAULT now()
+);
+-- Cleanup: DELETE WHERE received_at < now() - interval '10 minutes' (run via pg cron or on each insert)
+```
+
+If Redis is available: `SET mid EX 120 NX` — atomic, O(1).
+
+| Scenario | Behaviour |
+|---|---|
+| Meta retries webhook (same `mid`) | Second delivery dropped |
+| Two different users, same text | Different `mid` → both processed |
+| Same user sends same text twice | Different `mid` → both processed |
+| Dedup store down | Log warning, process anyway |
+
+---
+
+### P5 — "I want [product name]" Silently Adds to Wishlist
+
+**Severity:** High | **Log lines:** 59–62
+**Root cause:** `order_intent` handler calls `_cart_add_product()` regardless of whether the user used explicit buy language.
+
+**After FD3:** If the product is already in the wishlist, FD3 intercepts the message and shows the wishlist state — `_cart_add_product()` is never reached for that case.
+
+**Still needed for products NOT in the wishlist:** Split `order_intent` into two sub-cases:
+
+- **Explicit buy signal present** (নেব/নিব/কিনব/buy/order/নিতে চাই/দাও/take/confirm): → add to wishlist, show updated cart.
+- **"I want" without explicit buy signal**: → show product detail card with Add Wishlist and Place Order prompts. Do NOT auto-add.
+
+| Input | FD3 applies? | Behaviour |
+|---|---|---|
+| "I want Noodles" — Noodles in wishlist | Yes | Wishlist state shown; update/remove instructions given |
+| "I want Noodles" — Noodles NOT in wishlist | No | Product card shown, no auto-add |
+| "Noodles kinbo" | No | Add to wishlist |
+| "I want 3 packets of Noodles" — not in wishlist | No | Product card shown with qty=3 noted |
+
+---
+
+### P6 — Wishlist Quantity Doubles on Re-trigger
+
+**Severity:** High | **Log lines:** 10–11, 33–34, 61–62, 67–68, 71–72
+**Root cause:** `_cart_add_product()` always increments qty by 1; no check for existing cart membership.
+
+**After FD3:** If user types the exact product name when it's in the wishlist, the message is intercepted before reaching `_cart_add_product()`. The re-add trigger via "Add Wishlist" is the remaining surface.
+
+**Remaining fix in `_cart_add_product()`:**
+- Item NOT in cart + "Add Wishlist" → add with qty=1.
+- Item already in cart + "Add Wishlist" → do NOT increment. Reply: "এই পণ্যটি ইতিমধ্যে উইশলিস্টে আছে (×N)। পরিমাণ পরিবর্তন করতে: `ProductName (new_qty)`"
+
+| Input | Item in cart? | Behaviour |
+|---|---|---|
+| "Add Wishlist" | No | Add with qty=1 |
+| "Add Wishlist" | Yes (×2) | Inform user, show update syntax; do not increment |
+| `ProductName (5)` | Yes or No | Wishlist Command Protocol handles absolutely |
+
+---
+
+### P7 — Multi-Item Quantity Update / P8 — Cart Modify Flow
+
+**Both resolved by FD4 (Wishlist Command Protocol).** No separate fix needed.
+
+The `cart_modify` intent and its handler are retired entirely. Users manage quantities by typing `ProductName (qty)` or `ProductName (0)` — the instructions are always visible in the wishlist message.
+
+---
+
+### P9 — No Wishlist Clear Functionality
+
+**Severity:** High | **Log lines:** 14–15
+**Individual item removal:** resolved by FD4 (`ProductName (0)`).
+**Full clear still needs its own handler.**
+
+**Fix — Stage 0 keyword handler (before LLM):**
+```
+Triggers: "clear wishlist", "clear cart", "reset wishlist", "remove all",
+          "উইশলিস্ট মুছো", "সব বাদ দাও", "তালিকা পরিষ্কার করো"
+```
+- Cart empty → "উইশলিস্ট ইতিমধ্যে খালি।"
+- Cart has items → clear immediately → "✅ উইশলিস্ট পরিষ্কার হয়েছে।"
+- Pending order exists → clear wishlist, note: "আপনার অর্ডার (ID) আলাদা থাকবে।"
+
+No confirmation step — keep it fast.
+
+---
+
+### P10 — `post_link_match` Response Missing Add Wishlist / Place Order Prompts
+
+**Severity:** Medium | **Log lines:** 29–30
+**Root cause:** `post_link_match` response template omits the action-prompt footer.
+**Auto-resolved by FD3.**
+
+FD3 unifies link resolution into the same pipeline as typed-name lookups. The separate `post_link_match` handler is retired — a pasted link goes through Step 1 (slug→product DB lookup) then Step 2 (wishlist check), and if not in wishlist shows the standard product card which already includes the Add Wishlist / Place Order prompts.
+
+No template fix needed. The `post_link_match` handler is deleted as part of the FD3 implementation (see Cleanup Checklist).
+
+---
+
+### P11 — Product List Gives No "More Results" Hint
+
+**Severity:** Medium | **Log lines:** 26–27
+**Root cause:** `search_products()` returns max 5 results with no `total_count`. Handler cannot know if more exist.
+**Not auto-resolved by any FD.**
+
+**Fix:** Add `total_count` to `search_products()` return value:
+```python
+return {"results": [...], "tier": "choose", "total_count": 47}
+```
+
+If `total_count > len(results)`, append footer to the response:
+```
+📦 আরও {total_count - 5} টি পণ্য আছে।
+বাজেট বা ধরন বললে আরও ভালো খুঁজে দেব, অথবা সরাসরি নাম লিখুন।
+```
+
+| Scenario | Behaviour |
+|---|---|
+| ≤5 results total | No footer |
+| >5 results total | Footer with remaining count |
+| Budget-filtered, 5 of 12 shown | "আরও 7 টি পণ্য এই দামে আছে।" |
+
+---
+
+### P12 — Order Confirmation Says "2–4 Hours" Instead of "24 Hours"
+
+**Severity:** Medium | **Log lines:** 44–46
+**Root cause:** Hardcoded string `"২–৪ ঘন্টার মধ্যে"` in the place_order confirmation template.
+**Not auto-resolved by any FD.**
+
+**Fix:** `"২–৪ ঘন্টার"` → `"২৪ ঘন্টার"`. Search entire codebase including IntentCache rows.
+
+---
+
+### P13 — Order Status Shows Only the First Product
+
+**Severity:** Medium | **Log lines:** 87–95
+**Root cause:** `order_status_lookup` reads `order.product_name` (single column) instead of joining all OrderItem rows.
+**Not auto-resolved by any FD.**
+
+**Fix:** JOIN all OrderItems in the status query:
+```python
+items = db.query(OrderItem).filter(OrderItem.order_id == order.id).all()
+```
+
+**Response format:**
+```
+🧾 অর্ডার আইডি: 86734686362
+পণ্যসমূহ:
+  • Onions - Local Red (5kg/L) — ৳317 × 1
+  • Onions - Imported (1kg/L) — ৳69 × 10
+  • Noodles - Masala (60g/ml) — ৳31 × 2
+মোট: ৳1076
+স্ট্যাটাস: যাচাইয়ের অপেক্ষায়
+```
+
+| Scenario | Behaviour |
+|---|---|
+| Single item | Same list format, one line |
+| 10+ items | Show all, no truncation |
+| Item removed from catalog post-order | Show name from OrderItem snapshot |
+| Order not found | "এই অর্ডার আইডি পাওয়া যায়নি।" |
+| Order belongs to different PSID | Deny — always filter by PSID + order_id |
+
+---
+
+### P14 — Admin Order-Approval Messages Not Logged
+
+**Severity:** Medium | **Log lines:** 97–98
+**Root cause:** `_notify_customer_of_review()` in `page.py` calls `send_text_from_page()` but never calls `log_outbound()`.
+**Not auto-resolved by any FD.**
+
+**Fix:** After `send_text_from_page()` in `_notify_customer_of_review()`:
+```python
+try:
+    await log_outbound(
+        page=page, psid=order.psid, text=message,
+        intent="admin:order_approved",  # or "admin:order_rejected"
+        used_llm=False, cost_usd=0,
+    )
+except Exception:
+    pass  # never block message delivery for a logging failure
+```
+
+Apply the same to the rejection path. Respect `page.conversation_log_enabled`.
+
+---
+
+### P15 — Wishlist Never Expires
+
+**Severity:** Medium
+**Root cause:** Cart in `session_context` persists indefinitely.
+
+**Fix — lazy expiry, no background job:** The session row is loaded at the start of every message handler. Before intent processing:
+
+```python
+cart = _get_cart(session_row)
+if cart:
+    gap = datetime.utcnow() - session_row.updated_at
+    if gap.total_seconds() >= 86400 or not session_row.recent_turns:
+        _clear_cart(db, session_row)  # silent, no notification
+```
+
+- Uses `session.updated_at` (already exists, updated on every message) — no new fields.
+- `recent_turns` empty + non-empty cart = always stale → also clear.
+- No notification to user. A user returning after 24h is starting fresh; telling them "your wishlist was cleared" is noise.
+- No background worker needed.
+
+| Scenario | Behaviour |
+|---|---|
+| Cart non-empty, >24h gap | Cleared silently before processing |
+| Cart non-empty, <24h gap | Preserved |
+| Cart empty | Guard skips |
+| `recent_turns` empty, cart non-empty | Cleared silently |
+| Pending order, stale cart | Clear cart — order and cart are independent after `_clear_cart` runs at order creation |
+
+---
+
+## Cleanup Checklist
+
+> Every old piece of code replaced by the above must be deleted in the same commit. Dormant code that contradicts new behaviour is worse than no code.
+
+---
+
+### ✅ FD1 — Update `recent_turns` window from 5 to 3
+
+| What | File | Status |
+|---|---|---|
+| `[-4:]` → `[-3:]` in LLM message builder | `intent.py:341` | ✅ done |
+| `[-4:]` → `[-3:]` in session turn append | `messenger.py:844` | ✅ done |
+| Comment updated from "Cap at last 5" to "Cap at last 3" | `messenger.py` | ✅ done |
+
+---
+
+### ✅ FD2 — Remove session budget storage
+
+| What to delete | File | Status |
+|---|---|---|
+| `save_session_budget()` | `intent.py` | ✅ deleted |
+| `clear_session_budget()` | `intent.py` | ✅ deleted |
+| `get_session_budget()` | `intent.py` | ✅ deleted |
+| `intent.save_session_budget(...)` call site | `messenger.py` | ✅ deleted |
+| `intent.get_session_budget(...)` call site + fallback block | `messenger.py` | ✅ deleted |
+| `intent.clear_session_budget(...)` call site at order creation | `messenger.py` | ✅ deleted |
+| Category-switch `clear_session_budget` block | `messenger.py` | ✅ deleted |
+
+**One-time DB cleanup (run once on production after deploy):**
+```sql
+UPDATE conversation_session
+SET session_context = session_context - 'budget'
+WHERE session_context ? 'budget';
+```
+
+---
+
+### ✅ FD3 — Deprecate and remove the existing standalone link handler
+
+| What | File | Status |
+|---|---|---|
+| `tier=post_link_match` log path → `tier=found` | `messenger.py` | ✅ done |
+| Wishlist-first check added after URL→product DB lookup | `messenger.py` | ✅ done |
+| Wishlist state reply (with Wishlist Command Protocol) when product already in cart | `messenger.py` | ✅ done |
+| Standard product card (`_build_product_reply`) when product not in cart | `messenger.py` | ✅ done (was there, early-return preserved) |
+
+**After:** a pasted product URL → `WHERE post_link = url` DB lookup → wishlist-first check → if already in cart shows wishlist state + Wishlist Command Protocol instructions; if not in cart shows standard product card with Add Wishlist / Place Order prompts.
+
+---
+
+### ✅ FD4 — Retire `cart_modify` intent
+
+| What to delete | File | Status |
+|---|---|---|
+| `cart_modify` handler branch in intent dispatch | `messenger.py` | ✅ deleted |
+| `"cart_modify"` from `VALID_INTENTS` set | `intent.py` | ✅ deleted |
+| `"cart_modify"` description from LLM system prompt | `intent.py` | ✅ deleted |
+| `cart_modify`-only JSON fields (`action`, `product_reference`, `new_quantity`) from LLM prompt | `intent.py` | ✅ deleted |
+| `"cart_modify"` from no-cache exclusion list (×2 places) | `intent.py` | ✅ deleted |
+| `"pending_flow"` key — was never implemented, nothing to delete | — | ✅ n/a |
+
+**DB cleanup (run once on production after deploy):**
+```sql
+DELETE FROM intent_cache WHERE intent = 'cart_modify';
+```
+
+---
+
+### ✅ P5/P6 — Remove unconditional add-to-cart; no-increment-if-exists
+
+| What | File | Status |
+|---|---|---|
+| `_cart_add_product()` return type changed from `list` → `(list, bool)` tuple | `messenger.py` | ✅ done |
+| `qty += 1` increment removed; returns `(cart, False)` when item already exists | `messenger.py` | ✅ done |
+| "Add Wishlist" handler updated to unpack tuple; shows "already in wishlist" message on `was_added=False` | `messenger.py` | ✅ done |
+| `order_intent` handler updated to unpack tuple; shows "already in wishlist" message on `was_added=False` | `messenger.py` | ✅ done |
+| Both "already in wishlist" replies include Wishlist Command Protocol instructions | `messenger.py` | ✅ done |
+
+---
+
+### ✅ P12 — Remove hardcoded "২–৪ ঘন্টার" string
+
+| What | Status |
+|---|---|
+| `messenger.py` place_order confirmation — `২–৪` → `২৪` | ✅ done |
+| Admin panel templates | ✅ no instances found |
+| IntentCache rows | ✅ run: `SELECT * FROM intent_cache WHERE response_text LIKE '%২–৪%';` to confirm clean |
+
+---
+
+### ✅ P13 — Remove single-product order status formatter
+
+| What | Status |
+|---|---|
+| `_format_order_status_reply()` — `order.items[0]` single-item read replaced with full `order.items` loop | ✅ done |
+| `পণ্য: X` single-line template replaced with `পণ্যসমূহ:` multi-item list | ✅ done |
+| `order.product_name` DB column — left in place (written at order creation), no longer read for status display | ✅ confirmed |
+
+---
+
+### ✅ P15 — Remove wishlist expiry notification and any cart TTL field
+
+| What | Status |
+|---|---|
+| "উইশলিস্ট স্বয়ংক্রিয়ভাবে মুছে গেছে" notification string | ✅ was never added — nothing to remove |
+| `cart_updated_at` key in `session_context` | ✅ was never added — nothing to remove |
+| Background job / cron / worker for cart expiry | ✅ was never implemented — nothing to remove |
+
+---
+
+## Summary Table
+
+| # | Problem | Severity | Auto-resolved by | Own fix still needed |
+|---|---|---|---|---|
+| P1 | Price range filter persists | Critical | FD2 entirely | No |
+| P2 | Wrong product variant on exact name | Critical | FD2 (no stale budget) + FD3 (wishlist-first for known items) | EXACT tier bypass in `cascade.py` as safety net; double-response `response_sent` flag |
+| P3 | Price-budget query misclassified as `order_intent` | Critical | FD2 (removes stale budget failure) | Stage-0 price-qualifier guard |
+| P4 | Duplicate concurrent responses | High | — | Message-ID idempotency dedup |
+| P5 | "I want [product]" silently adds to wishlist | High | FD3 (for products already in wishlist) | Explicit-buy-signal check for new products |
+| P6 | Wishlist quantity doubles on re-trigger | High | FD3 (intercepts re-add of known items) | `_cart_add_product()` no-increment-if-exists |
+| P7 | Multi-item quantity update | High | FD4 entirely | No |
+| P8 | Cart modify flow loses context | High | FD4 entirely | No |
+| P9 | No wishlist clear functionality | High | FD4 (individual remove) | "Clear wishlist" Stage-0 keyword handler |
+| P10 | `post_link_match` missing action prompts | Medium | FD3 entirely | No — `post_link_match` handler retired |
+| P11 | Product list gives no "more results" hint | Medium | — | Return `total_count` from `search_products()` |
+| P12 | Confirmation says "2–4 hours" | Medium | — | Text fix |
+| P13 | Order status shows only first product | Medium | — | JOIN all OrderItems |
+| P14 | Admin approval messages not logged | Medium | — | `log_outbound()` in `_notify_customer_of_review()` |
+| P15 | Wishlist never expires | Medium | — | Lazy expiry guard using `session.updated_at` |

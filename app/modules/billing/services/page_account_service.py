@@ -11,6 +11,7 @@ from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
 from app import models
+from app.constants import SubscriptionState
 from app.modules.billing.repositories import page_account_repo
 from app.modules.pages.services import page_service
 
@@ -99,16 +100,11 @@ def as_out_dict(acc: models.PageAccount, db: Optional[Session] = None) -> dict:
     if db is not None:
         used = _live_product_count(db, acc.page_id)
     remaining = max(0, acc.product_slots_purchased - used)
-    pack_code = pack_name = None
     grace_days = None
-    if db is not None:
-        if acc.bundle_pack_id and acc.bundle_pack is not None:
-            pack_code = acc.bundle_pack.code
-            pack_name = acc.bundle_pack.name
-        if acc.subscription_state == "grace" and acc.grace_started_at:
-            window = global_config.grace_period_days(db)
-            elapsed = (datetime.utcnow() - acc.grace_started_at).days
-            grace_days = max(0, window - elapsed)
+    if db is not None and acc.subscription_state == SubscriptionState.GRACE and acc.grace_started_at:
+        window = global_config.grace_period_days(db)
+        elapsed = (datetime.utcnow() - acc.grace_started_at).days
+        grace_days = max(0, window - elapsed)
     return {
         "id": acc.id,
         "page_id": acc.page_id,
@@ -119,9 +115,9 @@ def as_out_dict(acc: models.PageAccount, db: Optional[Session] = None) -> dict:
         "messages_remaining": acc.messages_remaining,
         "messages_depleted_at": acc.messages_depleted_at,
         "catalog_status": acc.catalog_status,
-        "bundle_pack_id": acc.bundle_pack_id,
-        "bundle_pack_code": pack_code,
-        "bundle_pack_name": pack_name,
+        "bundle_pack_code": acc.bundle_pack_code,
+        "bundle_pack_name": acc.bundle_pack_name,
+        "messages_total_granted": acc.messages_total_granted,
         "subscription_state": acc.subscription_state,
         "selected_products": acc.selected_products,
         "grace_started_at": acc.grace_started_at,

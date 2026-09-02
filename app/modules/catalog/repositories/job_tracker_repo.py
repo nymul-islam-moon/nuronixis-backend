@@ -9,6 +9,7 @@ from typing import Optional
 from sqlalchemy.orm import Session
 
 from app import models
+from app.constants import JobTrackerStatus
 
 
 def get_by_id(db: Session, job_id: uuid.UUID) -> Optional[models.JobTracker]:
@@ -38,7 +39,7 @@ def list_active(
 ) -> list[models.JobTracker]:
     """Return pending/processing jobs, optionally scoped to a page."""
     q = db.query(models.JobTracker).filter(
-        models.JobTracker.status.in_(["pending", "processing"])
+        models.JobTracker.status.in_([JobTrackerStatus.PENDING, JobTrackerStatus.PROCESSING])
     )
     if page_id is not None:
         q = q.filter(models.JobTracker.page_id == page_id)

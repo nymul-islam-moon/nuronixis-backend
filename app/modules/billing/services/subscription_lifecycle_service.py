@@ -21,6 +21,7 @@ from datetime import datetime, timedelta
 
 from sqlalchemy.orm import Session
 
+from app.constants import SubscriptionState
 from app.core import global_config
 from app.modules.billing.repositories import (
     hard_delete_repo,
@@ -48,15 +49,15 @@ def sweep_lifecycle(db: Session) -> dict:
 
     for acc in accounts:
         state = acc.subscription_state
-        if state in ("inactive",):
+        if state in (SubscriptionState.INACTIVE,):
             continue
 
         # ACTIVE / HALTED → GRACE when server_paid_until falls behind now.
         # Runtime gate handles this inline for pages that receive messages;
         # this branch is the safety net for pages that go completely quiet.
-        if state in ("active", "halted") and acc.server_paid_until and acc.server_paid_until < now:
+        if state in (SubscriptionState.ACTIVE, SubscriptionState.HALTED) and acc.server_paid_until and acc.server_paid_until < now:
             before = state
-            acc.subscription_state = "grace"
+            acc.subscription_state = SubscriptionState.GRACE
             acc.grace_started_at = now
             # Keep Page.llm_enabled in lockstep with subscription state.
             from app import models
@@ -70,7 +71,7 @@ def sweep_lifecycle(db: Session) -> dict:
             continue
 
         # GRACE → hard delete
-        if state == "grace" and acc.grace_started_at and (now - acc.grace_started_at) >= grace_window:
+        if state == SubscriptionState.GRACE and acc.grace_started_at and (now - acc.grace_started_at) >= grace_window:
             page_id = acc.page_id
             wipe = hard_delete_repo.wipe_for_page(db, page_id)
             _bump(transitions, "grace->deleted")

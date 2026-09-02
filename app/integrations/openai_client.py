@@ -23,6 +23,7 @@ from typing import Callable, Optional, TypeVar
 
 from openai import OpenAI
 
+from app.constants import SubscriptionState
 from app.core.circuit_breaker import CircuitBreaker, CircuitOpenError
 
 _client: OpenAI | None = None
@@ -110,7 +111,7 @@ def _check_subscription_active() -> None:
         acc = page_account_service.get_for_page(db, page_id)
     finally:
         db.close()
-    if acc is None or acc.subscription_state != "active":
+    if acc is None or acc.subscription_state != SubscriptionState.ACTIVE:
         state = acc.subscription_state if acc else "no_account"
         raise NoActiveSubscriptionError(
             f"Page {page_id} has no active subscription (state={state})"

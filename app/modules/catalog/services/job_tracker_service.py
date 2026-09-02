@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 from app import models
 from app.modules.catalog.repositories import job_tracker_repo
+from app.constants import JobTrackerStatus
 
 logger = logging.getLogger(__name__)
 
@@ -25,7 +26,7 @@ def create_job(db: Session, job_type: str, page_id: uuid.UUID, upload_ids: list,
         job_type=job_type,
         page_id=page_id,
         admin_id=admin_id,
-        status="pending",
+        status=JobTrackerStatus.PENDING,
         total_items=len(upload_ids),
         items_progress=items_progress
     )
@@ -79,7 +80,7 @@ def mark_job_processing(db: Session, job_id: uuid.UUID):
     """Mark job as currently processing."""
     job = get_job(db, job_id)
     if job:
-        job.status = "processing"
+        job.status = JobTrackerStatus.PROCESSING
         db.commit()
         db.refresh(job)
 
@@ -88,7 +89,7 @@ def mark_job_completed(db: Session, job_id: uuid.UUID):
     """Mark job as completed."""
     job = get_job(db, job_id)
     if job:
-        job.status = "completed"
+        job.status = JobTrackerStatus.COMPLETED
         job.completed_at = datetime.utcnow()
         db.commit()
         db.refresh(job)
@@ -98,7 +99,7 @@ def mark_job_failed(db: Session, job_id: uuid.UUID, error_message: str):
     """Mark job as failed with error message."""
     job = get_job(db, job_id)
     if job:
-        job.status = "failed"
+        job.status = JobTrackerStatus.FAILED
         job.error_message = error_message
         job.completed_at = datetime.utcnow()
         db.commit()

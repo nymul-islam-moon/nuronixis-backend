@@ -18,6 +18,7 @@ from app.integrations.openai_client import (
 )
 from app.modules.catalog.services import job_tracker_service
 from app.modules.catalog.services.batch_enrichment_orchestrator import get_orchestrator
+from app.constants import ReviewStatus
 
 logger = logging.getLogger(__name__)
 
@@ -52,9 +53,6 @@ async def enrich_upload_task(ctx: dict, job_id: str, upload_id: str, admin_id: s
                                                    "failed", "Product not found")
             job_tracker_service.mark_job_failed(db, job_uuid, "Product not found")
             return {"status": "failed", "reason": "product_not_found"}
-
-        product.review_status = "requested"
-        db.commit()
 
         try:
             with subscription_context(product.page_id):
@@ -114,9 +112,9 @@ async def enrich_bulk_task(ctx: dict, upload_ids: list[str],
             job_tracker_service.mark_job_failed(db, job_uuid, "No valid products found")
             return {"status": "failed", "reason": "no_valid_products"}
 
-        invalid = [p for p in products if p.review_status != "requested"]
+        invalid = [p for p in products if p.review_status not in (ReviewStatus.SUBMITTED, ReviewStatus.PROCESSING)]
         if invalid:
-            reason = f"{len(invalid)} products not in 'requested' status"
+            reason = f"{len(invalid)} products not in enrichable status"
             logger.warning(f"[ARQ:enrich_bulk] {reason}")
             for p in invalid:
                 job_tracker_service.update_item_status(db, job_uuid, str(p.id),

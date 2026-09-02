@@ -8,6 +8,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app import models
+from app.constants import OrderStatus
 
 
 def similarity_score(db: Session, product_name: str, normalized: str) -> Optional[float]:
@@ -24,7 +25,7 @@ def get_active_draft_order(
         .filter(
             models.Order.page_id == page_id,
             models.Order.psid == psid,
-            models.Order.status == "draft",
+            models.Order.status == OrderStatus.DRAFT,
         )
         .order_by(models.Order.created_at.desc())
         .first()
@@ -39,7 +40,7 @@ def list_awaiting_review(
 ) -> tuple[list[models.Order], int]:
     """S8.M11 — every order still in `awaiting_admin_review`, optionally
     filtered to a single page. Returns (rows, total_count)."""
-    base = db.query(models.Order).filter(models.Order.status == "awaiting_admin_review")
+    base = db.query(models.Order).filter(models.Order.status == OrderStatus.AWAITING_ADMIN_REVIEW)
     if page_id is not None:
         base = base.filter(models.Order.page_id == page_id)
     total = base.count()
@@ -89,7 +90,7 @@ def find_recent_by_psid(
         .filter(
             models.Order.page_id == page_id,
             models.Order.psid == psid,
-            models.Order.status != "draft",
+            models.Order.status != OrderStatus.DRAFT,
         )
         .order_by(models.Order.created_at.desc())
         .first()

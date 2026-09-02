@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.exc import SQLAlchemyError
 
 from app import models
+from app.constants import WebhookEventStatus
 from app.core.logger import webhook_logger, error_logger, database_logger
 from app.modules.bot.repositories import webhook_event_repo
 from app.modules.bot.services.messenger import process_messaging_event
@@ -39,7 +40,7 @@ def create_webhook_event_record(
     event_type: str,
     sender_psid: Optional[str] = None,
     message_text: Optional[str] = None,
-    status: str = "received",
+    status: WebhookEventStatus = WebhookEventStatus.RECEIVED,
     signature_valid: bool = True,
 ) -> models.WebhookEvent:
     """Create a webhook event record for tracking and debugging.
@@ -246,7 +247,7 @@ def _process_message_event(db: Session, page_id: str, event_data: Dict) -> Dict:
             event_type="message",
             sender_psid=sender,
             message_text=text,
-            status="processing",
+            status=WebhookEventStatus.PROCESSING,
         )
     except Exception as e:
         return {
@@ -261,7 +262,7 @@ def _process_message_event(db: Session, page_id: str, event_data: Dict) -> Dict:
             update_webhook_event(
                 db,
                 webhook_event.id,
-                status="processed",
+                status=WebhookEventStatus.PROCESSED,
             )
         except Exception:
             pass
@@ -273,7 +274,7 @@ def _process_message_event(db: Session, page_id: str, event_data: Dict) -> Dict:
             update_webhook_event(
                 db,
                 webhook_event.id,
-                status="processed",
+                status=WebhookEventStatus.PROCESSED,
             )
         except Exception:
             pass
@@ -297,7 +298,7 @@ def _process_message_event(db: Session, page_id: str, event_data: Dict) -> Dict:
             update_webhook_event(
                 db,
                 webhook_event.id,
-                status="failed",
+                status=WebhookEventStatus.FAILED,
                 error_message=str(e),
             )
         except Exception:

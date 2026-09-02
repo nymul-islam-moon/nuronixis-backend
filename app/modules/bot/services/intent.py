@@ -64,7 +64,7 @@ CACHE_CLEANUP_AGE_DAYS = 90
 CACHE_CLEANUP_BATCH_SIZE = 500
 
 VALID_INTENTS = {"greeting", "identity_probe", "business_info", "catalog_overview", "off_topic", "product_search",
-                 "switch_to_english", "unrecognized", "order_intent", "cart_modify", "checkout_intent",
+                 "switch_to_english", "unrecognized", "order_intent", "checkout_intent",
                  "complaint", "show_previous", "order_status_inquiry"}
 
 # Follow-up resolution word lists (Part 2) — plain grammatical/referential function words,
@@ -172,11 +172,6 @@ these keys: intent, normalized_query, suggested_reply
   default 1 if none is mentioned or extractable from the message). Extract quantity from phrasing like
   "1 kg 5 packet", "3 bottle", "২ কেজি", "৩টা", or "3 pieces" — if present, use the number found; if
   absent or ambiguous, default to 1.
-- "cart_modify": the customer wants to REMOVE an item from their active cart OR CHANGE the quantity of an
-  item already in their cart. DISTINCT from order_intent (which ADDS a new item). When intent is "cart_modify",
-  include "action" ("remove" | "change_quantity") and "product_reference" (the product name the customer
-  mentioned, as-is in their language) in JSON. Include "new_quantity" (int >= 1) ONLY if
-  action=="change_quantity".
 - "checkout_intent": the customer wants to finalize/checkout their current cart and convert it to an order
   (e.g. "checkout korbo", "order confirm korte chai", "এখন কিনব", "proceed to checkout"). DISTINCT from
   order_intent (which adds items). Only sensible if the customer has an active cart.
@@ -200,20 +195,12 @@ suggested_reply: ONLY when intent is "greeting", "identity_probe", "business_inf
   - business_info: a short generic placeholder since the real description is filled in separately
   - off_topic: a polite redirect toward shopping, never hostile
   - complaint: a sincere short apology acknowledging the frustration, then redirect to helping
-Omit/null for product_search, catalog_overview, order_intent, cart_modify, checkout_intent, and unrecognized (the caller builds those replies itself).
+Omit/null for product_search, catalog_overview, order_intent, checkout_intent, and unrecognized (the caller builds those replies itself).
 
 quantity: ONLY when intent is "order_intent" — an integer (at least 1, usually extracted from the message).
 If a quantity is mentioned or extractable (e.g., "১ কেজি ৫ প্যাকেট", "3 bottles", "२ किलो"), use the number
 found. If none is mentioned or the message is ambiguous, use the default of 1. Always include this field
 for order_intent, omit for other intents.
-
-action: ONLY when intent is "cart_modify" — exactly "remove" or "change_quantity".
-
-product_reference: ONLY when intent is "cart_modify" — the product name/term the customer used, as-is in
-their language.
-
-new_quantity: ONLY when intent is "cart_modify" AND action=="change_quantity" — an integer >= 1. Omit if
-action=="remove" or intent is not "cart_modify".
 
 Output STRICT JSON only, no prose, no markdown fences."""
 
@@ -335,10 +322,10 @@ async def classify_intent(db, text: str, recent_turns: list | None = None) -> di
         llm_input_text = f"do you have {normalized}?"
         print(f'[INTENT] single-word wrapped: "{normalized}" -> "{llm_input_text}"', flush=True)
 
-    # Build message list with up to 4 recent turns so the LLM understands
+    # Build message list with up to 3 recent turns so the LLM understands
     # context ("only this?" after a product reply is browsing, not an order).
     messages: list[dict] = [{"role": "system", "content": INTENT_SYSTEM_PROMPT}]
-    for turn in (recent_turns or [])[-4:]:
+    for turn in (recent_turns or [])[-3:]:
         role = "user" if turn.get("role") == "user" else "assistant"
         messages.append({"role": role, "content": (turn.get("text") or "")[:400]})
     messages.append({"role": "user", "content": llm_input_text})
@@ -403,8 +390,8 @@ async def classify_intent(db, text: str, recent_turns: list | None = None) -> di
             except IntegrityError:
                 db.rollback()
                 print(f"[INTENT] UnrecognizedQuery insert skipped — query_text already exists (concurrent write): '{normalized}'", flush=True)
-    elif intent not in ("product_search", "order_intent", "cart_modify", "checkout_intent", "complaint"):
-        # order_intent, product_search, cart_modify, and checkout_intent are never cached: they depend on
+    elif intent not in ("product_search", "order_intent", "checkout_intent", "complaint"):
+        # order_intent, product_search, and checkout_intent are never cached: they depend on
         # THIS customer's session context (cart state, products shown, pending orders) — the cache is global,
         # so a cached hit for a different psid would be incorrect.
         # query_text is UNIQUE at the DB level — a near-simultaneous request classifying
@@ -428,7 +415,7 @@ async def classify_intent(db, text: str, recent_turns: list | None = None) -> di
     result = {
         "intent": intent,
         "normalized_query": normalized_query,
-        "cached_reply": suggested_reply if intent not in ("product_search", "order_intent", "cart_modify", "checkout_intent", "unrecognized", "complaint") else None,
+        "cached_reply": suggested_reply if intent not in ("product_search", "order_intent", "checkout_intent", "unrecognized", "complaint") else None,
         "source": "llm",
     }
 
@@ -476,36 +463,6 @@ def get_preferred_language(db, psid: str, page_id) -> str | None:
     return None
 
 
-def save_session_budget(db, psid: str, page_id, min_price: float | None, max_price: float | None) -> None:
-    """Gap 12 — persist the active price filter into session_context so it carries
-    forward to subsequent product_search turns that don't re-state a budget."""
-    row = conversation_session_repo.get_for_psid(db, psid, page_id)
-    if not row:
-        return
-    ctx = dict(row.session_context or {})
-    ctx["budget"] = {"min_price": min_price, "max_price": max_price}
-    row.session_context = ctx
-    db.commit()
-
-
-def clear_session_budget(db, psid: str, page_id) -> None:
-    """Clear a previously remembered budget (called when customer starts a fresh
-    non-budget query or explicitly overrides the budget)."""
-    row = conversation_session_repo.get_for_psid(db, psid, page_id)
-    if not row or not row.session_context:
-        return
-    ctx = dict(row.session_context)
-    ctx.pop("budget", None)
-    row.session_context = ctx
-    db.commit()
-
-
-def get_session_budget(db, psid: str, page_id) -> dict | None:
-    """Return the remembered budget dict {"min_price", "max_price"} or None."""
-    row = conversation_session_repo.get_for_psid(db, psid, page_id)
-    if not row or not row.session_context:
-        return None
-    return row.session_context.get("budget")
 
 
 def set_last_search_results(db, psid: str, page_id, products: list[dict]):

@@ -36,6 +36,12 @@ CLOSE_SCORE_MARGIN = 0.1
 # 0.72 real match becomes 0.57 (still surfaces as `similar`); a 0.68 weak
 # match becomes 0.53 (correctly demoted).
 _SYNONYM_GATE_PENALTY = 0.15
+# Minimum keyword-match score to return results from semantic-text-capable
+# layers (1.5 keyword_contains, 2.5 fulltext). Score of 0.33 means every
+# query word appeared only in semantic_text, not in product_name/category —
+# those are unreliable for product-type queries ("computer" in a grocery
+# catalog) and must fall through to the type-gate layers (2.7 / 3).
+_KEYWORD_SEMANTIC_MIN = 0.34
 # A1 — queries longer than this look use-case / descriptive; skip the type
 # gate entirely under penalty mode.
 _USE_CASE_QUERY_TOKENS = 5
@@ -131,10 +137,11 @@ def _score_keyword_match(product: models.Product, words: list[str]) -> float:
     name_hits = 0
     sem_hits = 0
     for w in words:
-        boundary = re.compile(r'(?<![a-z])' + re.escape(w) + r'(?![a-z])')
+        # Allow optional trailing 's'/'es' so "banana" matches "Bananas", "mango" matches "mangoes" etc.
+        boundary = re.compile(r'(?<![a-z])' + re.escape(w) + r'(?:e?s)?(?![a-z])', re.IGNORECASE)
         if boundary.search(name_cat) or w in name_bn or w in bangla_terms:
             name_hits += 1
-        elif w in semantic:
+        elif boundary.search(semantic):
             sem_hits += 1
     total = len(words)
     return min(1.0, (name_hits * 3 + sem_hits) / (total * 3))
@@ -322,7 +329,11 @@ async def _run_cascade(
                 key=lambda x: x[1],
                 reverse=True,
             )[:limit]
-            return _resolve_tier(scored, "keyword_contains", "found", limit)
+            if scored[0][1] >= _KEYWORD_SEMANTIC_MIN:
+                return _resolve_tier(scored, "keyword_contains", "found", limit)
+            # All hits are semantic_text-only (score 0.33) — fall through to
+            # type-aware layers so out-of-catalog queries (e.g. "computer" in a
+            # grocery store) reach the type gate instead of returning false positives.
 
     # ---- Layer 2: FUZZY (pg_trgm) ----
     fuzzy_matches = product_search_repo.find_fuzzy(
@@ -343,8 +354,22 @@ async def _run_cascade(
         )
 
         if fulltext_matches:
-            scored = [(p, 0.75) for p in fulltext_matches]
-            return _resolve_tier(scored, "fulltext", "found", limit)
+            if query_words:
+                # Verify fulltext hits have at least one name/category word match,
+                # same gate as Layer 1.5 — prevents semantic_text-only fulltext
+                # hits (e.g. "computer" matching "order via computer") from
+                # bypassing the type gate in layers 2.7 / 3.
+                ft_scored = sorted(
+                    [(p, _score_keyword_match(p, query_words)) for p in fulltext_matches],
+                    key=lambda x: x[1], reverse=True,
+                )[:limit]
+                if ft_scored[0][1] >= _KEYWORD_SEMANTIC_MIN:
+                    scored = [(p, 0.75) for p, _ in ft_scored]
+                    return _resolve_tier(scored, "fulltext", "found", limit)
+                # semantic_text-only fulltext hits; fall through to type gate
+            else:
+                scored = [(p, 0.75) for p in fulltext_matches]
+                return _resolve_tier(scored, "fulltext", "found", limit)
     except Exception:
         db.rollback()
 
@@ -352,6 +377,10 @@ async def _run_cascade(
     # Only fires for short/vague queries (≤2 single content words, e.g. "tea", "black tea").
     # Specific product names (3+ words like "Yunnan Gold Black Tea") skip this layer so
     # Layer 1 exact / Layer 1.5 keyword / vector have a fair shot at the precise match.
+    # catalog_type_miss: True when this layer was tried and found nothing — the catalog
+    # has no products of this type (e.g. "computer" in a grocery store). Used below to
+    # hard-reject Layer 3 results that are unrelated to the query type.
+    catalog_type_miss = False
     single_word_nouns = [n for n in query_nouns if " " not in n]
     if query_nouns and len(single_word_nouns) <= 2:
         type_hits = product_search_repo.find_by_type_synonyms(
@@ -360,6 +389,8 @@ async def _run_cascade(
         if type_hits:
             scored = [(p, 0.85) for p in type_hits]
             return _resolve_tier(scored, "type_synonym", "found", limit)
+        else:
+            catalog_type_miss = True
 
     # ---- Layer 3: ADAPTIVE HYBRID MULTI-VECTOR ----
     # expansion already computed above (B2 fold).
@@ -382,42 +413,52 @@ async def _run_cascade(
 
     if hits:
         # A1 — Type gate: if the top hit's type synonyms don't overlap the
-        # query nouns, the vector matched on semantic similarity alone. Under
-        # `hard` mode we discard entirely (legacy behavior). Under `penalty`
-        # mode we shrink the top hit's combined_score by a small margin so
-        # the tier decision can still surface a strong semantic match, and
-        # skip the gate for descriptive (use-case) queries.
+        # query nouns, the vector matched on semantic similarity alone.
+        # When catalog_type_miss is True (Layer 2.7 found no products of this
+        # type in the catalog), always hard-reject — the catalog doesn't carry
+        # this product and Layer 3 is returning a random nearest neighbour.
+        # For enriched products whose synonyms don't match: apply penalty or
+        # hard gate depending on SEARCH_TYPE_GATE_MODE.
         if query_nouns:
             top = hits[0]
-            top_syns = set(s.lower() for s in top.product_type_synonyms)
+            top_syns = set(s.lower() for s in (top.product_type_synonyms or []))
             has_overlap = bool(top_syns) and any(n in top_syns for n in query_nouns)
 
-            if top_syns and not has_overlap:
-                mode = settings.SEARCH_TYPE_GATE_MODE
-                if mode == "penalty":
-                    if len(query.split()) > _USE_CASE_QUERY_TOKENS:
-                        # Long / descriptive query — skip the gate entirely.
-                        context["type_gate_bypassed"] = True
-                    else:
-                        top.combined_score = max(0.0, top.combined_score - _SYNONYM_GATE_PENALTY)
-                        context["type_gate_penalized"] = True
-                        # Keep the list sorted after penalizing the top hit.
-                        hits.sort(key=lambda h: h.combined_score, reverse=True)
-                        # If the top hit fell below the noise floor, refuse.
-                        if hits[0].combined_score < SEMANTIC_SIMILAR_THRESHOLD:
-                            return {
-                                "results": [],
-                                "match_layer": "adaptive",
-                                "tier": "none",
-                                "message": "No matching products found",
-                            }
-                else:  # legacy "hard" mode
+            if not has_overlap:
+                if catalog_type_miss:
+                    # Catalog doesn't carry this product type at all — reject.
+                    context["type_gate_penalized"] = True
                     return {
                         "results": [],
                         "match_layer": "adaptive",
                         "tier": "none",
                         "message": "No matching products found",
                     }
+                if top_syns:
+                    # Product has synonyms but they don't match the query —
+                    # apply penalty or hard gate per mode setting.
+                    mode = settings.SEARCH_TYPE_GATE_MODE
+                    if mode == "penalty":
+                        if len(query.split()) > _USE_CASE_QUERY_TOKENS:
+                            context["type_gate_bypassed"] = True
+                        else:
+                            top.combined_score = max(0.0, top.combined_score - _SYNONYM_GATE_PENALTY)
+                            context["type_gate_penalized"] = True
+                            hits.sort(key=lambda h: h.combined_score, reverse=True)
+                            if hits[0].combined_score < SEMANTIC_SIMILAR_THRESHOLD:
+                                return {
+                                    "results": [],
+                                    "match_layer": "adaptive",
+                                    "tier": "none",
+                                    "message": "No matching products found",
+                                }
+                    else:  # legacy "hard" mode
+                        return {
+                            "results": [],
+                            "match_layer": "adaptive",
+                            "tier": "none",
+                            "message": "No matching products found",
+                        }
         return _resolve_multi_vector_hits(hits, limit)
 
     return {

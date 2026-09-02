@@ -24,6 +24,7 @@ from app.core.database import get_db
 from app.modules.bot.services.messenger import send_text_message
 from app.modules.bot.services import recent_messages
 from app.integrations.meta_graph import send_text_from_page
+from app.constants import OrderStatus, ConversationPhase
 from app.core.api_response import ApiResponse, ok, paginated
 from app.modules.pages.repositories import page_operator_repo
 
@@ -409,7 +410,7 @@ async def confirm_order(
     if not order:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Order not found")
 
-    if order.status != "pending":
+    if order.status != OrderStatus.PENDING:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Only pending orders can be confirmed, current status: {order.status}",
@@ -439,7 +440,7 @@ async def confirm_order(
                     locked_product.stock -= order_item.quantity
                     db.add(locked_product)
 
-            order.status = "confirmed"
+            order.status = OrderStatus.CONFIRMED
             order.updated_at = datetime.utcnow()
             db.commit()
         except HTTPException:
@@ -450,7 +451,7 @@ async def confirm_order(
             raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                                 detail=f"Order confirmation failed: {str(e)}")
     else:
-        order.status = "confirmed"
+        order.status = OrderStatus.CONFIRMED
         order.updated_at = datetime.utcnow()
         db.commit()
 
@@ -473,7 +474,7 @@ async def spam_order(
     if not order:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Order not found")
 
-    if order.status != "pending":
+    if order.status != OrderStatus.PENDING:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Only pending orders can be rejected, current status: {order.status}",
@@ -481,12 +482,12 @@ async def spam_order(
 
     # S8.C2 + C6 — no trust_score, no CustomerProfile. Mark rejected and
     # notify the customer; no fresh-draft rollover (that was cart-flow-specific).
-    order.status = "rejected"
+    order.status = OrderStatus.REJECTED
     order.updated_at = datetime.utcnow()
 
     session_row = page_operator_repo.find_session(db, order.psid, page.id)
     if session_row:
-        session_row.phase = "discovery"
+        session_row.phase = ConversationPhase.DISCOVERY
         session_row.awaiting_cancel_confirmation = False
     db.commit()
     db.refresh(order)

@@ -14,10 +14,12 @@ from __future__ import annotations
 
 import re
 from decimal import Decimal
+from difflib import SequenceMatcher
 
 from sqlalchemy import func, or_, text as sa_text
 
 from app import models
+from app.constants import ReviewStatus
 from app.modules.catalog.services.search.query_normalizer import normalize_query_variants
 
 
@@ -26,7 +28,7 @@ def _base_query(db, page_id, category: str | None):
         db.query(models.Product)
         .filter(
             models.Product.page_id == page_id,
-            models.Product.review_status == "live",
+            models.Product.review_status == ReviewStatus.LIVE,
         )
     )
     if category:
@@ -137,8 +139,9 @@ def find_keyword_contains(
         pattern = rf'\m{re.escape(word)}\M'
         keyword_filters.append(models.Product.product_name.op('~*')(pattern))
         keyword_filters.append(models.Product.category.op('~*')(pattern))
-        # Substring is fine for prose/JSONB fields where adjacency is expected.
-        keyword_filters.append(func.lower(models.Product.semantic_text).contains(word))
+        # Use word-boundary regex on semantic_text too — plain substring causes
+        # false positives (e.g. "banana" matching "jibananashok" in soap text).
+        keyword_filters.append(models.Product.semantic_text.op('~*')(pattern))
         # Gap 5 — Bangla script queries match enriched_metadata name fields.
         # JSONB text operators don't support word-boundary regex; substring is
         # safe for Bangla because word boundaries differ from Latin script.
@@ -157,15 +160,47 @@ def find_keyword_contains(
     return q.limit(limit * 3).all()
 
 
-# C2 — relaxed threshold for the backfill pass. Chosen so genuine near-matches
-# (typos, missing spaces) still surface while cross-category noise stays out.
-_FUZZY_BACKFILL_THRESHOLD = 0.20
+# C2 — relaxed threshold for the backfill pass. Raised from 0.20 to 0.30
+# because word_similarity scores higher than full-string similarity, so 0.20
+# lets clearly unrelated words (e.g. "computer" → "cooking") slip through.
+_FUZZY_BACKFILL_THRESHOLD = 0.30
+
+# Minimum SequenceMatcher character-overlap ratio used by the post-SQL
+# sanity filter below. Keeps typos ("sugger"→"sugar" ≈ 0.73) while rejecting
+# suffix collisions ("laptop"→"top" ≈ 0.67 but word is too short, filtered by
+# the length gate first).
+_FUZZY_CHAR_RATIO_MIN = 0.55
+# A product-name word must be at least this fraction of the query length to
+# be considered a valid typo target. Blocks "laptop" (len 6) from matching
+# "top" (len 3) since 3/6 = 0.50 < 0.65.
+_FUZZY_WORD_LEN_RATIO = 0.65
+
+
+def _is_genuine_fuzzy_match(query: str, product_name: str) -> bool:
+    """Return True when at least one word in product_name is long enough *and*
+    character-similar enough to query to represent a real typo correction.
+
+    Rejects cases like "laptop" → "Detergent - Top Load" where word_similarity
+    fires on the "top" suffix of "laptop" — that word is too short (len 3 vs
+    query len 6) to be a typo of "laptop"."""
+    q = query.lower()
+    min_len = max(3, len(q) * _FUZZY_WORD_LEN_RATIO)
+    words = re.findall(r'[a-zঀ-৿]+', product_name.lower())
+    for word in words:
+        if len(word) >= min_len:
+            if SequenceMatcher(None, q, word).ratio() >= _FUZZY_CHAR_RATIO_MIN:
+                return True
+    return False
 
 
 def _run_fuzzy_pass(
     db, page_id, normalized, category, min_price, max_price, threshold, limit,
 ) -> list[tuple[models.Product, float]]:
-    similarity = func.similarity(models.Product.product_name, normalized)
+    # word_similarity(query, name) scores the query against the best-matching
+    # word inside the product name — "sugger" vs "Sugar - Cane (2kg/L)" scores
+    # ~0.6 instead of ~0.15 with full-string similarity, so short typo queries
+    # correctly surface all matching products rather than zero.
+    similarity = func.word_similarity(normalized, models.Product.product_name)
     return (
         _apply_price_filter(_base_query(db, page_id, category), min_price, max_price)
         .with_entities(models.Product, similarity.label("sim"))
@@ -200,6 +235,12 @@ def find_fuzzy(
     strict = _run_fuzzy_pass(
         db, page_id, normalized, category, min_price, max_price, threshold, limit,
     )
+    # Post-SQL sanity filter: drop products where no word in the name is long
+    # enough and character-similar enough to be a genuine typo of the query.
+    # Catches suffix collisions like "laptop" → "Detergent - Top Load" (the
+    # word "top" scores high on trigrams but is too short to be a typo of "laptop").
+    strict = [(p, s) for p, s in strict if _is_genuine_fuzzy_match(normalized, p.product_name)]
+
     if not settings.SEARCH_FUZZY_BACKFILL_ENABLED or len(strict) >= 2:
         return strict
 
@@ -211,6 +252,8 @@ def find_fuzzy(
     merged = list(strict)
     for product, sim in relaxed:
         if product.id in already:
+            continue
+        if not _is_genuine_fuzzy_match(normalized, product.product_name):
             continue
         merged.append((product, sim))
         if len(merged) >= limit:

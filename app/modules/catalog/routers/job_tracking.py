@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.auth import get_current_page, get_current_admin, verify_token
 from app import models
+from app.constants import JobTrackerStatus
 from app.modules.catalog.services import job_tracker_service
 
 logger = logging.getLogger(__name__)
@@ -29,7 +30,7 @@ def _build_job_data(job, final: bool = False) -> dict:
         "total_items": job.total_items,
         "processed_items": job.processed_items,
         "failed_items": job.failed_items,
-        "progress_percent": 100 if (final and job.status == "completed") else percent,
+        "progress_percent": 100 if (final and job.status == JobTrackerStatus.COMPLETED) else percent,
         "items_progress": job.items_progress,
         "error_message": job.error_message,
     }
@@ -126,7 +127,7 @@ def delete_admin_job(
     job = job_tracker_service.get_job(db, job_id)
     if not job:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
-    if job.status in ("pending", "processing"):
+    if job.status in (JobTrackerStatus.PENDING, JobTrackerStatus.PROCESSING):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot delete an active job")
     job_tracker_service.delete_job(db, job)
     return ok(None, "Job record deleted")
@@ -255,7 +256,7 @@ async def stream_page_job_progress(
                     retry_count += 1
 
                 # Stop streaming when job is done — send full data so frontend has processed_items
-                if job.status in ["completed", "failed"]:
+                if job.status in (JobTrackerStatus.COMPLETED, JobTrackerStatus.FAILED):
                     final_payload = _build_job_data(job, final=True)
                     logger.info(
                         f"[SSE PAGE] Job {job_id} done: status={job.status} "
@@ -350,7 +351,7 @@ async def stream_admin_job_progress(
                     retry_count += 1
 
                 # Stop streaming when job is done — send full data so frontend has processed_items
-                if job.status in ["completed", "failed"]:
+                if job.status in (JobTrackerStatus.COMPLETED, JobTrackerStatus.FAILED):
                     final_payload = _build_job_data(job, final=True)
                     logger.info(
                         f"[SSE ADMIN] Job {job_id} done: status={job.status} "

@@ -13,6 +13,7 @@ from typing import Optional
 from sqlalchemy.orm import Session
 
 from app import models
+from app.constants import OrderStatus
 from app.modules.customers.repositories import orders_repo
 
 
@@ -32,9 +33,9 @@ def _get_scoped(db: Session, order_id: uuid.UUID, page_id: uuid.UUID) -> Optiona
 
 def approve_for_page(db: Session, order_id: uuid.UUID, page_id: uuid.UUID) -> Optional[models.Order]:
     order = _get_scoped(db, order_id, page_id)
-    if order is None or order.status != "awaiting_admin_review":
+    if order is None or order.status != OrderStatus.AWAITING_ADMIN_REVIEW:
         return None
-    order.status = "confirmed"
+    order.status = OrderStatus.CONFIRMED
     order.reviewed_at = datetime.utcnow()
     db.commit()
     db.refresh(order)
@@ -45,9 +46,9 @@ def reject_for_page(
     db: Session, order_id: uuid.UUID, page_id: uuid.UUID, note: str,
 ) -> Optional[models.Order]:
     order = _get_scoped(db, order_id, page_id)
-    if order is None or order.status != "awaiting_admin_review":
+    if order is None or order.status != OrderStatus.AWAITING_ADMIN_REVIEW:
         return None
-    order.status = "rejected"
+    order.status = OrderStatus.REJECTED
     order.admin_note = note
     order.reviewed_at = datetime.utcnow()
     db.commit()

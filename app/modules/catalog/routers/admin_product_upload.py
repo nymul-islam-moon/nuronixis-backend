@@ -1,6 +1,6 @@
 """Admin product review workflow.
 
-Products arrive in review_status='requested'. Admin approves → enrichment runs → live.
+Products arrive in review_status='submitted'. Admin approves → enrichment runs → live.
 Admin rejects → page owner sees rejection_reason and can fix+resubmit.
 """
 import uuid
@@ -14,6 +14,7 @@ from app.core.api_response import ok
 from app.modules.catalog.services import job_tracker_service
 from app.modules.catalog.services.search import search_cache
 from app.integrations.arq_queue import get_arq_pool
+from app.constants import ReviewStatus
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +47,7 @@ def list_pending_submissions(offset: int = 0, limit: int = 20,
     """List products awaiting admin review (review_status='requested')."""
     products = (
         db.query(models.Product)
-        .filter(models.Product.review_status == "requested")
+        .filter(models.Product.review_status == ReviewStatus.SUBMITTED)
         .order_by(models.Product.updated_at.desc())
         .offset(offset)
         .limit(limit)
@@ -80,13 +81,16 @@ async def approve_upload(upload_id: uuid.UUID,
     if not product:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
 
-    if product.review_status != "requested":
+    if product.review_status != ReviewStatus.SUBMITTED:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Cannot approve product in '{product.review_status}' status. Must be 'requested'.",
+            detail=f"Cannot approve product in '{product.review_status}' status. Must be 'submitted'.",
         )
 
+    # Mark as processing so a page reload won't surface it in the pending list.
+    product.review_status = ReviewStatus.PROCESSING
     job = job_tracker_service.create_job(db, "admin_approve", product.page_id, [upload_id], admin.id)
+    db.commit()
     logger.info(f"[APPROVE] job={job.id} created for product {upload_id}")
 
     pool = await get_arq_pool()
@@ -118,13 +122,13 @@ def reject_upload(upload_id: uuid.UUID, req: dict,
     if not product:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
 
-    if product.review_status != "requested":
+    if product.review_status != ReviewStatus.SUBMITTED:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Cannot reject product in '{product.review_status}' status. Must be 'requested'.",
+            detail=f"Cannot reject product in '{product.review_status}' status. Must be 'submitted'.",
         )
 
-    product.review_status = "rejected"
+    product.review_status = ReviewStatus.REJECTED
     product.rejection_reason = rejection_reason
     db.commit()
     db.refresh(product)
@@ -157,17 +161,22 @@ async def bulk_approve_uploads(payload: dict,
         db.query(models.Product).filter(models.Product.id == pid).first()
         for pid in product_ids
     ]
-    invalid = [p for p in products if not p or p.review_status != "requested"]
+    invalid = [p for p in products if not p or p.review_status != ReviewStatus.SUBMITTED]
     if invalid:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"{len(invalid)} products not found or not in 'requested' status",
+            detail=f"{len(invalid)} products not found or not in 'submitted' status",
         )
 
     valid_products = [p for p in products if p]
+
+    # Mark all as processing so a page reload won't surface them in the pending list.
+    for p in valid_products:
+        p.review_status = ReviewStatus.PROCESSING
     job = job_tracker_service.create_job(
         db, "admin_approve", valid_products[0].page_id, product_ids, admin.id
     )
+    db.commit()
 
     pool = await get_arq_pool()
     await pool.enqueue_job(

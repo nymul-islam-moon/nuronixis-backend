@@ -14,6 +14,7 @@ from app.core.database import SessionLocal
 from app import models
 from app.modules.catalog.services import job_tracker_service
 from app.modules.catalog.services.product_upload_validation import validate_product_upload
+from app.constants import ReviewStatus
 
 logger = logging.getLogger(__name__)
 
@@ -58,7 +59,7 @@ async def import_csv_rows_task(ctx: dict, job_id: str, page_id: str,
                     discount_price=payload.get("discount_price"),
                     stock=payload.get("stock"),
                     post_link=payload.get("post_link"),
-                    review_status="pending",
+                    review_status=ReviewStatus.PENDING,
                 )
                 db.add(product)
                 db.commit()
