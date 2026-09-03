@@ -28,7 +28,7 @@ from app.modules.catalog.services.price_extractor import extract_price_constrain
 from app.modules.bot.services import conversation_logger
 from app.constants import SubscriptionState, OrderStatus
 from app.modules.customers.repositories import orders_repo
-from app.integrations import order_lookup_cache
+from app.integrations import order_lookup_cache, wishlist_cache
 from app.shared import order_code as order_code_util
 
 # Any http(s) URL in the customer's message triggers the post-link lookup path.
@@ -67,7 +67,7 @@ def _get_cart(session_row) -> list[dict]:
 
 
 def _save_cart(db, session_row, cart: list[dict]) -> None:
-    """Persist cart back to session_context."""
+    """Persist cart to session_context and mirror to Redis (C2)."""
     if not session_row:
         return
     ctx = dict(session_row.session_context or {})
@@ -78,10 +78,13 @@ def _save_cart(db, session_row, cart: list[dict]) -> None:
         db.commit()
     except Exception:
         db.rollback()
+        return
+    wishlist_cache.set_cart(session_row.page_id, session_row.psid, cart)
 
 
 def _clear_cart(db, session_row) -> None:
-    """Remove cart from session_context after order is placed."""
+    """Remove cart from session_context after order is placed. Also drops the
+    Redis mirror — the cart is no longer pending, it became an order."""
     if not session_row or not session_row.session_context:
         return
     ctx = dict(session_row.session_context)
@@ -91,6 +94,8 @@ def _clear_cart(db, session_row) -> None:
         db.commit()
     except Exception:
         db.rollback()
+        return
+    wishlist_cache.invalidate(session_row.page_id, session_row.psid)
 
 
 # Customer-facing order code — 11 numeric digits. Every candidate that matches
