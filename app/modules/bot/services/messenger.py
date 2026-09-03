@@ -334,6 +334,13 @@ CANCEL_EXPLICIT_KEYWORDS = {"cancel", "বাতিল"}
 # nowhere in this flow now) — every attachment type gets this same redirect.
 ATTACHMENT_REDIRECT_REPLY = "ছবি বা ফাইলের বদলে লিখে বলুন কী খুঁজছেন — যেমন পণ্যের নাম বা ধরন। এতে আমরা আরও দ্রুত সাহায্য করতে পারব! 😊"
 
+WISHLIST_HINT = (
+    "\n\n💡 উইশলিস্টে যোগ করতে কপি করুন:\n"
+    "Add Wishlist\n\n"
+    "অর্ডার দিতে কপি করুন:\n"
+    "Place Order"
+)
+
 _MSG_CHAR_LIMIT = 1900  # Facebook Messenger hard limit is 2000; stay under it
 
 
@@ -1310,17 +1317,15 @@ async def process_messaging_event(event: dict, page_id: str):
             _recent_turns = list(session_row.recent_turns or []) if session_row else []
             intent_result = await intent.classify_intent(db, text_for_search, recent_turns=_recent_turns)
 
-            # Guard: LLMs sometimes classify bare product names as order_intent.
-            # "milk?" has no purchase signal → reclassify to product_search.
+            # order_intent always demotes to product_search here — the
+            # cart is only ever mutated by the explicit "Add Wishlist" phrase
+            # (Section 9) or the `ProductName (N)` syntax (Section 13), both
+            # of which are handled BEFORE intent classification. A message the
+            # LLM reads as intent-to-buy ("i want to buy X") should show the
+            # product card with hint text, not silently add to the cart.
             if intent_result["intent"] == "order_intent":
-                _PURCHASE_SIGNAL_RE = re.compile(
-                    r"\b(nibo|kinbo|nebo|order|buy|add|confirm|take|book|purchase|"
-                    r"নিব|কিনব|নেব|দাও|দিন|চাই|দে|নে)\b|\d+",
-                    re.IGNORECASE,
-                )
-                if not _PURCHASE_SIGNAL_RE.search(text):
-                    _raw_query = text.strip("?! ").strip()
-                    intent_result = {"intent": "product_search", "normalized_query": _raw_query}
+                _raw_query = intent_result.get("normalized_query") or text.strip("?! ").strip()
+                intent_result = {"intent": "product_search", "normalized_query": _raw_query}
 
             convo_log.set_path(f"intent:{intent_result['intent']}")
 
@@ -1400,48 +1405,6 @@ async def process_messaging_event(event: dict, page_id: str):
             elif intent_result["intent"] == "unrecognized":
                 catalog_summary = _get_catalog_summary(db, page.id)
                 reply = f"আমি ঠিক বুঝতে পারলাম না। 😊\n\n{catalog_summary}\n\nকী খুঁজছেন বলুন!"
-
-            elif intent_result["intent"] == "order_intent":
-                # "nibo"/"kinbo" and similar purchase signals → add to wishlist cart.
-                # The payment form is ONLY shown when the customer explicitly says
-                # "Place Order" (caught by _PLACE_ORDER_RE above) or "checkout_intent".
-                _oi_row = conversation_session_repo.get_for_psid(db, sender_psid, page.id)
-                _oi_last = _session_last_products(_oi_row)
-                if not _oi_last:
-                    reply = "কোনো পণ্য দেখানো হয়নি। প্রথমে পণ্য খুঁজুন, তারপর উইশলিস্টে যোগ করুন।"
-                else:
-                    _oi_product = _oi_last[0]
-                    try:
-                        _oi_qty = max(1, int(intent_result.get("quantity") or 1))
-                    except (TypeError, ValueError):
-                        _oi_qty = 1
-                    _oi_cart, _oi_added = _cart_add_product(db, _oi_row, _oi_product, _oi_qty)
-                    _oi_price = format_currency(_oi_product.get("discount_price") or _oi_product.get("price") or 0)
-                    _oi_cart_help = (
-                        "\n\n✏️ পরিমাণ বাড়াতে/কমাতে লিখুন: পণ্যের নাম (সংখ্যা)  যেমন: Juice - Mango (3)\n"
-                        "🗑️ সরাতে লিখুন: পণ্যের নাম (0)  যেমন: Juice - Mango (0)"
-                    )
-                    if _oi_added:
-                        reply = (
-                            f"✅ {_oi_product['product_name']} (৳{_oi_price}) উইশলিস্টে যোগ হয়েছে!\n\n"
-                            f"🛒 উইশলিস্ট ({len(_oi_cart)} টি পণ্য):\n"
-                            + _format_wishlist_summary(_oi_cart)
-                            + _oi_cart_help
-                            + "\n\nআরও পণ্য খুঁজুন, বা 'Place Order' লিখে অর্ডার দিন।"
-                        )
-                    else:
-                        _oi_existing_qty = next(
-                            (c.get("qty", 1) for c in _oi_cart if c.get("id") == _oi_product.get("id")), 1
-                        )
-                        _oi_name = _oi_product["product_name"]
-                        reply = (
-                            f"এই পণ্যটি আপনার উইশলিস্টে আছে (×{_oi_existing_qty})। 🛒\n\n"
-                            f"পরিমাণ বদলাতে লিখুন: {_oi_name} (নতুন_সংখ্যা)\n"
-                            f"সরাতে লিখুন: {_oi_name} (0)"
-                        )
-                print(f"[REPLY] to={sender_psid} query={text!r} intent=order_intent(wishlist_add) reply={reply!r}", flush=True)
-                await send_text_message(sender_psid, reply, page_id, access_token)
-                return
 
             elif intent_result["intent"] == "checkout_intent":
                 # checkout_intent (e.g. "checkout korbo") → same as "Place Order".
@@ -1586,12 +1549,7 @@ async def process_messaging_event(event: dict, page_id: str):
                         return f"৳{format_currency(min_price)}-এর উপরে"
                     return ""
 
-                _WISHLIST_HINT = (
-                    "\n\n💡 উইশলিস্টে যোগ করতে কপি করুন:\n"
-                    "Add Wishlist\n\n"
-                    "অর্ডার দিতে কপি করুন:\n"
-                    "Place Order"
-                )
+                _WISHLIST_HINT = WISHLIST_HINT
                 _CHOOSE_HINT = (
                     "\n\n💡 পণ্য যোগ করতে লিখুন: পণ্যের নাম (পরিমাণ)  যেমন: Fish - Rui (1.5kg/L) (2)\n"
                     "অর্ডার দিতে কপি করুন:\n"
