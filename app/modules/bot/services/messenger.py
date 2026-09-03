@@ -405,6 +405,17 @@ WISHLIST_HINT = (
     "Place Order"
 )
 
+# One place to change the empty-cart guidance across every checkout path
+# (Place Order, checkout_intent, order-form submission).
+EMPTY_CART_REPLY = (
+    "উইশলিস্টে কোনো পণ্য নেই। 😊\n"
+    "প্রথমে পণ্য খুঁজুন, তারপর 'Add Wishlist' দিয়ে যোগ করুন।"
+)
+EMPTY_CART_REPLY_ON_FORM = (
+    "উইশলিস্টে কোনো পণ্য নেই। 😊\n"
+    "প্রথমে পণ্য খুঁজুন, 'Add Wishlist' দিয়ে যোগ করুন, তারপর ফরম পাঠান।"
+)
+
 _MSG_CHAR_LIMIT = 1900  # Facebook Messenger hard limit is 2000; stay under it
 
 
@@ -881,10 +892,7 @@ async def process_messaging_event(event: dict, page_id: str):
                         _delivery = Decimal(str(charge)) if charge is not None else Decimal("0")
 
                         if not _order_cart:
-                            reply = (
-                                "উইশলিস্টে কোনো পণ্য নেই। 😊\n"
-                                "প্রথমে পণ্য খুঁজুন, 'Add Wishlist' দিয়ে যোগ করুন, তারপর ফরম পাঠান।"
-                            )
+                            reply = EMPTY_CART_REPLY_ON_FORM
                             print(f"[S8.M10] Form submitted with empty cart psid={sender_psid} — rejected", flush=True)
                             await send_text_message(sender_psid, reply, page_id, access_token)
                             return
@@ -1050,10 +1058,7 @@ async def process_messaging_event(event: dict, page_id: str):
                     # Strict: no fallback to last_search_results. The wishlist
                     # must be non-empty to place an order, so the customer
                     # explicitly confirms every item they're buying.
-                    reply = (
-                        "উইশলিস্টে কোনো পণ্য নেই। 😊\n"
-                        "প্রথমে পণ্য খুঁজুন, তারপর 'Add Wishlist' দিয়ে যোগ করুন।"
-                    )
+                    reply = EMPTY_CART_REPLY
                     print(f"[REPLY] to={sender_psid} query={text!r} intent=place_order:empty reply={reply!r}", flush=True)
                     await send_text_message(sender_psid, reply, page_id, access_token)
                     return
@@ -1490,10 +1495,7 @@ async def process_messaging_event(event: dict, page_id: str):
                     # Strict: no fallback to last_search_results (same rule as
                     # "Place Order" — every ordered item must be explicitly
                     # added to the wishlist first).
-                    reply = (
-                        "উইশলিস্টে কোনো পণ্য নেই। 😊\n"
-                        "প্রথমে পণ্য খুঁজুন, তারপর 'Add Wishlist' দিয়ে যোগ করুন।"
-                    )
+                    reply = EMPTY_CART_REPLY
                     print(f"[REPLY] to={sender_psid} query={text!r} intent=checkout_intent:empty reply={reply!r}", flush=True)
                     await send_text_message(sender_psid, reply, page_id, access_token)
                     return
