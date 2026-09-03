@@ -82,6 +82,28 @@ def _save_cart(db, session_row, cart: list[dict]) -> None:
     wishlist_cache.set_cart(session_row.page_id, session_row.psid, cart)
 
 
+def _wishlist_fuzzy_match(cart: list[dict], query: str, threshold: float = 0.75) -> dict | None:
+    """C4 — return the cart item whose product_name best matches `query`
+    (SequenceMatcher ratio ≥ threshold), or None. Substring match on the
+    lowercased name short-circuits with the highest score."""
+    if not cart or not query:
+        return None
+    from difflib import SequenceMatcher  # noqa: PLC0415
+    q = query.strip().lower()
+    best: tuple[float, dict] | None = None
+    for item in cart:
+        name = (item.get("product_name") or "").strip().lower()
+        if not name:
+            continue
+        if q in name or name in q:
+            score = 1.0
+        else:
+            score = SequenceMatcher(None, q, name).ratio()
+        if score >= threshold and (best is None or score > best[0]):
+            best = (score, item)
+    return best[1] if best else None
+
+
 def _clear_cart(db, session_row) -> None:
     """Remove cart from session_context after order is placed. Also drops the
     Redis mirror — the cart is no longer pending, it became an order."""
@@ -1505,6 +1527,27 @@ async def process_messaging_event(event: dict, page_id: str):
 
             else:  # product_search
                 search_query = intent_result["normalized_query"]
+
+                # C4 — wishlist-first check. If the query fuzzy-matches an
+                # item already in the customer's cart, tell them so instead of
+                # running the full cascade. Reads Redis (C2 mirror) with a DB
+                # fallback via the already-loaded session_row.
+                _wl_from_cache = wishlist_cache.get(page.id, sender_psid)
+                _wl_cart = _wl_from_cache if _wl_from_cache is not None else _get_cart(session_row)
+                _wl_hit = _wishlist_fuzzy_match(_wl_cart, search_query)
+                if _wl_hit is not None:
+                    convo_log.set_path("intent:product_search:wishlist_hit")
+                    _wl_qty = _wl_hit.get("qty", 1)
+                    reply = (
+                        f"এই পণ্যটি ইতিমধ্যে আপনার উইশলিস্টে আছে (×{_wl_qty})। 🛒\n\n"
+                        f"'Place Order' লিখে অর্ডার দিন,\n"
+                        f"পরিমাণ বদলাতে: {_wl_hit['product_name']} (নতুন_সংখ্যা)\n"
+                        f"সরাতে: {_wl_hit['product_name']} (0)"
+                    )
+                    print(f"[REPLY] to={sender_psid} query={text!r} intent=product_search:wishlist_hit product={_wl_hit['product_name']!r}", flush=True)
+                    await send_text_message(sender_psid, reply, page_id, access_token)
+                    return
+
                 target_category = _detect_target_category(db, page.id, text)
                 if target_category:
                     print(f"[CATEGORY ANCHOR] query={text!r} -> filter category={target_category!r}", flush=True)
