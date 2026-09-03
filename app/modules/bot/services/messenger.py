@@ -808,29 +808,29 @@ async def process_messaging_event(event: dict, page_id: str):
                                 charge = override.get("charge", charge)
                                 break
 
-                        # Resolve what was ordered: prefer the accumulated cart
-                        # (Fix 3C), fall back to last_search_results[0] for
-                        # single-product sessions that predate cart support.
+                        # Order is always built from the wishlist cart. Empty
+                        # cart at this stage means the customer cleared items
+                        # between requesting the form and submitting it —
+                        # reject rather than fall back to last_search_results.
                         _session_row_for_order = conversation_session_repo.get_for_psid(db, sender_psid, page.id)
                         _order_cart = _get_cart(_session_row_for_order)
-                        _last_for_order = _session_last_products(_session_row_for_order)
                         _delivery = Decimal(str(charge)) if charge is not None else Decimal("0")
 
-                        if _order_cart:
-                            _cart_subtotal = sum(
-                                Decimal(str(ci.get("discount_price") or ci.get("price") or 0))
-                                * int(ci.get("qty") or 1)
-                                for ci in _order_cart
+                        if not _order_cart:
+                            reply = (
+                                "উইশলিস্টে কোনো পণ্য নেই। 😊\n"
+                                "প্রথমে পণ্য খুঁজুন, 'Add Wishlist' দিয়ে যোগ করুন, তারপর ফরম পাঠান।"
                             )
-                            total = _cart_subtotal + _delivery
-                        else:
-                            _ordered_product = _last_for_order[0] if _last_for_order else None
-                            _unit_price = Decimal(str(
-                                (_ordered_product or {}).get("discount_price")
-                                or (_ordered_product or {}).get("price")
-                                or 0
-                            )) if _ordered_product else Decimal("0")
-                            total = _unit_price + _delivery
+                            print(f"[S8.M10] Form submitted with empty cart psid={sender_psid} — rejected", flush=True)
+                            await send_text_message(sender_psid, reply, page_id, access_token)
+                            return
+
+                        _cart_subtotal = sum(
+                            Decimal(str(ci.get("discount_price") or ci.get("price") or 0))
+                            * int(ci.get("qty") or 1)
+                            for ci in _order_cart
+                        )
+                        total = _cart_subtotal + _delivery
 
                         new_order = models.Order(
                             page_id=page.id,
@@ -848,27 +848,14 @@ async def process_messaging_event(event: dict, page_id: str):
                         )
                         db.add(new_order)
                         db.flush()  # need new_order.id before linking items
-                        if _order_cart:
-                            for _ci in _order_cart:
-                                _ci_price = Decimal(str(_ci.get("discount_price") or _ci.get("price") or 0))
-                                db.add(models.OrderItem(
-                                    order_id=new_order.id,
-                                    product_id=uuid.UUID(_ci["id"]) if _ci.get("id") else None,
-                                    product_name=_ci.get("product_name") or "Unknown product",
-                                    price=_ci_price,
-                                    quantity=int(_ci.get("qty") or 1),
-                                ))
-                        elif _last_for_order:
-                            _ordered_product = _last_for_order[0]
-                            _unit_price = Decimal(str(
-                                _ordered_product.get("discount_price") or _ordered_product.get("price") or 0
-                            ))
+                        for _ci in _order_cart:
+                            _ci_price = Decimal(str(_ci.get("discount_price") or _ci.get("price") or 0))
                             db.add(models.OrderItem(
                                 order_id=new_order.id,
-                                product_id=uuid.UUID(_ordered_product["id"]) if _ordered_product.get("id") else None,
-                                product_name=_ordered_product.get("product_name") or "Unknown product",
-                                price=_unit_price,
-                                quantity=1,
+                                product_id=uuid.UUID(_ci["id"]) if _ci.get("id") else None,
+                                product_name=_ci.get("product_name") or "Unknown product",
+                                price=_ci_price,
+                                quantity=int(_ci.get("qty") or 1),
                             ))
                         try:
                             db.commit()
@@ -994,8 +981,10 @@ async def process_messaging_event(event: dict, page_id: str):
                 convo_log.set_path("intent:place_order")
                 _po_row = conversation_session_repo.get_for_psid(db, sender_psid, page.id)
                 _po_cart = _get_cart(_po_row)
-                _po_last = _session_last_products(_po_row)
-                if not _po_cart and not _po_last:
+                if not _po_cart:
+                    # Strict: no fallback to last_search_results. The wishlist
+                    # must be non-empty to place an order, so the customer
+                    # explicitly confirms every item they're buying.
                     reply = (
                         "উইশলিস্টে কোনো পণ্য নেই। 😊\n"
                         "প্রথমে পণ্য খুঁজুন, তারপর 'Add Wishlist' দিয়ে যোগ করুন।"
@@ -1029,27 +1018,18 @@ async def process_messaging_event(event: dict, page_id: str):
                         f"• {(m.get('method') or '').capitalize() or 'Method'}: {m.get('number') or 'নম্বর নেই'}"
                         for m in methods if isinstance(m, dict)
                     )
-                    summary_lines: list[str] = []
+                    summary_lines: list[str] = ["🛒 আপনার উইশলিস্ট"]
                     product_total = Decimal("0")
-                    if _po_cart:
-                        summary_lines.append("🛒 আপনার উইশলিস্ট")
-                        for _ci in _po_cart:
-                            _ci_price = Decimal(str(_ci.get("discount_price") or _ci.get("price") or 0))
-                            _ci_qty = int(_ci.get("qty") or 1)
-                            _ci_subtotal = _ci_price * _ci_qty
-                            product_total += _ci_subtotal
-                            _ci_line = f"পণ্য: {_ci.get('product_name')} — ৳{format_currency(_ci_price)}"
-                            if _ci_qty > 1:
-                                _ci_line += f" × {_ci_qty} = ৳{format_currency(_ci_subtotal)}"
-                            summary_lines.append(_ci_line)
-                        summary_lines.append("")
-                    else:
-                        _p0 = _po_last[0]
-                        unit_price = Decimal(str(_p0.get("discount_price") or _p0.get("price") or 0))
-                        product_total = unit_price
-                        summary_lines.append("🛒 আপনার অর্ডার")
-                        summary_lines.append(f"পণ্য: {_p0.get('product_name')} — ৳{format_currency(unit_price)}")
-                        summary_lines.append("")
+                    for _ci in _po_cart:
+                        _ci_price = Decimal(str(_ci.get("discount_price") or _ci.get("price") or 0))
+                        _ci_qty = int(_ci.get("qty") or 1)
+                        _ci_subtotal = _ci_price * _ci_qty
+                        product_total += _ci_subtotal
+                        _ci_line = f"পণ্য: {_ci.get('product_name')} — ৳{format_currency(_ci_price)}"
+                        if _ci_qty > 1:
+                            _ci_line += f" × {_ci_qty} = ৳{format_currency(_ci_subtotal)}"
+                        summary_lines.append(_ci_line)
+                    summary_lines.append("")
                     _delivery_label = (
                         f"৳{format_currency(delivery_charge)} (এলাকাভেদে পরিবর্তন হতে পারে)"
                         if _has_area_overrides else f"৳{format_currency(delivery_charge)}"
@@ -1431,10 +1411,12 @@ async def process_messaging_event(event: dict, page_id: str):
                 delivery_charge = Decimal(str(delivery_charge_raw)) if delivery_charge_raw is not None else Decimal("0")
                 _has_area_overrides = bool(biz.get("delivery_area_overrides"))
                 session_row = conversation_session_repo.get_for_psid(db, sender_psid, page.id)
-                last_products = _session_last_products(session_row)
                 _checkout_cart = _get_cart(session_row)
 
-                if not _checkout_cart and not last_products:
+                if not _checkout_cart:
+                    # Strict: no fallback to last_search_results (same rule as
+                    # "Place Order" — every ordered item must be explicitly
+                    # added to the wishlist first).
                     reply = (
                         "উইশলিস্টে কোনো পণ্য নেই। 😊\n"
                         "প্রথমে পণ্য খুঁজুন, তারপর 'Add Wishlist' দিয়ে যোগ করুন।"
@@ -1454,29 +1436,18 @@ async def process_messaging_event(event: dict, page_id: str):
                         f"• {(m.get('method') or '').capitalize() or 'Method'}: {m.get('number') or 'নম্বর নেই'}"
                         for m in methods if isinstance(m, dict)
                     )
-                    summary_lines: list[str] = []
+                    summary_lines: list[str] = ["🛒 আপনার উইশলিস্ট"]
                     product_total = Decimal("0")
-                    if _checkout_cart:
-                        summary_lines.append("🛒 আপনার উইশলিস্ট")
-                        for _ci in _checkout_cart:
-                            _ci_price = Decimal(str(_ci.get("discount_price") or _ci.get("price") or 0))
-                            _ci_qty = int(_ci.get("qty") or 1)
-                            _ci_subtotal = _ci_price * _ci_qty
-                            product_total += _ci_subtotal
-                            _ci_line = f"পণ্য: {_ci.get('product_name')} — ৳{format_currency(_ci_price)}"
-                            if _ci_qty > 1:
-                                _ci_line += f" × {_ci_qty} = ৳{format_currency(_ci_subtotal)}"
-                            summary_lines.append(_ci_line)
-                        summary_lines.append("")
-                    else:
-                        _p0 = last_products[0]
-                        unit_price = Decimal(str(_p0.get("discount_price") or _p0.get("price") or 0))
-                        product_total = unit_price
-                        summary_lines.append("🛒 আপনার অর্ডার")
-                        summary_lines.append(f"পণ্য: {_p0.get('product_name')} — ৳{format_currency(unit_price)}")
-                        if _p0.get("post_link"):
-                            summary_lines.append(f"🔗 পোস্ট: {_p0['post_link']}")
-                        summary_lines.append("")
+                    for _ci in _checkout_cart:
+                        _ci_price = Decimal(str(_ci.get("discount_price") or _ci.get("price") or 0))
+                        _ci_qty = int(_ci.get("qty") or 1)
+                        _ci_subtotal = _ci_price * _ci_qty
+                        product_total += _ci_subtotal
+                        _ci_line = f"পণ্য: {_ci.get('product_name')} — ৳{format_currency(_ci_price)}"
+                        if _ci_qty > 1:
+                            _ci_line += f" × {_ci_qty} = ৳{format_currency(_ci_subtotal)}"
+                        summary_lines.append(_ci_line)
+                    summary_lines.append("")
                     _delivery_label = (
                         f"৳{format_currency(delivery_charge)} (এলাকাভেদে পরিবর্তন হতে পারে)"
                         if _has_area_overrides else f"৳{format_currency(delivery_charge)}"
