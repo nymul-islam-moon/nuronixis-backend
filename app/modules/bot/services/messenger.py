@@ -197,11 +197,35 @@ def _gated_reply_for(db, page: models.Page, reason: str) -> str:
     return GATED_REPLY_BN
 
 
+def _hard_delete_if_grace_expired(db, page: models.Page) -> bool:
+    """If the page's grace window has fully elapsed, wipe it inline. Returns
+    True when a delete happened so the caller replies "subscription_inactive"
+    instead of "subscription_grace". Same rule as
+    subscription_lifecycle_service.sweep_lifecycle's GRACE branch, driven off
+    the request that would otherwise be served."""
+    from app.core import global_config
+    from app.modules.billing.services import page_account_service
+    from app.modules.billing.repositories import hard_delete_repo
+    from app.integrations import subscription_cache
+
+    acc = page_account_service.get_for_page(db, page.id)
+    if acc is None or acc.subscription_state != SubscriptionState.GRACE or not acc.grace_started_at:
+        return False
+    window = timedelta(days=global_config.grace_period_days(db))
+    if (datetime.utcnow() - acc.grace_started_at) < window:
+        return False
+    hard_delete_repo.wipe_for_page(db, page.id)
+    subscription_cache.invalidate(page.id)
+    return True
+
+
 def _llm_gate_check(db, page: models.Page) -> tuple[bool, str]:
     """Return (ok, reason). Runs BEFORE any LLM/embedding call in the webhook.
     Reads a cached snapshot (Redis) of PageAccount so the hot path skips
     Postgres, and does the `active → grace` bookkeeping inline the first
-    time expiry is detected — no scheduler dependence."""
+    time expiry is detected — no scheduler dependence. Grace-window hard-
+    delete is also inline: the first request to arrive after the window ends
+    triggers the wipe."""
     if not llm_activation_service.is_llm_active(db, page.id):
         return False, "llm_disabled"
 
@@ -217,6 +241,8 @@ def _llm_gate_check(db, page: models.Page) -> tuple[bool, str]:
     if state == "halted":
         return False, "subscription_halted"
     if state == "grace":
+        if _hard_delete_if_grace_expired(db, page):
+            return False, "subscription_inactive"
         return False, "subscription_grace"
     if state == "inactive":
         return False, "subscription_inactive"
