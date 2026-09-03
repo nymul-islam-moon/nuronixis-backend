@@ -864,23 +864,19 @@ async def process_messaging_event(event: dict, page_id: str):
                 await send_text_message(sender_psid, reply, page_id, access_token)
                 return
 
-            # B1 — LLM query rewriter. Runs BEFORE follow-up matcher + intent
+            # LLM query rewriter. Runs BEFORE follow-up matcher + intent
             # classifier so pronoun-heavy queries like "এটার ছোট সাইজ" resolve
-            # to a standalone English search query. Guarded by
-            # QUERY_REWRITER_ENABLED — off = passthrough. Skip conditions live
-            # inside query_rewriter._should_rewrite (no LLM cost when nothing
-            # to resolve).
-            text_for_search = text
-            rewriter_fired = False
-            if app_settings.QUERY_REWRITER_ENABLED:
-                text_for_search, rewriter_fired = await query_rewriter.rewrite_query(
-                    db, page.id, session_row, text,
+            # to a standalone English search query. Internal skip conditions
+            # in query_rewriter._should_rewrite mean no LLM cost when there's
+            # nothing to resolve (no session yet, empty recent_turns, etc.).
+            text_for_search, rewriter_fired = await query_rewriter.rewrite_query(
+                db, page.id, session_row, text,
+            )
+            if rewriter_fired:
+                print(
+                    f"[QUERY_REWRITER] psid={sender_psid} raw={text!r} rewritten={text_for_search!r}",
+                    flush=True,
                 )
-                if rewriter_fired:
-                    print(
-                        f"[QUERY_REWRITER] psid={sender_psid} raw={text!r} rewritten={text_for_search!r}",
-                        flush=True,
-                    )
 
             # B1 — append the current inbound turn to session.recent_turns so
             # the NEXT message's rewriter has more context. Cap at last 3.

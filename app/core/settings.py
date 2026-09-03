@@ -69,7 +69,6 @@ class Settings(BaseSettings):
     # customer transcripts confirm the legacy defaults broke pronoun resolution and
     # use-case queries). Override any single flag via .env if regression appears.
     SEARCH_TYPE_GATE_MODE: str = "penalty"           # A1 — "penalty" fixes over-rejection of use-case queries
-    QUERY_REWRITER_ENABLED: bool = True              # B1 — fixes pronoun follow-ups like "i want this", "ami ata nite chai"
     SEARCH_FUZZY_BACKFILL_ENABLED: bool = True       # C2 — cheap, additive; surfaces typo matches
     SEARCH_RESULT_CACHE_ENABLED: bool = True         # C1 — pure win; invalidated on approve/reject/enrich
     SEARCH_PRE_EXPAND_ENABLED: bool = False          # B2 — off until we validate expansion terms don't over-fetch
