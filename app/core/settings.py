@@ -68,7 +68,6 @@ class Settings(BaseSettings):
     # Defaults tuned for correctness of live-user follow-up flow (Bangla / Banglish
     # customer transcripts confirm the legacy defaults broke pronoun resolution and
     # use-case queries). Override any single flag via .env if regression appears.
-    SEARCH_HYBRID_ENABLED: bool = False              # A3 — parallel keyword + vector via RRF (heavier change, off)
     SEARCH_TYPE_GATE_MODE: str = "penalty"           # A1 — "penalty" fixes over-rejection of use-case queries
     QUERY_REWRITER_ENABLED: bool = True              # B1 — fixes pronoun follow-ups like "i want this", "ami ata nite chai"
     SEARCH_FUZZY_BACKFILL_ENABLED: bool = True       # C2 — cheap, additive; surfaces typo matches

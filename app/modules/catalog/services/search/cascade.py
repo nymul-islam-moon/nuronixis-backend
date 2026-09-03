@@ -302,19 +302,6 @@ async def _run_cascade(
         scored = [(p, 1.0) for p in exact_matches]
         return _resolve_tier(scored, "exact", "found", limit)
 
-    # ---- A3: Hybrid parallel branch (keyword + vector) via RRF ----
-    # When enabled, skip the sequential 1.5 → 2 → 2.5 → 2.7 → 3 chain and let
-    # both signals arbitrate the winner. When disabled, the legacy cascade
-    # below runs unchanged.
-    if settings.SEARCH_HYBRID_ENABLED:
-        from app.modules.catalog.services.search import hybrid_search
-        return await hybrid_search.run(
-            db, page_id, query, category, limit, min_price, max_price,
-            query_words=query_words,
-            query_nouns=query_nouns,
-            expanded_text=expanded_text,
-        )
-
     # ---- Layer 1.5: KEYWORD CONTAINS ----
     # Searches product_name, category, AND semantic_text so Bengali/Banglish queries
     # can match LLM-enriched synonyms without falling all the way through to Layer 3.
