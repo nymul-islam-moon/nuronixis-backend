@@ -34,11 +34,24 @@ _FIELD_PREFIXES = [
 ]
 REQUIRED_FORM_FIELDS = ("customer_name", "phone", "address", "payer_phone", "transaction_id")
 
+# Phone fields must be exactly 11 digits. Common separators are stripped
+# before validation so "017 1234 5678" and "01712-345678" both work.
+PHONE_FIELDS = ("phone", "payer_phone")
+_PHONE_STRIP_RE = re.compile(r"[\s\-+()]+")
+_PHONE_11_DIGITS_RE = re.compile(r"^\d{11}$")
+
+
+def _normalize_phone(value: str) -> str:
+    """Strip common separators (space, dash, plus, parens) from a phone-shaped
+    value so validation ignores formatting the customer added."""
+    return _PHONE_STRIP_RE.sub("", value or "")
+
 
 def try_parse_order_form(text: str) -> dict:
     """Line-based parse of a customer's checkout reply. Returns a partial dict
-    with whichever of {customer_name, phone, address, transaction_id} were
-    found. Empty dict means the message doesn't look like a form reply at all."""
+    with whichever of {customer_name, phone, address, payer_phone,
+    transaction_id} were found. Phone fields are auto-normalized (separators
+    stripped). Empty dict means the message doesn't look like a form reply."""
     if not text:
         return {}
 
@@ -53,9 +66,23 @@ def try_parse_order_form(text: str) -> dict:
                 continue
             value = line[m.end():].strip()
             if value:
+                if key in PHONE_FIELDS:
+                    value = _normalize_phone(value)
                 result.setdefault(key, value)
             break
     return result
+
+
+def invalid_phone_fields(parsed_form: dict) -> list[str]:
+    """Return phone-shaped field names in `parsed_form` whose value is present
+    but not exactly 11 digits. Missing fields are NOT flagged here — the
+    "missing" check handles those separately."""
+    bad: list[str] = []
+    for field in PHONE_FIELDS:
+        value = parsed_form.get(field)
+        if value and not _PHONE_11_DIGITS_RE.match(value):
+            bad.append(field)
+    return bad
 
 
 _TOKEN_SPLIT_RE = re.compile(r"[\s,،।/\\.\-]+")
