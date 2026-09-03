@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app import models
 from app.constants import OrderStatus
+from app.integrations import order_lookup_cache
 from app.modules.customers.repositories import orders_repo
 
 
@@ -39,6 +40,7 @@ def approve_for_page(db: Session, order_id: uuid.UUID, page_id: uuid.UUID) -> Op
     order.reviewed_at = datetime.utcnow()
     db.commit()
     db.refresh(order)
+    order_lookup_cache.invalidate_for_psid(page_id, order.psid)
     return order
 
 
@@ -53,4 +55,5 @@ def reject_for_page(
     order.reviewed_at = datetime.utcnow()
     db.commit()
     db.refresh(order)
+    order_lookup_cache.invalidate_for_psid(page_id, order.psid)
     return order

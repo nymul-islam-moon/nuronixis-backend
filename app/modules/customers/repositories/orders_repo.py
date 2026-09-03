@@ -75,6 +75,31 @@ def find_by_code_for_psid(
     )
 
 
+def find_by_code_or_phone(
+    db: Session, page_id: uuid.UUID, psid: str, token: str
+) -> Optional[models.Order]:
+    """C1 — unified 11-digit lookup. Matches `token` against order_code,
+    customer_phone, and payer_phone in a single query. Scoped to (page, psid)
+    so a caller who guesses another customer's number still gets None.
+    Returns the most recent matching order when multiple rows would match
+    (e.g. a phone that placed several orders)."""
+    needle = (token or "").strip()
+    if not needle:
+        return None
+    return (
+        db.query(models.Order)
+        .filter(
+            models.Order.page_id == page_id,
+            models.Order.psid == psid,
+            (models.Order.order_code == needle)
+            | (models.Order.customer_phone == needle)
+            | (models.Order.payer_phone == needle),
+        )
+        .order_by(models.Order.created_at.desc())
+        .first()
+    )
+
+
 def find_recent_by_psid(
     db: Session, page_id: uuid.UUID, psid: str,
 ) -> Optional[models.Order]:

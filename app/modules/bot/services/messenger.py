@@ -28,6 +28,7 @@ from app.modules.catalog.services.price_extractor import extract_price_constrain
 from app.modules.bot.services import conversation_logger
 from app.constants import SubscriptionState, OrderStatus
 from app.modules.customers.repositories import orders_repo
+from app.integrations import order_lookup_cache
 from app.shared import order_code as order_code_util
 
 # Any http(s) URL in the customer's message triggers the post-link lookup path.
@@ -877,6 +878,7 @@ async def process_messaging_event(event: dict, page_id: str):
                         else:
                             db.refresh(new_order)
                             _clear_cart(db, _session_row_for_order)
+                            order_lookup_cache.invalidate_for_psid(page.id, sender_psid)
                             print(
                                 f"[S8.M10] Order created id={new_order.id} psid={sender_psid} "
                                 f"page={page.id} txn={_txn!r} "
@@ -1144,20 +1146,30 @@ async def process_messaging_event(event: dict, page_id: str):
                     await send_text_message(sender_psid, reply, page_id, access_token)
                     return
 
-            # Order code short-circuit. Every 11-digit token in the message is
-            # Luhn-verified BEFORE we hit the DB — random 11-digit spam won't
-            # even reach the query. On format match we look up scoped to
-            # (page, psid) so a customer can only ever see their own orders.
+            # C1 — unified 11-digit lookup. Every \d{11} token is checked
+            # against BOTH order_code and customer_phone/payer_phone in a
+            # single query, scoped to (page, psid). Luhn no longer gates
+            # input: an 11-digit phone won't Luhn-validate but IS a valid
+            # lookup key. Redis-cached (5 min); invalidated on order create
+            # and any status change.
             for _candidate in _ORDER_CODE_RE.findall(text or ""):
-                if not order_code_util.is_valid_format(_candidate):
-                    continue
-                _order = orders_repo.find_by_code_for_psid(db, page.id, sender_psid, _candidate)
+                _cached_reply = order_lookup_cache.get(page.id, sender_psid, _candidate)
+                if _cached_reply is not None:
+                    convo_log.set_path("intent:order_status_lookup:cache_hit")
+                    print(f"[REPLY] to={sender_psid} query={text!r} intent=order_status_lookup(cache) token={_candidate}", flush=True)
+                    await send_text_message(sender_psid, _cached_reply, page_id, access_token)
+                    return
+                _order = orders_repo.find_by_code_or_phone(db, page.id, sender_psid, _candidate)
                 if _order is not None:
                     convo_log.set_path("intent:order_status_lookup")
                     reply = _format_order_status_reply(_order) + "\n\nআর কিছু সাহায্য করতে পারি? 😊"
+                    order_lookup_cache.set_reply(page.id, sender_psid, _candidate, reply)
                     print(f"[REPLY] to={sender_psid} query={text!r} intent=order_status_lookup order={_order.order_code} reply={reply!r}", flush=True)
                     await send_text_message(sender_psid, reply, page_id, access_token)
                     return
+            # No 11-digit token matched an order or phone — fall through so
+            # a bare-digit message hits the digit guard (Section 14) with a
+            # neutral prompt asking for a valid order id or phone number.
 
             # ── Stage 0a: Wishlist quantity update / add with qty ──────────────
             # Handles "ProductName (N)" before the LLM. Fires regardless of
@@ -1294,8 +1306,9 @@ async def process_messaging_event(event: dict, page_id: str):
             # silently adding the last-shown product to the wishlist.
             if re.match(r'^\s*\d+\s*$', text or ""):
                 reply = (
-                    "অর্ডার ট্র্যাক করতে আপনার ১১-সংখ্যার অর্ডার আইডি পাঠান। "
-                    "পণ্য খুঁজতে পণ্যের নাম লিখুন। 😊"
+                    "এই ১১-সংখ্যার নম্বরে কোনো অর্ডার পাইনি। 🙏\n"
+                    "অর্ডার আইডি বা অর্ডারের সময় ব্যবহৃত ফোন নম্বর ঠিক আছে কি? "
+                    "পণ্য খুঁজতে পণ্যের নাম লিখুন।"
                 )
                 convo_log.set_path("digits_only_guard")
                 print(f"[REPLY] to={sender_psid} query={text!r} intent=digits_only_guard reply={reply!r}", flush=True)
@@ -1367,14 +1380,13 @@ async def process_messaging_event(event: dict, page_id: str):
                 )
 
             elif intent_result["intent"] == "order_status_inquiry":
-                _os_recent = orders_repo.find_recent_by_psid(db, page.id, sender_psid)
-                if _os_recent is not None:
-                    reply = _format_order_status_reply(_os_recent) + "\n\nআর কিছু সাহায্য করতে পারি? 😊"
-                else:
-                    reply = (
-                        "আপনার কোনো সাম্প্রতিক অর্ডার আমাদের কাছে খুঁজে পাচ্ছি না। 🙏\n"
-                        "অর্ডার নম্বরটি (১১-সংখ্যার) পাঠালে আমরা তথ্য দিতে পারি।"
-                    )
+                # C1: no more session-based "recent order" shortcut. Every
+                # status question funnels through the 11-digit lookup so the
+                # customer explicitly identifies which order they mean.
+                reply = (
+                    "অর্ডার স্ট্যাটাস দেখতে আপনার ১১-সংখ্যার অর্ডার আইডি "
+                    "অথবা অর্ডারের সময় ব্যবহৃত ফোন নম্বর পাঠান। 😊"
+                )
 
             elif intent_result["intent"] == "show_previous":
                 _sp_row = conversation_session_repo.get_for_psid(db, sender_psid, page.id)
