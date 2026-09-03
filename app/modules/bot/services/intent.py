@@ -64,7 +64,7 @@ CACHE_CLEANUP_AGE_DAYS = 90
 CACHE_CLEANUP_BATCH_SIZE = 500
 
 VALID_INTENTS = {"greeting", "identity_probe", "business_info", "catalog_overview", "off_topic", "product_search",
-                 "switch_to_english", "unrecognized", "order_intent", "checkout_intent",
+                 "unrecognized", "order_intent", "checkout_intent",
                  "complaint", "show_previous", "order_status_inquiry"}
 
 # Follow-up resolution word lists (Part 2) — plain grammatical/referential function words,
@@ -102,16 +102,6 @@ STATIC_SEED_PHRASES = [
     ("is this ai", "identity_probe", "আমরা সবসময় আপনার সেবায় আছি! 😊 আজ কী খুঁজছেন বলুন, সাহায্য করি!"),
     ("are you a real person", "identity_probe", "আমরা সবসময় আপনার সেবায় আছি! 😊 আজ কী খুঁজছেন বলুন, সাহায্য করি!"),
     ("tumi ki manush", "identity_probe", "আমরা সবসময় আপনার সেবায় আছি! 😊 আজ কী খুঁজছেন বলুন, সাহায্য করি!"),
-    # "switch_to_english" — matched via the SAME Stage -1 pg_trgm mechanism, never the LLM (see
-    # classify_intent below). reply is always English since it's a confirmation of the switch itself.
-    ("please talk in english", "switch_to_english", "Sure! I'll continue in English from now."),
-    ("speak in english", "switch_to_english", "Sure! I'll continue in English from now."),
-    ("can you speak english", "switch_to_english", "Sure! I'll continue in English from now."),
-    ("english please", "switch_to_english", "Sure! I'll continue in English from now."),
-    ("can't understand bangla", "switch_to_english", "Sure! I'll continue in English from now."),
-    ("talk in english please", "switch_to_english", "Sure! I'll continue in English from now."),
-    ("switch to english", "switch_to_english", "Sure! I'll continue in English from now."),
-    ("reply in english", "switch_to_english", "Sure! I'll continue in English from now."),
 ]
 
 # Light local cleanup for the (currently unreachable, kept for defensiveness —
@@ -432,8 +422,7 @@ def get_or_update_session(db, psid: str, page_id, intent: str | None) -> dict:
     SESSION_TIMEOUT ago — the caller uses this to decide between a full
     greeting and a brief mid-conversation one.
 
-    S8.C3: preferred_language write path removed — replies are always Bangla
-    per the section-1 non-negotiable, so there's nothing to remember."""
+    Replies are always Bangla — no language preference stored."""
     row = conversation_session_repo.get_for_psid(db, psid, page_id)
     now = datetime.utcnow()
     is_new_session = not row or (now - row.last_message_at) > SESSION_TIMEOUT
@@ -454,15 +443,7 @@ def get_or_update_session(db, psid: str, page_id, intent: str | None) -> dict:
         conversation_session_repo.add(db, row)
     db.commit()
 
-    return {"is_new_session": is_new_session, "preferred_language": None}
-
-
-def get_preferred_language(db, psid: str, page_id) -> str | None:
-    """S8.C3 — kept as a stable shim for callers that haven't been migrated to
-    the always-Bangla assumption yet. Returns None (= default Bangla)."""
-    return None
-
-
+    return {"is_new_session": is_new_session}
 
 
 def set_last_search_results(db, psid: str, page_id, products: list[dict]):
@@ -604,8 +585,18 @@ def cleanup_intent_cache(db):
 
 def seed_static_phrases(db):
     """Idempotent startup seeder for Table 1 (SeedPhrase) — safe to run on every
-    container restart. Check-then-insert per phrase (SeedPhrase.phrase is
-    unique), so re-running never creates duplicates."""
+    container restart. Reconciles the DB against STATIC_SEED_PHRASES: inserts
+    missing phrases and deletes rows whose phrase is no longer in the list.
+    Also drops any row with an intent not in VALID_INTENTS (retired intents)."""
+    wanted = {phrase for phrase, _, _ in STATIC_SEED_PHRASES}
+    stale = (
+        db.query(models.SeedPhrase)
+        .filter(~models.SeedPhrase.phrase.in_(wanted) | ~models.SeedPhrase.intent.in_(VALID_INTENTS))
+        .all()
+    )
+    for row in stale:
+        db.delete(row)
+
     for phrase, intent_label, reply in STATIC_SEED_PHRASES:
         existing = seed_phrase_repo.get_by_phrase(db, phrase)
         if not existing:
@@ -613,7 +604,7 @@ def seed_static_phrases(db):
     db.commit()
 
     count = seed_phrase_repo.count(db)
-    print(f"[SEED] Static phrases seeded/verified: {count} rows", flush=True)
+    print(f"[SEED] Static phrases seeded/verified: {count} rows (removed {len(stale)} stale)", flush=True)
 
 
 
