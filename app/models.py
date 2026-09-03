@@ -338,7 +338,7 @@ class SeedPhrase(Base):
     Fast pg_trgm fuzzy match for common greetings/bot-probes, checked BEFORE
     IntentCache (Table 2) so these — and their typo/near-typo variants — never
     need an embedding or LLM call. Only covers "greeting"/"identity_probe";
-    business_info/off_topic/product_search always require real classification."""
+    business_info/product_search always require real classification."""
     __tablename__ = "seed_phrases"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
@@ -350,8 +350,8 @@ class SeedPhrase(Base):
 
 class IntentCache(Base):
     """Global (not per-customer) cache of classified non-product-search intents —
-    greetings/business-info/off-topic/identity-probe small talk are language
-    patterns, not business-specific. product_search is never cached here (see
+    greetings/business-info/identity-probe small talk are language patterns,
+    not business-specific. product_search is never cached here (see
     app/intent.py)."""
     __tablename__ = "intent_cache"
 
@@ -359,7 +359,7 @@ class IntentCache(Base):
     query_text = Column(Text, unique=True, index=True)  # normalized text; also the dedup key —
                                                           # see classify_intent()'s IntegrityError handling
     query_embedding = Column(Vector(EMBEDDING_DIM))
-    intent = Column(Text)                                # greeting|business_info|off_topic|identity_probe|product_search
+    intent = Column(Text)                                # greeting|business_info|identity_probe|product_search
     cached_reply = Column(Text, nullable=True)           # NULL for intent="product_search"
     hit_count = Column(Integer, default=0)
     last_used_at = Column(DateTime, default=datetime.utcnow)
