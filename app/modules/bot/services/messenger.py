@@ -148,17 +148,28 @@ async def _reply_with_direct_product(
     if _existing:
         _qty = _existing.get("qty", 1)
         reply = (
-            f"এই পণ্যটি ইতিমধ্যে আপনার উইশলিস্টে আছে (×{_qty})।\n\n"
-            f"🛒 উইশলিস্ট ({len(_cart)} টি পণ্য):\n"
+            f"এই পণ্যটি ইতিমধ্যে আপনার কার্টে আছে (×{_qty})।\n\n"
+            f"🛒 কার্ট ({len(_cart)} টি পণ্য):\n"
             + _format_wishlist_summary(_cart)
-            + f"\n\nপরিমাণ পরিবর্তন করতে লিখুন: {p['product_name']} (নতুন_সংখ্যা)\n"
-            + f"উইশলিস্ট থেকে সরাতে লিখুন: {p['product_name']} (0)\n"
-            + "'Place Order' লিখে অর্ডার দিন।"
+            + _hint_after_cart_update(_cart[0]["product_name"])
         )
     else:
-        reply = _build_product_reply(p, header)
+        reply = _build_product_reply(p, header) + _hint_add_single(p["product_name"])
     print(f"[REPLY] to={sender_psid} intent=product_search:tier=found({log_tag}) reply={reply!r}", flush=True)
     await send_text_message(sender_psid, reply, page_id, access_token)
+
+
+def _empty_cart_reply_for(session_row) -> str:
+    """Reply for any checkout-intent path when the cart is empty. If the
+    customer just saw a single product (or the first of a shown list), re-
+    emit that product card + add-to-cart hint — same template as the
+    single-product search reply — so they can copy-paste the syntax. Falls
+    back to a generic prompt when nothing has been shown yet."""
+    last = _session_last_products(session_row)
+    if not last:
+        return EMPTY_CART_REPLY_GENERIC
+    p = last[0]
+    return _build_product_reply(p, "হ্যাঁ! আমরা এটি পেয়েছি ✅") + _hint_add_single(p["product_name"])
 
 
 def _wishlist_fuzzy_match(cart: list[dict], query: str, threshold: float = 0.75) -> dict | None:
@@ -203,10 +214,8 @@ def _clear_cart(db, session_row) -> None:
 # this regex is Luhn-validated before we touch the DB (see order_code.py).
 _ORDER_CODE_RE = re.compile(r"\b(\d{11})\b")
 
-# Exact-phrase triggers — only these two strings open the wishlist/order paths.
-# No Bangla equivalents, no synonyms, no fuzzy matching. The customer reads the
+# Explicit trigger for the payment/order form. The customer reads the
 # copy-paste prompt under every product reply and sends the phrase verbatim.
-_WISHLIST_ADD_RE = re.compile(r"\badd\s+wishlist\b", re.IGNORECASE)
 _PLACE_ORDER_RE = re.compile(r"\bplace\s+order\b", re.IGNORECASE)
 # Stage-0 wishlist quantity update: "ProductName (N)" — N is a non-negative integer.
 # Matched per line so multi-line messages can update several items at once.
@@ -441,22 +450,47 @@ CANCEL_EXPLICIT_KEYWORDS = {"cancel", "বাতিল"}
 # nowhere in this flow now) — every attachment type gets this same redirect.
 ATTACHMENT_REDIRECT_REPLY = "ছবি বা ফাইলের বদলে লিখে বলুন কী খুঁজছেন — যেমন পণ্যের নাম বা ধরন। এতে আমরা আরও দ্রুত সাহায্য করতে পারব! 😊"
 
-WISHLIST_HINT = (
-    "\n\n💡 উইশলিস্টে যোগ করতে কপি করুন:\n"
-    "Add Wishlist\n\n"
-    "অর্ডার দিতে কপি করুন:\n"
-    "Place Order"
-)
+# Product-name-driven hint helpers. The customer sees the actual product
+# name they can copy-paste; no magic phrases.
 
-# One place to change the empty-cart guidance across every checkout path
-# (Place Order, checkout_intent, order-form submission).
-EMPTY_CART_REPLY = (
-    "উইশলিস্টে কোনো পণ্য নেই। 😊\n"
-    "প্রথমে পণ্য খুঁজুন, তারপর 'Add Wishlist' দিয়ে যোগ করুন।"
+def _hint_add_single(product_name: str) -> str:
+    """Hint appended to any reply that shows a single product card."""
+    return (
+        f"\n\n💡 কার্টে যোগ করতে লিখুন:\n"
+        f"{product_name} (1)\n\n"
+        f"অর্ডার দেওয়ার আগে কার্টে যোগ করুন।"
+    )
+
+
+def _hint_choose(example_product_name: str) -> str:
+    """Hint appended to a choose-tier reply (multiple products shown)."""
+    return (
+        f"\n\n💡 কোনটা চান? লিখুন: পণ্যের নাম (সংখ্যা)\n"
+        f"যেমন: {example_product_name} (2)\n\n"
+        f"অর্ডার দেওয়ার আগে কার্টে যোগ করুন।"
+    )
+
+
+def _hint_after_cart_update(first_cart_item_name: str) -> str:
+    """Hint appended to any reply that reports a cart mutation."""
+    return (
+        f"\n\n✏️ পরিমাণ বাড়াতে/কমাতে লিখুন: {first_cart_item_name} (নতুন সংখ্যা)\n"
+        f"🗑️ সরাতে লিখুন: {first_cart_item_name} (0)\n\n"
+        f"'Place Order' লিখে অর্ডার দিন।"
+    )
+
+
+# Generic empty-cart-when-nothing-was-searched fallback. The Place Order and
+# checkout_intent handlers prefer re-emitting the last shown product with an
+# add-to-cart hint (see `_empty_cart_reply_for` below); this constant is only
+# used when there's no `last_search_results` to fall back on.
+EMPTY_CART_REPLY_GENERIC = (
+    "কার্টে কোনো পণ্য নেই। 😊\n"
+    "প্রথমে পণ্যের নাম লিখে পাঠান, তারপর কার্টে যোগ করুন।"
 )
 EMPTY_CART_REPLY_ON_FORM = (
-    "উইশলিস্টে কোনো পণ্য নেই। 😊\n"
-    "প্রথমে পণ্য খুঁজুন, 'Add Wishlist' দিয়ে যোগ করুন, তারপর ফরম পাঠান।"
+    "কার্টে কোনো পণ্য নেই। 😊\n"
+    "প্রথমে পণ্যের নাম লিখে কার্টে যোগ করুন, তারপর ফরম পাঠান।"
 )
 
 _MSG_CHAR_LIMIT = 1900  # Facebook Messenger hard limit is 2000; stay under it
@@ -1023,58 +1057,18 @@ async def process_messaging_event(event: dict, page_id: str):
                 await send_text_message(sender_psid, reply, page_id, access_token)
                 return
 
-            # "Add Wishlist" — add the last shown product to the session cart.
-            # No payment form; the customer can keep browsing and accumulate items.
-            if _WISHLIST_ADD_RE.search(text or ""):
-                convo_log.set_path("intent:wishlist_add")
-                _ws_row = conversation_session_repo.get_for_psid(db, sender_psid, page.id)
-                _ws_last = _session_last_products(_ws_row)
-                if not _ws_last:
-                    reply = "প্রথমে পণ্য খুঁজুন, তারপর 'Add Wishlist' লিখলে সেটি উইশলিস্টে যাবে। 😊"
-                elif len(_ws_last) > 1:
-                    reply = (
-                        "একাধিক পণ্য দেখানো হয়েছে। কোনটা চান তার সঠিক নাম লিখুন, তারপর 'Add Wishlist' বলুন।\n"
-                        "যেমন: Fish - Rui (1.5kg/L) টাইপ করুন — তারপর Add Wishlist"
-                    )
-                else:
-                    _to_add = _ws_last[0]
-                    _updated_cart, _was_added = _cart_add_product(db, _ws_row, _to_add)
-                    _p_price = format_currency(_to_add.get("discount_price") or _to_add.get("price") or 0)
-                    _cart_help = (
-                        "\n\n✏️ পরিমাণ বাড়াতে/কমাতে লিখুন: পণ্যের নাম (সংখ্যা)  যেমন: Juice - Mango (3)\n"
-                        "🗑️ সরাতে লিখুন: পণ্যের নাম (0)  যেমন: Juice - Mango (0)"
-                    )
-                    if _was_added:
-                        reply = (
-                            f"✅ {_to_add['product_name']} (৳{_p_price}) উইশলিস্টে যোগ হয়েছে!\n\n"
-                            f"🛒 উইশলিস্ট ({len(_updated_cart)} টি পণ্য):\n"
-                            + _format_wishlist_summary(_updated_cart)
-                            + _cart_help
-                            + "\n\nআরও পণ্য খুঁজুন, বা 'Place Order' লিখে অর্ডার দিন।"
-                        )
-                    else:
-                        _existing_qty = next(
-                            (c.get("qty", 1) for c in _updated_cart if c.get("id") == _to_add.get("id")), 1
-                        )
-                        reply = (
-                            f"এই পণ্যটি ইতিমধ্যে উইশলিস্টে আছে (×{_existing_qty})।\n"
-                            f"পরিমাণ পরিবর্তন করতে লিখুন: {_to_add['product_name']} (নতুন_সংখ্যা)\n"
-                            f"উইশলিস্ট থেকে সরাতে লিখুন: {_to_add['product_name']} (0)"
-                        )
-                print(f"[REPLY] to={sender_psid} query={text!r} intent=wishlist_add reply={reply!r}", flush=True)
-                await send_text_message(sender_psid, reply, page_id, access_token)
-                return
-
             # "Place Order" — the only explicit trigger for the payment/order form.
+            # The `ProductName (N)` syntax is now the only way to mutate the cart
+            # (see Stage 0a below); the old "Add Wishlist" phrase handler was removed.
             if _PLACE_ORDER_RE.search(text or ""):
                 convo_log.set_path("intent:place_order")
                 _po_row = conversation_session_repo.get_for_psid(db, sender_psid, page.id)
                 _po_cart = _get_cart(_po_row)
                 if not _po_cart:
-                    # Strict: no fallback to last_search_results. The wishlist
-                    # must be non-empty to place an order, so the customer
-                    # explicitly confirms every item they're buying.
-                    reply = EMPTY_CART_REPLY
+                    # Cart must be non-empty to place an order. Instead of a
+                    # dead-end error, re-serve the last shown product with a
+                    # copy-paste hint so the customer can add it in one tap.
+                    reply = _empty_cart_reply_for(_po_row)
                     print(f"[REPLY] to={sender_psid} query={text!r} intent=place_order:empty reply={reply!r}", flush=True)
                     await send_text_message(sender_psid, reply, page_id, access_token)
                     return
@@ -1104,7 +1098,7 @@ async def process_messaging_event(event: dict, page_id: str):
                         f"• {(m.get('method') or '').capitalize() or 'Method'}: {m.get('number') or 'নম্বর নেই'}"
                         for m in methods if isinstance(m, dict)
                     )
-                    summary_lines: list[str] = ["🛒 আপনার উইশলিস্ট"]
+                    summary_lines: list[str] = ["🛒 আপনার কার্ট"]
                     product_total = Decimal("0")
                     for _ci in _po_cart:
                         _ci_price = Decimal(str(_ci.get("discount_price") or _ci.get("price") or 0))
@@ -1195,17 +1189,6 @@ async def process_messaging_event(event: dict, page_id: str):
                             return f"৳{format_currency(_max_p)}-এর মধ্যে"
                         return f"৳{format_currency(_min_p)}-এর উপরে"
 
-                    _WL_HINT = (
-                        "\n\n💡 উইশলিস্টে যোগ করতে কপি করুন:\n"
-                        "Add Wishlist\n\n"
-                        "অর্ডার দিতে কপি করুন:\n"
-                        "Place Order"
-                    )
-                    _WL_CHOOSE_HINT = (
-                        "\n\n💡 পণ্য যোগ করতে লিখুন: পণ্যের নাম (পরিমাণ)  যেমন: Fish - Rui (1.5kg/L) (2)\n"
-                        "অর্ডার দিতে কপি করুন:\n"
-                        "Place Order"
-                    )
                     bl = _bl()
                     if _budget_result["tier"] in ("found", "choose", "similar"):
                         if _budget_result["tier"] == "choose":
@@ -1215,11 +1198,11 @@ async def process_messaging_event(event: dict, page_id: str):
                                 for p in _bl_sorted
                             )
                             _bl_header = "🔥 বেশি বিক্রি হচ্ছে:" if _bl_used_top else f"হ্যাঁ, {bl} আমাদের কাছে আছে! 😊"
-                            reply = f"{_bl_header}\n{names}\n\nকোনটা চান?" + _WL_CHOOSE_HINT
+                            reply = f"{_bl_header}\n{names}" + _hint_choose(_bl_sorted[0]["product_name"])
                             intent.set_last_search_results(db, sender_psid, page.id, _bl_sorted)
                         else:
                             p = _budget_result["results"][0]
-                            reply = _build_product_reply(p, f"{bl} পাওয়া গেছে ✅") + _WL_HINT
+                            reply = _build_product_reply(p, f"{bl} পাওয়া গেছে ✅") + _hint_add_single(p["product_name"])
                             intent.set_last_search_results(db, sender_psid, page.id, _budget_result["results"])
                     else:
                         reply = f"দুঃখিত, {bl} এই মুহূর্তে কোনো পণ্য পাওয়া যাচ্ছে না। বাজেট একটু বাড়ালে আরও অপশন দেখাতে পারব! 😊"
@@ -1277,7 +1260,7 @@ async def process_messaging_event(event: dict, page_id: str):
 
                 # If all matched lines are qty=0 and none are in cart, stop here
                 if not _wq_updates and not _wq_adds and _wq_lines_matched:
-                    reply = "এই পণ্যটি আপনার উইশলিস্টে নেই।"
+                    reply = "এই পণ্যটি আপনার কার্টে নেই।"
                     convo_log.set_path("intent:wishlist_update:not_in_cart")
                     print(f"[REPLY] to={sender_psid} query={text!r} intent=wishlist_update:not_in_cart reply={reply!r}", flush=True)
                     await send_text_message(sender_psid, reply, page_id, access_token)
@@ -1345,13 +1328,10 @@ async def process_messaging_event(event: dict, page_id: str):
 
                     if not _wq_found_ok:
                         _wq_did_something = True
-                        _wq_help = (
-                            "\n\n✏️ পরিমাণ বাড়াতে/কমাতে লিখুন: পণ্যের নাম (সংখ্যা)  যেমন: Juice - Mango (3)\n"
-                            "🗑️ সরাতে লিখুন: পণ্যের নাম (0)  যেমন: Juice - Mango (0)"
-                        )
+                        _wq_help = _hint_after_cart_update(_wq_cart[0]["product_name"]) if _wq_cart else ""
                         reply = (
-                            f"'{_wq_name}' পাওয়া যায়নি। সঠিক পণ্যের নাম (সাইজসহ) লিখে খুঁজুন, তারপর উইশলিস্টে যোগ করুন।"
-                            + (_wq_help if _wq_cart else "")
+                            f"'{_wq_name}' পাওয়া যায়নি। সঠিক পণ্যের নাম (সাইজসহ) লিখে খুঁজুন, তারপর কার্টে যোগ করুন।"
+                            + _wq_help
                         )
                         convo_log.set_path("intent:wishlist_update:not_found")
                         print(f"[REPLY] to={sender_psid} query={text!r} intent=wishlist_update:not_found reply={reply!r}", flush=True)
@@ -1360,22 +1340,17 @@ async def process_messaging_event(event: dict, page_id: str):
 
                 if _wq_did_something:
                     _save_cart(db, session_row, _wq_cart)
-                    _wq_help = (
-                        "\n\n✏️ পরিমাণ বাড়াতে/কমাতে লিখুন: পণ্যের নাম (সংখ্যা)  যেমন: Juice - Mango (3)\n"
-                        "🗑️ সরাতে লিখুন: পণ্যের নাম (0)  যেমন: Juice - Mango (0)"
-                    )
                     if _wq_cart:
                         reply = (
-                            f"✅ উইশলিস্ট আপডেট হয়েছে!\n\n"
-                            f"🛒 উইশলিস্ট ({len(_wq_cart)} টি পণ্য):\n"
+                            f"✅ কার্ট আপডেট হয়েছে!\n\n"
+                            f"🛒 কার্ট ({len(_wq_cart)} টি পণ্য):\n"
                             + _format_wishlist_summary(_wq_cart)
-                            + _wq_help
-                            + "\n\nআরও পণ্য খুঁজুন, বা 'Place Order' লিখে অর্ডার দিন।"
+                            + _hint_after_cart_update(_wq_cart[0]["product_name"])
                         )
                     else:
                         reply = (
-                            "✅ পণ্যটি উইশলিস্ট থেকে সরানো হয়েছে।\n\n"
-                            "আরও পণ্য খুঁজুন, বা 'Place Order' লিখে অর্ডার দিন।"
+                            "✅ পণ্যটি কার্ট থেকে সরানো হয়েছে।\n\n"
+                            "আরও পণ্য খুঁজুন, বা কার্টে যোগ করুন।"
                         )
                     convo_log.set_path("intent:wishlist_update")
                     print(f"[REPLY] to={sender_psid} query={text!r} intent=wishlist_update reply={reply!r}", flush=True)
@@ -1417,12 +1392,11 @@ async def process_messaging_event(event: dict, page_id: str):
             _recent_turns = list(session_row.recent_turns or []) if session_row else []
             intent_result = await intent.classify_intent(db, text_for_search, recent_turns=_recent_turns)
 
-            # order_intent always demotes to product_search here — the
-            # cart is only ever mutated by the explicit "Add Wishlist" phrase
-            # (Section 9) or the `ProductName (N)` syntax (Section 13), both
-            # of which are handled BEFORE intent classification. A message the
-            # LLM reads as intent-to-buy ("i want to buy X") should show the
-            # product card with hint text, not silently add to the cart.
+            # order_intent always demotes to product_search here — the cart
+            # is only ever mutated by the `ProductName (N)` syntax (Section
+            # 13), which is handled BEFORE intent classification. A message
+            # the LLM reads as intent-to-buy ("i want to buy X") should show
+            # the product card with hint text, not silently add to the cart.
             if intent_result["intent"] == "order_intent":
                 _raw_query = intent_result.get("normalized_query") or text.strip("?! ").strip()
                 intent_result = {"intent": "product_search", "normalized_query": _raw_query}
@@ -1525,10 +1499,10 @@ async def process_messaging_event(event: dict, page_id: str):
                 _checkout_cart = _get_cart(session_row)
 
                 if not _checkout_cart:
-                    # Strict: no fallback to last_search_results (same rule as
-                    # "Place Order" — every ordered item must be explicitly
-                    # added to the wishlist first).
-                    reply = EMPTY_CART_REPLY
+                    # Strict: no fallback to last_search_results. Same nudge as
+                    # "Place Order" — re-serve the last shown product with an
+                    # add-to-cart hint when we have one.
+                    reply = _empty_cart_reply_for(session_row)
                     print(f"[REPLY] to={sender_psid} query={text!r} intent=checkout_intent:empty reply={reply!r}", flush=True)
                     await send_text_message(sender_psid, reply, page_id, access_token)
                     return
@@ -1544,7 +1518,7 @@ async def process_messaging_event(event: dict, page_id: str):
                         f"• {(m.get('method') or '').capitalize() or 'Method'}: {m.get('number') or 'নম্বর নেই'}"
                         for m in methods if isinstance(m, dict)
                     )
-                    summary_lines: list[str] = ["🛒 আপনার উইশলিস্ট"]
+                    summary_lines: list[str] = ["🛒 আপনার কার্ট"]
                     product_total = Decimal("0")
                     for _ci in _checkout_cart:
                         _ci_price = Decimal(str(_ci.get("discount_price") or _ci.get("price") or 0))
@@ -1608,10 +1582,8 @@ async def process_messaging_event(event: dict, page_id: str):
                     convo_log.set_path("intent:product_search:wishlist_hit")
                     _wl_qty = _wl_hit.get("qty", 1)
                     reply = (
-                        f"এই পণ্যটি ইতিমধ্যে আপনার উইশলিস্টে আছে (×{_wl_qty})। 🛒\n\n"
-                        f"'Place Order' লিখে অর্ডার দিন,\n"
-                        f"পরিমাণ বদলাতে: {_wl_hit['product_name']} (নতুন_সংখ্যা)\n"
-                        f"সরাতে: {_wl_hit['product_name']} (0)"
+                        f"এই পণ্যটি ইতিমধ্যে আপনার কার্টে আছে (×{_wl_qty})। 🛒"
+                        + _hint_after_cart_update(_wl_hit["product_name"])
                     )
                     print(f"[REPLY] to={sender_psid} query={text!r} intent=product_search:wishlist_hit product={_wl_hit['product_name']!r}", flush=True)
                     await send_text_message(sender_psid, reply, page_id, access_token)
@@ -1657,13 +1629,6 @@ async def process_messaging_event(event: dict, page_id: str):
                         return f"৳{format_currency(min_price)}-এর উপরে"
                     return ""
 
-                _WISHLIST_HINT = WISHLIST_HINT
-                _CHOOSE_HINT = (
-                    "\n\n💡 পণ্য যোগ করতে লিখুন: পণ্যের নাম (পরিমাণ)  যেমন: Fish - Rui (1.5kg/L) (2)\n"
-                    "অর্ডার দিতে কপি করুন:\n"
-                    "Place Order"
-                )
-
                 if result["tier"] == "choose":
                     _display, _used_top_selling = _sort_choose_results(db, page.id, result["results"], limit=5)
                     _has_more = len(result["results"]) > 5
@@ -1679,10 +1644,7 @@ async def process_messaging_event(event: dict, page_id: str):
                         _header = f"হ্যাঁ, {bl} আমাদের কাছে আছে! 😊 সাশ্রয়ী দামে:"
                     else:
                         _header = "হ্যাঁ, আমাদের কাছে আছে! 😊 সাশ্রয়ী দামে:"
-                    if _used_top_selling or has_budget:
-                        reply = f"{_header}\n{names}{_more_note}\n\nকোনটা চান?" + _CHOOSE_HINT
-                    else:
-                        reply = f"{_header}\n{names}{_more_note}\n\nকোনটা চান, বা আপনার বাজেট বলুন?" + _CHOOSE_HINT
+                    reply = f"{_header}\n{names}{_more_note}" + _hint_choose(_display[0]["product_name"])
                     intent.set_last_search_results(db, sender_psid, page.id, _display)
 
                 elif result["tier"] == "found":
@@ -1692,16 +1654,13 @@ async def process_messaging_event(event: dict, page_id: str):
                         header = f"{bl} পাওয়া গেছে ✅"
                     else:
                         header = "হ্যাঁ! আমরা এটি পেয়েছি ✅"
-                    reply = _build_product_reply(p, header) + _WISHLIST_HINT
+                    reply = _build_product_reply(p, header) + _hint_add_single(p["product_name"])
                     intent.set_last_search_results(db, sender_psid, page.id, result["results"])
 
                 elif result["tier"] == "similar":
                     p = result["results"][0]
-                    # Gap 6 — "similar" means close match found, not that the product is
-                    # unavailable. Old template "এই মুহূর্তে ঠিক এটি নেই" was factually wrong
-                    # when the product IS in stock (e.g. "পেঁয়াজ" → "Onion / Deshi Piyaj").
                     header = "এটা কি খুঁজছেন? 🔍"
-                    reply = _build_product_reply(p, header) + _WISHLIST_HINT
+                    reply = _build_product_reply(p, header) + _hint_add_single(p["product_name"])
                     intent.set_last_search_results(db, sender_psid, page.id, result["results"])
 
                 else:  # tier == "none"
@@ -1718,7 +1677,7 @@ async def process_messaging_event(event: dict, page_id: str):
                                 + (" 🎉" if p.discount_price else "")
                                 for p in _cheap
                             )
-                            reply = f"{bl} আমাদের কাছে এগুলো পাওয়া যাচ্ছে:\n{_cheap_lines}\n\nকোনটা চান?" + _WISHLIST_HINT
+                            reply = f"{bl} আমাদের কাছে এগুলো পাওয়া যাচ্ছে:\n{_cheap_lines}" + _hint_choose(_cheap[0].product_name)
                             _cheap_dicts = [
                                 {"id": str(p.id), "product_name": p.product_name,
                                  "price": float(p.price),
