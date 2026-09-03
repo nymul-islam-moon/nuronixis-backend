@@ -14,7 +14,8 @@ from sqlalchemy.orm import Session
 
 from app import models
 from app.constants import OrderStatus
-from app.integrations import order_lookup_cache
+from app.integrations import order_lookup_cache, top_selling_cache
+from app.modules.catalog.repositories import product_repo
 from app.modules.customers.repositories import orders_repo
 
 
@@ -38,9 +39,16 @@ def approve_for_page(db: Session, order_id: uuid.UUID, page_id: uuid.UUID) -> Op
         return None
     order.status = OrderStatus.CONFIRMED
     order.reviewed_at = datetime.utcnow()
+    # C3 — this is the moment "sold" is realized. Bump each item's product
+    # sold_count so the top-selling ranking reflects reality. Items without
+    # a resolved product_id (custom/legacy line items) are skipped.
+    for item in order.items:
+        if item.product_id is not None:
+            product_repo.increment_sold_count(db, item.product_id, item.quantity)
     db.commit()
     db.refresh(order)
     order_lookup_cache.invalidate_for_psid(page_id, order.psid)
+    top_selling_cache.invalidate(page_id)
     return order
 
 

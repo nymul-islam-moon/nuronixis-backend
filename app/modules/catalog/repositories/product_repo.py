@@ -176,6 +176,45 @@ def find_cheapest_for_page(
     return q.order_by(effective_price.asc()).limit(limit).all()
 
 
+def top_selling_for_page(
+    db: Session,
+    page_id: uuid.UUID,
+    limit: int = 100,
+    category: str | None = None,
+) -> list[models.Product]:
+    """C3 — live products ordered by sold_count DESC, price ASC as tiebreak.
+    A brand-new page (all sold_count=0) naturally falls to price-asc order.
+    Optional category filter for per-category "top 5 selling" replies."""
+    from sqlalchemy import case  # noqa: PLC0415
+    effective_price = case(
+        (models.Product.discount_price.isnot(None), models.Product.discount_price),
+        else_=models.Product.price,
+    )
+    q = (
+        db.query(models.Product)
+        .filter(
+            models.Product.page_id == page_id,
+            models.Product.review_status == ReviewStatus.LIVE,
+        )
+    )
+    if category:
+        q = q.filter(models.Product.category == category)
+    return q.order_by(models.Product.sold_count.desc(), effective_price.asc()).limit(limit).all()
+
+
+def increment_sold_count(
+    db: Session, product_id: uuid.UUID, delta: int
+) -> None:
+    """Bump sold_count by `delta` (usually the OrderItem.quantity). Atomic
+    UPDATE so concurrent approves on different orders can't lose a count."""
+    if delta <= 0:
+        return
+    db.query(models.Product).filter(models.Product.id == product_id).update(
+        {models.Product.sold_count: models.Product.sold_count + delta},
+        synchronize_session=False,
+    )
+
+
 def list_distinct_categories_for_page(
     db: Session, page_id: uuid.UUID
 ) -> list[str | None]:
