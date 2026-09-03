@@ -313,6 +313,11 @@ class Product(Base):
     cost_usd = Column(Numeric(12, 6), nullable=True, default=0)  # LLM + embedding cost in USD
     cost_bdt = Column(Numeric(12, 4), nullable=True, default=0)  # LLM + embedding cost in BDT
 
+    # C3 — running count of confirmed sales. Incremented (+quantity) by the
+    # page admin's order-approve action; drives top-selling sort in the search
+    # cascade. Persistent (no rolling window).
+    sold_count = Column(Integer, nullable=False, default=0, server_default="0", index=True)
+
     # Review workflow — replaces the product_uploads staging table
     # pending: just uploaded, awaiting page-owner review submission
     # submitted: page owner sent for admin review
