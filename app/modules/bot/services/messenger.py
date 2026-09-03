@@ -28,7 +28,7 @@ from app.modules.catalog.services.price_extractor import extract_price_constrain
 from app.modules.bot.services import conversation_logger
 from app.constants import SubscriptionState, OrderStatus
 from app.modules.customers.repositories import orders_repo
-from app.integrations import order_lookup_cache, wishlist_cache
+from app.integrations import order_lookup_cache, top_selling_cache, wishlist_cache
 from app.shared import order_code as order_code_util
 
 # Any http(s) URL in the customer's message triggers the post-link lookup path.
@@ -80,6 +80,42 @@ def _save_cart(db, session_row, cart: list[dict]) -> None:
         db.rollback()
         return
     wishlist_cache.set_cart(session_row.page_id, session_row.psid, cart)
+
+
+def _sort_choose_results(db, page_id, results: list[dict], limit: int = 5) -> tuple[list[dict], bool]:
+    """D4 — pick the top `limit` results for a tier="choose" reply.
+
+    If any of the candidate products has `sold_count > 0` (i.e. appears in
+    the page's cached top-selling list), sort by (top-selling rank asc, price
+    asc) and return `used_top_selling=True` so the caller renders the
+    "🔥 best-sellers" header. Otherwise fall back to price-asc — same
+    behavior as before D4, for pages with no confirmed sales yet.
+    """
+    if not results:
+        return [], False
+
+    ids = top_selling_cache.get(page_id)
+    if ids is None:
+        rows = product_repo.top_selling_for_page(db, page_id, limit=100)
+        ids = [str(r.id) for r in rows if (r.sold_count or 0) > 0]
+        top_selling_cache.set_ids(page_id, ids)
+
+    def _price(p: dict) -> float:
+        return float(p.get("discount_price") or p.get("price") or 0)
+
+    rank = {pid: idx for idx, pid in enumerate(ids)}
+    overlap = [p for p in results if str(p.get("id") or "") in rank]
+
+    if overlap:
+        sorted_hits = sorted(overlap, key=lambda p: (rank[str(p["id"])], _price(p)))
+        # Fill remaining slots with non-selling matches by price
+        remaining = sorted(
+            (p for p in results if str(p.get("id") or "") not in rank),
+            key=_price,
+        )
+        return (sorted_hits + remaining)[:limit], True
+
+    return sorted(results, key=_price)[:limit], False
 
 
 def _wishlist_fuzzy_match(cart: list[dict], query: str, threshold: float = 0.75) -> dict | None:
@@ -1152,15 +1188,13 @@ async def process_messaging_event(event: dict, page_id: str):
                     bl = _bl()
                     if _budget_result["tier"] in ("found", "choose", "similar"):
                         if _budget_result["tier"] == "choose":
-                            _bl_sorted = sorted(
-                                _budget_result["results"],
-                                key=lambda p: float(p.get("discount_price") or p.get("price") or 0),
-                            )[:5]
+                            _bl_sorted, _bl_used_top = _sort_choose_results(db, page.id, _budget_result["results"], limit=5)
                             names = "\n".join(
                                 f"- {p['product_name']} ({_price_line(p)})" + (f"\n  🔗 {p['post_link']}" if p.get("post_link") else "")
                                 for p in _bl_sorted
                             )
-                            reply = f"হ্যাঁ, {bl} আমাদের কাছে আছে! 😊\n{names}\n\nকোনটা চান?" + _WL_CHOOSE_HINT
+                            _bl_header = "🔥 বেশি বিক্রি হচ্ছে:" if _bl_used_top else f"হ্যাঁ, {bl} আমাদের কাছে আছে! 😊"
+                            reply = f"{_bl_header}\n{names}\n\nকোনটা চান?" + _WL_CHOOSE_HINT
                             intent.set_last_search_results(db, sender_psid, page.id, _bl_sorted)
                         else:
                             p = _budget_result["results"][0]
@@ -1596,22 +1630,24 @@ async def process_messaging_event(event: dict, page_id: str):
                 )
 
                 if result["tier"] == "choose":
-                    _all_results = sorted(
-                        result["results"],
-                        key=lambda p: float(p.get("discount_price") or p.get("price") or 0),
-                    )
-                    _has_more = len(_all_results) > 5
-                    _display = _all_results[:5]
+                    _display, _used_top_selling = _sort_choose_results(db, page.id, result["results"], limit=5)
+                    _has_more = len(result["results"]) > 5
                     names = "\n".join(
                         f"- {p['product_name']} ({_price_line(p)})" + (f"\n  🔗 {p['post_link']}" if p.get("post_link") else "")
                         for p in _display
                     )
                     _more_note = "\n\n📦 আমাদের পেজে এরকম আরও পণ্য পাওয়া যাবে।" if _has_more else ""
-                    if has_budget:
+                    if _used_top_selling:
+                        _header = "🔥 বেশি বিক্রি হচ্ছে এই ৫টি:"
+                    elif has_budget:
                         bl = _budget_label()
-                        reply = f"হ্যাঁ, {bl} আমাদের কাছে আছে! 😊\n{names}{_more_note}\n\nকোনটা চান?" + _CHOOSE_HINT
+                        _header = f"হ্যাঁ, {bl} আমাদের কাছে আছে! 😊 সাশ্রয়ী দামে:"
                     else:
-                        reply = f"হ্যাঁ, আমাদের কাছে আছে! 😊 এই মুহূর্তে পাওয়া যাচ্ছে:\n{names}{_more_note}\n\nকোনটা চান, বা আপনার বাজেট বলুন?" + _CHOOSE_HINT
+                        _header = "হ্যাঁ, আমাদের কাছে আছে! 😊 সাশ্রয়ী দামে:"
+                    if _used_top_selling or has_budget:
+                        reply = f"{_header}\n{names}{_more_note}\n\nকোনটা চান?" + _CHOOSE_HINT
+                    else:
+                        reply = f"{_header}\n{names}{_more_note}\n\nকোনটা চান, বা আপনার বাজেট বলুন?" + _CHOOSE_HINT
                     intent.set_last_search_results(db, sender_psid, page.id, _display)
 
                 elif result["tier"] == "found":
