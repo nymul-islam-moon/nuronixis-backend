@@ -227,6 +227,84 @@ def _log(source: str, intent: str, text: str):
     print(f'[INTENT] source={source} intent={intent} query="{text}"', flush=True)
 
 
+def _lookup_intent_cache(
+    db, normalized: str, is_single_word: bool,
+) -> tuple[dict | None, list[float] | None]:
+    """B3 — collapsed cache lookup used by classify_intent Stage 1.
+
+    Runs three sub-checks in order:
+      (a) exact match on IntentCache.query_text
+      (b) embedding-cosine ≥ threshold on IntentCache.query_embedding
+      (c) exact match on UnrecognizedQuery (single-word only)
+
+    Returns (hit_dict, query_vector). `query_vector` is populated only when
+    sub-check (b) actually computed an embedding — the caller reuses it when
+    writing a Stage 2 LLM result back to IntentCache. Rows with an intent
+    outside VALID_INTENTS are self-cleaned on read.
+    """
+    # (a) exact
+    exact_row = intent_cache_repo.get_by_query_text(db, normalized)
+    if exact_row and exact_row.intent not in VALID_INTENTS:
+        db.delete(exact_row)
+        db.commit()
+        exact_row = None
+    if exact_row:
+        exact_row.hit_count = (exact_row.hit_count or 0) + 1
+        exact_row.last_used_at = datetime.utcnow()
+        db.commit()
+        return {
+            "intent": exact_row.intent,
+            "normalized_query": normalized,
+            "cached_reply": exact_row.cached_reply,
+            "source": "exact_cache",
+        }, None
+
+    # (b) embedding cosine
+    query_vector = _embed(normalized)
+    candidate = intent_cache_repo.find_closest_non_product(db, query_vector)
+    if candidate and candidate[0].intent not in VALID_INTENTS:
+        db.delete(candidate[0])
+        db.commit()
+        candidate = None
+    if candidate:
+        row, dist = candidate
+        similarity = 1 - float(dist)
+        if similarity >= EMBEDDING_CACHE_THRESHOLD:
+            row.hit_count = (row.hit_count or 0) + 1
+            row.last_used_at = datetime.utcnow()
+            db.commit()
+            if row.intent == "product_search":
+                # Defensive — product_search is never cached; unreachable.
+                return {
+                    "intent": "product_search",
+                    "normalized_query": _light_clean_query(normalized),
+                    "cached_reply": None,
+                    "source": "embedding_cache",
+                }, query_vector
+            return {
+                "intent": row.intent,
+                "normalized_query": normalized,
+                "cached_reply": row.cached_reply,
+                "source": "embedding_cache",
+            }, query_vector
+
+    # (c) unrecognized (single-word only)
+    if is_single_word:
+        unrec_row = intent_cache_repo.get_unrecognized_by_query_text(db, normalized)
+        if unrec_row:
+            unrec_row.hit_count = (unrec_row.hit_count or 0) + 1
+            unrec_row.last_seen_at = datetime.utcnow()
+            db.commit()
+            return {
+                "intent": "unrecognized",
+                "normalized_query": normalized,
+                "cached_reply": None,
+                "source": "unrecognized_cache",
+            }, query_vector
+
+    return None, query_vector
+
+
 async def classify_intent(db, text: str, recent_turns: list | None = None) -> dict:
     normalized = text.strip().lower()
 
@@ -242,75 +320,16 @@ async def classify_intent(db, text: str, recent_turns: list | None = None) -> di
             "source": "seed_table",
         }
 
-    # ---- Stage 0: exact normalized cache match (free) ----
-    exact_row = intent_cache_repo.get_by_query_text(db, normalized)
-    if exact_row and exact_row.intent not in VALID_INTENTS:
-        # Retired intent (e.g. off_topic) — treat as miss and let the LLM reclassify.
-        db.delete(exact_row)
-        db.commit()
-        exact_row = None
-    if exact_row:
-        exact_row.hit_count = (exact_row.hit_count or 0) + 1
-        exact_row.last_used_at = datetime.utcnow()
-        db.commit()
-        _log("exact_cache", exact_row.intent, text)
-        return {
-            "intent": exact_row.intent,
-            "normalized_query": normalized,
-            "cached_reply": exact_row.cached_reply,
-            "source": "exact_cache",
-        }
-
-    # ---- Stage 1: embedding similarity match against cached non-product intents ----
-    query_vector = _embed(normalized)
-
-    # No vector index on IntentCache.query_embedding — same as products.embedding
-    # elsewhere in this codebase, relies on sequential scan (table stays small).
-    candidate = intent_cache_repo.find_closest_non_product(db, query_vector)
-    if candidate and candidate[0].intent not in VALID_INTENTS:
-        # Retired intent row — drop it and skip the cache hit.
-        db.delete(candidate[0])
-        db.commit()
-        candidate = None
-    if candidate:
-        row, dist = candidate
-        similarity = 1 - float(dist)
-        if similarity >= EMBEDDING_CACHE_THRESHOLD:
-            row.hit_count = (row.hit_count or 0) + 1
-            row.last_used_at = datetime.utcnow()
-            db.commit()
-            _log("embedding_cache", row.intent, text)
-            if row.intent == "product_search":
-                # Defensive only — product_search rows are never written to the
-                # cache (see Stage 2), so this branch should be unreachable.
-                return {
-                    "intent": "product_search",
-                    "normalized_query": _light_clean_query(text),
-                    "cached_reply": None,
-                    "source": "embedding_cache",
-                }
-            return {
-                "intent": row.intent,
-                "normalized_query": normalized,
-                "cached_reply": row.cached_reply,
-                "source": "embedding_cache",
-            }
-
-    # ---- Stage 1.5: UnrecognizedQuery early check (single-word garbage only, no LLM call) ----
+    # ---- Stage 1: unified cache lookup (exact → embedding → unrecognized) ----
+    # Three sub-checks that all hit cache tables, folded into one call so the
+    # cascade reads as: seed table → cache → LLM. `query_vector` is returned
+    # only when the embedding path was taken (needed later to write the LLM's
+    # answer back to IntentCache with the same vector).
     is_single_word = len(normalized.split()) == 1
-    if is_single_word:
-        unrecognized_row = intent_cache_repo.get_unrecognized_by_query_text(db, normalized)
-        if unrecognized_row:
-            unrecognized_row.hit_count = (unrecognized_row.hit_count or 0) + 1
-            unrecognized_row.last_seen_at = datetime.utcnow()
-            db.commit()
-            _log("unrecognized_cache", "unrecognized", text)
-            return {
-                "intent": "unrecognized",
-                "normalized_query": normalized,
-                "cached_reply": None,
-                "source": "unrecognized_cache",
-            }
+    cached_hit, query_vector = _lookup_intent_cache(db, normalized, is_single_word)
+    if cached_hit is not None:
+        _log(cached_hit["source"], cached_hit["intent"], text)
+        return cached_hit
 
     # ---- Stage 2: LLM classification with conversation context ----
     # Single-word inputs are wrapped into a natural question for the LLM ONLY — Stage -1/0/1/1.5
