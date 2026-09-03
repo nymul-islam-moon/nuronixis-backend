@@ -16,7 +16,10 @@ from app import models
 from app.constants import OrderStatus
 from app.integrations import order_lookup_cache, top_selling_cache
 from app.modules.catalog.repositories import product_repo
-from app.modules.customers.repositories import orders_repo
+from app.modules.customers.repositories import (
+    customer_checkout_info_repo,
+    orders_repo,
+)
 
 
 def list_awaiting_review_for_page(
@@ -45,6 +48,9 @@ def approve_for_page(db: Session, order_id: uuid.UUID, page_id: uuid.UUID) -> Op
     for item in order.items:
         if item.product_id is not None:
             product_repo.increment_sold_count(db, item.product_id, item.quantity)
+    # Save the customer's checkout details so the NEXT order's payment form
+    # is pre-filled. Silently skips if any required field is missing.
+    customer_checkout_info_repo.upsert_from_order(db, order)
     db.commit()
     db.refresh(order)
     order_lookup_cache.invalidate_for_psid(page_id, order.psid)

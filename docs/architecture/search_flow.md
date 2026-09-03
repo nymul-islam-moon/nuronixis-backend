@@ -130,6 +130,12 @@ The `Add Wishlist` phrase handler was removed. The only way to mutate the cart i
 
 ---
 
+## Payment-form pre-fill (returning customers)
+
+`_payment_form_lines(db, page_id, sender_psid)` builds the `(header, body)` pair used by Sections 10 and 17. Reads `customer_checkout_info_repo.get_for_psid`. If the customer has any prior CONFIRMED order on this page, the body is pre-filled with their saved name / phone / address / payer phone and the header switches from "কপি করে পূরণ করে পাঠান" to a "review, tweak, add transaction id" tone. First-time customers get the original blank template. `order_review.approve_for_page` upserts the row on every approval so the latest approved order's fields become the current pre-fill values.
+
+---
+
 ## Section 10 — "Place Order" Command
 
 **File:** `messenger.py` · `_PLACE_ORDER_RE = r"\bplace\s+order\b"` (case-insensitive)
