@@ -30,7 +30,6 @@ from app.modules.catalog.routers import (
 from app.modules.customers.routers import admin_inventory
 from app.modules.bot.routers import webhook as bot_webhook
 from app.modules.bot.services import schedulers
-from app.modules.billing.services import schedulers as billing_schedulers
 
 
 load_dotenv()
@@ -81,7 +80,6 @@ exception_handlers.register(app)
 @app.on_event("startup")
 async def _start_background_schedulers():
     schedulers.start_all()
-    billing_schedulers.start_all()
 
 
 @app.on_event("shutdown")
