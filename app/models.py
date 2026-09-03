@@ -492,6 +492,30 @@ class OrderItem(Base):
     order = relationship("Order", back_populates="items")
 
 
+class CustomerCheckoutInfo(Base):
+    """Saved checkout details per (page, psid). Written on order approval,
+    read on Place Order / checkout_intent to pre-fill the payment form so
+    returning customers don't retype name/phone/address/payer phone.
+
+    One row per (page, psid) — always reflects the customer's most recent
+    APPROVED order. Rejected/pending orders never populate this table."""
+    __tablename__ = "customer_checkout_info"
+    __table_args__ = (
+        UniqueConstraint("page_id", "psid", name="uq_customer_checkout_info_page_psid"),
+    )
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    page_id = Column(UUID(as_uuid=True), ForeignKey("pages.id", ondelete="CASCADE"),
+                     nullable=False, index=True)
+    psid = Column(Text, nullable=False, index=True)
+    customer_name = Column(Text, nullable=False)
+    phone = Column(Text, nullable=False)          # 11 digits (D2)
+    address = Column(Text, nullable=False)
+    payer_phone = Column(Text, nullable=False)    # 11 digits (D2)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
 class UploadJob(Base):
     """One row per CSV upload. Scoped to a Page."""
     __tablename__ = "upload_jobs"

@@ -27,7 +27,7 @@ from app.modules.catalog.repositories import product_repo
 from app.modules.catalog.services.price_extractor import extract_price_constraints
 from app.modules.bot.services import conversation_logger
 from app.constants import SubscriptionState, OrderStatus
-from app.modules.customers.repositories import orders_repo
+from app.modules.customers.repositories import customer_checkout_info_repo, orders_repo
 from app.integrations import order_lookup_cache, top_selling_cache, wishlist_cache
 from app.shared import order_code as order_code_util
 
@@ -157,6 +157,32 @@ async def _reply_with_direct_product(
         reply = _build_product_reply(p, header) + _hint_add_single(p["product_name"])
     print(f"[REPLY] to={sender_psid} intent=product_search:tier=found({log_tag}) reply={reply!r}", flush=True)
     await send_text_message(sender_psid, reply, page_id, access_token)
+
+
+def _payment_form_lines(db, page_id, sender_psid: str) -> tuple[str, str]:
+    """Build the payment form's header + body. Returning customers (any
+    approved order in the past) see their saved name/phone/address/payer
+    phone pre-filled; the header switches to a "review and confirm" tone.
+    First-time customers see the original blank template with the standard
+    "copy and fill" header. Transaction ID is always blank — it's per-order."""
+    saved = customer_checkout_info_repo.get_for_psid(db, page_id, sender_psid)
+    if saved is None:
+        header = "পেমেন্ট সম্পন্ন হলে নিচের ফরমটি হুবহু কপি করে পূরণ করে পাঠান:"
+        body = "Name: \nPhone: \nAddress: \nPayer Phone: \nTransaction ID: "
+        return header, body
+
+    header = (
+        "🧾 আপনার আগের সংরক্ষিত তথ্য নিচে দেওয়া হলো।\n\n"
+        "প্রয়োজনে তথ্য সংশোধন করুন এবং Transaction ID যোগ করে পুরো ফরমটি পাঠান।"
+    )
+    body = (
+        f"Name: {saved.customer_name}\n"
+        f"Phone: {saved.phone}\n"
+        f"Address: {saved.address}\n"
+        f"Payer Phone: {saved.payer_phone}\n"
+        f"Transaction ID: "
+    )
+    return header, body
 
 
 def _empty_cart_reply_for(session_row) -> str:
@@ -1135,14 +1161,15 @@ async def process_messaging_event(event: dict, page_id: str):
                             f"(পণ্য ৳{format_currency(product_total)} + ডেলিভারি {_delivery_label})\n"
                             f"এই পেজে ক্যাশ-অন-ডেলিভারি চালু নেই — সম্পূর্ণ টাকা আগাম পাঠাতে হবে।"
                         )
+                    _form_header, _form_body = _payment_form_lines(db, page.id, sender_psid)
                     reply = (
                         _pending_reminder
                         + (("\n".join(summary_lines) + "\n") if summary_lines else "")
                         + f"{payable_line}{_delivery_zones_text}\n\n"
                         + "নিচের যেকোনো একটি নম্বরে পাঠান:\n"
                         + f"{method_lines}\n\n"
-                        + "পেমেন্ট সম্পন্ন হলে নিচের ফরমটি হুবহু কপি করে পূরণ করে পাঠান:\n\n"
-                        + "Name: \nPhone: \nAddress: \nPayer Phone: \nTransaction ID: "
+                        + f"{_form_header}\n\n"
+                        + _form_body
                     )
                 print(f"[REPLY] to={sender_psid} query={text!r} intent=place_order reply={reply!r}", flush=True)
                 await send_text_message(sender_psid, reply, page_id, access_token)
@@ -1555,14 +1582,15 @@ async def process_messaging_event(event: dict, page_id: str):
                             f"(পণ্য ৳{format_currency(product_total)} + ডেলিভারি {_delivery_label})\n"
                             f"এই পেজে ক্যাশ-অন-ডেলিভারি চালু নেই — সম্পূর্ণ টাকা আগাম পাঠাতে হবে।"
                         )
+                    _form_header, _form_body = _payment_form_lines(db, page.id, sender_psid)
                     reply = (
                         _pending_reminder
                         + (("\n".join(summary_lines) + "\n") if summary_lines else "")
                         + f"{payable_line}{_delivery_zones_text}\n\n"
                         + "নিচের যেকোনো একটি নম্বরে পাঠান:\n"
                         + f"{method_lines}\n\n"
-                        + "পেমেন্ট সম্পন্ন হলে নিচের ফরমটি হুবহু কপি করে পূরণ করে পাঠান:\n\n"
-                        + "Name: \nPhone: \nAddress: \nPayer Phone: \nTransaction ID: "
+                        + f"{_form_header}\n\n"
+                        + _form_body
                     )
                 print(f"[REPLY] to={sender_psid} query={text!r} intent=checkout_intent cod={cod_on} reply={reply!r}", flush=True)
                 await send_text_message(sender_psid, reply, page_id, access_token)
