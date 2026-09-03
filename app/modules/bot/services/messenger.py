@@ -754,16 +754,24 @@ async def process_messaging_event(event: dict, page_id: str):
                 _parsed_form.get(k) for k in ("transaction_id", "payer_phone", "address")
             )
             if _has_form_signal:
+                _labels = {
+                    "customer_name": "Name",
+                    "phone": "Phone",
+                    "address": "Address",
+                    "payer_phone": "Payer Phone",
+                    "transaction_id": "Transaction ID",
+                }
                 missing = [k for k in orders.REQUIRED_FORM_FIELDS if not _parsed_form.get(k)]
-                if missing:
-                    # Human-friendly labels for the retry prompt.
-                    _labels = {
-                        "customer_name": "Name",
-                        "phone": "Phone",
-                        "address": "Address",
-                        "payer_phone": "Payer Phone",
-                        "transaction_id": "Transaction ID",
-                    }
+                bad_phones = orders.invalid_phone_fields(_parsed_form)
+                if bad_phones:
+                    bad_str = ", ".join(_labels[k] for k in bad_phones)
+                    reply = (
+                        f"{bad_str} ফিল্ডে ফোন নম্বরটি ঠিক নেই। 🙏\n"
+                        "প্রতিটি ফোন নম্বর ঠিক ১১ সংখ্যার হতে হবে (যেমন: 01712345678)।\n\n"
+                        "Name: \nPhone: \nAddress: \nPayer Phone: \nTransaction ID: "
+                    )
+                    print(f"[S8.M10] Form invalid phones={bad_phones} psid={sender_psid}", flush=True)
+                elif missing:
                     missing_str = ", ".join(_labels[k] for k in missing)
                     reply = (
                         "ধন্যবাদ! ফরমটিতে কিছু তথ্য মিসিং আছে।\n"
