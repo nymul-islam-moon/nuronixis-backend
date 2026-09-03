@@ -712,7 +712,7 @@ async def process_messaging_event(event: dict, page_id: str):
 
             # S8.M10 — payment-form reply parser. Runs BEFORE any intent
             # classification so a filled-in form isn't misclassified as
-            # greeting / off_topic. On a complete parse we materialise a
+            # greeting / small talk. On a complete parse we materialise a
             # self-describing Order (S8.C6 shape) in status
             # `awaiting_admin_review` and ack the customer; on a partial
             # parse we resend the template with the missing fields called out.
@@ -1280,8 +1280,8 @@ async def process_messaging_event(event: dict, page_id: str):
                     "অর্ডার ট্র্যাক করতে আপনার ১১-সংখ্যার অর্ডার আইডি পাঠান। "
                     "পণ্য খুঁজতে পণ্যের নাম লিখুন। 😊"
                 )
-                convo_log.set_path("intent:off_topic:digits_only")
-                print(f"[REPLY] to={sender_psid} query={text!r} intent=off_topic:digits_only reply={reply!r}", flush=True)
+                convo_log.set_path("digits_only_guard")
+                print(f"[REPLY] to={sender_psid} query={text!r} intent=digits_only_guard reply={reply!r}", flush=True)
                 await send_text_message(sender_psid, reply, page_id, access_token)
                 return
 
@@ -1343,9 +1343,6 @@ async def process_messaging_event(event: dict, page_id: str):
             elif intent_result["intent"] == "catalog_overview":
                 catalog_summary = _get_catalog_summary(db, page.id)
                 reply = f"{catalog_summary}\n\nকোনটা সম্পর্কে আরও জানতে চান?"
-
-            elif intent_result["intent"] == "off_topic":
-                reply = intent_result.get("cached_reply") or "আমরা মূলত পণ্য বিক্রি নিয়ে সাহায্য করি! কিছু খুঁজছেন কি?"
 
             elif intent_result["intent"] == "complaint":
                 reply = (

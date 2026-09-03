@@ -63,7 +63,7 @@ CACHE_ROW_CAP = 100_000
 CACHE_CLEANUP_AGE_DAYS = 90
 CACHE_CLEANUP_BATCH_SIZE = 500
 
-VALID_INTENTS = {"greeting", "identity_probe", "business_info", "catalog_overview", "off_topic", "product_search",
+VALID_INTENTS = {"greeting", "identity_probe", "business_info", "catalog_overview", "product_search",
                  "unrecognized", "order_intent", "checkout_intent",
                  "complaint", "show_previous", "order_status_inquiry"}
 
@@ -80,7 +80,7 @@ FOLLOWUP_ORDINAL_WORDS = {
 FOLLOWUP_REFERENCE_WORDS = {"this one", "that one", "এটা", "ওটা", "এই একটা"}
 
 # Table 1 — static, hardcoded, seeded at startup by seed_static_phrases(). Only
-# "greeting"/"identity_probe" are seeded — business_info/off_topic/product_search
+# "greeting"/"identity_probe" are seeded — business_info/product_search
 # are always business-specific or query-specific and never seeded here. Greeting
 # replies are generic openers only; catalog_summary is appended separately
 # at reply-time in messenger.py, same as before this table existed.
@@ -131,11 +131,10 @@ these keys: intent, normalized_query, suggested_reply
   product. Examples: "what product you have?", "what do you sell?", "apnara ki bikri koren",
   "আপনাদের কাছে কী আছে?", "আপনাদের দোকানে কী পাওয়া যায়?", "show me your catalog",
   "কোন কোন প্রোডাক্ট আছে". Distinct from product_search (which asks for a SPECIFIC item type).
-- "off_topic": clearly unrelated to shopping/business (random philosophical questions, spam, abuse) — still
-  gets a polite generic deflection, never blocked/ignored.
 - "complaint": the customer is expressing frustration, dissatisfaction, or a negative experience — e.g.
   "why didn't you deliver?", "this is wrong", "keno dilena", "khub kharap service", "আপনারা দেননি কেন",
-  "সার্ভিস খারাপ". Use this instead of off_topic when the customer is clearly upset about the shop/service.
+  "সার্ভিস খারাপ". Use this when the customer is clearly upset about the shop/service. Unrelated
+  chit-chat with no shop connection should be classified as "unrecognized" instead.
 - "show_previous": the customer is asking to see the previous search results again — e.g. "show again",
   "previous list", "আগেরগুলো দেখান", "আবার দেখাও", "ওগুলো দেখাও". Only use this when the conversation
   context shows products were recently shown and the customer wants to see them again.
@@ -176,14 +175,13 @@ filler words and question phrasing stripped, kept in whichever language the user
 "do you have any rice or are you selling rice?" -> "rice"; "মিনিকেট চাল আছে?" -> "মিনিকেট চাল". Omit/null
 for other intents.
 
-suggested_reply: ONLY when intent is "greeting", "identity_probe", "business_info", "off_topic", or
+suggested_reply: ONLY when intent is "greeting", "identity_probe", "business_info", or
 "complaint" — a short, warm, generic reply in Bangla suitable as a Facebook auto-reply. Tone rules:
   - greeting: a soft prompt like "আজ কী খুঁজছেন?"
   - identity_probe: ALWAYS deflect and redirect toward shopping — NEVER confirm ("yes, I'm a bot/AI") and
     NEVER falsely deny ("no, I'm human"). Always something like "আমরা সবসময় আপনার সেবায় আছি! আজ কী
     খুঁজছেন বলুন?"
   - business_info: a short generic placeholder since the real description is filled in separately
-  - off_topic: a polite redirect toward shopping, never hostile
   - complaint: a sincere short apology acknowledging the frustration, then redirect to helping
 Omit/null for product_search, catalog_overview, order_intent, checkout_intent, and unrecognized (the caller builds those replies itself).
 
@@ -246,6 +244,11 @@ async def classify_intent(db, text: str, recent_turns: list | None = None) -> di
 
     # ---- Stage 0: exact normalized cache match (free) ----
     exact_row = intent_cache_repo.get_by_query_text(db, normalized)
+    if exact_row and exact_row.intent not in VALID_INTENTS:
+        # Retired intent (e.g. off_topic) — treat as miss and let the LLM reclassify.
+        db.delete(exact_row)
+        db.commit()
+        exact_row = None
     if exact_row:
         exact_row.hit_count = (exact_row.hit_count or 0) + 1
         exact_row.last_used_at = datetime.utcnow()
@@ -264,6 +267,11 @@ async def classify_intent(db, text: str, recent_turns: list | None = None) -> di
     # No vector index on IntentCache.query_embedding — same as products.embedding
     # elsewhere in this codebase, relies on sequential scan (table stays small).
     candidate = intent_cache_repo.find_closest_non_product(db, query_vector)
+    if candidate and candidate[0].intent not in VALID_INTENTS:
+        # Retired intent row — drop it and skip the cache hit.
+        db.delete(candidate[0])
+        db.commit()
+        candidate = None
     if candidate:
         row, dist = candidate
         similarity = 1 - float(dist)
