@@ -124,15 +124,9 @@ Returns `None` if empty or unmatched. On match: builds a product card and return
 
 ---
 
-## Section 9 — "Add Wishlist" Command
+## Section 9 — (retired)
 
-**File:** `messenger.py` · `_WISHLIST_ADD_RE = r"\badd\s+wishlist\b"` (case-insensitive)
-
-Explicit-phrase-only gate. Three branches:
-
-1. `last_search_results` empty → "প্রথমে পণ্য খুঁজুন…" → return.
-2. > 1 product shown → ask user to type the specific product name + size (multi-item selection guard).
-3. Exactly 1 product → `_cart_add_product(...)`. If already in cart, replies with current qty + change hints (no duplicate). If new, appends via `_save_cart` (Redis mirror via C2), replies with updated wishlist summary.
+The `Add Wishlist` phrase handler was removed. The only way to mutate the cart is now `ProductName (N)` (Section 13) — more precise (names the product, sets quantity in one shot) and every product-card reply advertises the exact copy-paste string using the product's real name.
 
 ---
 
@@ -142,7 +136,7 @@ Explicit-phrase-only gate. Three branches:
 
 Reads `_po_cart = _get_cart(_po_row)`.
 
-- **Strict empty-cart (D3):** empty cart → `EMPTY_CART_REPLY`. No fallback to `last_search_results`. Return.
+- **Empty-cart nudge:** if cart is empty, `_empty_cart_reply_for(session_row)` re-serves the last shown product with an add-to-cart hint (`{name} (1)`) — same template as a single-product search reply. Falls back to a generic prompt only when nothing has been shown yet. No order is placed until the cart is non-empty (D3 still holds).
 - **Pending-order reminder:** if the most recent order is `AWAITING_ADMIN_REVIEW`, prepends a warning block.
 - **No payment methods:** "not ready to take orders" reply.
 - **Otherwise:** build the payment form — wishlist summary with per-item subtotals, COD branching (advance-due-only vs advance-due-full), area-override list, payment method numbers, blank form template.
