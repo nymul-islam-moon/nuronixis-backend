@@ -2,7 +2,6 @@
 
 Runs BEFORE `try_resolve_followup` in messenger.process_messaging_event.
 Only fires when:
-  - QUERY_REWRITER_ENABLED is true (S0-Q2 flag)
   - the customer has an active ConversationSession with prior context
   - the incoming message looks like a follow-up (short, contains a pronoun /
     ordinal / price modifier, or is otherwise too vague to search directly)
