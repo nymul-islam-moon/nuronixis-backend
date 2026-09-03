@@ -239,7 +239,7 @@ def _llm_gate_check(db, page: models.Page) -> tuple[bool, str]:
 
     return True, "ok"
 
-async def _answer_business_info_query(page: models.Page, user_question: str, lang: str | None) -> str:
+async def _answer_business_info_query(page: models.Page, user_question: str) -> str:
     """Answer a business_info query by passing full business settings to LLM.
 
     Fetches all business info fields (address, delivery, payment, hours, policy),
@@ -306,8 +306,7 @@ CANCEL_EXPLICIT_KEYWORDS = {"cancel", "বাতিল"}
 # Cost-saving decision: incoming customer attachments (image/video/file/audio)
 # are no longer downloaded/stored (see app/storage.py's save_image, still used
 # nowhere in this flow now) — every attachment type gets this same redirect.
-ATTACHMENT_REDIRECT_REPLY_BN = "ছবি বা ফাইলের বদলে লিখে বলুন কী খুঁজছেন — যেমন পণ্যের নাম বা ধরন। এতে আমরা আরও দ্রুত সাহায্য করতে পারব! 😊"
-ATTACHMENT_REDIRECT_REPLY_EN = "Instead of a photo or file, please type what you're looking for — like a product name or category. We can help you faster that way! 😊"
+ATTACHMENT_REDIRECT_REPLY = "ছবি বা ফাইলের বদলে লিখে বলুন কী খুঁজছেন — যেমন পণ্যের নাম বা ধরন। এতে আমরা আরও দ্রুত সাহায্য করতে পারব! 😊"
 
 _MSG_CHAR_LIMIT = 1900  # Facebook Messenger hard limit is 2000; stay under it
 
@@ -417,11 +416,6 @@ def format_currency(value) -> str:
     return f"{value:.2f}"
 
 
-def _t(lang: str | None, bn: str, en: str) -> str:
-    """Always returns the Bangla version — system responds in Bangla only."""
-    return bn
-
-
 def _price_line(p: dict) -> str:
     """Return a single-line price display for a product in a list.
     Shows discounted price with strikethrough of original when a discount exists."""
@@ -430,7 +424,7 @@ def _price_line(p: dict) -> str:
     return f"৳{format_currency(p['price'])}"
 
 
-def _build_product_reply(p: dict, header: str, lang: str | None = None) -> str:
+def _build_product_reply(p: dict, header: str) -> str:
     reply = f"{header}\n{p['product_name']}\nমূল দাম: ৳{format_currency(p['price'])}"
     if p.get("discount_price"):
         reply += (
@@ -459,7 +453,7 @@ def _load_business_settings(db, page_id: str) -> dict:
     }
 
 
-def _get_catalog_summary(db, page_id, lang: str | None = None) -> str:
+def _get_catalog_summary(db, page_id) -> str:
     """Build a catalog summary from the page owner's selected business types.
     Appends a Facebook page link so the customer can browse the full catalog
     when the bot's search didn't hit exactly what they wanted."""
@@ -642,8 +636,7 @@ async def process_messaging_event(event: dict, page_id: str):
                 _linked = product_repo.find_by_post_link_for_page(db, page.id, _url)
                 if _linked is not None:
                     convo_log.set_path("intent:product_search:tier=found")
-                    session_info = intent.get_or_update_session(db, sender_psid, page.id, "product_search")
-                    lang = session_info.get("preferred_language")
+                    intent.get_or_update_session(db, sender_psid, page.id, "product_search")
                     p = {
                         "id": str(_linked.id),
                         "product_name": _linked.product_name,
@@ -672,7 +665,7 @@ async def process_messaging_event(event: dict, page_id: str):
                             + "'Place Order' লিখে অর্ডার দিন।"
                         )
                     else:
-                        reply = _build_product_reply(p, _t(lang, "আপনার লিংকের পণ্য পেয়েছি ✅", "Found the linked product ✅"), lang)
+                        reply = _build_product_reply(p, "আপনার লিংকের পণ্য পেয়েছি ✅")
                     print(f"[REPLY] to={sender_psid} intent=product_search:tier=found(url) reply={reply!r}", flush=True)
                     await send_text_message(sender_psid, reply, page_id, access_token)
                     return
@@ -703,8 +696,7 @@ async def process_messaging_event(event: dict, page_id: str):
         # language lookup for a PSID that already switched to English earlier.
         if message.get("attachments"):
             convo_log.set_path("attachment_redirect")
-            attachment_lang = intent.get_preferred_language(db, sender_psid, page.id)
-            reply = _t(attachment_lang, ATTACHMENT_REDIRECT_REPLY_BN, ATTACHMENT_REDIRECT_REPLY_EN)
+            reply = ATTACHMENT_REDIRECT_REPLY
             for attachment in message["attachments"]:
                 att_type = attachment.get("type")
                 print(f"[ATTACHMENT IGNORED] type={att_type} from={sender_psid} — politely redirected, not processed", flush=True)
@@ -908,11 +900,9 @@ async def process_messaging_event(event: dict, page_id: str):
             followup_result = await intent.try_resolve_followup(db, sender_psid, page.id, text_for_search)
             if followup_result:
                 convo_log.set_path("followup")
-                session_info = intent.get_or_update_session(db, sender_psid, page.id, "product_search")
-                lang = session_info.get("preferred_language")
+                intent.get_or_update_session(db, sender_psid, page.id, "product_search")
                 p = followup_result["results"][0]
-                header = _t(lang, "হ্যাঁ! আমরা এটি পেয়েছি ✅", "Yes! We have this ✅")
-                reply = _build_product_reply(p, header, lang)
+                reply = _build_product_reply(p, "হ্যাঁ! আমরা এটি পেয়েছি ✅")
                 # Deliberately do NOT overwrite last_search_results here — it must keep
                 # holding the ORIGINAL multi-item list so a later "expensive" after "cheap"
                 # still resolves against all the original options, not just the one just shown.
@@ -1093,8 +1083,7 @@ async def process_messaging_event(event: dict, page_id: str):
                         db, page.id, _last_names, limit=5,
                         min_price=_min_p, max_price=_max_p,
                     )
-                    session_info = intent.get_or_update_session(db, sender_psid, page.id, "product_search")
-                    lang = session_info.get("preferred_language")
+                    intent.get_or_update_session(db, sender_psid, page.id, "product_search")
 
                     def _bl():
                         if _max_p and _min_p:
@@ -1129,7 +1118,7 @@ async def process_messaging_event(event: dict, page_id: str):
                             intent.set_last_search_results(db, sender_psid, page.id, _bl_sorted)
                         else:
                             p = _budget_result["results"][0]
-                            reply = _build_product_reply(p, f"{bl} পাওয়া গেছে ✅", lang) + _WL_HINT
+                            reply = _build_product_reply(p, f"{bl} পাওয়া গেছে ✅") + _WL_HINT
                             intent.set_last_search_results(db, sender_psid, page.id, _budget_result["results"])
                     else:
                         reply = f"দুঃখিত, {bl} এই মুহূর্তে কোনো পণ্য পাওয়া যাচ্ছে না। বাজেট একটু বাড়ালে আরও অপশন দেখাতে পারব! 😊"
@@ -1329,9 +1318,6 @@ async def process_messaging_event(event: dict, page_id: str):
             session_info = intent.get_or_update_session(
                 db, sender_psid, page.id, intent_result["intent"]
             )
-            # Locked in permanently by get_or_update_session on the first "switch_to_english"
-            # message; None means default Bangla. Every branch below picks its template off this.
-            lang = session_info.get("preferred_language")
 
             if intent_result["intent"] == "greeting":
                 if session_info["is_new_session"]:
@@ -1348,14 +1334,11 @@ async def process_messaging_event(event: dict, page_id: str):
                 else:
                     reply = "হ্যাঁ বলুন, আর কিছু খুঁজছেন? 😊"
 
-            elif intent_result["intent"] == "switch_to_english":
-                reply = intent_result.get("cached_reply") or "আমরা বাংলায় কথা বলি! 😊 কী খুঁজছেন বলুন?"
-
             elif intent_result["intent"] == "identity_probe":
                 reply = intent_result.get("cached_reply") or "আমরা সবসময় আপনার সেবায় আছি! 😊 আজ কী খুঁজছেন বলুন, সাহায্য করি!"
 
             elif intent_result["intent"] == "business_info":
-                reply = await _answer_business_info_query(page, text, lang)
+                reply = await _answer_business_info_query(page, text)
 
             elif intent_result["intent"] == "catalog_overview":
                 catalog_summary = _get_catalog_summary(db, page.id)
@@ -1387,7 +1370,7 @@ async def process_messaging_event(event: dict, page_id: str):
                 if not _sp_results:
                     reply = "আগে কোনো পণ্য দেখানো হয়নি। কী খুঁজছেন বলুন! 😊"
                 elif len(_sp_results) == 1:
-                    reply = _build_product_reply(_sp_results[0], "আগে দেখানো পণ্য 🔁", lang)
+                    reply = _build_product_reply(_sp_results[0], "আগে দেখানো পণ্য 🔁")
                 else:
                     names = "\n".join(
                         f"- {p['product_name']} ({_price_line(p)})" + (f"\n  🔗 {p['post_link']}" if p.get("post_link") else "")
@@ -1607,34 +1590,22 @@ async def process_messaging_event(event: dict, page_id: str):
                         f"- {p['product_name']} ({_price_line(p)})" + (f"\n  🔗 {p['post_link']}" if p.get("post_link") else "")
                         for p in _display
                     )
-                    _more_note = _t(
-                        lang,
-                        "\n\n📦 আমাদের পেজে এরকম আরও পণ্য পাওয়া যাবে।",
-                        "\n\n📦 More products like this are available on our page.",
-                    ) if _has_more else ""
+                    _more_note = "\n\n📦 আমাদের পেজে এরকম আরও পণ্য পাওয়া যাবে।" if _has_more else ""
                     if has_budget:
                         bl = _budget_label()
-                        reply = _t(
-                            lang,
-                            f"হ্যাঁ, {bl} আমাদের কাছে আছে! 😊\n{names}{_more_note}\n\nকোনটা চান?" + _CHOOSE_HINT,
-                            f"Yes! Here's what we have {bl}:\n{names}{_more_note}\n\nWhich one would you like?" + _CHOOSE_HINT,
-                        )
+                        reply = f"হ্যাঁ, {bl} আমাদের কাছে আছে! 😊\n{names}{_more_note}\n\nকোনটা চান?" + _CHOOSE_HINT
                     else:
-                        reply = _t(
-                            lang,
-                            f"হ্যাঁ, আমাদের কাছে আছে! 😊 এই মুহূর্তে পাওয়া যাচ্ছে:\n{names}{_more_note}\n\nকোনটা চান, বা আপনার বাজেট বলুন?" + _CHOOSE_HINT,
-                            f"Yes, we have it! 😊 Here's what's available:\n{names}{_more_note}\n\nWhich one would you like, or tell us your budget?" + _CHOOSE_HINT,
-                        )
+                        reply = f"হ্যাঁ, আমাদের কাছে আছে! 😊 এই মুহূর্তে পাওয়া যাচ্ছে:\n{names}{_more_note}\n\nকোনটা চান, বা আপনার বাজেট বলুন?" + _CHOOSE_HINT
                     intent.set_last_search_results(db, sender_psid, page.id, _display)
 
                 elif result["tier"] == "found":
                     p = result["results"][0]
                     if has_budget:
                         bl = _budget_label()
-                        header = _t(lang, f"{bl} পাওয়া গেছে ✅", f"Found within {bl} ✅")
+                        header = f"{bl} পাওয়া গেছে ✅"
                     else:
-                        header = _t(lang, "হ্যাঁ! আমরা এটি পেয়েছি ✅", "Yes! We have this ✅")
-                    reply = _build_product_reply(p, header, lang) + _WISHLIST_HINT
+                        header = "হ্যাঁ! আমরা এটি পেয়েছি ✅"
+                    reply = _build_product_reply(p, header) + _WISHLIST_HINT
                     intent.set_last_search_results(db, sender_psid, page.id, result["results"])
 
                 elif result["tier"] == "similar":
@@ -1642,12 +1613,8 @@ async def process_messaging_event(event: dict, page_id: str):
                     # Gap 6 — "similar" means close match found, not that the product is
                     # unavailable. Old template "এই মুহূর্তে ঠিক এটি নেই" was factually wrong
                     # when the product IS in stock (e.g. "পেঁয়াজ" → "Onion / Deshi Piyaj").
-                    header = _t(
-                        lang,
-                        "এটা কি খুঁজছেন? 🔍",
-                        "Is this what you're looking for? 🔍",
-                    )
-                    reply = _build_product_reply(p, header, lang) + _WISHLIST_HINT
+                    header = "এটা কি খুঁজছেন? 🔍"
+                    reply = _build_product_reply(p, header) + _WISHLIST_HINT
                     intent.set_last_search_results(db, sender_psid, page.id, result["results"])
 
                 else:  # tier == "none"
@@ -1664,11 +1631,7 @@ async def process_messaging_event(event: dict, page_id: str):
                                 + (" 🎉" if p.discount_price else "")
                                 for p in _cheap
                             )
-                            reply = _t(
-                                lang,
-                                f"{bl} আমাদের কাছে এগুলো পাওয়া যাচ্ছে:\n{_cheap_lines}\n\nকোনটা চান?" + _WISHLIST_HINT,
-                                f"Here's what we have {bl}:\n{_cheap_lines}\n\nWhich one would you like?" + _WISHLIST_HINT,
-                            )
+                            reply = f"{bl} আমাদের কাছে এগুলো পাওয়া যাচ্ছে:\n{_cheap_lines}\n\nকোনটা চান?" + _WISHLIST_HINT
                             _cheap_dicts = [
                                 {"id": str(p.id), "product_name": p.product_name,
                                  "price": float(p.price),
@@ -1685,13 +1648,9 @@ async def process_messaging_event(event: dict, page_id: str):
                             if _any_cheap:
                                 _p = _any_cheap[0]
                                 _ep = _p.discount_price or _p.price
-                                reply = _t(
-                                    lang,
-                                    f"দুঃখিত, {bl} কোনো পণ্য নেই। আমাদের সবচেয়ে সাশ্রয়ী পণ্য: {_p.product_name} — ৳{format_currency(_ep)}। বাজেট একটু বাড়ালে হয়তো হবে? 😊",
-                                    f"Sorry, nothing within {bl}. Our cheapest item is {_p.product_name} at ৳{format_currency(_ep)}. Would a slightly higher budget work? 😊",
-                                )
+                                reply = f"দুঃখিত, {bl} কোনো পণ্য নেই। আমাদের সবচেয়ে সাশ্রয়ী পণ্য: {_p.product_name} — ৳{format_currency(_ep)}। বাজেট একটু বাড়ালে হয়তো হবে? 😊"
                             else:
-                                reply = _t(lang, "এই মুহূর্তে কোনো পণ্য পাওয়া যাচ্ছে না। 😊", "No products available right now. 😊")
+                                reply = "এই মুহূর্তে কোনো পণ্য পাওয়া যাচ্ছে না। 😊"
                             convo_log.set_path(f"intent:product_search:tier=none:budget_none")
                     else:
                         # Named-product miss — check if product exists outside budget first
@@ -1708,11 +1667,7 @@ async def process_messaging_event(event: dict, page_id: str):
                                 f"- {p['product_name']} ({_price_line(p)})"
                                 for p in budget_fallback_result["results"]
                             )
-                            reply = _t(
-                                lang,
-                                f"দুঃখিত, {bl} কোনো পণ্য পাওয়া যাচ্ছে না। তবে আমাদের কাছে আছে:\n{out_names}\n\nবাজেট একটু বাড়ালে হয়তো হবে? 😊",
-                                f"Sorry, nothing found {bl}. But we do have:\n{out_names}\n\nWould a slightly higher budget work? 😊",
-                            )
+                            reply = f"দুঃখিত, {bl} কোনো পণ্য পাওয়া যাচ্ছে না। তবে আমাদের কাছে আছে:\n{out_names}\n\nবাজেট একটু বাড়ালে হয়তো হবে? 😊"
                             intent.set_last_search_results(db, sender_psid, page.id, budget_fallback_result["results"])
                             convo_log.set_path(f"intent:product_search:tier=none:budget_exceeded")
                         else:
