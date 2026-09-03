@@ -118,6 +118,49 @@ def _sort_choose_results(db, page_id, results: list[dict], limit: int = 5) -> tu
     return sorted(results, key=_price)[:limit], False
 
 
+def _serialize_product(row) -> dict:
+    """Common dict shape for a product row when we need to store it in
+    last_search_results / cart and pass it to the reply builders."""
+    return {
+        "id": str(row.id),
+        "product_name": row.product_name,
+        "category": row.category,
+        "price": float(row.price) if row.price is not None else None,
+        "discount_price": float(row.discount_price) if row.discount_price is not None else None,
+        "stock": row.stock or 0,
+        "post_link": row.post_link,
+    }
+
+
+async def _reply_with_direct_product(
+    db, page, sender_psid: str, page_id: str, access_token: str, p: dict, header: str, log_tag: str,
+) -> None:
+    """B1 — shared body for the two direct-resolver paths (URL and exact
+    name). Sets last_search_results, checks the wishlist, and either surfaces
+    the current cart state (avoids silent duplicate adds) or renders the
+    product card. Sends the reply and returns."""
+    convo_log.set_path(f"intent:product_search:tier=found:{log_tag}")
+    intent.get_or_update_session(db, sender_psid, page.id, "product_search")
+    intent.set_last_search_results(db, sender_psid, page.id, [p])
+    _row = conversation_session_repo.get_for_psid(db, sender_psid, page.id)
+    _cart = _get_cart(_row)
+    _existing = next((c for c in _cart if c.get("id") == p["id"]), None)
+    if _existing:
+        _qty = _existing.get("qty", 1)
+        reply = (
+            f"এই পণ্যটি ইতিমধ্যে আপনার উইশলিস্টে আছে (×{_qty})।\n\n"
+            f"🛒 উইশলিস্ট ({len(_cart)} টি পণ্য):\n"
+            + _format_wishlist_summary(_cart)
+            + f"\n\nপরিমাণ পরিবর্তন করতে লিখুন: {p['product_name']} (নতুন_সংখ্যা)\n"
+            + f"উইশলিস্ট থেকে সরাতে লিখুন: {p['product_name']} (0)\n"
+            + "'Place Order' লিখে অর্ডার দিন।"
+        )
+    else:
+        reply = _build_product_reply(p, header)
+    print(f"[REPLY] to={sender_psid} intent=product_search:tier=found({log_tag}) reply={reply!r}", flush=True)
+    await send_text_message(sender_psid, reply, page_id, access_token)
+
+
 def _wishlist_fuzzy_match(cart: list[dict], query: str, threshold: float = 0.75) -> dict | None:
     """C4 — return the cart item whose product_name best matches `query`
     (SequenceMatcher ratio ≥ threshold), or None. Substring match on the
@@ -743,39 +786,12 @@ async def process_messaging_event(event: dict, page_id: str):
             for _url in _incoming_urls:
                 _linked = product_repo.find_by_post_link_for_page(db, page.id, _url)
                 if _linked is not None:
-                    convo_log.set_path("intent:product_search:tier=found")
-                    intent.get_or_update_session(db, sender_psid, page.id, "product_search")
-                    p = {
-                        "id": str(_linked.id),
-                        "product_name": _linked.product_name,
-                        "category": _linked.category,
-                        "price": float(_linked.price) if _linked.price is not None else None,
-                        "discount_price": float(_linked.discount_price) if _linked.discount_price is not None else None,
-                        "stock": _linked.stock or 0,
-                        "post_link": _linked.post_link,
-                    }
-                    intent.set_last_search_results(db, sender_psid, page.id, [p])
-                    # Wishlist-first check: if the customer already has this product
-                    # in their cart, show the current wishlist state instead of the
-                    # plain product card — avoids silent duplicate adds.
-                    _url_session_row = conversation_session_repo.get_for_psid(db, sender_psid, page.id)
-                    _url_cart = _get_cart(_url_session_row)
-                    _url_existing = next((c for c in _url_cart if c.get("id") == p["id"]), None)
-                    if _url_existing:
-                        _url_qty = _url_existing.get("qty", 1)
-                        _url_price = format_currency(p.get("discount_price") or p.get("price") or 0)
-                        reply = (
-                            f"এই পণ্যটি ইতিমধ্যে আপনার উইশলিস্টে আছে (×{_url_qty})।\n\n"
-                            f"🛒 উইশলিস্ট ({len(_url_cart)} টি পণ্য):\n"
-                            + _format_wishlist_summary(_url_cart)
-                            + f"\n\nপরিমাণ পরিবর্তন করতে লিখুন: {p['product_name']} (নতুন_সংখ্যা)\n"
-                            + f"উইশলিস্ট থেকে সরাতে লিখুন: {p['product_name']} (0)\n"
-                            + "'Place Order' লিখে অর্ডার দিন।"
-                        )
-                    else:
-                        reply = _build_product_reply(p, "আপনার লিংকের পণ্য পেয়েছি ✅")
-                    print(f"[REPLY] to={sender_psid} intent=product_search:tier=found(url) reply={reply!r}", flush=True)
-                    await send_text_message(sender_psid, reply, page_id, access_token)
+                    await _reply_with_direct_product(
+                        db, page, sender_psid, page_id, access_token,
+                        _serialize_product(_linked),
+                        header="আপনার লিংকের পণ্য পেয়েছি ✅",
+                        log_tag="url",
+                    )
                     return
 
             # URL(s) present but no product matched → tell the customer their
@@ -1380,6 +1396,23 @@ async def process_messaging_event(event: dict, page_id: str):
                 print(f"[REPLY] to={sender_psid} query={text!r} intent=digits_only_guard reply={reply!r}", flush=True)
                 await send_text_message(sender_psid, reply, page_id, access_token)
                 return
+
+            # B1 — direct exact-name resolver. If the (possibly rewritten)
+            # text is a single-line exact match for a live product on this
+            # page, answer directly. Same shared code path the URL resolver
+            # uses, so wishlist-first + last_search_results + session update
+            # all behave identically. Skips LLM classification + cascade.
+            _direct_needle = (text_for_search or "").strip()
+            if _direct_needle and "\n" not in _direct_needle and 3 <= len(_direct_needle) <= 120:
+                _direct_hit = product_repo.get_by_name_for_page(db, page.id, _direct_needle)
+                if _direct_hit is not None and _direct_hit.review_status == "live":
+                    await _reply_with_direct_product(
+                        db, page, sender_psid, page_id, access_token,
+                        _serialize_product(_direct_hit),
+                        header="হ্যাঁ! আমরা এটি পেয়েছি ✅",
+                        log_tag="direct_name",
+                    )
+                    return
 
             _recent_turns = list(session_row.recent_turns or []) if session_row else []
             intent_result = await intent.classify_intent(db, text_for_search, recent_turns=_recent_turns)
