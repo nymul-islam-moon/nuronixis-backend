@@ -456,7 +456,11 @@ def get_or_update_session(db, psid: str, page_id, intent: str | None) -> dict:
 
     if row:
         if is_new_session:
-            row.session_context = None
+            # Preserve the cart across session resets — it represents pending
+            # purchase intent, not ephemeral conversation state. Only drop the
+            # transient bits (last_search_results, budget preferences, etc.).
+            _preserved_cart = (row.session_context or {}).get("cart") if row.session_context else None
+            row.session_context = {"cart": _preserved_cart} if _preserved_cart else None
             row.last_search_results = None
         row.last_message_at = now
         row.last_intent = intent
