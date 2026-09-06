@@ -67,18 +67,24 @@ def _get_cart(session_row) -> list[dict]:
 
 
 def _save_cart(db, session_row, cart: list[dict]) -> None:
-    """Persist cart to session_context and mirror to Redis (C2)."""
+    """Persist cart to session_context and mirror to Redis (C2).
+
+    Also bumps last_message_at so a customer who only interacts via cart
+    commands ("Product (N)") keeps the session alive — otherwise the next
+    non-cart message can trip SESSION_TIMEOUT and wipe session_context.
+    """
     if not session_row:
         return
     ctx = dict(session_row.session_context or {})
     ctx["cart"] = cart
     session_row.session_context = ctx
     flag_modified(session_row, "session_context")
+    session_row.last_message_at = datetime.utcnow()
     try:
         db.commit()
     except Exception:
         db.rollback()
-        return
+        raise
     wishlist_cache.set_cart(session_row.page_id, session_row.psid, cart)
 
 
@@ -228,11 +234,12 @@ def _clear_cart(db, session_row) -> None:
     ctx = dict(session_row.session_context)
     ctx.pop("cart", None)
     session_row.session_context = ctx
+    flag_modified(session_row, "session_context")
     try:
         db.commit()
     except Exception:
         db.rollback()
-        return
+        raise
     wishlist_cache.invalidate(session_row.page_id, session_row.psid)
 
 
