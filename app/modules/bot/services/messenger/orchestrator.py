@@ -11,7 +11,7 @@ from app import models
 from app.shared import convo_log
 from app.modules.catalog.services.search import cascade as search
 from app.modules.bot.services import intent
-from app.modules.bot.services import query_rewriter
+from app.modules.bot.services import short_message_classifier
 from app.modules.bot.repositories import conversation_session_repo
 from app.modules.customers.services import orders
 from app.modules.pages.services import page_service
@@ -327,17 +327,34 @@ async def process_messaging_event(event: dict, page_id: str):
                 await send_text_message(sender_psid, reply, page_id, access_token)
                 return
 
-            # LLM query rewriter. Runs BEFORE follow-up matcher + intent
-            # classifier so pronoun-heavy queries like "এটার ছোট সাইজ" resolve
-            # to a standalone English search query. Internal skip conditions
-            # in query_rewriter._should_rewrite mean no LLM cost when there's
-            # nothing to resolve (no session yet, empty recent_turns, etc.).
-            text_for_search, rewriter_fired = await query_rewriter.rewrite_query(
+            # Short-message classifier. Runs BEFORE follow-up matcher + intent
+            # classifier and returns a routing decision:
+            #   - action=reply → send the canned reply and return (greeting/
+            #     small_talk/unrelated). Bypasses the whole cascade + intent LLM.
+            #   - action=order_status_prompt → serve the standard status prompt
+            #     and return.
+            #   - action=search → provide a text_for_search (raw or rewritten)
+            #     and let the existing pipeline handle it.
+            # Skip conditions inside `_should_classify` (no session, no prior
+            # context, message ≥8 tokens) mean no LLM cost on the trivial paths.
+            _routing = await short_message_classifier.classify_and_route(
                 db, page.id, session_row, text,
             )
-            if rewriter_fired:
+            if _routing["action"] == "reply":
+                convo_log.set_path(_routing.get("log", "classifier:reply"))
+                print(f"[REPLY] to={sender_psid} query={text!r} {_routing.get('log')} reply={_routing['text']!r}", flush=True)
+                await send_text_message(sender_psid, _routing["text"], page_id, access_token)
+                return
+            if _routing["action"] == "order_status_prompt":
+                convo_log.set_path("classifier:order_status")
+                reply = msg.get("order.status_prompt")
+                print(f"[REPLY] to={sender_psid} query={text!r} classifier:order_status reply={reply!r}", flush=True)
+                await send_text_message(sender_psid, reply, page_id, access_token)
+                return
+            text_for_search = _routing["query"]
+            if text_for_search != text:
                 print(
-                    f"[QUERY_REWRITER] psid={sender_psid} raw={text!r} rewritten={text_for_search!r}",
+                    f"[CLASSIFIER] psid={sender_psid} raw={text!r} rewritten={text_for_search!r}",
                     flush=True,
                 )
 
