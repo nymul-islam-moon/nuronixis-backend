@@ -30,6 +30,7 @@ from app.constants import SubscriptionState, OrderStatus
 from app.modules.customers.repositories import customer_checkout_info_repo, orders_repo
 from app.integrations import order_lookup_cache, top_selling_cache, wishlist_cache
 from app.shared import order_code as order_code_util
+from app.modules.bot.messages import msg
 
 # Any http(s) URL in the customer's message triggers the post-link lookup path.
 _URL_RE = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
@@ -153,11 +154,12 @@ async def _reply_with_direct_product(
     _existing = next((c for c in _cart if c.get("id") == p["id"]), None)
     if _existing:
         _qty = _existing.get("qty", 1)
-        reply = (
-            f"এই পণ্যটি ইতিমধ্যে আপনার কার্টে আছে (×{_qty})।\n\n"
-            f"🛒 কার্ট ({len(_cart)} টি পণ্য):\n"
-            + _format_wishlist_summary(_cart)
-            + _hint_after_cart_update(_cart[0]["product_name"])
+        reply = msg.get(
+            "cart.already_in_cart_summary",
+            qty=_qty,
+            count=len(_cart),
+            summary=_format_wishlist_summary(_cart),
+            hint=_hint_after_cart_update(_cart[0]["product_name"]),
         )
     else:
         reply = _build_product_reply(p, header) + _hint_add_single(p["product_name"])
@@ -173,22 +175,16 @@ def _payment_form_lines(db, page_id, sender_psid: str) -> tuple[str, str]:
     "copy and fill" header. Transaction ID is always blank — it's per-order."""
     saved = customer_checkout_info_repo.get_for_psid(db, page_id, sender_psid)
     if saved is None:
-        header = "পেমেন্ট সম্পন্ন হলে নিচের ফরমটি হুবহু কপি করে পূরণ করে পাঠান:"
-        body = "Name: \nPhone: \nAddress: \nPayer Phone: \nTransaction ID: "
-        return header, body
+        return msg.get("form.copy_header"), msg.get("form.template_body")
 
-    header = (
-        "🧾 আপনার আগের সংরক্ষিত তথ্য নিচে দেওয়া হলো।\n\n"
-        "প্রয়োজনে তথ্য সংশোধন করুন এবং Transaction ID যোগ করে পুরো ফরমটি পাঠান।"
+    body = msg.get(
+        "form.saved_body",
+        name=saved.customer_name,
+        phone=saved.phone,
+        address=saved.address,
+        payer_phone=saved.payer_phone,
     )
-    body = (
-        f"Name: {saved.customer_name}\n"
-        f"Phone: {saved.phone}\n"
-        f"Address: {saved.address}\n"
-        f"Payer Phone: {saved.payer_phone}\n"
-        f"Transaction ID: "
-    )
-    return header, body
+    return msg.get("form.saved_header"), body
 
 
 def _empty_cart_reply_for(session_row) -> str:
@@ -199,9 +195,9 @@ def _empty_cart_reply_for(session_row) -> str:
     back to a generic prompt when nothing has been shown yet."""
     last = _session_last_products(session_row)
     if not last:
-        return EMPTY_CART_REPLY_GENERIC
+        return msg.get("cart.empty_generic")
     p = last[0]
-    return _build_product_reply(p, "হ্যাঁ! আমরা এটি পেয়েছি ✅") + _hint_add_single(p["product_name"])
+    return _build_product_reply(p, msg.get("header.found_yes")) + _hint_add_single(p["product_name"])
 
 
 def _wishlist_fuzzy_match(cart: list[dict], query: str, threshold: float = 0.75) -> dict | None:
@@ -254,46 +250,35 @@ _PLACE_ORDER_RE = re.compile(r"\bplace\s+order\b", re.IGNORECASE)
 # Matched per line so multi-line messages can update several items at once.
 _WISHLIST_QTY_RE = re.compile(r"^(.+?)\s*\((\d+)\)\s*$")
 
-# Bangla + English status labels the customer sees. Keys mirror Order.status.
-_ORDER_STATUS_LABELS_BN = {
-    "draft": "খসড়া",
-    "pending": "প্রক্রিয়াধীন",
-    "awaiting_admin_review": "যাচাইয়ের অপেক্ষায়",
-    "confirmed": "নিশ্চিত ✅",
-    "rejected": "বাতিল ❌",
-    "cancelled": "বাতিল",
-}
-
-
 def _format_order_status_reply(order) -> str:
     """Bangla reply summarizing an order's current state. Shared between the
     11-digit-code lookup and the keyword-based status inquiry paths so both
     surface the same shape to the customer."""
-    status_bn = _ORDER_STATUS_LABELS_BN.get(order.status, order.status)
+    try:
+        status_bn = msg.get(f"order.status_labels.{order.status}")
+    except KeyError:
+        status_bn = order.status
     reject_line = (
-        f"কারণ: {order.admin_note}\n"
+        msg.get("order.reject_reason_line", note=order.admin_note)
         if order.status == OrderStatus.REJECTED and order.admin_note else ""
     )
     if order.items:
-        items_text = "পণ্যসমূহ:\n" + "\n".join(
+        items_text = msg.get("order.items_header") + "\n" + "\n".join(
             f"  • {item.product_name} — ৳{format_currency(item.price)}"
             + (f" × {item.quantity}" if item.quantity and item.quantity > 1 else "")
             for item in order.items
         ) + "\n"
     else:
         items_text = ""
-    return (
-        f"🧾 অর্ডার আইডি: {order.order_code}\n"
-        f"{items_text}"
-        f"স্ট্যাটাস: {status_bn}\n"
-        f"{reject_line}"
-        f"মোট: ৳{format_currency(order.total_price)}"
+    return msg.get(
+        "order.status_summary",
+        order_code=order.order_code,
+        items_text=items_text,
+        status=status_bn,
+        reject_line=reject_line,
+        total=format_currency(order.total_price),
     )
 from app.modules.pages.services.business_types import build_description
-
-# Canned Bangla reply used when the LLM pre-flight gate blocks a page (LLM disabled,
-# no products uploaded yet, etc.). Matches the tone of other in-app apology messages.
-GATED_REPLY_BN = "দুঃখিত, এই মুহূর্তে আমরা আপনার বার্তার উত্তর দিতে পারছি না। শীঘ্রই আবার চেষ্টা করুন।"
 
 
 def _detect_target_category(db, page_id, query_text: str) -> str | None:
@@ -343,7 +328,7 @@ def _gated_reply_for(db, page: models.Page, reason: str) -> str:
             elapsed = (datetime.utcnow() - acc.grace_started_at).days
             days_left = max(0, window - elapsed)
         return global_config.grace_message_bangla(db, days_left)
-    return GATED_REPLY_BN
+    return msg.get("gate.default")
 
 
 def _hard_delete_if_grace_expired(db, page: models.Page) -> bool:
@@ -423,7 +408,7 @@ async def _answer_business_info_query(page: models.Page, user_question: str) -> 
     """
     bp = page.business_profile
     if not bp:
-        return "আমরা এখনও ব্যবসায়িক তথ্য সেট করিনি। সরাসরি যোগাযোগ করুন।"
+        return msg.get("business_info.not_configured")
 
     business_info = {
         "business_address": bp.business_address,
@@ -437,12 +422,7 @@ async def _answer_business_info_query(page: models.Page, user_question: str) -> 
         "business_description": build_description(bp.business_types or [], "bn"),
     }
 
-    system_prompt = """আপনি একটি বাংলাদেশী অনলাইন শপের বিনয়ী সহকারী। সর্বদা বাংলায় উত্তর দিন।
-নিচের ব্যবসায়িক তথ্য ব্যবহার করুন। অনুমান করবেন না বা বাড়তি তথ্য যোগ করবেন না।
-
-যদি কোনো ক্ষেত্র ফাঁকা বা null থাকে, সৎভাবে বলুন: "এই তথ্যটি এখনও সেট করা হয়নি।"
-গ্রাহক যে ভাষায়ই লিখুক না কেন, সর্বদা বাংলায় উত্তর দিন।
-উত্তর সর্বোচ্চ ৩০০ অক্ষরের মধ্যে রাখুন। একটি বার্তায় সংক্ষিপ্তভাবে উত্তর দিন।"""
+    system_prompt = msg.get("business_info_llm.system_prompt")
 
     user_message = f"""Business Information:
 {json.dumps(business_info, indent=2, ensure_ascii=False)}
@@ -466,7 +446,7 @@ Customer Question: {user_question}"""
         return reply
     except Exception as e:
         print(f"[BUSINESS_INFO] LLM call failed: {e}", flush=True)
-        return "দুঃখিত, এখন এই তথ্যটি পেতে পারছি না। আবার চেষ্টা করুন।"
+        return msg.get("business_info.llm_failed")
 
 
 # Affirmative / negative shortlists for the cancel-confirmation prompt in the
@@ -478,53 +458,19 @@ CANCEL_AFFIRMATIVE = {"হ্যাঁ", "hae", "hae?", "haa", "ha", "yes", "y",
 CANCEL_NEGATIVE = {"না", "na", "no", "n", "nah"}
 CANCEL_EXPLICIT_KEYWORDS = {"cancel", "বাতিল"}
 
-# Cost-saving decision: incoming customer attachments (image/video/file/audio)
-# are no longer downloaded/stored (see app/storage.py's save_image, still used
-# nowhere in this flow now) — every attachment type gets this same redirect.
-ATTACHMENT_REDIRECT_REPLY = "ছবি বা ফাইলের বদলে লিখে বলুন কী খুঁজছেন — যেমন পণ্যের নাম বা ধরন। এতে আমরা আরও দ্রুত সাহায্য করতে পারব! 😊"
-
 # Product-name-driven hint helpers. The customer sees the actual product
 # name they can copy-paste; no magic phrases.
 
 def _hint_add_single(product_name: str) -> str:
-    """Hint appended to any reply that shows a single product card."""
-    return (
-        f"\n\n💡 কার্টে যোগ করতে লিখুন:\n"
-        f"{product_name} (1)\n\n"
-        f"অর্ডার দেওয়ার আগে কার্টে যোগ করুন।"
-    )
+    return msg.get("hint.add_single", product_name=product_name)
 
 
 def _hint_choose(example_product_name: str) -> str:
-    """Hint appended to a choose-tier reply (multiple products shown)."""
-    return (
-        f"\n\n💡 কোনটা চান? লিখুন: পণ্যের নাম (সংখ্যা)\n"
-        f"যেমন: {example_product_name} (2)\n\n"
-        f"অর্ডার দেওয়ার আগে কার্টে যোগ করুন।"
-    )
+    return msg.get("hint.choose", example_product_name=example_product_name)
 
 
 def _hint_after_cart_update(first_cart_item_name: str) -> str:
-    """Hint appended to any reply that reports a cart mutation."""
-    return (
-        f"\n\n✏️ পরিমাণ বাড়াতে/কমাতে লিখুন: {first_cart_item_name} (নতুন সংখ্যা)\n"
-        f"🗑️ সরাতে লিখুন: {first_cart_item_name} (0)\n\n"
-        f"'Place Order' লিখে অর্ডার দিন।"
-    )
-
-
-# Generic empty-cart-when-nothing-was-searched fallback. The Place Order and
-# checkout_intent handlers prefer re-emitting the last shown product with an
-# add-to-cart hint (see `_empty_cart_reply_for` below); this constant is only
-# used when there's no `last_search_results` to fall back on.
-EMPTY_CART_REPLY_GENERIC = (
-    "কার্টে কোনো পণ্য নেই। 😊\n"
-    "প্রথমে পণ্যের নাম লিখে পাঠান, তারপর কার্টে যোগ করুন।"
-)
-EMPTY_CART_REPLY_ON_FORM = (
-    "কার্টে কোনো পণ্য নেই। 😊\n"
-    "প্রথমে পণ্যের নাম লিখে কার্টে যোগ করুন, তারপর ফরম পাঠান।"
-)
+    return msg.get("hint.after_cart_update", first_cart_item_name=first_cart_item_name)
 
 _MSG_CHAR_LIMIT = 1900  # Facebook Messenger hard limit is 2000; stay under it
 
@@ -643,15 +589,18 @@ def _price_line(p: dict) -> str:
 
 
 def _build_product_reply(p: dict, header: str) -> str:
-    reply = f"{header}\n{p['product_name']}\nমূল দাম: ৳{format_currency(p['price'])}"
+    reply = f"{header}\n{p['product_name']}\n" + msg.get(
+        "product.price_original", price=format_currency(p['price'])
+    )
     if p.get("discount_price"):
-        reply += (
-            f"\n\n🎉 সুখবর! আপনি বিশেষ ছাড় পেয়েছেন — এখন মাত্র ৳{format_currency(p['discount_price'])}!"
-            f"\nসীমিত সময়ের অফার, দ্রুত অর্ডার করুন! 🔥"
-        )
-    reply += f"\n\n{'স্টকে আছে (' + str(p['stock']) + ' পিস)' if p['stock'] > 0 else 'এই মুহূর্তে স্টকে নেই, তবে দ্রুত আসছে!'}"
+        reply += msg.get("product.discount_line", price=format_currency(p['discount_price']))
+    stock_line = (
+        msg.get("product.stock_in", count=p['stock'])
+        if p['stock'] > 0 else msg.get("product.stock_out")
+    )
+    reply += f"\n\n{stock_line}"
     if p.get("post_link"):
-        reply += f"\n\n🔗 পোস্ট দেখুন: {p['post_link']}"
+        reply += "\n\n" + msg.get("product.post_link_line", link=p['post_link'])
     return reply
 
 
@@ -679,7 +628,7 @@ def _get_catalog_summary(db, page_id) -> str:
     if page and page.business_profile and page.business_profile.business_types:
         summary = build_description(page.business_profile.business_types, "bn")
     else:
-        summary = "আমরা বিভিন্ন পণ্য বিক্রি করি!"
+        summary = msg.get("catalog.default_summary")
 
     page_url = None
     if page:
@@ -688,7 +637,7 @@ def _get_catalog_summary(db, page_id) -> str:
         elif page.meta_page_id:
             page_url = f"https://facebook.com/{page.meta_page_id}"
     if page_url:
-        summary += f"\n\n🛍️ আপনার পছন্দের পণ্য বা আরও অপশন দেখতে আমাদের পেজে ঘুরে আসুন: {page_url}"
+        summary += msg.get("catalog.browse_page_suffix", url=page_url)
     return summary
 
 
@@ -856,7 +805,7 @@ async def process_messaging_event(event: dict, page_id: str):
                     await _reply_with_direct_product(
                         db, page, sender_psid, page_id, access_token,
                         _serialize_product(_linked),
-                        header="আপনার লিংকের পণ্য পেয়েছি ✅",
+                        header=msg.get("header.url_matched"),
                         log_tag="url",
                     )
                     return
@@ -871,12 +820,9 @@ async def process_messaging_event(event: dict, page_id: str):
                 _catalog_url = _page_reload.page_url or (
                     f"https://facebook.com/{_page_reload.meta_page_id}" if _page_reload.meta_page_id else None
                 )
-            reply = (
-                "দুঃখিত, এই লিংকের পণ্যটি আমাদের ক্যাটালগে খুঁজে পাচ্ছি না। 😔\n"
-                "পণ্যের নাম লিখে পাঠান, আমরা খুঁজে দেব।"
-            )
+            reply = msg.get("product.link_not_found_base")
             if _catalog_url:
-                reply += f"\n\n🛍️ আমাদের সব পণ্য এখানে দেখুন: {_catalog_url}"
+                reply += msg.get("product.link_not_found_catalog_suffix", url=_catalog_url)
             print(f"[REPLY] to={sender_psid} intent=post_link_no_match urls={_incoming_urls} reply={reply!r}", flush=True)
             await send_text_message(sender_psid, reply, page_id, access_token)
             return
@@ -887,7 +833,7 @@ async def process_messaging_event(event: dict, page_id: str):
         # language lookup for a PSID that already switched to English earlier.
         if message.get("attachments"):
             convo_log.set_path("attachment_redirect")
-            reply = ATTACHMENT_REDIRECT_REPLY
+            reply = msg.get("attachment.redirect")
             for attachment in message["attachments"]:
                 att_type = attachment.get("type")
                 print(f"[ATTACHMENT IGNORED] type={att_type} from={sender_psid} — politely redirected, not processed", flush=True)
@@ -923,19 +869,11 @@ async def process_messaging_event(event: dict, page_id: str):
                 bad_phones = orders.invalid_phone_fields(_parsed_form)
                 if bad_phones:
                     bad_str = ", ".join(_labels[k] for k in bad_phones)
-                    reply = (
-                        f"{bad_str} ফিল্ডে ফোন নম্বরটি ঠিক নেই। 🙏\n"
-                        "প্রতিটি ফোন নম্বর ঠিক ১১ সংখ্যার হতে হবে (যেমন: 01712345678)।\n\n"
-                        "Name: \nPhone: \nAddress: \nPayer Phone: \nTransaction ID: "
-                    )
+                    reply = msg.get("form.invalid_phone", fields=bad_str)
                     print(f"[S8.M10] Form invalid phones={bad_phones} psid={sender_psid}", flush=True)
                 elif missing:
                     missing_str = ", ".join(_labels[k] for k in missing)
-                    reply = (
-                        "ধন্যবাদ! ফরমটিতে কিছু তথ্য মিসিং আছে।\n"
-                        f"দয়া করে এই ফিল্ডগুলো পূরণ করে আবার পাঠান: {missing_str}\n\n"
-                        "Name: \nPhone: \nAddress: \nPayer Phone: \nTransaction ID: "
-                    )
+                    reply = msg.get("form.missing_fields", fields=missing_str)
                     print(f"[S8.M10] Form incomplete missing={missing} psid={sender_psid}", flush=True)
                 else:
                     _txn = _parsed_form.get("transaction_id")
@@ -950,10 +888,7 @@ async def process_messaging_event(event: dict, page_id: str):
                             f"acking as already-received",
                             flush=True,
                         )
-                        reply = (
-                            "আপনার এই অর্ডারটি আমরা আগেই পেয়েছি। 🙏\n"
-                            "টিম যাচাই করছে — নিশ্চিত হলে আপনাকে জানানো হবে। 😊"
-                        )
+                        reply = msg.get("order.already_received")
                     else:
                         biz = _load_business_settings(db, page_id)
                         zone = orders.determine_delivery_zone(
@@ -975,7 +910,7 @@ async def process_messaging_event(event: dict, page_id: str):
                         _delivery = Decimal(str(charge)) if charge is not None else Decimal("0")
 
                         if not _order_cart:
-                            reply = EMPTY_CART_REPLY_ON_FORM
+                            reply = msg.get("cart.empty_on_form")
                             print(f"[S8.M10] Form submitted with empty cart psid={sender_psid} — rejected", flush=True)
                             await send_text_message(sender_psid, reply, page_id, access_token)
                             return
@@ -1025,10 +960,7 @@ async def process_messaging_event(event: dict, page_id: str):
                                 f"psid={sender_psid} page={page.id} txn={_txn!r}",
                                 flush=True,
                             )
-                            reply = (
-                                "আপনার এই অর্ডারটি আমরা আগেই পেয়েছি। 🙏\n"
-                                "টিম যাচাই করছে — নিশ্চিত হলে আপনাকে জানানো হবে। 😊"
-                            )
+                            reply = msg.get("order.already_received")
                         else:
                             db.refresh(new_order)
                             _clear_cart(db, _session_row_for_order)
@@ -1039,12 +971,7 @@ async def process_messaging_event(event: dict, page_id: str):
                                 f"payer_phone={_parsed_form.get('payer_phone')!r} charge={charge}",
                                 flush=True,
                             )
-                            reply = (
-                                f"ধন্যবাদ! 🙏 আপনার অর্ডার পেয়েছি।\n"
-                                f"📦 অর্ডার আইডি: {new_order.order_code}\n\n"
-                                "আমাদের টিম পেমেন্ট যাচাই করে অর্ডার নিশ্চিত করবে — সাধারণত ২৪ ঘন্টার মধ্যে।\n"
-                                "নিশ্চিত হলে ডেলিভারি সময় ও ঠিকানা জানানো হবে। 😊"
-                            )
+                            reply = msg.get("order.confirmed_received", order_code=new_order.order_code)
                 await send_text_message(sender_psid, reply, page_id, access_token)
                 return
 
@@ -1082,7 +1009,7 @@ async def process_messaging_event(event: dict, page_id: str):
                 convo_log.set_path("followup")
                 intent.get_or_update_session(db, sender_psid, page.id, "product_search")
                 p = followup_result["results"][0]
-                reply = _build_product_reply(p, "হ্যাঁ! আমরা এটি পেয়েছি ✅")
+                reply = _build_product_reply(p, msg.get("header.found_yes"))
                 # Deliberately do NOT overwrite last_search_results here — it must keep
                 # holding the ORIGINAL multi-item list so a later "expensive" after "cheap"
                 # still resolves against all the original options, not just the one just shown.
@@ -1115,23 +1042,18 @@ async def process_messaging_event(event: dict, page_id: str):
                 _pending = orders_repo.find_recent_by_psid(db, page.id, sender_psid)
                 _pending_reminder = ""
                 if _pending is not None and _pending.status == OrderStatus.AWAITING_ADMIN_REVIEW:
-                    _pending_reminder = (
-                        "⚠️ আপনার আগের একটি অর্ডার যাচাইয়ের অপেক্ষায়:\n"
-                        + _format_order_status_reply(_pending)
-                        + "\n\n---\n\n"
+                    _pending_reminder = msg.get(
+                        "order.pending_reminder_prefix",
+                        status=_format_order_status_reply(_pending),
                     )
                 if not methods:
-                    reply = _pending_reminder + (
-                        "ধন্যবাদ আগ্রহের জন্য! 🙏\n"
-                        "এই মুহূর্তে অর্ডার নেওয়ার ব্যবস্থা প্রস্তুত নেই। "
-                        "দয়া করে পেজে সরাসরি মেসেজ করুন।"
-                    )
+                    reply = _pending_reminder + msg.get("order.no_methods")
                 else:
                     method_lines = "\n".join(
                         f"• {(m.get('method') or '').capitalize() or 'Method'}: {m.get('number') or 'নম্বর নেই'}"
                         for m in methods if isinstance(m, dict)
                     )
-                    summary_lines: list[str] = ["🛒 আপনার কার্ট"]
+                    summary_lines: list[str] = [msg.get("cart.header")]
                     product_total = Decimal("0")
                     for _ci in _po_cart:
                         _ci_price = Decimal(str(_ci.get("discount_price") or _ci.get("price") or 0))
@@ -1144,7 +1066,7 @@ async def process_messaging_event(event: dict, page_id: str):
                         summary_lines.append(_ci_line)
                     summary_lines.append("")
                     _delivery_label = (
-                        f"৳{format_currency(delivery_charge)} (এলাকাভেদে পরিবর্তন হতে পারে)"
+                        msg.get("order.delivery_charge_area_variable", amount=format_currency(delivery_charge))
                         if _has_area_overrides else f"৳{format_currency(delivery_charge)}"
                     )
                     _delivery_zones_text = ""
@@ -1155,25 +1077,27 @@ async def process_messaging_event(event: dict, page_id: str):
                             for ov in _overrides if isinstance(ov, dict)
                         )
                         if _zone_lines:
-                            _delivery_zones_text = f"\n📍 ডেলিভারি চার্জ (এলাকাভেদে):\n{_zone_lines}\n"
+                            _delivery_zones_text = msg.get("order.delivery_zones_block", lines=_zone_lines)
                     if cod_on:
-                        payable_line = (
-                            f"💵 আগাম পরিশোধযোগ্য (ডেলিভারি চার্জ): {_delivery_label}\n"
-                            f"বাকিটা ({format_currency(product_total)} টাকা) পণ্য হাতে পেয়ে পরিশোধ করবেন।"
+                        payable_line = msg.get(
+                            "order.payable_cod",
+                            delivery_label=_delivery_label,
+                            product_total=format_currency(product_total),
                         )
                     else:
                         advance_amount = product_total + delivery_charge
-                        payable_line = (
-                            f"💵 আগাম পরিশোধযোগ্য মোট: ৳{format_currency(advance_amount)}\n"
-                            f"(পণ্য ৳{format_currency(product_total)} + ডেলিভারি {_delivery_label})\n"
-                            f"এই পেজে ক্যাশ-অন-ডেলিভারি চালু নেই — সম্পূর্ণ টাকা আগাম পাঠাতে হবে।"
+                        payable_line = msg.get(
+                            "order.payable_no_cod",
+                            advance_amount=format_currency(advance_amount),
+                            product_total=format_currency(product_total),
+                            delivery_label=_delivery_label,
                         )
                     _form_header, _form_body = _payment_form_lines(db, page.id, sender_psid)
                     reply = (
                         _pending_reminder
                         + (("\n".join(summary_lines) + "\n") if summary_lines else "")
                         + f"{payable_line}{_delivery_zones_text}\n\n"
-                        + "নিচের যেকোনো একটি নম্বরে পাঠান:\n"
+                        + msg.get("order.methods_intro") + "\n"
                         + f"{method_lines}\n\n"
                         + f"{_form_header}\n\n"
                         + _form_body
@@ -1231,15 +1155,15 @@ async def process_messaging_event(event: dict, page_id: str):
                                 f"- {p['product_name']} ({_price_line(p)})" + (f"\n  🔗 {p['post_link']}" if p.get("post_link") else "")
                                 for p in _bl_sorted
                             )
-                            _bl_header = "🔥 বেশি বিক্রি হচ্ছে:" if _bl_used_top else f"হ্যাঁ, {bl} আমাদের কাছে আছে! 😊"
+                            _bl_header = msg.get("header.top_selling") if _bl_used_top else msg.get("header.budget_available", label=bl)
                             reply = f"{_bl_header}\n{names}" + _hint_choose(_bl_sorted[0]["product_name"])
                             intent.set_last_search_results(db, sender_psid, page.id, _bl_sorted)
                         else:
                             p = _budget_result["results"][0]
-                            reply = _build_product_reply(p, f"{bl} পাওয়া গেছে ✅") + _hint_add_single(p["product_name"])
+                            reply = _build_product_reply(p, msg.get("header.budget_found", label=bl)) + _hint_add_single(p["product_name"])
                             intent.set_last_search_results(db, sender_psid, page.id, _budget_result["results"])
                     else:
-                        reply = f"দুঃখিত, {bl} এই মুহূর্তে কোনো পণ্য পাওয়া যাচ্ছে না। বাজেট একটু বাড়ালে আরও অপশন দেখাতে পারব! 😊"
+                        reply = msg.get("product.budget_none", label=bl)
 
                     print(f"[REPLY] to={sender_psid} query={text!r} intent=budget_followup reply={reply!r}", flush=True)
                     await send_text_message(sender_psid, reply, page_id, access_token)
@@ -1261,7 +1185,7 @@ async def process_messaging_event(event: dict, page_id: str):
                 _order = orders_repo.find_by_code_or_phone(db, page.id, sender_psid, _candidate)
                 if _order is not None:
                     convo_log.set_path("intent:order_status_lookup")
-                    reply = _format_order_status_reply(_order) + "\n\nআর কিছু সাহায্য করতে পারি? 😊"
+                    reply = _format_order_status_reply(_order) + msg.get("order.status_lookup_suffix")
                     order_lookup_cache.set_reply(page.id, sender_psid, _candidate, reply)
                     print(f"[REPLY] to={sender_psid} query={text!r} intent=order_status_lookup order={_order.order_code} reply={reply!r}", flush=True)
                     await send_text_message(sender_psid, reply, page_id, access_token)
@@ -1294,7 +1218,7 @@ async def process_messaging_event(event: dict, page_id: str):
 
                 # If all matched lines are qty=0 and none are in cart, stop here
                 if not _wq_updates and not _wq_adds and _wq_lines_matched:
-                    reply = "এই পণ্যটি আপনার কার্টে নেই।"
+                    reply = msg.get("cart.not_in_cart")
                     convo_log.set_path("intent:wishlist_update:not_in_cart")
                     print(f"[REPLY] to={sender_psid} query={text!r} intent=wishlist_update:not_in_cart reply={reply!r}", flush=True)
                     await send_text_message(sender_psid, reply, page_id, access_token)
@@ -1330,10 +1254,12 @@ async def process_messaging_event(event: dict, page_id: str):
                             f"• {p['product_name']} ({_price_line(p)})"
                             for p in sorted(_wq_close, key=lambda p: float(p.get("discount_price") or p.get("price") or 0))[:5]
                         )
-                        reply = (
-                            f"'{_wq_name}' নামে একাধিক পণ্য আছে:\n{_wq_opts}\n\n"
-                            f"কোনটা চান? সাইজসহ পুরো নাম ও পরিমাণ লিখুন।\n"
-                            f"যেমন: {_wq_close[0]['product_name']} ({_wq_qty})"
+                        reply = msg.get(
+                            "cart.multiple_matches",
+                            name=_wq_name,
+                            options=_wq_opts,
+                            example_name=_wq_close[0]['product_name'],
+                            qty=_wq_qty,
                         )
                         _wq_did_something = True
                         convo_log.set_path("intent:wishlist_update:ambiguous")
@@ -1363,10 +1289,7 @@ async def process_messaging_event(event: dict, page_id: str):
                     if not _wq_found_ok:
                         _wq_did_something = True
                         _wq_help = _hint_after_cart_update(_wq_cart[0]["product_name"]) if _wq_cart else ""
-                        reply = (
-                            f"'{_wq_name}' পাওয়া যায়নি। সঠিক পণ্যের নাম (সাইজসহ) লিখে খুঁজুন, তারপর কার্টে যোগ করুন।"
-                            + _wq_help
-                        )
+                        reply = msg.get("cart.not_found_hint", name=_wq_name, hint=_wq_help)
                         convo_log.set_path("intent:wishlist_update:not_found")
                         print(f"[REPLY] to={sender_psid} query={text!r} intent=wishlist_update:not_found reply={reply!r}", flush=True)
                         await send_text_message(sender_psid, reply, page_id, access_token)
@@ -1375,17 +1298,14 @@ async def process_messaging_event(event: dict, page_id: str):
                 if _wq_did_something:
                     _save_cart(db, session_row, _wq_cart)
                     if _wq_cart:
-                        reply = (
-                            f"✅ কার্ট আপডেট হয়েছে!\n\n"
-                            f"🛒 কার্ট ({len(_wq_cart)} টি পণ্য):\n"
-                            + _format_wishlist_summary(_wq_cart)
-                            + _hint_after_cart_update(_wq_cart[0]["product_name"])
+                        reply = msg.get(
+                            "cart.updated_summary",
+                            count=len(_wq_cart),
+                            summary=_format_wishlist_summary(_wq_cart),
+                            hint=_hint_after_cart_update(_wq_cart[0]["product_name"]),
                         )
                     else:
-                        reply = (
-                            "✅ পণ্যটি কার্ট থেকে সরানো হয়েছে।\n\n"
-                            "আরও পণ্য খুঁজুন, বা কার্টে যোগ করুন।"
-                        )
+                        reply = msg.get("cart.item_removed")
                     convo_log.set_path("intent:wishlist_update")
                     print(f"[REPLY] to={sender_psid} query={text!r} intent=wishlist_update reply={reply!r}", flush=True)
                     await send_text_message(sender_psid, reply, page_id, access_token)
@@ -1396,11 +1316,7 @@ async def process_messaging_event(event: dict, page_id: str):
             # not a purchase signal. Prevent it from hitting order_intent and
             # silently adding the last-shown product to the wishlist.
             if re.match(r'^\s*\d+\s*$', text or ""):
-                reply = (
-                    "এই ১১-সংখ্যার নম্বরে কোনো অর্ডার পাইনি। 🙏\n"
-                    "অর্ডার আইডি বা অর্ডারের সময় ব্যবহৃত ফোন নম্বর ঠিক আছে কি? "
-                    "পণ্য খুঁজতে পণ্যের নাম লিখুন।"
-                )
+                reply = msg.get("order.digits_not_found")
                 convo_log.set_path("digits_only_guard")
                 print(f"[REPLY] to={sender_psid} query={text!r} intent=digits_only_guard reply={reply!r}", flush=True)
                 await send_text_message(sender_psid, reply, page_id, access_token)
@@ -1418,7 +1334,7 @@ async def process_messaging_event(event: dict, page_id: str):
                     await _reply_with_direct_product(
                         db, page, sender_psid, page_id, access_token,
                         _serialize_product(_direct_hit),
-                        header="হ্যাঁ! আমরা এটি পেয়েছি ✅",
+                        header=msg.get("header.found_yes"),
                         log_tag="direct_name",
                     )
                     return
@@ -1442,10 +1358,7 @@ async def process_messaging_event(event: dict, page_id: str):
             # downstream branch tries to make another LLM call. No session
             # update — the customer's message hasn't really been processed.
             if intent_result["intent"] == "system_backoff":
-                reply = (
-                    "একটু ব্যস্ত আছি, দুঃখিত! 🙏\n"
-                    "কিছুক্ষণ পরে আবার মেসেজ করুন — আমরা সাহায্য করব। 😊"
-                )
+                reply = msg.get("system.backoff")
                 print(f"[REPLY] to={sender_psid} query={text!r} intent=system_backoff (circuit_open)", flush=True)
                 await send_text_message(sender_psid, reply, page_id, access_token)
                 return
@@ -1457,71 +1370,57 @@ async def process_messaging_event(event: dict, page_id: str):
             if intent_result["intent"] == "greeting":
                 if session_info["is_new_session"]:
                     catalog_summary = _get_catalog_summary(db, page.id)
-                    opener = intent_result.get("cached_reply") or "স্বাগতম!"
-                    reply = (
-                        f"{opener} {catalog_summary}\n\n"
-                        "যা করতে পারেন:\n"
-                        "• পণ্যের নাম বা ধরন লিখে পাঠান\n"
-                        "• পোস্টের লিংক পাঠান — নির্দিষ্ট পণ্য খুঁজে দেব\n"
-                        "• আগের অর্ডার ট্র্যাক করতে চান? আপনার ১১-সংখ্যার অর্ডার আইডি পাঠান\n\n"
-                        "কী করতে চান বলুন? 😊"
+                    opener = intent_result.get("cached_reply") or msg.get("greeting.opener_default")
+                    reply = msg.get(
+                        "greeting.new_session",
+                        opener=opener,
+                        catalog_summary=catalog_summary,
                     )
                 else:
-                    reply = "হ্যাঁ বলুন, আর কিছু খুঁজছেন? 😊"
+                    reply = msg.get("greeting.followup")
 
             elif intent_result["intent"] == "identity_probe":
-                reply = intent_result.get("cached_reply") or "আমরা সবসময় আপনার সেবায় আছি! 😊 আজ কী খুঁজছেন বলুন, সাহায্য করি!"
+                reply = intent_result.get("cached_reply") or msg.get("identity.fallback")
 
             elif intent_result["intent"] == "business_info":
                 reply = await _answer_business_info_query(page, text)
 
             elif intent_result["intent"] == "catalog_overview":
                 catalog_summary = _get_catalog_summary(db, page.id)
-                reply = f"{catalog_summary}\n\nকোনটা সম্পর্কে আরও জানতে চান?"
+                reply = catalog_summary + msg.get("catalog.overview_suffix")
 
             elif intent_result["intent"] == "complaint":
-                reply = (
-                    intent_result.get("cached_reply")
-                    or "দুঃখিত! 🙏 আপনার অসুবিধার জন্য আমরা সত্যিই দুঃখিত।\n"
-                    "আমরা আরও ভালো সেবা দেওয়ার চেষ্টা করব। কোনো প্রশ্ন বা সমস্যা থাকলে বলুন — সাহায্য করতে পারলে খুশি হব। 😊"
-                )
+                reply = intent_result.get("cached_reply") or msg.get("complaint.fallback")
 
             elif intent_result["intent"] == "order_status_inquiry":
-                # C1: no more session-based "recent order" shortcut. Every
-                # status question funnels through the 11-digit lookup so the
-                # customer explicitly identifies which order they mean.
-                reply = (
-                    "অর্ডার স্ট্যাটাস দেখতে আপনার ১১-সংখ্যার অর্ডার আইডি "
-                    "অথবা অর্ডারের সময় ব্যবহৃত ফোন নম্বর পাঠান। 😊"
-                )
+                reply = msg.get("order.status_prompt")
 
             elif intent_result["intent"] == "show_previous":
                 _sp_row = conversation_session_repo.get_for_psid(db, sender_psid, page.id)
                 _sp_results = _session_last_products(_sp_row)
                 if not _sp_results:
-                    reply = "আগে কোনো পণ্য দেখানো হয়নি। কী খুঁজছেন বলুন! 😊"
+                    reply = msg.get("product.no_previous")
                 elif len(_sp_results) == 1:
-                    reply = _build_product_reply(_sp_results[0], "আগে দেখানো পণ্য 🔁")
+                    reply = _build_product_reply(_sp_results[0], msg.get("product.previous_single_header"))
                 else:
                     names = "\n".join(
                         f"- {p['product_name']} ({_price_line(p)})" + (f"\n  🔗 {p['post_link']}" if p.get("post_link") else "")
                         for p in _sp_results
                     )
-                    reply = f"আগে দেখানো পণ্যগুলো 🔁\n{names}"
+                    reply = msg.get("product.previous_list", names=names)
 
             elif intent_result["intent"] == "unrecognized":
                 catalog_summary = _get_catalog_summary(db, page.id)
-                reply = f"আমি ঠিক বুঝতে পারলাম না। 😊\n\n{catalog_summary}\n\nকী খুঁজছেন বলুন!"
+                reply = msg.get("product.unrecognized", catalog_summary=catalog_summary)
 
             elif intent_result["intent"] == "checkout_intent":
                 # checkout_intent (e.g. "checkout korbo") → same as "Place Order".
                 _pending = orders_repo.find_recent_by_psid(db, page.id, sender_psid)
                 _pending_reminder = ""
                 if _pending is not None and _pending.status == OrderStatus.AWAITING_ADMIN_REVIEW:
-                    _pending_reminder = (
-                        "⚠️ আপনার আগের একটি অর্ডার যাচাইয়ের অপেক্ষায়:\n"
-                        + _format_order_status_reply(_pending)
-                        + "\n\n---\n\n"
+                    _pending_reminder = msg.get(
+                        "order.pending_reminder_prefix",
+                        status=_format_order_status_reply(_pending),
                     )
                 biz = _load_business_settings(db, page_id)
                 cod_on = bool(biz.get("cod_enabled"))
@@ -1542,17 +1441,13 @@ async def process_messaging_event(event: dict, page_id: str):
                     return
 
                 if not methods:
-                    reply = _pending_reminder + (
-                        "ধন্যবাদ আগ্রহের জন্য! 🙏\n"
-                        "এই মুহূর্তে অর্ডার নেওয়ার ব্যবস্থা প্রস্তুত নেই। "
-                        "দয়া করে পেজে সরাসরি মেসেজ করুন।"
-                    )
+                    reply = _pending_reminder + msg.get("order.no_methods")
                 else:
                     method_lines = "\n".join(
                         f"• {(m.get('method') or '').capitalize() or 'Method'}: {m.get('number') or 'নম্বর নেই'}"
                         for m in methods if isinstance(m, dict)
                     )
-                    summary_lines: list[str] = ["🛒 আপনার কার্ট"]
+                    summary_lines: list[str] = [msg.get("cart.header")]
                     product_total = Decimal("0")
                     for _ci in _checkout_cart:
                         _ci_price = Decimal(str(_ci.get("discount_price") or _ci.get("price") or 0))
@@ -1565,7 +1460,7 @@ async def process_messaging_event(event: dict, page_id: str):
                         summary_lines.append(_ci_line)
                     summary_lines.append("")
                     _delivery_label = (
-                        f"৳{format_currency(delivery_charge)} (এলাকাভেদে পরিবর্তন হতে পারে)"
+                        msg.get("order.delivery_charge_area_variable", amount=format_currency(delivery_charge))
                         if _has_area_overrides else f"৳{format_currency(delivery_charge)}"
                     )
                     _delivery_zones_text = ""
@@ -1576,25 +1471,27 @@ async def process_messaging_event(event: dict, page_id: str):
                             for ov in _overrides if isinstance(ov, dict)
                         )
                         if _zone_lines:
-                            _delivery_zones_text = f"\n📍 ডেলিভারি চার্জ (এলাকাভেদে):\n{_zone_lines}\n"
+                            _delivery_zones_text = msg.get("order.delivery_zones_block", lines=_zone_lines)
                     if cod_on:
-                        payable_line = (
-                            f"💵 আগাম পরিশোধযোগ্য (ডেলিভারি চার্জ): {_delivery_label}\n"
-                            f"বাকিটা ({format_currency(product_total)} টাকা) পণ্য হাতে পেয়ে পরিশোধ করবেন।"
+                        payable_line = msg.get(
+                            "order.payable_cod",
+                            delivery_label=_delivery_label,
+                            product_total=format_currency(product_total),
                         )
                     else:
                         advance_amount = product_total + delivery_charge
-                        payable_line = (
-                            f"💵 আগাম পরিশোধযোগ্য মোট: ৳{format_currency(advance_amount)}\n"
-                            f"(পণ্য ৳{format_currency(product_total)} + ডেলিভারি {_delivery_label})\n"
-                            f"এই পেজে ক্যাশ-অন-ডেলিভারি চালু নেই — সম্পূর্ণ টাকা আগাম পাঠাতে হবে।"
+                        payable_line = msg.get(
+                            "order.payable_no_cod",
+                            advance_amount=format_currency(advance_amount),
+                            product_total=format_currency(product_total),
+                            delivery_label=_delivery_label,
                         )
                     _form_header, _form_body = _payment_form_lines(db, page.id, sender_psid)
                     reply = (
                         _pending_reminder
                         + (("\n".join(summary_lines) + "\n") if summary_lines else "")
                         + f"{payable_line}{_delivery_zones_text}\n\n"
-                        + "নিচের যেকোনো একটি নম্বরে পাঠান:\n"
+                        + msg.get("order.methods_intro") + "\n"
                         + f"{method_lines}\n\n"
                         + f"{_form_header}\n\n"
                         + _form_body
@@ -1616,9 +1513,10 @@ async def process_messaging_event(event: dict, page_id: str):
                 if _wl_hit is not None:
                     convo_log.set_path("intent:product_search:wishlist_hit")
                     _wl_qty = _wl_hit.get("qty", 1)
-                    reply = (
-                        f"এই পণ্যটি ইতিমধ্যে আপনার কার্টে আছে (×{_wl_qty})। 🛒"
-                        + _hint_after_cart_update(_wl_hit["product_name"])
+                    reply = msg.get(
+                        "cart.already_in_cart_short",
+                        qty=_wl_qty,
+                        hint=_hint_after_cart_update(_wl_hit["product_name"]),
                     )
                     print(f"[REPLY] to={sender_psid} query={text!r} intent=product_search:wishlist_hit product={_wl_hit['product_name']!r}", flush=True)
                     await send_text_message(sender_psid, reply, page_id, access_token)
@@ -1671,14 +1569,14 @@ async def process_messaging_event(event: dict, page_id: str):
                         f"- {p['product_name']} ({_price_line(p)})" + (f"\n  🔗 {p['post_link']}" if p.get("post_link") else "")
                         for p in _display
                     )
-                    _more_note = "\n\n📦 আমাদের পেজে এরকম আরও পণ্য পাওয়া যাবে।" if _has_more else ""
+                    _more_note = msg.get("product.more_available_note") if _has_more else ""
                     if _used_top_selling:
-                        _header = "🔥 বেশি বিক্রি হচ্ছে এই ৫টি:"
+                        _header = msg.get("header.top_selling_five")
                     elif has_budget:
                         bl = _budget_label()
-                        _header = f"হ্যাঁ, {bl} আমাদের কাছে আছে! 😊 সাশ্রয়ী দামে:"
+                        _header = msg.get("header.budget_available_cheap", label=bl)
                     else:
-                        _header = "হ্যাঁ, আমাদের কাছে আছে! 😊 সাশ্রয়ী দামে:"
+                        _header = msg.get("header.available_cheap")
                     reply = f"{_header}\n{names}{_more_note}" + _hint_choose(_display[0]["product_name"])
                     intent.set_last_search_results(db, sender_psid, page.id, _display)
 
@@ -1686,15 +1584,15 @@ async def process_messaging_event(event: dict, page_id: str):
                     p = result["results"][0]
                     if has_budget:
                         bl = _budget_label()
-                        header = f"{bl} পাওয়া গেছে ✅"
+                        header = msg.get("header.budget_found", label=bl)
                     else:
-                        header = "হ্যাঁ! আমরা এটি পেয়েছি ✅"
+                        header = msg.get("header.found_yes")
                     reply = _build_product_reply(p, header) + _hint_add_single(p["product_name"])
                     intent.set_last_search_results(db, sender_psid, page.id, result["results"])
 
                 elif result["tier"] == "similar":
                     p = result["results"][0]
-                    header = "এটা কি খুঁজছেন? 🔍"
+                    header = msg.get("header.did_you_mean")
                     reply = _build_product_reply(p, header) + _hint_add_single(p["product_name"])
                     intent.set_last_search_results(db, sender_psid, page.id, result["results"])
 
@@ -1712,7 +1610,7 @@ async def process_messaging_event(event: dict, page_id: str):
                                 + (" 🎉" if p.discount_price else "")
                                 for p in _cheap
                             )
-                            reply = f"{bl} আমাদের কাছে এগুলো পাওয়া যাচ্ছে:\n{_cheap_lines}" + _hint_choose(_cheap[0].product_name)
+                            reply = msg.get("product.budget_dump", label=bl, lines=_cheap_lines) + _hint_choose(_cheap[0].product_name)
                             _cheap_dicts = [
                                 {"id": str(p.id), "product_name": p.product_name,
                                  "price": float(p.price),
@@ -1729,9 +1627,12 @@ async def process_messaging_event(event: dict, page_id: str):
                             if _any_cheap:
                                 _p = _any_cheap[0]
                                 _ep = _p.discount_price or _p.price
-                                reply = f"দুঃখিত, {bl} কোনো পণ্য নেই। আমাদের সবচেয়ে সাশ্রয়ী পণ্য: {_p.product_name} — ৳{format_currency(_ep)}। বাজেট একটু বাড়ালে হয়তো হবে? 😊"
+                                reply = msg.get(
+                                    "product.budget_none_with_alt",
+                                    label=bl, name=_p.product_name, price=format_currency(_ep),
+                                )
                             else:
-                                reply = "এই মুহূর্তে কোনো পণ্য পাওয়া যাচ্ছে না। 😊"
+                                reply = msg.get("product.none_available")
                             convo_log.set_path(f"intent:product_search:tier=none:budget_none")
                     else:
                         # Named-product miss — check if product exists outside budget first
@@ -1748,7 +1649,7 @@ async def process_messaging_event(event: dict, page_id: str):
                                 f"- {p['product_name']} ({_price_line(p)})"
                                 for p in budget_fallback_result["results"]
                             )
-                            reply = f"দুঃখিত, {bl} কোনো পণ্য পাওয়া যাচ্ছে না। তবে আমাদের কাছে আছে:\n{out_names}\n\nবাজেট একটু বাড়ালে হয়তো হবে? 😊"
+                            reply = msg.get("product.budget_exceeded", label=bl, lines=out_names)
                             intent.set_last_search_results(db, sender_psid, page.id, budget_fallback_result["results"])
                             convo_log.set_path(f"intent:product_search:tier=none:budget_exceeded")
                         else:
@@ -1763,18 +1664,11 @@ async def process_messaging_event(event: dict, page_id: str):
                                 lines = "\n".join(
                                     f"- {p.product_name} (৳{format_currency(p.discount_price if p.discount_price else p.price)})" + (" 🎉" if p.discount_price else "") for p in category_items
                                 )
-                                reply = (
-                                    f"ঠিক এই পণ্যটি আমাদের কাছে নেই, তবে {target_category} ক্যাটাগরিতে আমাদের কাছে আছে:\n"
-                                    f"{lines}\n\nএর মধ্যে কিছু আপনার কাজে আসবে?"
-                                )
+                                reply = msg.get("product.category_upsell", category=target_category, lines=lines)
                                 convo_log.set_path(f"intent:product_search:tier=none:cat_upsell={target_category}")
                             else:
                                 catalog_summary = _get_catalog_summary(db, page.id)
-                                reply = (
-                                    f"এই মুহূর্তে এই পণ্যটি আমাদের কাছে নেই, তবে দুঃখিত হবেন না! 😊\n\n"
-                                    f"{catalog_summary}\n\n"
-                                    f"এর মধ্যে থেকে কিছু খুঁজছেন কি, বলুন সাহায্য করি!"
-                                )
+                                reply = msg.get("product.not_found_catalog", catalog_summary=catalog_summary)
 
             print(f"[REPLY] to={sender_psid} query={text!r} intent={intent_result['intent']} reply={reply!r}", flush=True)
             await send_text_message(sender_psid, reply, page_id, access_token)
@@ -1790,7 +1684,7 @@ async def process_messaging_event(event: dict, page_id: str):
             try:
                 await send_text_message(
                     sender_psid,
-                    "দুঃখিত! 🙏 একটু সমস্যা হয়েছে। আবার চেষ্টা করুন।",
+                    msg.get("error.generic"),
                     page_id, _err_access_token,
                 )
             except Exception:
