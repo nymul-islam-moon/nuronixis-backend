@@ -1,5 +1,5 @@
 import uuid
-from sqlalchemy import Column, Integer, Boolean, String, DateTime, ForeignKey, Text, Numeric, UniqueConstraint, Enum as SAEnum
+from sqlalchemy import Column, Integer, Boolean, String, DateTime, ForeignKey, Text, Numeric, UniqueConstraint, Enum as SAEnum, Index, text as sa_text
 from sqlalchemy.dialects.postgresql import UUID, JSONB, ARRAY
 from sqlalchemy.orm import relationship
 from datetime import datetime
@@ -258,6 +258,29 @@ class Product(Base):
     __tablename__ = "products"
     __table_args__ = (
         UniqueConstraint("page_id", "product_name", name="uq_products_page_product_name"),
+        # Phase 2 — attribute-filter cascade layer. GIN indexes over the
+        # per-attribute JSONB arrays enable sub-10ms ?| / ?& lookups
+        # (find_by_attributes in product_search_repo).
+        Index(
+            "ix_products_attr_taste",
+            sa_text("(enriched_metadata->'attributes'->'taste_descriptors')"),
+            postgresql_using="gin",
+        ),
+        Index(
+            "ix_products_attr_dietary",
+            sa_text("(enriched_metadata->'attributes'->'dietary_tags')"),
+            postgresql_using="gin",
+        ),
+        Index(
+            "ix_products_attr_cuisine",
+            sa_text("(enriched_metadata->'attributes'->'cuisine')"),
+            postgresql_using="gin",
+        ),
+        Index(
+            "ix_products_attr_meal",
+            sa_text("(enriched_metadata->'attributes'->'meal_context')"),
+            postgresql_using="gin",
+        ),
     )
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)

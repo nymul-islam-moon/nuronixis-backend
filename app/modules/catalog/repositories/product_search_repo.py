@@ -76,6 +76,90 @@ def find_by_type_synonyms(
     )
 
 
+def find_by_attributes(
+    db,
+    page_id,
+    attributes: dict,
+    category: str | None,
+    min_price,
+    max_price,
+    limit: int,
+) -> list[models.Product]:
+    """Phase 2 — attribute-filter layer. Match products whose structured
+    enriched_metadata.attributes overlaps the requested attribute set.
+
+    `attributes` shape (all fields optional; empty/missing = no filter):
+      {
+        "taste":       ["spicy", ...],           # ANY-overlap with taste_descriptors
+        "dietary":     ["vegan", ...],           # ALL-of-the-listed match dietary_tags
+        "cuisine":     ["asian", ...],           # ANY-overlap
+        "meal":        ["snack", ...],           # ANY-overlap
+        "spice_min":   int | None,
+        "spice_max":   int | None,
+        "sweet_min":   int | None,
+        "sweet_max":   int | None,
+      }
+
+    Dietary is ALL-of (customer says "vegan gluten-free" → both must hold).
+    Everything else is ANY-of (customer says "asian mexican" → either qualifies).
+    Returns [] when `attributes` has no active filter — caller falls through to
+    the next cascade layer.
+    """
+    has_any = any(
+        attributes.get(k)
+        for k in ("taste", "dietary", "cuisine", "meal",
+                  "spice_min", "spice_max", "sweet_min", "sweet_max")
+    )
+    if not has_any:
+        return []
+
+    q = _apply_price_filter(_base_query(db, page_id, category), min_price, max_price)
+    attrs_path = models.Product.enriched_metadata['attributes']
+
+    if attributes.get("taste"):
+        q = q.filter(
+            sa_text("enriched_metadata->'attributes'->'taste_descriptors' ?| :taste")
+            .bindparams(taste=list(attributes["taste"]))
+        )
+    if attributes.get("dietary"):
+        q = q.filter(
+            sa_text("enriched_metadata->'attributes'->'dietary_tags' ?& :dietary")
+            .bindparams(dietary=list(attributes["dietary"]))
+        )
+    if attributes.get("cuisine"):
+        q = q.filter(
+            sa_text("enriched_metadata->'attributes'->'cuisine' ?| :cuisine")
+            .bindparams(cuisine=list(attributes["cuisine"]))
+        )
+    if attributes.get("meal"):
+        q = q.filter(
+            sa_text("enriched_metadata->'attributes'->'meal_context' ?| :meal")
+            .bindparams(meal=list(attributes["meal"]))
+        )
+    if attributes.get("spice_min") is not None:
+        q = q.filter(
+            sa_text("(enriched_metadata->'attributes'->>'spice_level')::int >= :sn")
+            .bindparams(sn=int(attributes["spice_min"]))
+        )
+    if attributes.get("spice_max") is not None:
+        q = q.filter(
+            sa_text("(enriched_metadata->'attributes'->>'spice_level')::int <= :sx")
+            .bindparams(sx=int(attributes["spice_max"]))
+        )
+    if attributes.get("sweet_min") is not None:
+        q = q.filter(
+            sa_text("(enriched_metadata->'attributes'->>'sweetness_level')::int >= :wn")
+            .bindparams(wn=int(attributes["sweet_min"]))
+        )
+    if attributes.get("sweet_max") is not None:
+        q = q.filter(
+            sa_text("(enriched_metadata->'attributes'->>'sweetness_level')::int <= :wx")
+            .bindparams(wx=int(attributes["sweet_max"]))
+        )
+
+    return q.limit(limit * 3).all()
+
+
 def find_exact(
     db,
     page_id,
