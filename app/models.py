@@ -258,27 +258,14 @@ class Product(Base):
     __tablename__ = "products"
     __table_args__ = (
         UniqueConstraint("page_id", "product_name", name="uq_products_page_product_name"),
-        # Phase 2 — attribute-filter cascade layer. GIN indexes over the
-        # per-attribute JSONB arrays enable sub-10ms ?| / ?& lookups
-        # (find_by_attributes in product_search_repo).
+        # Phase 4 (multi-vertical) — one generic GIN index over the entire
+        # enriched_metadata.attributes JSONB. Supports the ?| / ?& / @> /
+        # ->> operators used by find_by_attributes across ALL vertical schemas
+        # (grocery, electronics, medicine, clothing, etc.). Replaces the four
+        # per-key grocery-specific indexes that only worked for one vertical.
         Index(
-            "ix_products_attr_taste",
-            sa_text("(enriched_metadata->'attributes'->'taste_descriptors')"),
-            postgresql_using="gin",
-        ),
-        Index(
-            "ix_products_attr_dietary",
-            sa_text("(enriched_metadata->'attributes'->'dietary_tags')"),
-            postgresql_using="gin",
-        ),
-        Index(
-            "ix_products_attr_cuisine",
-            sa_text("(enriched_metadata->'attributes'->'cuisine')"),
-            postgresql_using="gin",
-        ),
-        Index(
-            "ix_products_attr_meal",
-            sa_text("(enriched_metadata->'attributes'->'meal_context')"),
+            "ix_products_attributes_gin",
+            sa_text("(enriched_metadata->'attributes')"),
             postgresql_using="gin",
         ),
     )

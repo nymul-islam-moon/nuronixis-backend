@@ -84,80 +84,113 @@ def find_by_attributes(
     min_price,
     max_price,
     limit: int,
+    vertical_hint: str | None = None,
 ) -> list[models.Product]:
-    """Phase 2 — attribute-filter layer. Match products whose structured
-    enriched_metadata.attributes overlaps the requested attribute set.
+    """Phase 4 — schema-driven attribute filter layer.
 
-    `attributes` shape (all fields optional; empty/missing = no filter):
-      {
-        "taste":       ["spicy", ...],           # ANY-overlap with taste_descriptors
-        "dietary":     ["vegan", ...],           # ALL-of-the-listed match dietary_tags
-        "cuisine":     ["asian", ...],           # ANY-overlap
-        "meal":        ["snack", ...],           # ANY-overlap
-        "spice_min":   int | None,
-        "spice_max":   int | None,
-        "sweet_min":   int | None,
-        "sweet_max":   int | None,
-      }
+    Iterates the caller's `attributes` dict; for each key, looks up the schema
+    definition (from attribute_schemas.SchemaRegistry) to pick the SQL operator
+    (?| for array_any, ?& for array_all, ->>= for exact, integer range for
+    range_int, ->> 'true'/'false' for bool). Works for ANY vertical the
+    analyzer produced — grocery, electronics, medicine, clothing, etc.
 
-    Dietary is ALL-of (customer says "vegan gluten-free" → both must hold).
-    Everything else is ANY-of (customer says "asian mexican" → either qualifies).
-    Returns [] when `attributes` has no active filter — caller falls through to
-    the next cascade layer.
-    """
-    has_any = any(
-        attributes.get(k)
-        for k in ("taste", "dietary", "cuisine", "meal",
-                  "spice_min", "spice_max", "sweet_min", "sweet_max")
-    )
-    if not has_any:
-        return []
+    Range attributes expose two request keys: `<attr>_min` and `<attr>_max`
+    (e.g. spice_level_min / spice_level_max). Both, either, or neither may be
+    set.
+
+    When `vertical_hint` is supplied, results are soft-boosted so same-vertical
+    products sort first without hard-excluding cross-vertical matches. When
+    None, no vertical filtering — every product on the page competes equally.
+
+    Returns [] when the request has no schema-known attribute keys."""
+    from app.modules.catalog.services.attribute_schemas import schemas as _schemas
+
+    # Resolve which schema to consult per key. When vertical_hint is set, only
+    # that vertical's schema is consulted (deterministic). Without a hint, walk
+    # every known vertical looking for the key — first match wins (analyzer
+    # rarely omits vertical_hint, and this is a defensive path).
+    def _lookup_spec(key: str) -> dict | None:
+        if vertical_hint:
+            return _schemas.get(vertical_hint).get(key)
+        for v in _schemas.known_verticals():
+            spec = _schemas.get(v).get(key)
+            if spec:
+                return spec
+        return None
+
+    # Split range_int compound keys ("spice_level_min", "spice_level_max") into
+    # (base_key, side). Non-compound keys pass through unchanged.
+    def _split_range_key(key: str) -> tuple[str, str | None]:
+        if key.endswith("_min"):
+            base = key[:-4]
+            spec = _lookup_spec(base)
+            if spec and spec.get("type") == "range_int":
+                return base, "min"
+        if key.endswith("_max"):
+            base = key[:-4]
+            spec = _lookup_spec(base)
+            if spec and spec.get("type") == "range_int":
+                return base, "max"
+        return key, None
 
     q = _apply_price_filter(_base_query(db, page_id, category), min_price, max_price)
-    attrs_path = models.Product.enriched_metadata['attributes']
+    applied = 0
 
-    if attributes.get("taste"):
-        q = q.filter(
-            sa_text("enriched_metadata->'attributes'->'taste_descriptors' ?| :taste")
-            .bindparams(taste=list(attributes["taste"]))
-        )
-    if attributes.get("dietary"):
-        q = q.filter(
-            sa_text("enriched_metadata->'attributes'->'dietary_tags' ?& :dietary")
-            .bindparams(dietary=list(attributes["dietary"]))
-        )
-    if attributes.get("cuisine"):
-        q = q.filter(
-            sa_text("enriched_metadata->'attributes'->'cuisine' ?| :cuisine")
-            .bindparams(cuisine=list(attributes["cuisine"]))
-        )
-    if attributes.get("meal"):
-        q = q.filter(
-            sa_text("enriched_metadata->'attributes'->'meal_context' ?| :meal")
-            .bindparams(meal=list(attributes["meal"]))
-        )
-    if attributes.get("spice_min") is not None:
-        q = q.filter(
-            sa_text("(enriched_metadata->'attributes'->>'spice_level')::int >= :sn")
-            .bindparams(sn=int(attributes["spice_min"]))
-        )
-    if attributes.get("spice_max") is not None:
-        q = q.filter(
-            sa_text("(enriched_metadata->'attributes'->>'spice_level')::int <= :sx")
-            .bindparams(sx=int(attributes["spice_max"]))
-        )
-    if attributes.get("sweet_min") is not None:
-        q = q.filter(
-            sa_text("(enriched_metadata->'attributes'->>'sweetness_level')::int >= :wn")
-            .bindparams(wn=int(attributes["sweet_min"]))
-        )
-    if attributes.get("sweet_max") is not None:
-        q = q.filter(
-            sa_text("(enriched_metadata->'attributes'->>'sweetness_level')::int <= :wx")
-            .bindparams(wx=int(attributes["sweet_max"]))
-        )
+    for raw_key, raw_val in (attributes or {}).items():
+        if raw_val in (None, "", [], {}):
+            continue
+        base_key, side = _split_range_key(raw_key)
+        spec = _lookup_spec(base_key)
+        if not spec:
+            continue
 
-    return q.limit(limit * 3).all()
+        t = spec.get("type")
+        path = f"enriched_metadata->'attributes'->'{base_key}'"
+
+        if t == "array_any" and isinstance(raw_val, list):
+            q = q.filter(sa_text(f"{path} ?| :v").bindparams(v=list(raw_val)))
+            applied += 1
+        elif t == "array_all" and isinstance(raw_val, list):
+            q = q.filter(sa_text(f"{path} ?& :v").bindparams(v=list(raw_val)))
+            applied += 1
+        elif t == "exact":
+            val = raw_val[0] if isinstance(raw_val, list) and raw_val else raw_val
+            q = q.filter(sa_text(
+                f"enriched_metadata->'attributes'->>'{base_key}' = :v"
+            ).bindparams(v=str(val).lower()))
+            applied += 1
+        elif t == "range_int":
+            try:
+                ival = int(raw_val)
+            except (TypeError, ValueError):
+                continue
+            cmp = ">=" if side == "min" else ("<=" if side == "max" else "=")
+            q = q.filter(sa_text(
+                f"(enriched_metadata->'attributes'->>'{base_key}')::int {cmp} :v"
+            ).bindparams(v=ival))
+            applied += 1
+        elif t == "bool":
+            wanted = "true" if bool(raw_val) else "false"
+            q = q.filter(sa_text(
+                f"enriched_metadata->'attributes'->>'{base_key}' = :v"
+            ).bindparams(v=wanted))
+            applied += 1
+
+    if applied == 0:
+        return []
+
+    # Soft same-vertical boost — ORDER BY (resolved_vertical = hint) DESC so
+    # matches inside the hinted vertical sort first, without hard-excluding
+    # others. Followed by sold_count DESC as a tiebreaker.
+    order_clauses = []
+    if vertical_hint:
+        order_clauses.append(
+            sa_text("CASE WHEN resolved_vertical = :vh THEN 1 ELSE 0 END DESC")
+            .bindparams(vh=vertical_hint)
+        )
+    order_clauses.append(models.Product.sold_count.desc())
+
+    return q.order_by(*order_clauses).limit(limit * 3).all()
 
 
 def find_exact(
