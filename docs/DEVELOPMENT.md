@@ -178,6 +178,83 @@ See `CLAUDE.md` at the repo root for the full rule.
 
 ---
 
-## 8. When conventions evolve
+## 8. Bot search pipeline (query understanding + cascade)
+
+Two coordinated pieces do the customer-message → product-list work.
+
+### 8.1 Query analyzer — `app/modules/bot/services/query_analyzer.py`
+
+Single structured-JSON LLM call. Runs BEFORE the follow-up matcher + intent
+classifier. Skip conditions in `_should_analyze`: no session, no prior context,
+or ≥8 tokens (long messages are self-contained enough for the existing pipeline).
+
+Output schema:
+```json
+{
+  "action": "search" | "reply" | "order_status_prompt",
+  "query":  "<english search text>",
+  "attributes": {
+    "taste":     ["spicy", "sweet", ...],
+    "dietary":   ["vegan", "gluten-free", ...],
+    "cuisine":   ["asian", "bengali", ...],
+    "meal":      ["snack", "breakfast", ...],
+    "spice_min": int | null,  "spice_max": int | null,
+    "sweet_min": int | null,  "sweet_max": int | null
+  },
+  "min_price": float | null,
+  "max_price": float | null,
+  "confidence": "high" | "low"
+}
+```
+
+**Rules:**
+- **Only `greeting` short-circuits with a canned reply.** All other intents
+  fall through to the cascade — including `small_talk` and `unrelated`. LLMs
+  mislabel legit product queries; dismissing a real customer is a worse UX
+  than an extra intent-classifier LLM call.
+- Attribute values MUST come from the fixed vocabularies in the analyzer's
+  system prompt. New values are meaningless — no downstream code knows them.
+- Confidence `low` → passthrough with raw text.
+- Any LLM/JSON error → passthrough with raw text. The analyzer never breaks
+  the reply.
+
+### 8.2 Search cascade — `app/modules/catalog/services/search/cascade.py`
+
+Order:
+1. **Layer 1 EXACT** — exact `product_name` match.
+2. **Layer 1.2 ATTRIBUTE FILTER** — JSONB filter on `enriched_metadata.attributes`.
+   Only runs when the analyzer supplied non-empty `attributes`. This is what
+   turns `"do you have anything spicy"` into hits across Sriracha / Kimchi /
+   Chili Sauce, not just products literally named "Spicy X".
+3. **Layer 1.5 KEYWORD CONTAINS** — ILIKE on `product_name` + `category` +
+   `semantic_text` (which now includes flattened attribute descriptors, so
+   "spicy" also hits via keyword).
+4. **Layer 2 FUZZY (pg_trgm)** — typo-tolerant word_similarity.
+5. **Layer 2.5 FULLTEXT** — ts_vector on semantic_text.
+6. **Layer 2.7 TYPE SYNONYM** — GIN overlap on `product_type_synonyms`.
+7. **Layer 3 ADAPTIVE VECTOR** — multi-vector semantic search on
+   `vec_identity` / `vec_semantic` / `vec_full`.
+8. Catalog / category fallbacks.
+
+Budget-active or attribute-active queries force `tier=choose` when ≥2
+candidates match — collapsing to `tier=found` hides options the customer
+explicitly asked to compare.
+
+### 8.3 Adding a new product attribute vocabulary
+
+Two coordinated changes:
+1. In `product_upload_enrichment.py`: extend the fixed vocabulary in the
+   enrichment prompt so the LLM knows to produce it.
+2. In `query_analyzer.py`: extend the same vocabulary in the analyzer prompt.
+3. In `product_search_repo.find_by_attributes`: add a filter branch that
+   applies the new key.
+4. In `models.Product.__table_args__`: add a GIN index on the JSONB path.
+
+The vocabularies in the two prompts MUST match exactly — the analyzer only
+extracts what enrichment knows how to produce.
+
+---
+
+## 9. When conventions evolve
 
 If you introduce a new pattern (a new config JSON, a new subpackage layout, a new naming rule), update this file in the same commit. This file is the single source of truth for "where does X go?" — a rule not written here doesn't exist for the next developer.
