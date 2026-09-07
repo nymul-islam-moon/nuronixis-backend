@@ -626,11 +626,17 @@ async def process_messaging_event(event: dict, page_id: str):
                         if _existing_in_cart:
                             _existing_in_cart["qty"] = _wq_qty
                         else:
+                            # cascade._serialize returns raw Decimal for price
+                            # fields; JSONB serialization on _save_cart fails
+                            # unless we coerce to float here (same pattern as
+                            # intent.set_last_search_results).
+                            _wq_price = _wq_found.get("price")
+                            _wq_disc = _wq_found.get("discount_price")
                             _wq_cart.append({
                                 "id": _wq_found.get("id"),
                                 "product_name": _wq_found.get("product_name"),
-                                "price": _wq_found.get("price"),
-                                "discount_price": _wq_found.get("discount_price"),
+                                "price": float(_wq_price) if _wq_price is not None else None,
+                                "discount_price": float(_wq_disc) if _wq_disc is not None else None,
                                 "qty": _wq_qty,
                                 "post_link": _wq_found.get("post_link"),
                                 "category": _wq_found.get("category"),

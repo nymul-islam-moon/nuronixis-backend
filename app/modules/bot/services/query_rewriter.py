@@ -140,10 +140,19 @@ def _should_rewrite(session, text: str) -> bool:
         # Bare purchase intent without a product name — e.g. "ami nibo",
         # "i want to buy". Rewrite to resolve the target from session.
         return True
-    # Very short queries are usually refinements ("ছোট size?", "লাল টা"), so
-    # attempt to rewrite them even without an explicit follow-up word.
+    # Very short queries are OFTEN refinements ("ছোট size?", "500g", "লাল টা")
+    # but can also be standalone product searches ("apple", "milk", "rice").
+    # Rewriting the latter with prior product context in the prompt causes the
+    # LLM to hallucinate the standalone noun into the previous product's name
+    # (see conversations.jsonl 2026-09-07: "apple" → cooking-oil card).
+    #
+    # Heuristic: only fire the catchall when the short message contains a digit
+    # (size/qty refinement) OR any Bangla character (needs translation, and
+    # Bangla short-forms are usually context-dependent). Pure-English short
+    # words go straight to search where cascade can find them fairly.
     if len(tokens) <= 3:
-        return True
+        if any(ch.isdigit() for ch in text) or re.search(r"[ঀ-৿]", text or ""):
+            return True
     return False
 
 
