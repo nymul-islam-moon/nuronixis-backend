@@ -228,6 +228,7 @@ async def search_products(
     min_price: float | None = None,
     max_price: float | None = None,
     attributes: dict | None = None,
+    vertical_hint: str | None = None,
 ) -> dict:
     """Public entry — thin wrapper around _run_cascade that owns caching + metrics.
 
@@ -235,9 +236,15 @@ async def search_products(
     search now produces one `product_search_decision` row for admin analytics
     (Q3) without touching the individual layer resolvers.
 
-    `attributes` (Phase 2) is a dict of structured filters extracted upstream
-    by the query analyzer — taste, dietary, cuisine, meal, spice/sweet ranges.
-    When present, the attribute-filter layer runs before vector search.
+    `attributes` is a schema-typed dict of structured filters extracted upstream
+    by the query analyzer (taste, dietary, cuisine, meal, spice/sweet ranges,
+    device_type, brand, symptom_category, etc. — vocabulary depends on the
+    page's business_types). The attribute-filter layer runs before vector search.
+
+    `vertical_hint` names the business_type the analyzer inferred for this
+    query (e.g., "electronics" when the customer asks "any gaming laptops?").
+    Used as a SOFT boost in ranking — same-vertical products win ties. Never a
+    hard exclusion so cross-vertical matches in mixed stores still surface.
     """
     context: dict = {}
 
@@ -245,7 +252,7 @@ async def search_products(
     cache_key = None
     if settings.SEARCH_RESULT_CACHE_ENABLED:
         from app.modules.catalog.services.search import search_cache
-        cache_key = search_cache.build_key(query, category, min_price, max_price, attributes)
+        cache_key = search_cache.build_key(query, category, min_price, max_price, attributes, vertical_hint)
         cached = search_cache.get(str(page_id), cache_key)
         if cached is not None:
             context["cache_hit"] = True
@@ -255,6 +262,7 @@ async def search_products(
     result = await _run_cascade(
         db, page_id, query, category, limit, min_price, max_price, context,
         attributes=attributes,
+        vertical_hint=vertical_hint,
     )
 
     if settings.SEARCH_RESULT_CACHE_ENABLED and cache_key is not None and result.get("tier") != "none":
@@ -305,6 +313,7 @@ async def _run_cascade(
     context: dict,
     *,
     attributes: dict | None = None,
+    vertical_hint: str | None = None,   # consumed by Phase 4 ranking boost
 ) -> dict:
     budget_active = min_price is not None or max_price is not None
     attributes_active = bool(attributes) and any(

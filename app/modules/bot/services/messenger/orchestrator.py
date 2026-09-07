@@ -354,17 +354,19 @@ async def process_messaging_event(event: dict, page_id: str):
                 await send_text_message(sender_psid, reply, page_id, access_token)
                 return
             text_for_search = _routing["query"]
-            # Analyzer-extracted structured filters. Both are forwarded to the
-            # cascade calls below; when analyzer didn't run (skip conditions),
+            # Analyzer-extracted structured filters. Forwarded to the cascade
+            # calls below; when analyzer didn't run (skip conditions),
             # extract_price_constraints in the main product_search branch still
             # covers price extraction from long messages.
             _analyzer_attrs = _routing.get("attributes") or {}
             _analyzer_min = _routing.get("min_price")
             _analyzer_max = _routing.get("max_price")
-            if text_for_search != text or _analyzer_attrs or _analyzer_min or _analyzer_max:
+            _analyzer_vertical = _routing.get("vertical_hint")
+            if text_for_search != text or _analyzer_attrs or _analyzer_min or _analyzer_max or _analyzer_vertical:
                 print(
                     f"[ANALYZER] psid={sender_psid} raw={text!r} query={text_for_search!r} "
-                    f"attrs={_analyzer_attrs} price=({_analyzer_min},{_analyzer_max})",
+                    f"vertical={_analyzer_vertical} attrs={_analyzer_attrs} "
+                    f"price=({_analyzer_min},{_analyzer_max})",
                     flush=True,
                 )
 
@@ -518,11 +520,12 @@ async def process_messaging_event(event: dict, page_id: str):
                         _min_p = _price_followup["min_price"]
                         _max_p = _price_followup["max_price"]
                     _bf_attrs = _analyzer_attrs if any(_analyzer_attrs.values()) else None
-                    print(f"[BUDGET FOLLOWUP] re-searching derived_query={_last_names!r} min={_min_p} max={_max_p} attrs={_bf_attrs}", flush=True)
+                    print(f"[BUDGET FOLLOWUP] re-searching derived_query={_last_names!r} min={_min_p} max={_max_p} attrs={_bf_attrs} vertical={_analyzer_vertical}", flush=True)
                     _budget_result = await search.search_products(
                         db, page.id, _last_names, limit=5,
                         min_price=_min_p, max_price=_max_p,
                         attributes=_bf_attrs,
+                        vertical_hint=_analyzer_vertical,
                     )
                     intent.get_or_update_session(db, sender_psid, page.id, "product_search")
 
@@ -954,6 +957,7 @@ async def process_messaging_event(event: dict, page_id: str):
                         category=target_category, limit=6,
                         min_price=min_price, max_price=max_price,
                         attributes=_search_attrs,
+                        vertical_hint=_analyzer_vertical,
                     )
 
                 convo_log.set_path(
