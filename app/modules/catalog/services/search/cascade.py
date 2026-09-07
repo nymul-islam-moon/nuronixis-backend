@@ -147,9 +147,22 @@ def _score_keyword_match(product: models.Product, words: list[str]) -> float:
     return min(1.0, (name_hits * 3 + sem_hits) / (total * 3))
 
 
-def _resolve_tier(scored: list[tuple], layer: str, found_tier: str, limit: int) -> dict:
+def _resolve_tier(
+    scored: list[tuple], layer: str, found_tier: str, limit: int,
+    *, budget_active: bool = False,
+) -> dict:
     """Given (product, score) pairs already sorted best-first, decide between a
-    single clear winner (found_tier) and a disambiguation set (tier="choose")."""
+    single clear winner (found_tier) and a disambiguation set (tier="choose").
+
+    When budget_active is True (customer supplied min/max_price), any ≥2-result
+    set is rendered as "choose" — the repo has already price-filtered the pool,
+    so all remaining candidates are what the customer explicitly asked to see.
+    Collapsing to a single "found" here hides options the customer wants to
+    compare (see conversations.jsonl 2026-09-07 oil<৳200 case)."""
+    if budget_active and len(scored) >= 2:
+        results = [_serialize(p, s, layer) for p, s in scored[:limit]]
+        return {"results": results, "match_layer": layer, "tier": "choose"}
+
     top_score = scored[0][1]
     close = [(p, s) for p, s in scored if (top_score - s) <= CLOSE_SCORE_MARGIN]
 
@@ -161,7 +174,10 @@ def _resolve_tier(scored: list[tuple], layer: str, found_tier: str, limit: int) 
     return {"results": [_serialize(p, s, layer)], "match_layer": layer, "tier": found_tier}
 
 
-def _resolve_multi_vector_hits(hits: list[adaptive_search.SearchHit], limit: int) -> dict:
+def _resolve_multi_vector_hits(
+    hits: list[adaptive_search.SearchHit], limit: int,
+    *, budget_active: bool = False,
+) -> dict:
     """Multi-vector version of _resolve_tier — decides found vs similar vs choose
     from the hits' combined_score distribution.
 
@@ -170,7 +186,18 @@ def _resolve_multi_vector_hits(hits: list[adaptive_search.SearchHit], limit: int
         >= 0.65  → choose (confident but ambiguous — show options)
         >= 0.55  → similar (weak/adjacent match — hedge the response)
         <  0.55  → similar (too weak to present as a real match)
+
+    Budget override: when the customer supplied a min/max_price, any ≥2-hit
+    result is rendered as "choose". Same rationale as _resolve_tier — the
+    price filter has already narrowed the pool to what they want to compare.
     """
+    if budget_active and len(hits) >= 2:
+        return {
+            "results": [_serialize_hit(h, "adaptive") for h in hits[:limit]],
+            "match_layer": "adaptive",
+            "tier": "choose",
+        }
+
     top = hits[0].combined_score
 
     # Only offer multiple-choice disambiguation when the match is genuinely strong.
@@ -270,6 +297,7 @@ async def _run_cascade(
     max_price: float | None,
     context: dict,
 ) -> dict:
+    budget_active = min_price is not None or max_price is not None
     normalized = query.strip().lower()
     query_words = [
         w for w in normalized.split()
@@ -300,7 +328,7 @@ async def _run_cascade(
     )
     if exact_matches:
         scored = [(p, 1.0) for p in exact_matches]
-        return _resolve_tier(scored, "exact", "found", limit)
+        return _resolve_tier(scored, "exact", "found", limit, budget_active=budget_active)
 
     # ---- Layer 1.5: KEYWORD CONTAINS ----
     # Searches product_name, category, AND semantic_text so Bengali/Banglish queries
@@ -317,7 +345,7 @@ async def _run_cascade(
                 reverse=True,
             )[:limit]
             if scored[0][1] >= _KEYWORD_SEMANTIC_MIN:
-                return _resolve_tier(scored, "keyword_contains", "found", limit)
+                return _resolve_tier(scored, "keyword_contains", "found", limit, budget_active=budget_active)
             # All hits are semantic_text-only (score 0.33) — fall through to
             # type-aware layers so out-of-catalog queries (e.g. "computer" in a
             # grocery store) reach the type gate instead of returning false positives.
@@ -328,7 +356,7 @@ async def _run_cascade(
     )
     if fuzzy_matches:
         scored = [(p, float(sim)) for p, sim in fuzzy_matches]
-        return _resolve_tier(scored, "fuzzy", "found", limit)
+        return _resolve_tier(scored, "fuzzy", "found", limit, budget_active=budget_active)
 
     # ---- Layer 2.5: FULLTEXT SEARCH on semantic_text ----
     # B2 — when pre-expansion is enabled, feed plainto_tsquery the expanded
@@ -352,11 +380,11 @@ async def _run_cascade(
                 )[:limit]
                 if ft_scored[0][1] >= _KEYWORD_SEMANTIC_MIN:
                     scored = [(p, 0.75) for p, _ in ft_scored]
-                    return _resolve_tier(scored, "fulltext", "found", limit)
+                    return _resolve_tier(scored, "fulltext", "found", limit, budget_active=budget_active)
                 # semantic_text-only fulltext hits; fall through to type gate
             else:
                 scored = [(p, 0.75) for p in fulltext_matches]
-                return _resolve_tier(scored, "fulltext", "found", limit)
+                return _resolve_tier(scored, "fulltext", "found", limit, budget_active=budget_active)
     except Exception:
         db.rollback()
 
@@ -375,7 +403,7 @@ async def _run_cascade(
         )
         if type_hits:
             scored = [(p, 0.85) for p in type_hits]
-            return _resolve_tier(scored, "type_synonym", "found", limit)
+            return _resolve_tier(scored, "type_synonym", "found", limit, budget_active=budget_active)
         else:
             catalog_type_miss = True
 
@@ -446,7 +474,7 @@ async def _run_cascade(
                             "tier": "none",
                             "message": "No matching products found",
                         }
-        return _resolve_multi_vector_hits(hits, limit)
+        return _resolve_multi_vector_hits(hits, limit, budget_active=budget_active)
 
     return {
         "results": [],
