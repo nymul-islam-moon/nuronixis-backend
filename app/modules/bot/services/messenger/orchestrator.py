@@ -1,16 +1,10 @@
-from decimal import Decimal
-from datetime import datetime, timedelta
-from difflib import SequenceMatcher
-import json
-import os
 import re
 import traceback
 import uuid
+from decimal import Decimal
+from difflib import SequenceMatcher
 
-import httpx
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm.attributes import flag_modified
-from app.integrations.openai_client import get_client
 
 from app.core.database import SessionLocal
 from app import models
@@ -19,224 +13,43 @@ from app.modules.catalog.services.search import cascade as search
 from app.modules.bot.services import intent
 from app.modules.bot.services import query_rewriter
 from app.modules.bot.repositories import conversation_session_repo
-from app.core.settings import settings as app_settings
 from app.modules.customers.services import orders
-from app.modules.pages.services import llm_activation_service, page_service
+from app.modules.pages.services import page_service
 from app.modules.catalog.services import product_service
 from app.modules.catalog.repositories import product_repo
 from app.modules.catalog.services.price_extractor import extract_price_constraints
 from app.modules.bot.services import conversation_logger
-from app.constants import SubscriptionState, OrderStatus
-from app.modules.customers.repositories import customer_checkout_info_repo, orders_repo
-from app.integrations import order_lookup_cache, top_selling_cache, wishlist_cache
+from app.constants import OrderStatus
+from app.modules.customers.repositories import orders_repo
+from app.integrations import order_lookup_cache, wishlist_cache
 from app.shared import order_code as order_code_util
 from app.modules.bot.messages import msg
 
-# Any http(s) URL in the customer's message triggers the post-link lookup path.
-_URL_RE = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
-
-
-def _collect_urls(message: dict) -> list[str]:
-    """Pull every URL out of an incoming Messenger event — from the text body
-    AND from any link-preview attachments (Facebook wraps a shared URL as an
-    attachment with the link at `attachment.url` or `attachment.payload.url`).
-    Returns a de-duplicated list preserving first-seen order."""
-    seen: set[str] = set()
-    out: list[str] = []
-
-    def _add(candidate) -> None:
-        if isinstance(candidate, str) and candidate.startswith("http") and candidate not in seen:
-            seen.add(candidate)
-            out.append(candidate)
-
-    for match in _URL_RE.findall(message.get("text") or ""):
-        _add(match)
-    for att in message.get("attachments") or []:
-        if not isinstance(att, dict):
-            continue
-        _add(att.get("url"))
-        payload = att.get("payload") or {}
-        if isinstance(payload, dict):
-            _add(payload.get("url"))
-    return out
-
-def _get_cart(session_row) -> list[dict]:
-    """Return the active cart from session_context, or empty list."""
-    if not session_row or not session_row.session_context:
-        return []
-    return list(session_row.session_context.get("cart") or [])
-
-
-def _save_cart(db, session_row, cart: list[dict]) -> None:
-    """Persist cart to session_context and mirror to Redis (C2).
-
-    Also bumps last_message_at so a customer who only interacts via cart
-    commands ("Product (N)") keeps the session alive — otherwise the next
-    non-cart message can trip SESSION_TIMEOUT and wipe session_context.
-    """
-    if not session_row:
-        return
-    ctx = dict(session_row.session_context or {})
-    ctx["cart"] = cart
-    session_row.session_context = ctx
-    flag_modified(session_row, "session_context")
-    session_row.last_message_at = datetime.utcnow()
-    try:
-        db.commit()
-    except Exception:
-        db.rollback()
-        raise
-    wishlist_cache.set_cart(session_row.page_id, session_row.psid, cart)
-
-
-def _sort_choose_results(db, page_id, results: list[dict], limit: int = 5) -> tuple[list[dict], bool]:
-    """D4 — pick the top `limit` results for a tier="choose" reply.
-
-    If any of the candidate products has `sold_count > 0` (i.e. appears in
-    the page's cached top-selling list), sort by (top-selling rank asc, price
-    asc) and return `used_top_selling=True` so the caller renders the
-    "🔥 best-sellers" header. Otherwise fall back to price-asc — same
-    behavior as before D4, for pages with no confirmed sales yet.
-    """
-    if not results:
-        return [], False
-
-    ids = top_selling_cache.get(page_id)
-    if ids is None:
-        rows = product_repo.top_selling_for_page(db, page_id, limit=100)
-        ids = [str(r.id) for r in rows if (r.sold_count or 0) > 0]
-        top_selling_cache.set_ids(page_id, ids)
-
-    def _price(p: dict) -> float:
-        return float(p.get("discount_price") or p.get("price") or 0)
-
-    rank = {pid: idx for idx, pid in enumerate(ids)}
-    overlap = [p for p in results if str(p.get("id") or "") in rank]
-
-    if overlap:
-        sorted_hits = sorted(overlap, key=lambda p: (rank[str(p["id"])], _price(p)))
-        # Fill remaining slots with non-selling matches by price
-        remaining = sorted(
-            (p for p in results if str(p.get("id") or "") not in rank),
-            key=_price,
-        )
-        return (sorted_hits + remaining)[:limit], True
-
-    return sorted(results, key=_price)[:limit], False
-
-
-def _serialize_product(row) -> dict:
-    """Common dict shape for a product row when we need to store it in
-    last_search_results / cart and pass it to the reply builders."""
-    return {
-        "id": str(row.id),
-        "product_name": row.product_name,
-        "category": row.category,
-        "price": float(row.price) if row.price is not None else None,
-        "discount_price": float(row.discount_price) if row.discount_price is not None else None,
-        "stock": row.stock or 0,
-        "post_link": row.post_link,
-    }
-
-
-async def _reply_with_direct_product(
-    db, page, sender_psid: str, page_id: str, access_token: str, p: dict, header: str, log_tag: str,
-) -> None:
-    """B1 — shared body for the two direct-resolver paths (URL and exact
-    name). Sets last_search_results, checks the wishlist, and either surfaces
-    the current cart state (avoids silent duplicate adds) or renders the
-    product card. Sends the reply and returns."""
-    convo_log.set_path(f"intent:product_search:tier=found:{log_tag}")
-    intent.get_or_update_session(db, sender_psid, page.id, "product_search")
-    intent.set_last_search_results(db, sender_psid, page.id, [p])
-    _row = conversation_session_repo.get_for_psid(db, sender_psid, page.id)
-    _cart = _get_cart(_row)
-    _existing = next((c for c in _cart if c.get("id") == p["id"]), None)
-    if _existing:
-        _qty = _existing.get("qty", 1)
-        reply = msg.get(
-            "cart.already_in_cart_summary",
-            qty=_qty,
-            count=len(_cart),
-            summary=_format_wishlist_summary(_cart),
-            hint=_hint_after_cart_update(_cart[0]["product_name"]),
-        )
-    else:
-        reply = _build_product_reply(p, header) + _hint_add_single(p["product_name"])
-    print(f"[REPLY] to={sender_psid} intent=product_search:tier=found({log_tag}) reply={reply!r}", flush=True)
-    await send_text_message(sender_psid, reply, page_id, access_token)
-
-
-def _payment_form_lines(db, page_id, sender_psid: str) -> tuple[str, str]:
-    """Build the payment form's header + body. Returning customers (any
-    approved order in the past) see their saved name/phone/address/payer
-    phone pre-filled; the header switches to a "review and confirm" tone.
-    First-time customers see the original blank template with the standard
-    "copy and fill" header. Transaction ID is always blank — it's per-order."""
-    saved = customer_checkout_info_repo.get_for_psid(db, page_id, sender_psid)
-    if saved is None:
-        return msg.get("form.copy_header"), msg.get("form.template_body")
-
-    body = msg.get(
-        "form.saved_body",
-        name=saved.customer_name,
-        phone=saved.phone,
-        address=saved.address,
-        payer_phone=saved.payer_phone,
-    )
-    return msg.get("form.saved_header"), body
-
-
-def _empty_cart_reply_for(session_row) -> str:
-    """Reply for any checkout-intent path when the cart is empty. If the
-    customer just saw a single product (or the first of a shown list), re-
-    emit that product card + add-to-cart hint — same template as the
-    single-product search reply — so they can copy-paste the syntax. Falls
-    back to a generic prompt when nothing has been shown yet."""
-    last = _session_last_products(session_row)
-    if not last:
-        return msg.get("cart.empty_generic")
-    p = last[0]
-    return _build_product_reply(p, msg.get("header.found_yes")) + _hint_add_single(p["product_name"])
-
-
-def _wishlist_fuzzy_match(cart: list[dict], query: str, threshold: float = 0.75) -> dict | None:
-    """C4 — return the cart item whose product_name best matches `query`
-    (SequenceMatcher ratio ≥ threshold), or None. Substring match on the
-    lowercased name short-circuits with the highest score."""
-    if not cart or not query:
-        return None
-    from difflib import SequenceMatcher  # noqa: PLC0415
-    q = query.strip().lower()
-    best: tuple[float, dict] | None = None
-    for item in cart:
-        name = (item.get("product_name") or "").strip().lower()
-        if not name:
-            continue
-        if q in name or name in q:
-            score = 1.0
-        else:
-            score = SequenceMatcher(None, q, name).ratio()
-        if score >= threshold and (best is None or score > best[0]):
-            best = (score, item)
-    return best[1] if best else None
-
-
-def _clear_cart(db, session_row) -> None:
-    """Remove cart from session_context after order is placed. Also drops the
-    Redis mirror — the cart is no longer pending, it became an order."""
-    if not session_row or not session_row.session_context:
-        return
-    ctx = dict(session_row.session_context)
-    ctx.pop("cart", None)
-    session_row.session_context = ctx
-    flag_modified(session_row, "session_context")
-    try:
-        db.commit()
-    except Exception:
-        db.rollback()
-        raise
-    wishlist_cache.invalidate(session_row.page_id, session_row.psid)
+from .cart import (
+    _get_cart,
+    _save_cart,
+    _clear_cart,
+    _fuzzy_match_cart_item,
+    _wishlist_fuzzy_match,
+    _format_wishlist_summary,
+)
+from .catalog import _collect_urls, _detect_target_category, _get_catalog_summary, _load_business_settings
+from .formatting import _price_line, format_currency
+from .gates import _answer_business_info_query, _gated_reply_for, _llm_gate_check
+from .replies import (
+    _build_product_reply,
+    _empty_cart_reply_for,
+    _format_order_status_reply,
+    _hint_add_single,
+    _hint_after_cart_update,
+    _hint_choose,
+    _payment_form_lines,
+    _reply_with_direct_product,
+    _serialize_product,
+    _session_last_products,
+    _sort_choose_results,
+)
+from .send import send_text_message
 
 
 # Customer-facing order code — 11 numeric digits. Every candidate that matches
@@ -250,204 +63,6 @@ _PLACE_ORDER_RE = re.compile(r"\bplace\s+order\b", re.IGNORECASE)
 # Matched per line so multi-line messages can update several items at once.
 _WISHLIST_QTY_RE = re.compile(r"^(.+?)\s*\((\d+)\)\s*$")
 
-def _format_order_status_reply(order) -> str:
-    """Bangla reply summarizing an order's current state. Shared between the
-    11-digit-code lookup and the keyword-based status inquiry paths so both
-    surface the same shape to the customer."""
-    try:
-        status_bn = msg.get(f"order.status_labels.{order.status}")
-    except KeyError:
-        status_bn = order.status
-    reject_line = (
-        msg.get("order.reject_reason_line", note=order.admin_note)
-        if order.status == OrderStatus.REJECTED and order.admin_note else ""
-    )
-    if order.items:
-        items_text = msg.get("order.items_header") + "\n" + "\n".join(
-            f"  • {item.product_name} — ৳{format_currency(item.price)}"
-            + (f" × {item.quantity}" if item.quantity and item.quantity > 1 else "")
-            for item in order.items
-        ) + "\n"
-    else:
-        items_text = ""
-    return msg.get(
-        "order.status_summary",
-        order_code=order.order_code,
-        items_text=items_text,
-        status=status_bn,
-        reject_line=reject_line,
-        total=format_currency(order.total_price),
-    )
-from app.modules.pages.services.business_types import build_description
-
-
-def _detect_target_category(db, page_id, query_text: str) -> str | None:
-    """Match the query against the page's actual category names from the DB.
-    Returns a category only when exactly one category matches — multiple or
-    zero matches both return None so we never guess wrong."""
-    if not query_text:
-        return None
-    categories = product_service.list_distinct_categories_for_page(db, page_id)
-    if not categories:
-        return None
-
-    q_low = query_text.lower()
-    q_words = {w for w in re.sub(r"[^\w\s]", " ", q_low).split() if len(w) >= 3}
-
-    matches = set()
-    for cat in categories:
-        if not cat:
-            continue
-        cat_low = cat.lower()
-        cat_words = {w for w in re.sub(r"[^\w\s]", " ", cat_low).split() if len(w) >= 3}
-        # Hit if: a category word appears in the query OR the full category
-        # name is a substring of the query (handles multi-word categories).
-        if cat_words & q_words or cat_low in q_low:
-            matches.add(cat)
-
-    if len(matches) == 1:
-        return next(iter(matches))
-    return None
-
-
-def _gated_reply_for(db, page: models.Page, reason: str) -> str:
-    """Pick the Bangla reply that matches the gate reason. Subscription
-    reasons pull from GlobalConfig (halt_message_bangla / grace_message_
-    bangla_template); the legacy llm_disabled reason keeps GATED_REPLY_BN."""
-    if reason == "subscription_halted":
-        from app.core import global_config
-        return global_config.halt_message_bangla(db)
-    if reason in ("subscription_grace", "subscription_inactive"):
-        from app.core import global_config
-        from app.modules.billing.services import page_account_service
-        acc = page_account_service.get_for_page(db, page.id)
-        days_left = 0
-        if acc and acc.subscription_state == SubscriptionState.GRACE and acc.grace_started_at:
-            from datetime import datetime
-            window = global_config.grace_period_days(db)
-            elapsed = (datetime.utcnow() - acc.grace_started_at).days
-            days_left = max(0, window - elapsed)
-        return global_config.grace_message_bangla(db, days_left)
-    return msg.get("gate.default")
-
-
-def _hard_delete_if_grace_expired(db, page: models.Page) -> bool:
-    """If the page's grace window has fully elapsed, wipe it inline. Returns
-    True when a delete happened so the caller replies "subscription_inactive"
-    instead of "subscription_grace". Same rule as
-    subscription_lifecycle_service.sweep_lifecycle's GRACE branch, driven off
-    the request that would otherwise be served."""
-    from app.core import global_config
-    from app.modules.billing.services import page_account_service
-    from app.modules.billing.repositories import hard_delete_repo
-    from app.integrations import subscription_cache
-
-    acc = page_account_service.get_for_page(db, page.id)
-    if acc is None or acc.subscription_state != SubscriptionState.GRACE or not acc.grace_started_at:
-        return False
-    window = timedelta(days=global_config.grace_period_days(db))
-    if (datetime.utcnow() - acc.grace_started_at) < window:
-        return False
-    hard_delete_repo.wipe_for_page(db, page.id)
-    subscription_cache.invalidate(page.id)
-    return True
-
-
-def _llm_gate_check(db, page: models.Page) -> tuple[bool, str]:
-    """Return (ok, reason). Runs BEFORE any LLM/embedding call in the webhook.
-    Reads a cached snapshot (Redis) of PageAccount so the hot path skips
-    Postgres, and does the `active → grace` bookkeeping inline the first
-    time expiry is detected — no scheduler dependence. Grace-window hard-
-    delete is also inline: the first request to arrive after the window ends
-    triggers the wipe."""
-    if not llm_activation_service.is_llm_active(db, page.id):
-        return False, "llm_disabled"
-
-    from app.integrations import subscription_cache
-    snapshot = subscription_cache.get_snapshot(page.id)
-    if snapshot is None:
-        # Brand-new page — no PageAccount row means no BundlePack has ever
-        # been assigned. Treat as inactive so the bot stays silent until an
-        # admin attaches a subscription.
-        return False, "subscription_inactive"
-
-    state = snapshot.get("subscription_state")
-    if state == "halted":
-        return False, "subscription_halted"
-    if state == "grace":
-        if _hard_delete_if_grace_expired(db, page):
-            return False, "subscription_inactive"
-        return False, "subscription_grace"
-    if state == "inactive":
-        return False, "subscription_inactive"
-
-    # Real-time expiry check. If server_paid_until has passed, transition
-    # the persisted row to `grace` inline so admin views reflect reality
-    # without waiting for the weekly cleanup.
-    expiry = subscription_cache.parse_expiry(snapshot)
-    if expiry is None or expiry < datetime.utcnow():
-        from app.modules.billing.services import page_account_service
-        acc = page_account_service.get_for_page(db, page.id)
-        if acc is not None and acc.subscription_state != SubscriptionState.GRACE:
-            acc.subscription_state = SubscriptionState.GRACE
-            acc.grace_started_at = datetime.utcnow()
-        if page.llm_enabled:
-            page.llm_enabled = False
-        db.commit()
-        subscription_cache.invalidate(page.id)
-        return False, "subscription_grace"
-
-    return True, "ok"
-
-async def _answer_business_info_query(page: models.Page, user_question: str) -> str:
-    """Answer a business_info query by passing full business settings to LLM.
-
-    Fetches all business info fields (address, delivery, payment, hours, policy),
-    formats as JSON, and asks LLM to answer the user's question using only that data.
-    If a field is empty/null, LLM is instructed to say 'not provided' rather than guess.
-    """
-    bp = page.business_profile
-    if not bp:
-        return msg.get("business_info.not_configured")
-
-    business_info = {
-        "business_address": bp.business_address,
-        "delivery_charge_default": float(bp.delivery_charge_default) if bp.delivery_charge_default else None,
-        "delivery_area_overrides": bp.delivery_area_overrides or [],
-        "max_delivery_days": bp.max_delivery_days,
-        "return_policy": bp.return_policy,
-        "cod_enabled": bp.cod_enabled,
-        "accepted_payment_methods": bp.accepted_payment_methods or [],
-        "business_types": bp.business_types or [],
-        "business_description": build_description(bp.business_types or [], "bn"),
-    }
-
-    system_prompt = msg.get("business_info_llm.system_prompt")
-
-    user_message = f"""Business Information:
-{json.dumps(business_info, indent=2, ensure_ascii=False)}
-
-Customer Question: {user_question}"""
-
-    try:
-        client = get_client()
-
-        response = client.chat.completions.create(
-            model="gpt-4o-mini",
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_message},
-            ],
-            temperature=0.3,
-            max_tokens=200,
-        )
-        reply = response.choices[0].message.content.strip()
-        print(f"[BUSINESS_INFO] LLM answered page_id={page.id} question={user_question[:50]!r}", flush=True)
-        return reply
-    except Exception as e:
-        print(f"[BUSINESS_INFO] LLM call failed: {e}", flush=True)
-        return msg.get("business_info.llm_failed")
-
 
 # Affirmative / negative shortlists for the cancel-confirmation prompt in the
 # checkout-lock path (Part 6). Kept small and code-level — like the follow-up
@@ -457,269 +72,6 @@ CANCEL_AFFIRMATIVE = {"হ্যাঁ", "hae", "hae?", "haa", "ha", "yes", "y",
                        "বাতিল", "বাতিল করুন", "বাতিল কর"}
 CANCEL_NEGATIVE = {"না", "na", "no", "n", "nah"}
 CANCEL_EXPLICIT_KEYWORDS = {"cancel", "বাতিল"}
-
-# Product-name-driven hint helpers. The customer sees the actual product
-# name they can copy-paste; no magic phrases.
-
-def _hint_add_single(product_name: str) -> str:
-    return msg.get("hint.add_single", product_name=product_name)
-
-
-def _hint_choose(example_product_name: str) -> str:
-    return msg.get("hint.choose", example_product_name=example_product_name)
-
-
-def _hint_after_cart_update(first_cart_item_name: str) -> str:
-    return msg.get("hint.after_cart_update", first_cart_item_name=first_cart_item_name)
-
-_MSG_CHAR_LIMIT = 1900  # Facebook Messenger hard limit is 2000; stay under it
-
-
-def _split_message(text: str) -> list[str]:
-    """Split text into chunks that fit within Facebook's 2000-char message limit.
-    Splits on newlines first, then falls back to hard cut at the limit."""
-    if len(text) <= _MSG_CHAR_LIMIT:
-        return [text]
-    chunks = []
-    current = ""
-    for line in text.split("\n"):
-        candidate = (current + "\n" + line).lstrip("\n")
-        if len(candidate) <= _MSG_CHAR_LIMIT:
-            current = candidate
-        else:
-            if current:
-                chunks.append(current)
-            # If a single line exceeds the limit, hard-cut it
-            while len(line) > _MSG_CHAR_LIMIT:
-                chunks.append(line[:_MSG_CHAR_LIMIT])
-                line = line[_MSG_CHAR_LIMIT:]
-            current = line
-    if current:
-        chunks.append(current)
-    return chunks or [text[:_MSG_CHAR_LIMIT]]
-
-
-async def send_text_message(recipient_psid: str, message_text: str, page_id: str, access_token: str) -> dict:
-    """Send a text message to a Messenger user via the Send API, using the
-    page credentials resolved from the DB for the page that received the event.
-    Messages longer than 1900 chars are automatically split into multiple sends."""
-    url = f"https://graph.facebook.com/v25.0/{page_id}/messages"
-    chunks = _split_message(message_text)
-    last_result: dict = {}
-
-    for chunk in chunks:
-        payload = {
-            "recipient": {"id": recipient_psid},
-            "messaging_type": "RESPONSE",
-            "message": {"text": chunk},
-        }
-        try:
-            async with httpx.AsyncClient(timeout=15) as client:
-                resp = await client.post(url, params={"access_token": access_token}, json=payload)
-        except Exception as e:
-            print(f"[SEND ERROR] to={recipient_psid} exception={e}", flush=True)
-            return {"error": str(e)}
-
-        if resp.status_code == 200:
-            last_result = resp.json()
-            print(f"[SEND OK] to={recipient_psid} message_id={last_result.get('message_id')}", flush=True)
-            convo_log.record_outbound(chunk, kind="text")
-            _log_outbound_if_enabled(page_id, recipient_psid, chunk)
-            _decrement_message_count(page_id)
-        else:
-            print(f"[SEND ERROR] to={recipient_psid} status={resp.status_code} body={resp.text}", flush=True)
-            convo_log.record_outbound(chunk, kind="text", extra={"send_error": resp.text, "status": resp.status_code})
-            return {"error": resp.text}
-
-    return last_result
-
-
-def _log_outbound_if_enabled(meta_page_id: str, psid: str, text: str) -> None:
-    """Resolve the Page from its Meta id and append the outbound reply to the
-    per-page conversation log when the admin toggle is on. Uses a short-lived
-    session because send_text_message is called from async contexts that may
-    or may not have a live DB session."""
-    db = SessionLocal()
-    try:
-        page = page_service.get_page_by_meta_id(db, meta_page_id)
-        conversation_logger.log_outbound(page, psid, text)
-    except Exception as exc:
-        print(f"[CONV LOG] outbound resolve failed page_id={meta_page_id}: {exc}", flush=True)
-    finally:
-        db.close()
-
-
-def _decrement_message_count(meta_page_id: str) -> None:
-    """Decrement messages_remaining by 1 for the page after each successful
-    outbound send. Handles the active→halted transition and LLM auto-disable
-    when the balance hits 0. Uses its own short-lived session for the same
-    reason as _log_outbound_if_enabled."""
-    from app.modules.billing.repositories import page_account_repo
-    db = SessionLocal()
-    try:
-        page = page_service.get_page_by_meta_id(db, meta_page_id)
-        if page is not None:
-            page_account_repo.decrement_message(db, page.id)
-    except Exception as exc:
-        print(f"[MSG DECREMENT] failed page_id={meta_page_id}: {exc}", flush=True)
-    finally:
-        db.close()
-
-
-def format_currency(value) -> str:
-    """Render a price for a reply: whole amounts with no decimals (৳4992, not
-    ৳4992.0), real fractional amounts with 2 decimals (৳49.50). Handles the
-    Decimal/float inconsistency between how price and discount_price get
-    parsed at upload time (see docs/MESSENGER_SEARCH_INTEGRATION.md) so both
-    always render the same way here, regardless of what's in the DB."""
-    if value is None:
-        return "0"
-    value = Decimal(str(value))
-    if value == value.to_integral_value():
-        return str(int(value))
-    return f"{value:.2f}"
-
-
-def _price_line(p: dict) -> str:
-    """Return a single-line price display for a product in a list.
-    Shows discounted price with strikethrough of original when a discount exists."""
-    if p.get("discount_price"):
-        return f"৳{format_currency(p['discount_price'])} ~~৳{format_currency(p['price'])}~~ 🎉"
-    return f"৳{format_currency(p['price'])}"
-
-
-def _build_product_reply(p: dict, header: str) -> str:
-    reply = f"{header}\n{p['product_name']}\n" + msg.get(
-        "product.price_original", price=format_currency(p['price'])
-    )
-    if p.get("discount_price"):
-        reply += msg.get("product.discount_line", price=format_currency(p['discount_price']))
-    stock_line = (
-        msg.get("product.stock_in", count=p['stock'])
-        if p['stock'] > 0 else msg.get("product.stock_out")
-    )
-    reply += f"\n\n{stock_line}"
-    if p.get("post_link"):
-        reply += "\n\n" + msg.get("product.post_link_line", link=p['post_link'])
-    return reply
-
-
-def _load_business_settings(db, page_id: str) -> dict:
-    """Read business settings from BusinessProfile for checkout form pre-fill."""
-    page = page_service.get_page_by_meta_id(db, page_id)
-    if not page or not page.business_profile:
-        return {}
-    bp = page.business_profile
-    return {
-        "business_address": bp.business_address,
-        "delivery_charge_default": bp.delivery_charge_default,
-        "delivery_area_overrides": bp.delivery_area_overrides or [],
-        "max_delivery_days": bp.max_delivery_days,
-        "cod_enabled": bp.cod_enabled,
-        "accepted_payment_methods": bp.accepted_payment_methods or [],
-    }
-
-
-def _get_catalog_summary(db, page_id) -> str:
-    """Build a catalog summary from the page owner's selected business types.
-    Appends a Facebook page link so the customer can browse the full catalog
-    when the bot's search didn't hit exactly what they wanted."""
-    page = page_service.get_page(db, page_id)
-    if page and page.business_profile and page.business_profile.business_types:
-        summary = build_description(page.business_profile.business_types, "bn")
-    else:
-        summary = msg.get("catalog.default_summary")
-
-    page_url = None
-    if page:
-        if page.page_url:
-            page_url = page.page_url
-        elif page.meta_page_id:
-            page_url = f"https://facebook.com/{page.meta_page_id}"
-    if page_url:
-        summary += msg.get("catalog.browse_page_suffix", url=page_url)
-    return summary
-
-
-def _format_charge(value) -> str:
-    """Render a Numeric charge field for display — falls back to a "—" so a
-    fresh business with unset settings still gets a readable form."""
-    if value is None:
-        return "—"
-    return format_currency(value)
-
-
-def _session_last_products(session_row):
-    return session_row.last_search_results if session_row and session_row.last_search_results else []
-
-
-def _format_wishlist_summary(cart: list[dict]) -> str:
-    """One line per cart item with price and qty; total appended when >1 item."""
-    lines = []
-    total = Decimal("0")
-    for item in cart:
-        price = Decimal(str(item.get("discount_price") or item.get("price") or 0))
-        qty = int(item.get("qty") or 1)
-        subtotal = price * qty
-        total += subtotal
-        line = f"• {item['product_name']} — ৳{format_currency(price)}"
-        if qty > 1:
-            line += f" × {qty} = ৳{format_currency(subtotal)}"
-        lines.append(line)
-    summary = "\n".join(lines)
-    if len(cart) > 1:
-        summary += f"\n\nমোট: ৳{format_currency(total)}"
-    return summary
-
-
-def _fuzzy_match_cart_item(cart: list[dict], name: str, threshold: float = 0.75) -> dict | None:
-    """Return the cart item whose product_name best matches `name`, or None.
-
-    Tries exact match first (free), then substring containment, then
-    SequenceMatcher ratio — so common cases never pay the ratio cost."""
-    needle = name.strip().lower()
-    best_item: dict | None = None
-    best_ratio = 0.0
-    for item in cart:
-        haystack = (item.get("product_name") or "").lower()
-        if haystack == needle:
-            return item
-        if needle in haystack or haystack in needle:
-            return item
-        ratio = SequenceMatcher(None, needle, haystack).ratio()
-        if ratio > best_ratio:
-            best_ratio = ratio
-            best_item = item
-    return best_item if best_ratio >= threshold else None
-
-
-def _cart_add_product(db, session_row, product: dict, qty: int = 1) -> tuple[list[dict], bool]:
-    """Add a product to the session cart.
-
-    Returns (cart, was_added). was_added=False means the item was already in
-    the cart; qty is NOT incremented in that case — caller should prompt the
-    customer to use the Wishlist Command Protocol to adjust quantity.
-    """
-    cart = _get_cart(session_row)
-    existing_idx = next(
-        (i for i, c in enumerate(cart) if c.get("id") == product.get("id")), None
-    )
-    if existing_idx is not None:
-        _save_cart(db, session_row, cart)
-        return cart, False
-    cart.append({
-        "id": product.get("id"),
-        "product_name": product.get("product_name"),
-        "price": product.get("price"),
-        "discount_price": product.get("discount_price"),
-        "qty": qty,
-        "post_link": product.get("post_link"),
-        "category": product.get("category"),
-    })
-    _save_cart(db, session_row, cart)
-    return cart, True
-
-
 
 
 # S8.C6 — _handle_checkout_flow removed. The whole "collect Name/Phone/Address/
@@ -869,11 +221,11 @@ async def process_messaging_event(event: dict, page_id: str):
                 bad_phones = orders.invalid_phone_fields(_parsed_form)
                 if bad_phones:
                     bad_str = ", ".join(_labels[k] for k in bad_phones)
-                    reply = msg.get("form.invalid_phone", fields=bad_str)
+                    reply = msg.get("form.invalid_phone", fields=bad_str, template=msg.get("form.template_body"))
                     print(f"[S8.M10] Form invalid phones={bad_phones} psid={sender_psid}", flush=True)
                 elif missing:
                     missing_str = ", ".join(_labels[k] for k in missing)
-                    reply = msg.get("form.missing_fields", fields=missing_str)
+                    reply = msg.get("form.missing_fields", fields=missing_str, template=msg.get("form.template_body"))
                     print(f"[S8.M10] Form incomplete missing={missing} psid={sender_psid}", flush=True)
                 else:
                     _txn = _parsed_form.get("transaction_id")
@@ -1311,7 +663,7 @@ async def process_messaging_event(event: dict, page_id: str):
                     await send_text_message(sender_psid, reply, page_id, access_token)
                     return
 
-            # ── Stage 0b: Pure-digit guard ───────────────────────���──────────────
+            # ── Stage 0b: Pure-digit guard ─────────────────────────────────────
             # A message that is nothing but digits is a phone number or a typo —
             # not a purchase signal. Prevent it from hitting order_intent and
             # silently adding the last-shown product to the wishlist.
