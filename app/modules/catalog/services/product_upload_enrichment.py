@@ -91,6 +91,19 @@ def enrich_product(db: Session, product_id, job_id: uuid.UUID = None) -> models.
         bangla_terms   = enriched_metadata.get("bangla_search_terms") or []
         banglish_terms = enriched_metadata.get("banglish_search_terms") or []
         use_case_bn    = (enriched_metadata.get("use_case_bn") or "").strip()
+        # Attributes (Phase 1) — structured descriptors. Flatten into semantic_text
+        # so descriptor queries ("spicy", "vegan", etc.) hit the vector layer AND
+        # the keyword-contains layer via ILIKE. Deterministic filter layer reads
+        # the structured JSON directly (see product_search_repo.find_by_attributes).
+        attributes = enriched_metadata.get("attributes") or {}
+        attr_search_terms = enriched_metadata.get("attribute_search_terms") or []
+        attr_descriptor_words = (
+            (attributes.get("taste_descriptors") or [])
+            + (attributes.get("flavor_profile") or [])
+            + (attributes.get("dietary_tags") or [])
+            + (attributes.get("cuisine") or [])
+            + (attributes.get("meal_context") or [])
+        )
 
         all_synonyms = english_syns + bangla_syns + banglish_syns
 
@@ -100,6 +113,8 @@ def enrich_product(db: Session, product_id, job_id: uuid.UUID = None) -> models.
             f"Synonyms: {', '.join(all_synonyms)}. "
             f"Use cases: {', '.join(use_cases)}. "
             f"বাংলা: {', '.join(bangla_terms + banglish_terms)}. "
+            f"Attributes: {', '.join(attr_descriptor_words)}. "
+            f"Descriptor phrases: {', '.join(attr_search_terms)}. "
             f"{use_case_bn}"
         ).strip()
         full_text = (
@@ -207,7 +222,19 @@ Generate JSON output:
   "name_banglish": "canonical Banglish form of the product name (lowercased, no diacritics)",
   "bangla_search_terms": ["8-12 Bengali-script phrases a customer might type"],
   "banglish_search_terms": ["6-8 romanized Bangla phrases the same customer might type"],
-  "use_case_bn": "2-3 sentences (Bangla) describing when/why someone buys this product"
+  "use_case_bn": "2-3 sentences (Bangla) describing when/why someone buys this product",
+  "attributes": {{
+    "taste_descriptors": ["spicy", "sweet", ...],
+    "flavor_profile":    ["fiery", "mild", ...],
+    "spice_level":       0,
+    "sweetness_level":   0,
+    "dietary_tags":      ["vegan", "gluten-free", "halal", "kosher", "organic", "dairy-free", "sugar-free", "low-sodium", "nut-free"],
+    "cuisine":           ["asian", "bengali", "indian", ...],
+    "meal_context":      ["breakfast", "snack", "dinner", "kids", "party"],
+    "storage":           ["shelf-stable", "refrigerated", "frozen"],
+    "package_form":      ["bottle", "packet", "canister", "sachet", "box", "jar"]
+  }},
+  "attribute_search_terms": ["6-12 natural-language phrases mixing English + Bangla + Banglish covering the attribute descriptors above"]
 }}
 
 product_type_synonyms rules: 10-20 SPECIFIC terms naming only what this product physically IS.
@@ -227,6 +254,35 @@ banglish_search_terms example:
   ["shishur dudh","sokaler nasta","dairy product","full cream milk"]
 use_case_bn example:
   "সকালের নাস্তায় বা শিশুদের জন্য পুষ্টিকর দুধ। প্রোটিন ও ক্যালসিয়ামের ভালো উৎস।"
+
+attributes rules:
+- taste_descriptors: pick 0-5 from a wide vocabulary (spicy, hot, sweet, sour, bitter,
+  savory, tangy, umami, salty, smoky, creamy, fresh, rich, mild). Skip if not applicable.
+- flavor_profile: 0-3 broader impressions (fiery, peppery, nutty, floral, herbal, fruity,
+  earthy, malty, buttery, citrusy, chocolatey). Skip if not applicable.
+- spice_level: integer 0 (none) to 5 (very hot). Use 0 for non-food or unspiced items.
+- sweetness_level: integer 0 (none) to 5 (very sweet). Use 0 for savory / non-food items.
+- dietary_tags: only include tags that are TRUE for this product (never guess). Common
+  set: vegan, vegetarian, gluten-free, halal, kosher, organic, dairy-free, sugar-free,
+  low-sodium, nut-free, keto, low-carb. Empty array if none apply.
+- cuisine: 0-3 broad cuisines (asian, bengali, indian, thai, chinese, italian, mexican,
+  japanese, mediterranean, american, continental, middle-eastern, fusion). Empty if generic.
+- meal_context: 0-4 contexts (breakfast, lunch, dinner, snack, dessert, tea-time, kids,
+  party, ramadan, iftar, quick-meal). Empty if generic.
+- storage: EXACTLY ONE of shelf-stable, refrigerated, or frozen. Required.
+- package_form: EXACTLY ONE (bottle, can, packet, canister, sachet, box, jar, tube,
+  pouch, tray). Required if identifiable, else omit.
+- All attribute values MUST be lowercase, hyphenated (never spaces), from these vocabularies.
+  Making up new tokens breaks downstream deterministic filtering.
+
+attribute_search_terms rules: 6-12 natural-language phrases that describe the product
+BY ITS ATTRIBUTES rather than its name. Mix English, Bangla script, and Banglish. Focus
+on how customers would ask when they don't know the product name.
+Examples:
+"Sriracha Sauce" attribute_search_terms:
+  ["spicy sauce","hot sauce","chili sauce","ঝাল সস","hot condiment","spicy topping","jhal shosh","ঝাল কিছু"]
+"Vegan Dark Chocolate 70%" attribute_search_terms:
+  ["vegan chocolate","dairy free chocolate","dark chocolate","vegan mishti","ভেগান চকলেট","dairy free mishti"]
 """
 
     acquire_llm_sync()
