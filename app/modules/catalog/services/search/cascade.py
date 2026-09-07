@@ -316,10 +316,11 @@ async def _run_cascade(
     vertical_hint: str | None = None,   # consumed by Phase 4 ranking boost
 ) -> dict:
     budget_active = min_price is not None or max_price is not None
+    # Phase 4 — schema-agnostic active-attributes check. Any non-empty value in
+    # the dict counts; the repo's schema-driven filter engine decides which
+    # keys are real and how to apply them per the SchemaRegistry.
     attributes_active = bool(attributes) and any(
-        attributes.get(k) for k in
-        ("taste", "dietary", "cuisine", "meal",
-         "spice_min", "spice_max", "sweet_min", "sweet_max")
+        v not in (None, "", [], {}) for v in attributes.values()
     )
     normalized = query.strip().lower()
     query_words = [
@@ -362,7 +363,8 @@ async def _run_cascade(
     # Kimchi, Chili Sauce, etc — not just products literally named "Spicy X".
     if attributes_active:
         attr_matches = product_search_repo.find_by_attributes(
-            db, page_id, attributes, category, min_price, max_price, limit
+            db, page_id, attributes, category, min_price, max_price, limit,
+            vertical_hint=vertical_hint,
         )
         if attr_matches:
             # All matches equally satisfy the attribute constraint — score 1.0
