@@ -17,6 +17,7 @@ from app import models
 from app.modules.catalog.repositories import failed_product_repo, product_repo
 from app.shared.cost_logger import log_cost
 from app.modules.catalog.services.cost_calculator import calculate_actual_costs
+from app.modules.catalog.services.attribute_schemas import schemas as _schemas
 from app.constants import ReviewStatus, NormalizationTier, NormalizationStatus, FailedProductErrorType
 
 logger = logging.getLogger(__name__)
@@ -91,19 +92,21 @@ def enrich_product(db: Session, product_id, job_id: uuid.UUID = None) -> models.
         bangla_terms   = enriched_metadata.get("bangla_search_terms") or []
         banglish_terms = enriched_metadata.get("banglish_search_terms") or []
         use_case_bn    = (enriched_metadata.get("use_case_bn") or "").strip()
-        # Attributes (Phase 1) — structured descriptors. Flatten into semantic_text
-        # so descriptor queries ("spicy", "vegan", etc.) hit the vector layer AND
-        # the keyword-contains layer via ILIKE. Deterministic filter layer reads
-        # the structured JSON directly (see product_search_repo.find_by_attributes).
+        # Attributes (Phase 2 — vertical-aware) — flatten every string leaf and
+        # every array value into semantic_text so descriptor queries ("spicy",
+        # "vegan", "gaming laptop", "moisturizer for oily skin") hit the vector
+        # layer AND the keyword-contains layer via ILIKE. Deterministic filter
+        # layer reads the structured JSON directly (product_search_repo.
+        # find_by_attributes). This walk is schema-agnostic — works for grocery,
+        # electronics, medicine, or any vertical the LLM produced.
         attributes = enriched_metadata.get("attributes") or {}
         attr_search_terms = enriched_metadata.get("attribute_search_terms") or []
-        attr_descriptor_words = (
-            (attributes.get("taste_descriptors") or [])
-            + (attributes.get("flavor_profile") or [])
-            + (attributes.get("dietary_tags") or [])
-            + (attributes.get("cuisine") or [])
-            + (attributes.get("meal_context") or [])
-        )
+        attr_descriptor_words: list[str] = []
+        for _v in attributes.values():
+            if isinstance(_v, list):
+                attr_descriptor_words.extend(str(x) for x in _v if x is not None)
+            elif isinstance(_v, (str, int, float, bool)) and _v not in (None, "", False):
+                attr_descriptor_words.append(str(_v))
 
         all_synonyms = english_syns + bangla_syns + banglish_syns
 
@@ -141,6 +144,12 @@ def enrich_product(db: Session, product_id, job_id: uuid.UUID = None) -> models.
         product.vec_semantic = vec_semantic
         product.vec_full = vec_full
         product.product_type_synonyms = type_synonyms
+        # Phase 2 — persist the resolved_vertical the LLM chose (validated
+        # against the page's business_types inside _normalize). Search cascade
+        # uses this for soft same-vertical boosting.
+        _resolved_v = enriched_metadata.get("resolved_vertical")
+        if _resolved_v and isinstance(_resolved_v, str):
+            product.resolved_vertical = _resolved_v.strip().lower() or None
         product.llm_model_used = "gpt-4o-mini"
         product.embedding_model_used = "text-embedding-3-small"
         product.cost_usd = total_cost_usd
@@ -196,20 +205,82 @@ def enrich_product(db: Session, product_id, job_id: uuid.UUID = None) -> models.
         return None
 
 
+_SENSITIVE_SAFETY_RULES = {
+    "health_medicine": (
+        "- HEALTH/MEDICINE SAFETY: never provide medical advice, diagnosis, or "
+        "dosage recommendations. Only classify the product by its symptom_category, "
+        "form, prescription flag, age_group, and storage. Keep descriptions factual."
+    ),
+    "adult_products": (
+        "- ADULT PRODUCTS: use clinical, respectful terminology only. Never explicit. "
+        "Default discretion=true unless the product's category is overtly non-discreet. "
+        "Do NOT include any minors-related terms in synonyms or search phrases."
+    ),
+}
+
+
+def _resolve_page_verticals(db: Session, product: models.Product) -> list[str]:
+    """Return the list of business_types the product's page sells, filtered to
+    keys the schema registry recognises. Defaults to ['general_mixed'] when the
+    page has no BusinessProfile or all its types are unknown."""
+    known = set(_schemas.known_verticals())
+    page = db.query(models.Page).filter(models.Page.id == product.page_id).first()
+    if page is None or page.business_profile is None:
+        return ["general_mixed"]
+    raw = page.business_profile.business_types or []
+    filtered = [v for v in raw if v in known]
+    return filtered or ["general_mixed"]
+
+
+def _build_vertical_prompt(verticals: list[str]) -> str:
+    """Assemble the per-vertical schema descriptions + optional safety layers
+    for the LLM prompt. When the page has ONE vertical, `resolved_vertical` is
+    pre-decided; when multiple, the LLM picks one from the list."""
+    blocks = []
+    for v in verticals:
+        blocks.append(f"### {v}\n{_schemas.describe_for_prompt(v)}")
+    safety_lines = [_SENSITIVE_SAFETY_RULES[v] for v in _schemas.sensitive_hits(verticals)]
+    safety = "\nSafety rules:\n" + "\n".join(safety_lines) if safety_lines else ""
+    return "\n\n".join(blocks) + safety
+
+
 def _normalize(db: Session, product: models.Product) -> tuple[dict, Decimal, Decimal, int, int]:
-    prompt = f"""Enrich this product data with multilingual synonyms and use cases.
+    verticals = _resolve_page_verticals(db, product)
+    single_vertical = verticals[0] if len(verticals) == 1 else None
+    vertical_choice_instruction = (
+        f'The page sells only "{single_vertical}", so set resolved_vertical to "{single_vertical}".'
+        if single_vertical is not None
+        else f'The page sells multiple types: {json.dumps(verticals)}. '
+             f'Pick the ONE that best fits this specific product and set resolved_vertical to that key.'
+    )
+    schema_block = _build_vertical_prompt(verticals)
+
+    prompt = f"""Enrich this product with multilingual synonyms, use cases, and vertical-specific attributes.
 
 Product: {product.product_name}
 Category: {product.category}
 Description: {product.description}
 
-Context (fixed system constraints):
-- The product name is always English (upload rule).
-- End customers ask in English, Bangla (Bengali script), or Banglish (romanized Bangla).
+Context (fixed platform constraints):
+- Product names are English (upload rule).
+- Customers message in English, Bangla (Bengali script), or Banglish (romanized Bangla).
 - The bot always replies in Bangla.
 
-Generate JSON output:
+Step 1 — choose the vertical.
+{vertical_choice_instruction}
+
+Step 2 — fill the attributes.
+Use ONLY the attribute keys defined in the chosen vertical's schema below. Do NOT include
+keys from other verticals. Do NOT invent new tokens outside the listed vocab — that
+breaks downstream deterministic filtering. Empty arrays / null are allowed and preferred
+over guessing.
+
+Vertical schemas available for this page:
+{schema_block}
+
+Generate JSON output with this exact shape:
 {{
+  "resolved_vertical": "<one of the page's business_types listed above>",
   "product_type_synonyms": ["exact type term", "Bengali term", "Banglish term", ...],
   "synonyms_bangla": ["নাম1", "নাম2"],
   "synonyms_english": ["name1", "name2"],
@@ -223,66 +294,36 @@ Generate JSON output:
   "bangla_search_terms": ["8-12 Bengali-script phrases a customer might type"],
   "banglish_search_terms": ["6-8 romanized Bangla phrases the same customer might type"],
   "use_case_bn": "2-3 sentences (Bangla) describing when/why someone buys this product",
-  "attributes": {{
-    "taste_descriptors": ["spicy", "sweet", ...],
-    "flavor_profile":    ["fiery", "mild", ...],
-    "spice_level":       0,
-    "sweetness_level":   0,
-    "dietary_tags":      ["vegan", "gluten-free", "halal", "kosher", "organic", "dairy-free", "sugar-free", "low-sodium", "nut-free"],
-    "cuisine":           ["asian", "bengali", "indian", ...],
-    "meal_context":      ["breakfast", "snack", "dinner", "kids", "party"],
-    "storage":           ["shelf-stable", "refrigerated", "frozen"],
-    "package_form":      ["bottle", "packet", "canister", "sachet", "box", "jar"]
-  }},
-  "attribute_search_terms": ["6-12 natural-language phrases mixing English + Bangla + Banglish covering the attribute descriptors above"]
+  "attributes": {{ ...only keys from the chosen vertical's schema, values from its vocab... }},
+  "attribute_search_terms": ["6-12 natural-language phrases mixing English + Bangla + Banglish that describe this product BY ITS ATTRIBUTES rather than its name"]
 }}
 
 product_type_synonyms rules: 10-20 SPECIFIC terms naming only what this product physically IS.
 Include English, Bengali script, and Banglish phonetic. No attributes (premium/fresh/organic),
 no generics (product/item/goods). Examples:
 "Keemun Black Tea" → ["black tea","tea","কালো চা","চা","keemun","kalo cha"]
-"iPhone 15 Pro" → ["iphone","smartphone","mobile phone","ফোন","মোবাইল"]
-"Dark Chocolate" → ["chocolate","dark chocolate","চকোলেট","cocoa","candy"]
+"iPhone 15 Pro"    → ["iphone","smartphone","mobile phone","ফোন","মোবাইল"]
+"Silk Saree"       → ["saree","silk saree","শাড়ি","সিল্ক শাড়ি"]
 
 name_bn / name_banglish examples:
 "Arong Full Cream Milk" → name_bn: "আরং ফুল ক্রিম মিল্ক", name_banglish: "arong full cream milk"
-"Dark Chocolate 70%"    → name_bn: "ডার্ক চকোলেট ৭০%",       name_banglish: "dark chocolate 70%"
+"Dell XPS 13"           → name_bn: "ডেল এক্সপিএস ১৩",       name_banglish: "dell xps 13"
 
 bangla_search_terms example (for Arong Full Cream Milk):
   ["শিশুর দুধ","সকালের নাস্তা","পুষ্টিকর দুধ","ডেইরি পণ্য","ফুল ক্রিম মিল্ক"]
 banglish_search_terms example:
   ["shishur dudh","sokaler nasta","dairy product","full cream milk"]
-use_case_bn example:
-  "সকালের নাস্তায় বা শিশুদের জন্য পুষ্টিকর দুধ। প্রোটিন ও ক্যালসিয়ামের ভালো উৎস।"
 
-attributes rules:
-- taste_descriptors: pick 0-5 from a wide vocabulary (spicy, hot, sweet, sour, bitter,
-  savory, tangy, umami, salty, smoky, creamy, fresh, rich, mild). Skip if not applicable.
-- flavor_profile: 0-3 broader impressions (fiery, peppery, nutty, floral, herbal, fruity,
-  earthy, malty, buttery, citrusy, chocolatey). Skip if not applicable.
-- spice_level: integer 0 (none) to 5 (very hot). Use 0 for non-food or unspiced items.
-- sweetness_level: integer 0 (none) to 5 (very sweet). Use 0 for savory / non-food items.
-- dietary_tags: only include tags that are TRUE for this product (never guess). Common
-  set: vegan, vegetarian, gluten-free, halal, kosher, organic, dairy-free, sugar-free,
-  low-sodium, nut-free, keto, low-carb. Empty array if none apply.
-- cuisine: 0-3 broad cuisines (asian, bengali, indian, thai, chinese, italian, mexican,
-  japanese, mediterranean, american, continental, middle-eastern, fusion). Empty if generic.
-- meal_context: 0-4 contexts (breakfast, lunch, dinner, snack, dessert, tea-time, kids,
-  party, ramadan, iftar, quick-meal). Empty if generic.
-- storage: EXACTLY ONE of shelf-stable, refrigerated, or frozen. Required.
-- package_form: EXACTLY ONE (bottle, can, packet, canister, sachet, box, jar, tube,
-  pouch, tray). Required if identifiable, else omit.
-- All attribute values MUST be lowercase, hyphenated (never spaces), from these vocabularies.
-  Making up new tokens breaks downstream deterministic filtering.
+attribute_search_terms rules: describe the product BY ITS ATTRIBUTES rather than its name.
+Mix English, Bangla, and Banglish. Focus on how customers ask when they don't know the
+product name. Examples:
+"Sriracha Sauce" (grocery) → ["spicy sauce","hot sauce","chili sauce","ঝাল সস","hot condiment","jhal shosh"]
+"Dell XPS 13"    (electronics) → ["ultrabook","business laptop","student laptop","portable computer","office laptop","kaj er laptop"]
+"Silk Saree"     (clothing_fashion) → ["silk saree","wedding saree","festive saree","পার্টি শাড়ি","biye r saree"]
+"Paracetamol 500mg" (health_medicine) → ["fever tablet","headache tablet","জ্বরের ওষুধ","পেইন কিলার","body pain tablet"]
 
-attribute_search_terms rules: 6-12 natural-language phrases that describe the product
-BY ITS ATTRIBUTES rather than its name. Mix English, Bangla script, and Banglish. Focus
-on how customers would ask when they don't know the product name.
-Examples:
-"Sriracha Sauce" attribute_search_terms:
-  ["spicy sauce","hot sauce","chili sauce","ঝাল সস","hot condiment","spicy topping","jhal shosh","ঝাল কিছু"]
-"Vegan Dark Chocolate 70%" attribute_search_terms:
-  ["vegan chocolate","dairy free chocolate","dark chocolate","vegan mishti","ভেগান চকলেট","dairy free mishti"]
+Attribute values MUST be lowercase, hyphenated (no spaces), and drawn ONLY from the
+listed vocab for the chosen vertical. Making up new tokens breaks deterministic search.
 """
 
     acquire_llm_sync()
@@ -290,10 +331,10 @@ Examples:
         model="gpt-4o-mini",
         response_format={"type": "json_object"},
         messages=[
-            {"role": "system", "content": "You are a product enrichment AI. Generate multilingual product metadata in valid JSON."},
+            {"role": "system", "content": "You are a product enrichment AI for a multi-vertical Bangladeshi e-commerce platform. Generate multilingual product metadata in valid JSON, choosing vertical-specific attributes from the schemas provided."},
             {"role": "user", "content": prompt}
         ],
-        max_tokens=600,
+        max_tokens=700,
         temperature=0.3,
         timeout=30
     )
@@ -308,12 +349,18 @@ Examples:
 
     try:
         metadata = json.loads(response.choices[0].message.content)
+        # Belt-and-braces — LLM occasionally returns a vertical outside the
+        # page's business_types (or a typo). Force it back to a valid choice.
+        rv = (metadata.get("resolved_vertical") or "").strip().lower()
+        if rv not in verticals:
+            metadata["resolved_vertical"] = verticals[0]
         return metadata, cost_usd, cost_bdt, input_tokens, output_tokens
     except (json.JSONDecodeError, AttributeError, IndexError):
         return {
+            "resolved_vertical": verticals[0],
             "synonyms_english": [product.product_name],
             "synonyms_bangla": [], "synonyms_banglish": [],
-            "use_cases": [], "keywords": []
+            "use_cases": [], "keywords": [],
         }, cost_usd, cost_bdt, input_tokens, output_tokens
 
 

@@ -325,6 +325,14 @@ class Product(Base):
     # too generic (all food items share "beverage", "flavor", etc.).
     product_type_synonyms = Column(ARRAY(Text), nullable=True)
 
+    # Phase 2 (multi-vertical) — the single business_type this product belongs
+    # to, chosen from the page's BusinessProfile.business_types at enrichment
+    # time. Drives per-product attribute schema selection and enables the
+    # search cascade to soft-boost same-vertical matches for vertical-specific
+    # queries. Null on legacy rows enriched before this feature; the search
+    # path treats null as "no vertical preference".
+    resolved_vertical = Column(Text, nullable=True, index=True)
+
     # Model version tracking for audit trail and compatibility
     llm_model_used = Column(String, nullable=True)      # e.g., "gpt-4o-mini", set during normalize+enrich
     embedding_model_used = Column(String, nullable=True)  # e.g., "text-embedding-3-small", set during embedding
