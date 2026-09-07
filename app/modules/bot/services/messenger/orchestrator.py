@@ -11,7 +11,7 @@ from app import models
 from app.shared import convo_log
 from app.modules.catalog.services.search import cascade as search
 from app.modules.bot.services import intent
-from app.modules.bot.services import short_message_classifier
+from app.modules.bot.services import query_analyzer
 from app.modules.bot.repositories import conversation_session_repo
 from app.modules.customers.services import orders
 from app.modules.pages.services import page_service
@@ -327,34 +327,44 @@ async def process_messaging_event(event: dict, page_id: str):
                 await send_text_message(sender_psid, reply, page_id, access_token)
                 return
 
-            # Short-message classifier. Runs BEFORE follow-up matcher + intent
-            # classifier and returns a routing decision:
-            #   - action=reply → send the canned reply and return (greeting/
-            #     small_talk/unrelated). Bypasses the whole cascade + intent LLM.
-            #   - action=order_status_prompt → serve the standard status prompt
-            #     and return.
-            #   - action=search → provide a text_for_search (raw or rewritten)
-            #     and let the existing pipeline handle it.
-            # Skip conditions inside `_should_classify` (no session, no prior
-            # context, message ≥8 tokens) mean no LLM cost on the trivial paths.
-            _routing = await short_message_classifier.classify_and_route(
+            # Query analyzer. Runs BEFORE follow-up matcher + intent classifier
+            # on short messages that have session context. Returns a structured
+            # routing decision:
+            #   - action=reply → send the canned reply and return (greeting only)
+            #   - action=order_status_prompt → serve status prompt and return
+            #   - action=search → provide (query, attributes, min_price, max_price)
+            #     for the cascade. Attributes flow into the new attribute-filter
+            #     layer (Phase 2) enabling descriptor queries like "spicy" to
+            #     match Sriracha / Kimchi / etc. without the word "spicy" in
+            #     the product name.
+            # Skip conditions inside `_should_analyze` (no session, no prior
+            # context, ≥8 tokens) mean no LLM cost on trivial paths.
+            _routing = await query_analyzer.analyze(
                 db, page.id, session_row, text,
             )
             if _routing["action"] == "reply":
-                convo_log.set_path(_routing.get("log", "classifier:reply"))
+                convo_log.set_path(_routing.get("log", "analyzer:reply"))
                 print(f"[REPLY] to={sender_psid} query={text!r} {_routing.get('log')} reply={_routing['text']!r}", flush=True)
                 await send_text_message(sender_psid, _routing["text"], page_id, access_token)
                 return
             if _routing["action"] == "order_status_prompt":
-                convo_log.set_path("classifier:order_status")
+                convo_log.set_path("analyzer:order_status")
                 reply = msg.get("order.status_prompt")
-                print(f"[REPLY] to={sender_psid} query={text!r} classifier:order_status reply={reply!r}", flush=True)
+                print(f"[REPLY] to={sender_psid} query={text!r} analyzer:order_status reply={reply!r}", flush=True)
                 await send_text_message(sender_psid, reply, page_id, access_token)
                 return
             text_for_search = _routing["query"]
-            if text_for_search != text:
+            # Analyzer-extracted structured filters. Both are forwarded to the
+            # cascade calls below; when analyzer didn't run (skip conditions),
+            # extract_price_constraints in the main product_search branch still
+            # covers price extraction from long messages.
+            _analyzer_attrs = _routing.get("attributes") or {}
+            _analyzer_min = _routing.get("min_price")
+            _analyzer_max = _routing.get("max_price")
+            if text_for_search != text or _analyzer_attrs or _analyzer_min or _analyzer_max:
                 print(
-                    f"[CLASSIFIER] psid={sender_psid} raw={text!r} rewritten={text_for_search!r}",
+                    f"[ANALYZER] psid={sender_psid} raw={text!r} query={text_for_search!r} "
+                    f"attrs={_analyzer_attrs} price=({_analyzer_min},{_analyzer_max})",
                     flush=True,
                 )
 
@@ -500,12 +510,19 @@ async def process_messaging_event(event: dict, page_id: str):
                 if _last_shown:
                     # Re-search using a query derived from the last shown product names
                     _last_names = " ".join(p["product_name"] for p in _last_shown[:3])
-                    _min_p = _price_followup["min_price"]
-                    _max_p = _price_followup["max_price"]
-                    print(f"[BUDGET FOLLOWUP] re-searching derived_query={_last_names!r} min={_min_p} max={_max_p}", flush=True)
+                    # Prefer analyzer-extracted price over the deterministic
+                    # extractor when the analyzer ran and produced one.
+                    if _analyzer_min is not None or _analyzer_max is not None:
+                        _min_p, _max_p = _analyzer_min, _analyzer_max
+                    else:
+                        _min_p = _price_followup["min_price"]
+                        _max_p = _price_followup["max_price"]
+                    _bf_attrs = _analyzer_attrs if any(_analyzer_attrs.values()) else None
+                    print(f"[BUDGET FOLLOWUP] re-searching derived_query={_last_names!r} min={_min_p} max={_max_p} attrs={_bf_attrs}", flush=True)
                     _budget_result = await search.search_products(
                         db, page.id, _last_names, limit=5,
                         min_price=_min_p, max_price=_max_p,
+                        attributes=_bf_attrs,
                     )
                     intent.get_or_update_session(db, sender_psid, page.id, "product_search")
 
@@ -901,23 +918,42 @@ async def process_messaging_event(event: dict, page_id: str):
                 if target_category:
                     print(f"[CATEGORY ANCHOR] query={text!r} -> filter category={target_category!r}", flush=True)
 
-                # Extract price constraints from the raw user message
-                price_constraints = extract_price_constraints(text)
-                min_price = price_constraints["min_price"]
-                max_price = price_constraints["max_price"]
+                # Price constraints — analyzer's structured output takes priority
+                # (it handles multilingual phrasing "৳200-এর মধ্যে", "under 200 taka",
+                # "200 tk er niche" reliably). extract_price_constraints stays as
+                # the deterministic fallback for long messages where the analyzer
+                # didn't run.
+                if _analyzer_min is not None or _analyzer_max is not None:
+                    min_price, max_price = _analyzer_min, _analyzer_max
+                else:
+                    price_constraints = extract_price_constraints(text)
+                    min_price = price_constraints["min_price"]
+                    max_price = price_constraints["max_price"]
                 has_budget = min_price is not None or max_price is not None
+
+                # Attribute filters (Phase 2) — descriptor-based narrowing.
+                # Only set when the analyzer actually extracted something.
+                _search_attrs = _analyzer_attrs if any(_analyzer_attrs.values()) else None
+                has_attributes = bool(_search_attrs)
 
                 if has_budget:
                     print(f"[PRICE FILTER] min={min_price} max={max_price} query={text!r}", flush=True)
+                if has_attributes:
+                    print(f"[ATTR FILTER] {_search_attrs} query={text!r}", flush=True)
 
-                # Use pre-loaded search results if available (from Stage 1.5b), otherwise search
-                if "search_results" in intent_result and intent_result["search_results"] and not has_budget:
+                # Use pre-loaded search results if available (from Stage 1.5b),
+                # otherwise search. Skip the shortcut whenever budget OR
+                # attribute constraints are active — the pre-loaded results
+                # weren't filtered against them.
+                if ("search_results" in intent_result and intent_result["search_results"]
+                        and not has_budget and not has_attributes):
                     result = {"results": intent_result["search_results"], "tier": "found"}
                 else:
                     result = await search.search_products(
                         db, page.id, search_query,
                         category=target_category, limit=6,
                         min_price=min_price, max_price=max_price,
+                        attributes=_search_attrs,
                     )
 
                 convo_log.set_path(
@@ -925,6 +961,7 @@ async def process_messaging_event(event: dict, page_id: str):
                     + (f":cat={target_category}" if target_category else "")
                     + (f":budget_max={max_price}" if max_price else "")
                     + (f":budget_min={min_price}" if min_price else "")
+                    + (f":attrs" if has_attributes else "")
                 )
 
                 # Build a budget label for messages (e.g. "under ৳400")
