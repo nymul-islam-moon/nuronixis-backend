@@ -89,6 +89,19 @@ _PURCHASE_WORDS = frozenset({
     "nibo", "nite", "chai", "kinbo", "kinte", "dao", "nitay", "nite chai",
     "korbo", "korte",
 })
+# Greetings / small-talk / thanks — never rewrite these. The intent classifier
+# handles them cleanly; the LLM rewriter, given a short greeting + prior product
+# context, hallucinates the greeting into a product-search query and misroutes
+# the whole turn (see conversations.jsonl 2026-09-07: repeated "hi" → oil card).
+_GREETING_WORDS = frozenset({
+    "hi", "hii", "hiii", "hey", "heyy", "hello", "helo", "yo", "sup",
+    "hola", "salam", "assalamualaikum", "assalam", "walaikum",
+    "হাই", "হ্যালো", "হেই", "আসসালামু", "আসসালামুয়ালাইকুম", "সালাম", "স্বাগতম",
+    "thanks", "thank", "thx", "ty", "ok", "okay", "okk", "kk",
+    "ধন্যবাদ", "থ্যাংকস", "আচ্ছা", "ঠিক", "ঠিকাছে",
+    "bye", "goodbye", "cya",
+    "বিদায়", "টাটা",
+})
 
 
 def _tokenize(text: str) -> list[str]:
@@ -112,6 +125,11 @@ def _should_rewrite(session, text: str) -> bool:
         return False
 
     token_set = set(tokens)
+    # A message that is entirely greeting/pleasantry tokens is never a product
+    # follow-up. Skip the rewrite so the intent classifier sees the raw greeting
+    # and routes it to intent=greeting instead of product_search.
+    if token_set and token_set.issubset(_GREETING_WORDS):
+        return False
     if token_set & _REFERENCE_WORDS:
         return True
     if token_set & _ORDINAL_WORDS:
