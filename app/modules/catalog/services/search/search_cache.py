@@ -28,7 +28,7 @@ _lock = Lock()
 _pages: "OrderedDict[str, OrderedDict[str, tuple[float, Any]]]" = OrderedDict()
 
 
-def build_key(query: str, category: str | None, min_price, max_price, attributes: dict | None = None) -> str:
+def build_key(query: str, category: str | None, min_price, max_price, attributes: dict | None = None, vertical_hint: str | None = None) -> str:
     """Cache key uses the raw query (downcased) plus filters that change SQL.
 
     Rewritten/normalized forms are NOT included — those are stochastic outputs
@@ -51,6 +51,7 @@ def build_key(query: str, category: str | None, min_price, max_price, attributes
         "" if min_price is None else str(min_price),
         "" if max_price is None else str(max_price),
         attr_key,
+        (vertical_hint or "").strip().lower(),
     ])
 
 
