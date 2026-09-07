@@ -240,18 +240,94 @@ Budget-active or attribute-active queries force `tier=choose` when ≥2
 candidates match — collapsing to `tier=found` hides options the customer
 explicitly asked to compare.
 
-### 8.3 Adding a new product attribute vocabulary
+### 8.3 Multi-vertical product understanding
 
-Two coordinated changes:
-1. In `product_upload_enrichment.py`: extend the fixed vocabulary in the
-   enrichment prompt so the LLM knows to produce it.
-2. In `query_analyzer.py`: extend the same vocabulary in the analyzer prompt.
-3. In `product_search_repo.find_by_attributes`: add a filter branch that
-   applies the new key.
-4. In `models.Product.__table_args__`: add a GIN index on the JSONB path.
+The platform is a SaaS for ANY product type — grocery, electronics, medicine,
+clothing, adult products, etc. A single page can hold multiple business_types
+(see `BusinessProfile.business_types`). Attribute vocabularies are per-vertical,
+loaded from a JSON schema registry, and NEVER hardcoded in Python.
 
-The vocabularies in the two prompts MUST match exactly — the analyzer only
-extracts what enrichment knows how to produce.
+#### Where the vocabularies live
+- **Single source of truth:** `backend/config/product_attribute_schemas.json`.
+  One top-level key per business_type. Each key holds an object of
+  `attribute_name → {type, vocab}`.
+- **Loader:** `app/modules/catalog/services/attribute_schemas.py` exposes a
+  `schemas` singleton (mirrors the `msg` MessageRegistry pattern).
+- **Attribute types:**
+  | type | SQL operator | Client sends |
+  |---|---|---|
+  | `array_any` | JSONB `?|` | list of strings |
+  | `array_all` | JSONB `?&` | list of strings (all must match) |
+  | `exact`     | `->> = ` string equality | single string |
+  | `range_int` | integer comparison on `->>` cast | `_min` and/or `_max` int |
+  | `bool`      | `->> = 'true' / 'false'` | boolean |
+
+#### How the vocabularies get used
+1. **Enrichment (`product_upload_enrichment._normalize`)** — reads the page's
+   `business_types`, injects each vertical's schema into the LLM prompt, asks
+   the LLM to (a) pick the single best-fit vertical for THIS product (stored
+   as `Product.resolved_vertical`) and (b) fill `enriched_metadata.attributes`
+   using ONLY that vertical's keys and vocab.
+2. **Query analyzer (`query_analyzer.analyze`)** — reads the page's
+   `business_types`, injects the UNION of their schemas into the LLM prompt,
+   asks the LLM to output `vertical_hint` + `attributes` from the right vocab.
+3. **Search cascade (`product_search_repo.find_by_attributes`)** — reads the
+   schema for `vertical_hint`, picks the SQL operator per key based on `type`,
+   applies filters. Soft-boosts same-vertical products via
+   `ORDER BY (resolved_vertical = vertical_hint) DESC`.
+
+#### Adding a new business_type
+
+Four edits, one branch:
+1. `backend/app/modules/pages/services/business_types.py` — add a new dict to
+   `BUSINESS_TYPES` with `key`, `label_en`, `label_bn`, `emoji`.
+2. `backend/config/product_attribute_schemas.json` — add a schema entry under
+   the new key. Follow existing patterns; keep vocabularies lowercase +
+   hyphenated (no spaces).
+3. (optional) `_SENSITIVE_SAFETY_RULES` in `product_upload_enrichment.py` AND
+   `_SENSITIVE_ANALYZER_RULES` in `query_analyzer.py` — add a safety-note
+   entry if the vertical requires special handling (medical, legal, adult).
+4. Also list the key in `_meta.sensitive_verticals` in the JSON registry so
+   the loader marks it correctly.
+
+Every schema key MUST have a matching entry in `BUSINESS_TYPES` (parity is
+verified by the loader). No code needs to change to add a new vertical — the
+enrichment/analyzer/filter engines are all schema-driven.
+
+#### Adding a new attribute to an existing vertical
+
+One edit: add the attribute to the vertical's schema in
+`backend/config/product_attribute_schemas.json`. Redeploy. Enrichment picks
+it up on the next product upload, analyzer extracts it on the next customer
+query, the filter engine applies the right SQL operator based on `type`.
+
+No Python code change required.
+
+#### `general_mixed` and open vocabularies
+
+The `general_mixed` schema uses empty `vocab: []` arrays — the LLM emits
+open-ended tokens. Less deterministic than fixed enums but useful for pages
+that sell truly diverse catalogs. Cascade still works; keyword + vector
+layers pick up the slack.
+
+#### Sensitive verticals
+
+`health_medicine` and `adult_products` are flagged in
+`_meta.sensitive_verticals`. Both enrichment and analyzer inject extra safety
+rules into the LLM prompt (no medical advice, no explicit language, etc.).
+The same code path handles them — the difference is prompt content, not
+control flow.
+
+#### Cross-vertical queries (mixed stores)
+
+When a page sells `[grocery, electronics]` and the customer asks something
+ambiguous, the analyzer's `vertical_hint` may be `null`. In that case:
+- Cascade still runs. No hard vertical filter.
+- Attribute filter walks all known schemas looking up each key.
+- Sorting falls back to `sold_count DESC` (no vertical boost).
+
+Result: mixed stores work; queries that clearly belong to one vertical get
+same-vertical results ranked first.
 
 ---
 
