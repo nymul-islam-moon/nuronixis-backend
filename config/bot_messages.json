@@ -53,8 +53,8 @@
     "template_body": "Name: \nPhone: \nAddress: \nPayer Phone: \nTransaction ID: ",
     "saved_header": "🧾 আপনার আগের সংরক্ষিত তথ্য নিচে দেওয়া হলো।\n\nপ্রয়োজনে তথ্য সংশোধন করুন এবং Transaction ID যোগ করে পুরো ফরমটি পাঠান।",
     "saved_body": "Name: {name}\nPhone: {phone}\nAddress: {address}\nPayer Phone: {payer_phone}\nTransaction ID: ",
-    "invalid_phone": "{fields} ফিল্ডে ফোন নম্বরটি ঠিক নেই। 🙏\nপ্রতিটি ফোন নম্বর ঠিক ১১ সংখ্যার হতে হবে (যেমন: 01712345678)।\n\nName: \nPhone: \nAddress: \nPayer Phone: \nTransaction ID: ",
-    "missing_fields": "ধন্যবাদ! ফরমটিতে কিছু তথ্য মিসিং আছে।\nদয়া করে এই ফিল্ডগুলো পূরণ করে আবার পাঠান: {fields}\n\nName: \nPhone: \nAddress: \nPayer Phone: \nTransaction ID: "
+    "invalid_phone": "{fields} ফিল্ডে ফোন নম্বরটি ঠিক নেই। 🙏\nপ্রতিটি ফোন নম্বর ঠিক ১১ সংখ্যার হতে হবে (যেমন: 01712345678)।\n\n{template}",
+    "missing_fields": "ধন্যবাদ! ফরমটিতে কিছু তথ্য মিসিং আছে।\nদয়া করে এই ফিল্ডগুলো পূরণ করে আবার পাঠান: {fields}\n\n{template}"
   },
   "order": {
     "status_labels": {

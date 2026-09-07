@@ -2,8 +2,16 @@ import json
 from pathlib import Path
 
 
+# backend/app/modules/bot/messages/__init__.py → backend/config/bot_messages.json
+_CONFIG_PATH: Path = (
+    Path(__file__).resolve().parent.parent.parent.parent.parent
+    / "config"
+    / "bot_messages.json"
+)
+
+
 class MessageRegistry:
-    """Dotted-key lookup over messages.json with .format() interpolation.
+    """Dotted-key lookup over bot_messages.json with .format() interpolation.
 
     Example:
         msg.get("cart.empty_generic")
@@ -22,4 +30,4 @@ class MessageRegistry:
         return node.format(**params) if params else node
 
 
-msg = MessageRegistry(Path(__file__).parent / "messages.json")
+msg = MessageRegistry(_CONFIG_PATH)
