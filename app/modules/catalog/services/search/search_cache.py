@@ -28,17 +28,29 @@ _lock = Lock()
 _pages: "OrderedDict[str, OrderedDict[str, tuple[float, Any]]]" = OrderedDict()
 
 
-def build_key(query: str, category: str | None, min_price, max_price) -> str:
+def build_key(query: str, category: str | None, min_price, max_price, attributes: dict | None = None) -> str:
     """Cache key uses the raw query (downcased) plus filters that change SQL.
 
     Rewritten/normalized forms are NOT included — those are stochastic outputs
-    of the query rewriter and don't survive across requests reliably. The raw
-    downcased query keeps the key stable across identical inbound messages."""
+    of the query analyzer and don't survive across requests reliably. The raw
+    downcased query keeps the key stable across identical inbound messages.
+    Attributes (Phase 2) get a stable JSON serialization so identical filter
+    sets hit the same cache slot regardless of key iteration order.
+    """
+    import json as _json
+    attr_key = ""
+    if attributes:
+        attr_key = _json.dumps(
+            {k: sorted(v) if isinstance(v, list) else v for k, v in sorted(attributes.items()) if v},
+            ensure_ascii=False,
+            sort_keys=True,
+        )
     return "|".join([
         (query or "").strip().lower(),
         (category or "").strip().lower(),
         "" if min_price is None else str(min_price),
         "" if max_price is None else str(max_price),
+        attr_key,
     ])
 
 

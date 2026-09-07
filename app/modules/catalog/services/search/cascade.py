@@ -227,19 +227,25 @@ async def search_products(
     limit: int = 5,
     min_price: float | None = None,
     max_price: float | None = None,
+    attributes: dict | None = None,
 ) -> dict:
     """Public entry — thin wrapper around _run_cascade that owns caching + metrics.
 
     Keeps every internal return path free of logging concerns; every resolved
     search now produces one `product_search_decision` row for admin analytics
-    (Q3) without touching the individual layer resolvers."""
+    (Q3) without touching the individual layer resolvers.
+
+    `attributes` (Phase 2) is a dict of structured filters extracted upstream
+    by the query analyzer — taste, dietary, cuisine, meal, spice/sweet ranges.
+    When present, the attribute-filter layer runs before vector search.
+    """
     context: dict = {}
 
     # C1 — check search-result cache first.
     cache_key = None
     if settings.SEARCH_RESULT_CACHE_ENABLED:
         from app.modules.catalog.services.search import search_cache
-        cache_key = search_cache.build_key(query, category, min_price, max_price)
+        cache_key = search_cache.build_key(query, category, min_price, max_price, attributes)
         cached = search_cache.get(str(page_id), cache_key)
         if cached is not None:
             context["cache_hit"] = True
@@ -247,7 +253,8 @@ async def search_products(
             return cached
 
     result = await _run_cascade(
-        db, page_id, query, category, limit, min_price, max_price, context
+        db, page_id, query, category, limit, min_price, max_price, context,
+        attributes=attributes,
     )
 
     if settings.SEARCH_RESULT_CACHE_ENABLED and cache_key is not None and result.get("tier") != "none":
@@ -296,8 +303,15 @@ async def _run_cascade(
     min_price: float | None,
     max_price: float | None,
     context: dict,
+    *,
+    attributes: dict | None = None,
 ) -> dict:
     budget_active = min_price is not None or max_price is not None
+    attributes_active = bool(attributes) and any(
+        attributes.get(k) for k in
+        ("taste", "dietary", "cuisine", "meal",
+         "spice_min", "spice_max", "sweet_min", "sweet_max")
+    )
     normalized = query.strip().lower()
     query_words = [
         w for w in normalized.split()
@@ -329,6 +343,30 @@ async def _run_cascade(
     if exact_matches:
         scored = [(p, 1.0) for p in exact_matches]
         return _resolve_tier(scored, "exact", "found", limit, budget_active=budget_active)
+
+    # ---- Layer 1.2: STRUCTURED ATTRIBUTE FILTER (Phase 2) ----
+    # Only runs when the query analyzer extracted concrete attribute constraints
+    # ("spicy", "vegan", "gluten-free", "spice_level ≤ 2", etc). Deterministic
+    # JSONB filtering — hits any product whose enriched_metadata.attributes
+    # matches, regardless of whether the descriptor appears in product_name.
+    # This is what turns "do you have anything spicy" into hits across Sriracha,
+    # Kimchi, Chili Sauce, etc — not just products literally named "Spicy X".
+    if attributes_active:
+        attr_matches = product_search_repo.find_by_attributes(
+            db, page_id, attributes, category, min_price, max_price, limit
+        )
+        if attr_matches:
+            # All matches equally satisfy the attribute constraint — score 1.0
+            # so the tier resolver's close-match logic (all == top) renders as
+            # choose when ≥2 hits, found when 1.
+            scored = [(p, 1.0) for p in attr_matches[:limit]]
+            # Treat budget_active as True so ≥2 hits always render as choose
+            # (customer explicitly narrowed by attribute; collapsing to 1 hides
+            # options — same rationale as the budget branch).
+            return _resolve_tier(scored, "attribute", "found", limit, budget_active=True)
+        # else fall through — customer asked for "vegan noodles" but we have no
+        # vegan noodles; try keyword/vector on "noodles" so we can still surface
+        # the closest thing and tell them.
 
     # ---- Layer 1.5: KEYWORD CONTAINS ----
     # Searches product_name, category, AND semantic_text so Bengali/Banglish queries
