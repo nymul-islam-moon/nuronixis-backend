@@ -20,6 +20,7 @@ BUSINESS_TYPES: list[dict] = [
     {"key": "toys_baby",           "label_en": "Toys & Baby Products",    "label_bn": "খেলনা ও শিশু পণ্য",        "emoji": "🧸"},
     {"key": "automotive",          "label_en": "Automotive",              "label_bn": "অটোমোটিভ",                  "emoji": "🚗"},
     {"key": "services",            "label_en": "Services",                "label_bn": "সেবা",                      "emoji": "🛠️"},
+    {"key": "adult_products",      "label_en": "Adult Products",          "label_bn": "প্রাপ্তবয়স্কদের পণ্য",    "emoji": "🔞"},
     {"key": "general_mixed",       "label_en": "General / Mixed",         "label_bn": "সাধারণ / মিশ্র",           "emoji": "🛍️"},
 ]
 
