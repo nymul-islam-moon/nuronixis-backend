@@ -19,6 +19,12 @@ is deterministic:
 Any LLM failure, JSON parse failure, or low-confidence classification
 falls back to {"action": "search", "query": <raw text>} so the existing
 cascade handles it — the classifier never breaks the reply.
+
+Short-circuit policy: only `greeting` and `order_status` short-circuit
+(low-damage-on-misfire replies). `small_talk` and `unrelated` outputs
+also fall through to the cascade — the LLM sometimes mislabels real
+product queries as chit-chat, and dismissing a real customer is a much
+worse UX than a redundant intent-classifier LLM call.
 """
 from __future__ import annotations
 
@@ -49,37 +55,58 @@ Output ONLY a JSON object with this exact schema (no markdown, no prose):
 }
 
 Type meanings:
-- fresh_search: a standalone product noun unrelated to prior products ("apple", "milk", "oil?"). Do NOT rewrite. No `rewritten` field.
-- refinement: narrows or modifies the prior products ("small", "1kg", "red", "cheaper", "ছোট size"). `rewritten` = an English search query combining the prior product's name + the modifier.
-- show_more: wants more options of the same category ("more?", "another", "next", "আরও", "other options"). `rewritten` = a broadened English query like "more <category> options".
-- greeting: hi / hello / thanks / ok / salam / bye. No `rewritten`.
-- small_talk: chit-chat that is not a product action ("how are you?", "that's it?", "cool", "wow"). No `rewritten`.
-- order_intent: customer says they'll buy or wants to place an order ("want", "buy", "নিবো", "kinbo", "nite chai", "place order"). `rewritten` = "I want to buy <product name from prior context>".
-- order_status: asking about an existing order fuzzily ("kobe pabo?", "my order status?", "delivery kokhon?"). No `rewritten`.
-- unrelated: off-topic / spam / not a shopping question ("what's the weather", random text). No `rewritten`.
+- fresh_search: ANY message asking about products, whether by name ("apple"), by
+  descriptor ("spicy", "sweet", "healthy", "vegan"), by category ("fruits"), or
+  as a full question ("do you have salt", "any spicy noodles?", "got any bread?",
+  "anything under 100 taka?"). Do NOT rewrite. No `rewritten` field.
+- refinement: narrows or modifies the PRIOR products ("small", "1kg", "red",
+  "cheaper", "ছোট size"). `rewritten` = an English search query combining the
+  prior product's name/type + the modifier. Only fires when the message clearly
+  references what was just shown.
+- show_more: wants more of the same ("more?", "another", "next", "আরও",
+  "other options"). `rewritten` = "more <category> options".
+- greeting: pure greetings/thanks/bye — hi / hello / thanks / ok / salam / bye
+  with NO product content. No `rewritten`.
+- order_intent: explicit purchase intent ("want", "buy", "নিবো", "kinbo",
+  "nite chai", "place order"). `rewritten` = "I want to buy <product from prior context>".
+- order_status: asking about an existing order fuzzily ("kobe pabo?",
+  "my order status?", "delivery kokhon?"). No `rewritten`.
 
-Rules:
-- Set confidence to "low" whenever the intent is ambiguous — downstream will fall through to the cascade.
+STRICT RULES (violating these breaks customer trust):
+- If in doubt whether it's a product query or chit-chat, ALWAYS choose fresh_search.
+  A wrong fresh_search returns a polite "not found" reply; a wrong small_talk/greeting
+  reply dismisses a real customer.
+- ANY question containing "do you have", "any", "got", "have you", "kono", "achhe ki",
+  "আছে কি" is a fresh_search unless it explicitly references the prior products.
+- Descriptor words (spicy, sweet, sour, healthy, organic, vegan, gluten-free, halal,
+  hot, mild, ঝাল, মিষ্টি, সুস্বাদু) are ALWAYS product content — treat as fresh_search
+  if there's no prior product to refine, else refinement.
+- Set confidence to "low" ONLY for genuinely ambiguous messages — downstream cascade will handle.
 - NEVER invent product names that aren't in "Last products shown".
-- Preserve Bangla / Banglish semantics, but the `rewritten` field is always English.
-- Output valid JSON only. Any deviation from the schema is treated as low-confidence.
+- Preserve Bangla / Banglish semantics, but `rewritten` field is always English.
+- Output valid JSON only. Any deviation is treated as low-confidence.
 
-Examples:
-Last products shown: ["Cooking Oil - Soybean (500g/ml)", "Cooking Oil - Rice Bran (500g/ml)"]
-Recent turns: [{"role":"user","text":"do you have oil?"}]
+Examples (prior context: last shown = ["Cooking Oil - Soybean (500g/ml)", "Cooking Oil - Rice Bran (500g/ml)"]):
 
-Input: "apple"       → {"type":"fresh_search","confidence":"high"}
-Input: "oil?"        → {"type":"fresh_search","confidence":"high"}
-Input: "1kg"         → {"type":"refinement","rewritten":"cooking oil 1kg","confidence":"high"}
-Input: "cheaper"     → {"type":"refinement","rewritten":"cheapest cooking oil","confidence":"high"}
-Input: "small"       → {"type":"refinement","rewritten":"cooking oil small size","confidence":"high"}
-Input: "more?"       → {"type":"show_more","rewritten":"more cooking oil options","confidence":"high"}
-Input: "hi"          → {"type":"greeting","confidence":"high"}
-Input: "thanks"      → {"type":"greeting","confidence":"high"}
-Input: "that's it?"  → {"type":"small_talk","confidence":"high"}
-Input: "nibo"        → {"type":"order_intent","rewritten":"I want to buy Cooking Oil - Soybean (500g/ml)","confidence":"high"}
-Input: "kobe pabo?"  → {"type":"order_status","confidence":"high"}
-Input: "how's the weather" → {"type":"unrelated","confidence":"high"}
+Input: "apple"                        → {"type":"fresh_search","confidence":"high"}
+Input: "oil?"                         → {"type":"fresh_search","confidence":"high"}
+Input: "do you have salt"             → {"type":"fresh_search","confidence":"high"}
+Input: "any spicy noodles?"           → {"type":"fresh_search","confidence":"high"}
+Input: "got any bread?"               → {"type":"fresh_search","confidence":"high"}
+Input: "do you have anything spicy"   → {"type":"fresh_search","confidence":"high"}
+Input: "kono chocolate achhe?"        → {"type":"fresh_search","confidence":"high"}
+Input: "vegan snacks?"                → {"type":"fresh_search","confidence":"high"}
+Input: "gluten free options"          → {"type":"fresh_search","confidence":"high"}
+Input: "what fruits do you sell"      → {"type":"fresh_search","confidence":"high"}
+Input: "1kg"                          → {"type":"refinement","rewritten":"cooking oil 1kg","confidence":"high"}
+Input: "cheaper"                      → {"type":"refinement","rewritten":"cheapest cooking oil","confidence":"high"}
+Input: "small"                        → {"type":"refinement","rewritten":"cooking oil small size","confidence":"high"}
+Input: "more?"                        → {"type":"show_more","rewritten":"more cooking oil options","confidence":"high"}
+Input: "hi"                           → {"type":"greeting","confidence":"high"}
+Input: "thanks"                       → {"type":"greeting","confidence":"high"}
+Input: "salam"                        → {"type":"greeting","confidence":"high"}
+Input: "nibo"                         → {"type":"order_intent","rewritten":"I want to buy Cooking Oil - Soybean (500g/ml)","confidence":"high"}
+Input: "kobe pabo?"                   → {"type":"order_status","confidence":"high"}
 """
 
 
@@ -169,11 +196,18 @@ async def classify_and_route(db, page_id, session, raw_text: str) -> dict:
         return _search_fallback(raw_text)
 
     if ctype == "greeting":
+        # Greeting patterns are the most stable — false positives are rare and
+        # the reply ("হ্যাঁ বলুন, আর কিছু খুঁজছেন? 😊") is safe even when wrong.
         return {"action": "reply", "text": msg.get("greeting.followup"), "log": "classifier:greeting"}
-    if ctype == "small_talk":
-        return {"action": "reply", "text": msg.get("smalltalk.acknowledge"), "log": "classifier:small_talk"}
-    if ctype == "unrelated":
-        return {"action": "reply", "text": msg.get("smalltalk.deflect"), "log": "classifier:unrelated"}
+    if ctype in ("small_talk", "unrelated"):
+        # DELIBERATELY no short-circuit. LLMs mislabel legitimate product
+        # queries as small_talk/unrelated (see conversations.jsonl 2026-09-07:
+        # "do you have anything spicy" → classifier:unrelated → rude deflect
+        # reply for what was clearly a real product query). Falling through to
+        # the cascade + existing intent classifier is always safer: real
+        # products get returned, genuine chit-chat lands on intent=unrecognized
+        # or intent=identity_probe with domain-appropriate replies.
+        return {"action": "search", "query": raw_text}
     if ctype == "order_status":
         return {"action": "order_status_prompt"}
     if ctype == "order_intent":
