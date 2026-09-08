@@ -23,6 +23,12 @@ def _price_line(p: dict) -> str:
     return f"৳{format_currency(p['price'])}"
 
 
+def _product_link_line(product) -> str:
+    """Indented 🔗 suffix for a product listed in a bot reply, or empty string."""
+    link = product.get("post_link") if isinstance(product, dict) else getattr(product, "post_link", None)
+    return f"\n  🔗 {link}" if link else ""
+
+
 def _format_charge(value) -> str:
     """Render a Numeric charge field for display — falls back to a "—" so a
     fresh business with unset settings still gets a readable form."""

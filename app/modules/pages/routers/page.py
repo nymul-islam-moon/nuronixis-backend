@@ -28,18 +28,12 @@ from app.constants import OrderStatus, ConversationPhase
 from app.core.api_response import ApiResponse, ok, paginated
 from app.modules.pages.repositories import page_operator_repo
 from app.modules.pages.services import address_fields as _addr_fields
+from app.modules.bot.messages import msg as bot_msg
 
 
 router = APIRouter(prefix="/api/page", tags=["page"])
 
 
-ORDER_CONFIRMED_REPLY = (
-    "আপনার পেমেন্ট নিশ্চিত হয়েছে! ✅\n"
-    "{product_name} - আপনার অর্ডার প্রসেস করা হচ্ছে।\n\n"
-    "🧾 অর্ডার আইডি: {order_id}\n"
-    "পরে অর্ডারের অবস্থা জানতে চাইলে এই আইডিটি আমাদের পাঠাবেন।\n\n"
-    "ধন্যবাদ আমাদের সাথে থাকার জন্য! 😊"
-)
 ORDER_SPAM_REPLY = (
     "দুঃখিত, আপনার প্রদত্ত তথ্য যাচাই করা যায়নি। 😔 "
     "দয়া করে সঠিক তথ্য দিয়ে আবার অর্ডার ফর্মটি পূরণ করুন।"
@@ -61,6 +55,7 @@ def _get_or_create_business_profile(db: Session, page: models.Page) -> models.Bu
 def _business_info_payload(bp: models.BusinessProfile) -> dict:
     return {
         "business_address": bp.business_address,
+        "contact_phone": bp.contact_phone,
         "delivery_charge_default": float(bp.delivery_charge_default) if bp.delivery_charge_default is not None else None,
         "delivery_area_overrides": bp.delivery_area_overrides or [],
         "max_delivery_days": bp.max_delivery_days,
@@ -394,13 +389,18 @@ async def approve_pending_order(
     bp = page_operator_repo.get_business_profile(db, page.id)
     max_days = bp.max_delivery_days if bp else None
     days_str = str(max_days) if max_days else "কয়েক"
-    msg = (
-        "আপনার পেমেন্ট নিশ্চিত হয়েছে! ✅\n"
-        f"আনুমানিক {days_str} দিনের মধ্যে ডেলিভারি হবে।\n"
-        f"ডেলিভারি ঠিকানা: {_order_address(order) or '—'}\n"
-        "ধন্যবাদ আমাদের সাথে থাকার জন্য! 😊"
+    contact_line = (
+        bot_msg.get("order.approved_contact_line", contact_phone=bp.contact_phone)
+        if bp and bp.contact_phone else ""
     )
-    notified = await _notify_customer_of_review(db, page, order, msg)
+    notify_text = bot_msg.get(
+        "order.approved_confirmation",
+        days=days_str,
+        address=_order_address(order) or "—",
+        contact_line=contact_line,
+        page_name=page.page_name or "আমাদের পেজ",
+    )
+    notified = await _notify_customer_of_review(db, page, order, notify_text)
     return ok({**_serialize_order(order), "notified": notified}, "Order approved.")
 
 

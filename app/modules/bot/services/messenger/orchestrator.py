@@ -36,7 +36,7 @@ from .cart import (
 )
 from .catalog import _collect_urls, _detect_target_category, _get_catalog_summary, _load_business_settings
 from .form_builder import build_form_body
-from .formatting import _price_line, format_currency
+from .formatting import _price_line, _product_link_line, format_currency
 from .gates import _answer_business_info_query, _gated_reply_for, _llm_gate_check
 from .replies import (
     _build_product_reply,
@@ -466,6 +466,7 @@ async def process_messaging_event(event: dict, page_id: str):
                         _ci_line = f"পণ্য: {_ci.get('product_name')} — ৳{format_currency(_ci_price)}"
                         if _ci_qty > 1:
                             _ci_line += f" × {_ci_qty} = ৳{format_currency(_ci_subtotal)}"
+                        _ci_line += _product_link_line(_ci)
                         summary_lines.append(_ci_line)
                     summary_lines.append("")
                     _delivery_label = (
@@ -662,7 +663,7 @@ async def process_messaging_event(event: dict, page_id: str):
                     if len(_wq_close) > 1:
                         # Multiple close matches → ask user to pick the exact one
                         _wq_opts = "\n".join(
-                            f"• {p['product_name']} ({_price_line(p)})"
+                            f"• {p['product_name']} ({_price_line(p)}){_product_link_line(p)}"
                             for p in sorted(_wq_close, key=lambda p: float(p.get("discount_price") or p.get("price") or 0))[:5]
                         )
                         reply = msg.get(
@@ -874,6 +875,7 @@ async def process_messaging_event(event: dict, page_id: str):
                         _ci_line = f"পণ্য: {_ci.get('product_name')} — ৳{format_currency(_ci_price)}"
                         if _ci_qty > 1:
                             _ci_line += f" × {_ci_qty} = ৳{format_currency(_ci_subtotal)}"
+                        _ci_line += _product_link_line(_ci)
                         summary_lines.append(_ci_line)
                     summary_lines.append("")
                     _delivery_label = (
@@ -1046,6 +1048,7 @@ async def process_messaging_event(event: dict, page_id: str):
                             _cheap_lines = "\n".join(
                                 f"- {p.product_name} (৳{format_currency(p.discount_price if p.discount_price else p.price)})"
                                 + (" 🎉" if p.discount_price else "")
+                                + _product_link_line(p)
                                 for p in _cheap
                             )
                             reply = msg.get("product.budget_dump", label=bl, lines=_cheap_lines) + _hint_choose(_cheap[0].product_name)
@@ -1084,7 +1087,7 @@ async def process_messaging_event(event: dict, page_id: str):
                             # Product exists but not within budget — show what IS available
                             bl = _budget_label()
                             out_names = "\n".join(
-                                f"- {p['product_name']} ({_price_line(p)})"
+                                f"- {p['product_name']} ({_price_line(p)}){_product_link_line(p)}"
                                 for p in budget_fallback_result["results"]
                             )
                             reply = msg.get("product.budget_exceeded", label=bl, lines=out_names)
@@ -1100,7 +1103,10 @@ async def process_messaging_event(event: dict, page_id: str):
 
                             if category_items:
                                 lines = "\n".join(
-                                    f"- {p.product_name} (৳{format_currency(p.discount_price if p.discount_price else p.price)})" + (" 🎉" if p.discount_price else "") for p in category_items
+                                    f"- {p.product_name} (৳{format_currency(p.discount_price if p.discount_price else p.price)})"
+                                    + (" 🎉" if p.discount_price else "")
+                                    + _product_link_line(p)
+                                    for p in category_items
                                 )
                                 reply = msg.get("product.category_upsell", category=target_category, lines=lines)
                                 convo_log.set_path(f"intent:product_search:tier=none:cat_upsell={target_category}")
