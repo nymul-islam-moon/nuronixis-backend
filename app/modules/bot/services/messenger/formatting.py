@@ -24,16 +24,8 @@ def _price_line(p: dict) -> str:
 
 
 def _product_link_line(product) -> str:
-    """Return a newline-indented link suffix for a product row emitted in a
-    list, or an empty string if there's no link. Works with either a dict
-    (from the session cart / last_search_results) or an ORM Product row.
-    Kept in one place so every list keeps the same visual style — an
-    indented 🔗 line right under the product line."""
-    link = None
-    if isinstance(product, dict):
-        link = product.get("post_link")
-    else:
-        link = getattr(product, "post_link", None)
+    """Indented 🔗 suffix for a product listed in a bot reply, or empty string."""
+    link = product.get("post_link") if isinstance(product, dict) else getattr(product, "post_link", None)
     return f"\n  🔗 {link}" if link else ""
 
 

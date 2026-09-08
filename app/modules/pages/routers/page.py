@@ -389,17 +389,16 @@ async def approve_pending_order(
     bp = page_operator_repo.get_business_profile(db, page.id)
     max_days = bp.max_delivery_days if bp else None
     days_str = str(max_days) if max_days else "কয়েক"
-    contact_phone = bp.contact_phone if bp else None
     contact_line = (
-        bot_msg.get("order.approved_contact_line", contact_phone=contact_phone)
-        if contact_phone else ""
+        bot_msg.get("order.approved_contact_line", contact_phone=bp.contact_phone)
+        if bp and bp.contact_phone else ""
     )
     notify_text = bot_msg.get(
         "order.approved_confirmation",
         days=days_str,
         address=_order_address(order) or "—",
         contact_line=contact_line,
-        page_name=page.page_name or "us",
+        page_name=page.page_name or "আমাদের পেজ",
     )
     notified = await _notify_customer_of_review(db, page, order, notify_text)
     return ok({**_serialize_order(order), "notified": notified}, "Order approved.")

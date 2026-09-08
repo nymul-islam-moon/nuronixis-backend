@@ -27,11 +27,22 @@ class PageCreate(BaseModel):
         return v.strip()
 
 
+def _normalize_contact_phone(v):
+    """Strip non-digits and require exactly 11. Shared across every schema
+    that accepts a contact_phone so the rule lives in one place."""
+    if v is None or v == "":
+        return None
+    digits = re.sub(r"\D", "", v)
+    if len(digits) != 11:
+        raise ValueError("contact_phone must be exactly 11 digits")
+    return digits
+
+
 class BusinessProfileUpdate(BaseModel):
     """Page owner updates their business profile.
     All fields are required for profile to be marked complete."""
     business_address: str
-    contact_phone: Optional[str] = None  # 11-digit BD number for customer queries
+    contact_phone: Optional[str] = None
     delivery_charge_default: float
     max_delivery_days: int
     return_policy: str
@@ -58,15 +69,7 @@ class BusinessProfileUpdate(BaseModel):
             raise ValueError("must be greater than 0")
         return v
 
-    @field_validator("contact_phone")
-    @classmethod
-    def _contact_phone_11_digits(cls, v):
-        if v is None or v == "":
-            return None
-        digits = re.sub(r"\D", "", v)
-        if len(digits) != 11:
-            raise ValueError("contact_phone must be exactly 11 digits")
-        return digits
+    _v_contact_phone = field_validator("contact_phone")(_normalize_contact_phone)
 
 
 class PageMetaConnect(BaseModel):
@@ -252,15 +255,7 @@ class BusinessInfoUpdate(BaseModel):
     # [{"key": <address_key>, "enabled": bool, "required": bool}, ...]
     address_field_config: Optional[list] = None
 
-    @field_validator("contact_phone")
-    @classmethod
-    def _contact_phone_11_digits(cls, v):
-        if v is None or v == "":
-            return None
-        digits = re.sub(r"\D", "", v)
-        if len(digits) != 11:
-            raise ValueError("contact_phone must be exactly 11 digits")
-        return digits
+    _v_contact_phone = field_validator("contact_phone")(_normalize_contact_phone)
 
 
 class BusinessInfoResponse(BaseModel):

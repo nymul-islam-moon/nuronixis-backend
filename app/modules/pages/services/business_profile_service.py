@@ -70,7 +70,7 @@ def update_business_profile(db: Session, page: models.Page, data) -> dict:
 
     if data.business_address is not None:
         profile.business_address = data.business_address
-    if getattr(data, "contact_phone", None) is not None:
+    if data.contact_phone is not None:
         profile.contact_phone = data.contact_phone
     if data.delivery_charge_default is not None:
         profile.delivery_charge_default = data.delivery_charge_default
