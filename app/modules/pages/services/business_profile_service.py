@@ -4,6 +4,7 @@ from fastapi import HTTPException, status
 from app import models, schemas
 from app.modules.pages.repositories import business_profile_repo
 from app.modules.pages.services.business_types import BUSINESS_TYPES
+from app.modules.pages.services import address_fields
 
 
 def _is_profile_complete(profile: models.BusinessProfile) -> bool:
@@ -44,6 +45,7 @@ def _profile_dict(profile: models.BusinessProfile) -> dict:
         "cod_enabled": profile.cod_enabled or False,
         "accepted_payment_methods": profile.accepted_payment_methods or [],
         "business_types": profile.business_types or [],
+        "address_field_config": address_fields.normalize_config(profile.address_field_config),
         "created_at": profile.created_at,
         "updated_at": profile.updated_at,
     }
@@ -83,6 +85,11 @@ def update_business_profile(db: Session, page: models.Page, data) -> dict:
         # Validate keys
         valid_keys = {t["key"] for t in BUSINESS_TYPES}
         profile.business_types = [k for k in data.business_types if k in valid_keys]
+    if data.address_field_config is not None:
+        try:
+            profile.address_field_config = address_fields.validate_config(data.address_field_config)
+        except ValueError as e:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
     db.commit()
     db.refresh(profile)

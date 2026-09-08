@@ -8,8 +8,10 @@ from app.modules.catalog.repositories import product_repo
 from app.modules.customers.repositories import customer_checkout_info_repo
 
 from .cart import _get_cart, _format_wishlist_summary
+from .form_builder import build_form_body
 from .formatting import format_currency
 from .send import send_text_message
+from app.modules.pages.repositories import business_profile_repo
 
 
 def _sort_choose_results(db, page_id, results: list[dict], limit: int = 5) -> tuple[list[dict], bool]:
@@ -96,18 +98,25 @@ def _payment_form_lines(db, page_id, sender_psid: str) -> tuple[str, str]:
     phone pre-filled; the header switches to a "review and confirm" tone.
     First-time customers see the original blank template with the standard
     "copy and fill" header. Transaction ID is always blank — it's per-order."""
+    profile = business_profile_repo.get_by_page_id(db, page_id)
+    address_config = profile.address_field_config if profile else None
+
     saved = customer_checkout_info_repo.get_for_psid(db, page_id, sender_psid)
     if saved is None:
-        return msg.get("form.copy_header"), msg.get("form.template_body")
+        return msg.get("form.copy_header"), build_form_body(address_config)
 
-    body = msg.get(
-        "form.saved_body",
-        name=saved.customer_name,
-        phone=saved.phone,
-        address=saved.address,
-        payer_phone=saved.payer_phone,
-    )
-    return msg.get("form.saved_header"), body
+    saved_dict = {
+        "customer_name": saved.customer_name,
+        "phone": saved.phone,
+        "payer_phone": saved.payer_phone,
+        "district": saved.district,
+        "upazila": saved.upazila,
+        "union_area": saved.union_area,
+        "post_code": saved.post_code,
+        "street_address": saved.street_address,
+        "landmark": saved.landmark,
+    }
+    return msg.get("form.saved_header"), build_form_body(address_config, saved=saved_dict)
 
 
 def _empty_cart_reply_for(session_row) -> str:

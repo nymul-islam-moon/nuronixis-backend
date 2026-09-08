@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 from app import models, schemas
 from app.core import auth, cache, rate_limiting
 from app.modules.catalog.services.search import cascade as search
-from app.modules.customers.services import inventory
+from app.modules.customers.services import inventory, orders
 from app.core.database import get_db
 from app.modules.bot.services.messenger import send_text_message
 from app.modules.bot.services import recent_messages
@@ -27,6 +27,7 @@ from app.integrations.meta_graph import send_text_from_page
 from app.constants import OrderStatus, ConversationPhase
 from app.core.api_response import ApiResponse, ok, paginated
 from app.modules.pages.repositories import page_operator_repo
+from app.modules.pages.services import address_fields as _addr_fields
 
 
 router = APIRouter(prefix="/api/page", tags=["page"])
@@ -46,7 +47,11 @@ ORDER_SPAM_REPLY = (
 def _get_or_create_business_profile(db: Session, page: models.Page) -> models.BusinessProfile:
     bp = page_operator_repo.get_business_profile(db, page.id)
     if not bp:
-        bp = models.BusinessProfile(page_id=page.id)
+        from app.modules.pages.services.address_fields import DEFAULT_ADDRESS_FIELD_CONFIG
+        bp = models.BusinessProfile(
+            page_id=page.id,
+            address_field_config=list(DEFAULT_ADDRESS_FIELD_CONFIG),
+        )
         db.add(bp)
         db.commit()
         db.refresh(bp)
@@ -63,6 +68,7 @@ def _business_info_payload(bp: models.BusinessProfile) -> dict:
         "cod_enabled": bp.cod_enabled,
         "accepted_payment_methods": bp.accepted_payment_methods or [],
         "business_types": bp.business_types or [],
+        "address_field_config": _addr_fields.normalize_config(bp.address_field_config),
     }
 
 
@@ -198,8 +204,16 @@ def update_business_info(
     db: Session = Depends(get_db),
 ):
     bp = _get_or_create_business_profile(db, page)
-    updated_fields = list(data.model_dump(exclude_unset=True).keys())
-    for field, value in data.model_dump(exclude_unset=True).items():
+    payload = data.model_dump(exclude_unset=True)
+    updated_fields = list(payload.keys())
+    if "address_field_config" in payload:
+        try:
+            payload["address_field_config"] = _addr_fields.validate_config(
+                payload["address_field_config"]
+            )
+        except ValueError as e:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    for field, value in payload.items():
         if hasattr(bp, field):
             setattr(bp, field, value)
     db.commit()
@@ -259,6 +273,18 @@ def send_message(
 
 
 # ==================== ORDERS (S8.C6 — self-describing) ====================
+def _order_address(order: models.Order) -> str:
+    """Compose the structured BD address columns into a display string."""
+    return orders.compose_address({
+        "district": order.district,
+        "upazila": order.upazila,
+        "union_area": order.union_area,
+        "post_code": order.post_code,
+        "street_address": order.street_address,
+        "landmark": order.landmark,
+    })
+
+
 def _serialize_order(order: models.Order) -> dict:
     items = [
         {"product_name": oi.product_name, "price": oi.price, "quantity": oi.quantity}
@@ -271,12 +297,19 @@ def _serialize_order(order: models.Order) -> dict:
         "psid": order.psid,
         "customer_name": order.customer_name,
         "customer_phone": order.customer_phone,
-        "customer_address": order.customer_address,
+        "district": order.district,
+        "upazila": order.upazila,
+        "union_area": order.union_area,
+        "post_code": order.post_code,
+        "street_address": order.street_address,
+        "landmark": order.landmark,
         "items": items,
         "total_price": order.total_price,
         "delivery_zone": order.delivery_zone,
         "delivery_charge": order.delivery_charge,
         "transaction_id": order.transaction_id,
+        "payer_phone": order.payer_phone,
+        "payment_method": order.payment_method,
         "status": order.status,
         "created_at": order.created_at,
         "updated_at": order.updated_at,
@@ -364,7 +397,7 @@ async def approve_pending_order(
     msg = (
         "আপনার পেমেন্ট নিশ্চিত হয়েছে! ✅\n"
         f"আনুমানিক {days_str} দিনের মধ্যে ডেলিভারি হবে।\n"
-        f"ডেলিভারি ঠিকানা: {order.customer_address or '—'}\n"
+        f"ডেলিভারি ঠিকানা: {_order_address(order) or '—'}\n"
         "ধন্যবাদ আমাদের সাথে থাকার জন্য! 😊"
     )
     notified = await _notify_customer_of_review(db, page, order, msg)
