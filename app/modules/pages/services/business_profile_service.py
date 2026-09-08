@@ -38,6 +38,7 @@ def _get_missing_fields(profile: models.BusinessProfile) -> list[str]:
 def _profile_dict(profile: models.BusinessProfile) -> dict:
     return {
         "business_address": profile.business_address,
+        "contact_phone": profile.contact_phone,
         "delivery_charge_default": float(profile.delivery_charge_default) if profile.delivery_charge_default else None,
         "delivery_area_overrides": profile.delivery_area_overrides or [],
         "max_delivery_days": profile.max_delivery_days,
@@ -69,6 +70,8 @@ def update_business_profile(db: Session, page: models.Page, data) -> dict:
 
     if data.business_address is not None:
         profile.business_address = data.business_address
+    if getattr(data, "contact_phone", None) is not None:
+        profile.contact_phone = data.contact_phone
     if data.delivery_charge_default is not None:
         profile.delivery_charge_default = data.delivery_charge_default
     if data.max_delivery_days is not None:
