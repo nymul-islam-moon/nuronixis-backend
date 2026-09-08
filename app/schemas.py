@@ -180,12 +180,20 @@ class OrderResponse(BaseModel):
     psid: str
     customer_name: Optional[str] = None
     customer_phone: Optional[str] = None
-    customer_address: Optional[str] = None
+    # Structured BD address — mirrors Order columns.
+    district: Optional[str] = None
+    upazila: Optional[str] = None
+    union_area: Optional[str] = None
+    post_code: Optional[str] = None
+    street_address: Optional[str] = None
+    landmark: Optional[str] = None
     items: List[OrderItemResponse]
     total_price: Decimal
     delivery_zone: Optional[str] = None
     delivery_charge: Optional[Decimal] = None
     transaction_id: Optional[str] = None
+    payer_phone: Optional[str] = None
+    payment_method: Optional[str] = None
     status: str
     created_at: datetime
     updated_at: datetime

@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 from app import models, schemas
 from app.core import auth, cache, rate_limiting
 from app.modules.catalog.services.search import cascade as search
-from app.modules.customers.services import inventory
+from app.modules.customers.services import inventory, orders
 from app.core.database import get_db
 from app.modules.bot.services.messenger import send_text_message
 from app.modules.bot.services import recent_messages
@@ -259,6 +259,18 @@ def send_message(
 
 
 # ==================== ORDERS (S8.C6 — self-describing) ====================
+def _order_address(order: models.Order) -> str:
+    """Compose the structured BD address columns into a display string."""
+    return orders.compose_address({
+        "district": order.district,
+        "upazila": order.upazila,
+        "union_area": order.union_area,
+        "post_code": order.post_code,
+        "street_address": order.street_address,
+        "landmark": order.landmark,
+    })
+
+
 def _serialize_order(order: models.Order) -> dict:
     items = [
         {"product_name": oi.product_name, "price": oi.price, "quantity": oi.quantity}
@@ -271,12 +283,19 @@ def _serialize_order(order: models.Order) -> dict:
         "psid": order.psid,
         "customer_name": order.customer_name,
         "customer_phone": order.customer_phone,
-        "customer_address": order.customer_address,
+        "district": order.district,
+        "upazila": order.upazila,
+        "union_area": order.union_area,
+        "post_code": order.post_code,
+        "street_address": order.street_address,
+        "landmark": order.landmark,
         "items": items,
         "total_price": order.total_price,
         "delivery_zone": order.delivery_zone,
         "delivery_charge": order.delivery_charge,
         "transaction_id": order.transaction_id,
+        "payer_phone": order.payer_phone,
+        "payment_method": order.payment_method,
         "status": order.status,
         "created_at": order.created_at,
         "updated_at": order.updated_at,
@@ -364,7 +383,7 @@ async def approve_pending_order(
     msg = (
         "আপনার পেমেন্ট নিশ্চিত হয়েছে! ✅\n"
         f"আনুমানিক {days_str} দিনের মধ্যে ডেলিভারি হবে।\n"
-        f"ডেলিভারি ঠিকানা: {order.customer_address or '—'}\n"
+        f"ডেলিভারি ঠিকানা: {_order_address(order) or '—'}\n"
         "ধন্যবাদ আমাদের সাথে থাকার জন্য! 😊"
     )
     notified = await _notify_customer_of_review(db, page, order, msg)
