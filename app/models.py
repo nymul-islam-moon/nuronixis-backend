@@ -106,6 +106,14 @@ class BusinessProfile(Base):
     # Internal flag consumed by order-confirmation stock-deduction path (not customer-facing)
     stock_management_enabled = Column(Boolean, default=False)
 
+    # Page owner chooses which BD address fields to collect in checkout and
+    # which are required. Array shape (order preserved for display):
+    # [{"key": "district"|"upazila"|"union_area"|"post_code"|
+    #          "street_address"|"landmark",
+    #   "enabled": bool, "required": bool}]
+    # Invariant: required implies enabled; at least one enabled entry.
+    address_field_config = Column(JSONB, default=list)
+
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -461,7 +469,15 @@ class Order(Base):
     psid = Column(Text, index=True, nullable=False)          # Meta PSID — how we message the customer back
     customer_name = Column(Text, nullable=True)
     customer_phone = Column(Text, nullable=True)
-    customer_address = Column(Text, nullable=True)
+    # Structured BD address — page owner chooses which fields to collect via
+    # BusinessProfile.address_field_config; only enabled fields are asked for
+    # in the checkout form, and only required ones cause parse failure.
+    district = Column(Text, nullable=True)
+    upazila = Column(Text, nullable=True)
+    union_area = Column(Text, nullable=True)
+    post_code = Column(String(4), nullable=True)
+    street_address = Column(Text, nullable=True)
+    landmark = Column(Text, nullable=True)
     total_price = Column(Numeric, nullable=False)
     delivery_zone = Column(Text, nullable=True)              # "inside" | "outside"
     delivery_charge = Column(Numeric, nullable=True)
@@ -528,7 +544,14 @@ class CustomerCheckoutInfo(Base):
     psid = Column(Text, nullable=False, index=True)
     customer_name = Column(Text, nullable=False)
     phone = Column(Text, nullable=False)          # 11 digits (D2)
-    address = Column(Text, nullable=False)
+    # Structured BD address — mirrors Order fields; nullable individually
+    # because the enabled/required set is driven per-page.
+    district = Column(Text, nullable=True)
+    upazila = Column(Text, nullable=True)
+    union_area = Column(Text, nullable=True)
+    post_code = Column(String(4), nullable=True)
+    street_address = Column(Text, nullable=True)
+    landmark = Column(Text, nullable=True)
     payer_phone = Column(Text, nullable=False)    # 11 digits (D2)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)

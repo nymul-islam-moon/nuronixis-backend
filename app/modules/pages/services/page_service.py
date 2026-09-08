@@ -131,7 +131,11 @@ def register_page(db: Session, data: schemas.PageCreate,
     page = page_repo.create(db, page)
 
     # Create empty BusinessProfile — page owner fills it in after login
-    business_profile = models.BusinessProfile(page_id=page.id)
+    from app.modules.pages.services.address_fields import DEFAULT_ADDRESS_FIELD_CONFIG
+    business_profile = models.BusinessProfile(
+        page_id=page.id,
+        address_field_config=list(DEFAULT_ADDRESS_FIELD_CONFIG),
+    )
     db.add(business_profile)
     db.commit()
     db.refresh(business_profile)

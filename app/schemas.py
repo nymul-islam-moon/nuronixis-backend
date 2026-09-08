@@ -38,6 +38,10 @@ class BusinessProfileUpdate(BaseModel):
     accepted_payment_methods: list  # [{"method": "bkash", "number": "017..."}, ...]
     delivery_area_overrides: Optional[list] = None  # Optional area-specific overrides
     business_types: Optional[list] = None  # e.g. ["clothing_fashion", "electronics"]
+    # Address fields the page owner wants to collect during checkout.
+    # Shape: [{"key": <address_key>, "enabled": bool, "required": bool}, ...]
+    # Full validation + normalization runs in the service layer.
+    address_field_config: Optional[list] = None
 
     @field_validator("business_address", "return_policy")
     @classmethod
@@ -225,6 +229,8 @@ class BusinessInfoUpdate(BaseModel):
     cod_enabled: Optional[bool] = None
     accepted_payment_methods: Optional[list] = None
     business_types: Optional[list] = None
+    # [{"key": <address_key>, "enabled": bool, "required": bool}, ...]
+    address_field_config: Optional[list] = None
 
 
 class BusinessInfoResponse(BaseModel):
@@ -237,6 +243,7 @@ class BusinessInfoResponse(BaseModel):
     cod_enabled: bool = False
     accepted_payment_methods: list = []
     business_types: list = []
+    address_field_config: list = []
 
     model_config = {"from_attributes": True}
 
