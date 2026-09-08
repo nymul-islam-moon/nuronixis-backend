@@ -84,6 +84,10 @@ class BusinessProfile(Base):
     page_id = Column(UUID(as_uuid=True), ForeignKey("pages.id"), nullable=False, unique=True, index=True)
 
     business_address = Column(Text, nullable=True)
+    # Contact number surfaced to end customers for order-related queries
+    # (post-approval confirmation message, etc). Distinct from any
+    # accepted_payment_methods number, which is a payment account.
+    contact_phone = Column(String(11), nullable=True)
     # Single global delivery charge — the default applied to any area not overridden.
     delivery_charge_default = Column(Numeric, nullable=True)
     # Optional area-specific overrides: [{"area": "Dhaka", "charge": 60}, ...]

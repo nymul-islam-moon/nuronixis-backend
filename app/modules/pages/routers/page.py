@@ -61,6 +61,7 @@ def _get_or_create_business_profile(db: Session, page: models.Page) -> models.Bu
 def _business_info_payload(bp: models.BusinessProfile) -> dict:
     return {
         "business_address": bp.business_address,
+        "contact_phone": bp.contact_phone,
         "delivery_charge_default": float(bp.delivery_charge_default) if bp.delivery_charge_default is not None else None,
         "delivery_area_overrides": bp.delivery_area_overrides or [],
         "max_delivery_days": bp.max_delivery_days,

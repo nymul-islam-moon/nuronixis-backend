@@ -31,6 +31,7 @@ class BusinessProfileUpdate(BaseModel):
     """Page owner updates their business profile.
     All fields are required for profile to be marked complete."""
     business_address: str
+    contact_phone: Optional[str] = None  # 11-digit BD number for customer queries
     delivery_charge_default: float
     max_delivery_days: int
     return_policy: str
@@ -56,6 +57,16 @@ class BusinessProfileUpdate(BaseModel):
         if v <= 0:
             raise ValueError("must be greater than 0")
         return v
+
+    @field_validator("contact_phone")
+    @classmethod
+    def _contact_phone_11_digits(cls, v):
+        if v is None or v == "":
+            return None
+        digits = re.sub(r"\D", "", v)
+        if len(digits) != 11:
+            raise ValueError("contact_phone must be exactly 11 digits")
+        return digits
 
 
 class PageMetaConnect(BaseModel):
@@ -230,6 +241,7 @@ class BusinessInfoUpdate(BaseModel):
     delivery_area_overrides is a list like [{"area":"Dhaka","charge":60}].
     business_types is a list of type keys e.g. ["clothing_fashion","electronics"]."""
     business_address: Optional[str] = None
+    contact_phone: Optional[str] = None
     delivery_charge_default: Optional[float] = None
     delivery_area_overrides: Optional[list] = None
     max_delivery_days: Optional[int] = None
@@ -240,10 +252,21 @@ class BusinessInfoUpdate(BaseModel):
     # [{"key": <address_key>, "enabled": bool, "required": bool}, ...]
     address_field_config: Optional[list] = None
 
+    @field_validator("contact_phone")
+    @classmethod
+    def _contact_phone_11_digits(cls, v):
+        if v is None or v == "":
+            return None
+        digits = re.sub(r"\D", "", v)
+        if len(digits) != 11:
+            raise ValueError("contact_phone must be exactly 11 digits")
+        return digits
+
 
 class BusinessInfoResponse(BaseModel):
     """Everything the bot / dashboard needs to answer end-customer questions."""
     business_address: Optional[str] = None
+    contact_phone: Optional[str] = None
     delivery_charge_default: Optional[float] = None
     delivery_area_overrides: list = []
     max_delivery_days: Optional[int] = None
