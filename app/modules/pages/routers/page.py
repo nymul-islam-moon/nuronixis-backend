@@ -27,6 +27,7 @@ from app.integrations.meta_graph import send_text_from_page
 from app.constants import OrderStatus, ConversationPhase
 from app.core.api_response import ApiResponse, ok, paginated
 from app.modules.pages.repositories import page_operator_repo
+from app.modules.pages.services import address_fields as _addr_fields
 
 
 router = APIRouter(prefix="/api/page", tags=["page"])
@@ -46,7 +47,11 @@ ORDER_SPAM_REPLY = (
 def _get_or_create_business_profile(db: Session, page: models.Page) -> models.BusinessProfile:
     bp = page_operator_repo.get_business_profile(db, page.id)
     if not bp:
-        bp = models.BusinessProfile(page_id=page.id)
+        from app.modules.pages.services.address_fields import DEFAULT_ADDRESS_FIELD_CONFIG
+        bp = models.BusinessProfile(
+            page_id=page.id,
+            address_field_config=list(DEFAULT_ADDRESS_FIELD_CONFIG),
+        )
         db.add(bp)
         db.commit()
         db.refresh(bp)
@@ -63,6 +68,7 @@ def _business_info_payload(bp: models.BusinessProfile) -> dict:
         "cod_enabled": bp.cod_enabled,
         "accepted_payment_methods": bp.accepted_payment_methods or [],
         "business_types": bp.business_types or [],
+        "address_field_config": _addr_fields.normalize_config(bp.address_field_config),
     }
 
 
@@ -198,8 +204,16 @@ def update_business_info(
     db: Session = Depends(get_db),
 ):
     bp = _get_or_create_business_profile(db, page)
-    updated_fields = list(data.model_dump(exclude_unset=True).keys())
-    for field, value in data.model_dump(exclude_unset=True).items():
+    payload = data.model_dump(exclude_unset=True)
+    updated_fields = list(payload.keys())
+    if "address_field_config" in payload:
+        try:
+            payload["address_field_config"] = _addr_fields.validate_config(
+                payload["address_field_config"]
+            )
+        except ValueError as e:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    for field, value in payload.items():
         if hasattr(bp, field):
             setattr(bp, field, value)
     db.commit()
