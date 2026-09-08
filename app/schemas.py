@@ -133,6 +133,7 @@ class ProductResponse(BaseModel):
     post_link: str
     review_status: Optional[str] = None
     rejection_reason: Optional[str] = None
+    sold_count: int = 0
     created_at: datetime
 
     model_config = {"from_attributes": True}
