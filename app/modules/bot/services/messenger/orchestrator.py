@@ -21,6 +21,7 @@ from app.modules.catalog.services.price_extractor import extract_price_constrain
 from app.modules.bot.services import conversation_logger
 from app.constants import OrderStatus
 from app.modules.customers.repositories import orders_repo
+from app.modules.pages.repositories import business_profile_repo
 from app.integrations import order_lookup_cache, wishlist_cache
 from app.shared import order_code as order_code_util
 from app.modules.bot.messages import msg
@@ -34,6 +35,7 @@ from .cart import (
     _format_wishlist_summary,
 )
 from .catalog import _collect_urls, _detect_target_category, _get_catalog_summary, _load_business_settings
+from .form_builder import build_form_body
 from .formatting import _price_line, format_currency
 from .gates import _answer_business_info_query, _gated_reply_for, _llm_gate_check
 from .replies import (
@@ -206,26 +208,39 @@ async def process_messaging_event(event: dict, page_id: str):
             # `awaiting_admin_review` and ack the customer; on a partial
             # parse we resend the template with the missing fields called out.
             _parsed_form = orders.try_parse_order_form(text)
-            _has_form_signal = bool(_parsed_form) and any(
-                _parsed_form.get(k) for k in ("transaction_id", "payer_phone", "address")
-            )
+            _has_form_signal = orders.has_form_signal(_parsed_form)
             if _has_form_signal:
+                # Load per-page address field config; the parser's required
+                # list + the re-emitted template both key off this so the
+                # customer always sees the same shape they were asked to fill.
+                _bp = business_profile_repo.get_by_page_id(db, page.id)
+                _addr_cfg = _bp.address_field_config if _bp else None
+                _required = orders.required_form_fields(_addr_cfg)
+
                 _labels = {
                     "customer_name": "Name",
-                    "phone": "Phone",
-                    "address": "Address",
+                    "phone": "Contact Phone",
                     "payer_phone": "Payer Phone",
+                    "payment_method": "Payment Method",
                     "transaction_id": "Transaction ID",
                 }
-                missing = [k for k in orders.REQUIRED_FORM_FIELDS if not _parsed_form.get(k)]
+                for _k in ("district", "upazila", "union_area", "post_code", "street_address", "landmark"):
+                    _labels[_k] = msg.get(f"form.label.{_k}")
+
+                _template = build_form_body(_addr_cfg)
+                missing = [k for k in _required if not _parsed_form.get(k)]
                 bad_phones = orders.invalid_phone_fields(_parsed_form)
+                bad_post_code = orders.invalid_post_code(_parsed_form)
                 if bad_phones:
                     bad_str = ", ".join(_labels[k] for k in bad_phones)
-                    reply = msg.get("form.invalid_phone", fields=bad_str, template=msg.get("form.template_body"))
+                    reply = msg.get("form.invalid_phone", fields=bad_str, template=_template)
                     print(f"[S8.M10] Form invalid phones={bad_phones} psid={sender_psid}", flush=True)
+                elif bad_post_code:
+                    reply = msg.get("form.invalid_post_code", template=_template)
+                    print(f"[S8.M10] Form invalid post_code psid={sender_psid}", flush=True)
                 elif missing:
-                    missing_str = ", ".join(_labels[k] for k in missing)
-                    reply = msg.get("form.missing_fields", fields=missing_str, template=msg.get("form.template_body"))
+                    missing_str = ", ".join(_labels.get(k, k) for k in missing)
+                    reply = msg.get("form.missing_fields", fields=missing_str, template=_template)
                     print(f"[S8.M10] Form incomplete missing={missing} psid={sender_psid}", flush=True)
                 else:
                     _txn = _parsed_form.get("transaction_id")
@@ -243,13 +258,14 @@ async def process_messaging_event(event: dict, page_id: str):
                         reply = msg.get("order.already_received")
                     else:
                         biz = _load_business_settings(db, page_id)
+                        _composed_addr = orders.compose_address(_parsed_form)
                         zone = orders.determine_delivery_zone(
-                            biz.get("business_address"), _parsed_form.get("address"),
+                            biz.get("business_address"), _composed_addr,
                         )
                         charge = biz.get("delivery_charge_default")
                         for override in (biz.get("delivery_area_overrides") or []):
                             area = (override.get("area") or "").lower()
-                            if area and area in (_parsed_form.get("address") or "").lower():
+                            if area and area in _composed_addr.lower():
                                 charge = override.get("charge", charge)
                                 break
 
@@ -280,12 +296,18 @@ async def process_messaging_event(event: dict, page_id: str):
                             psid=sender_psid,
                             customer_name=_parsed_form.get("customer_name"),
                             customer_phone=_parsed_form.get("phone"),
-                            customer_address=_parsed_form.get("address"),
+                            district=_parsed_form.get("district"),
+                            upazila=_parsed_form.get("upazila"),
+                            union_area=_parsed_form.get("union_area"),
+                            post_code=_parsed_form.get("post_code"),
+                            street_address=_parsed_form.get("street_address"),
+                            landmark=_parsed_form.get("landmark"),
                             total_price=total,
                             delivery_zone=zone,
                             delivery_charge=charge,
                             transaction_id=_txn,
                             payer_phone=_parsed_form.get("payer_phone"),
+                            payment_method=_parsed_form.get("payment_method"),
                             status=OrderStatus.AWAITING_ADMIN_REVIEW,
                         )
                         db.add(new_order)
