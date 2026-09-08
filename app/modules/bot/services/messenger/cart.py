@@ -6,7 +6,7 @@ from sqlalchemy.orm.attributes import flag_modified
 
 from app.integrations import wishlist_cache
 
-from .formatting import format_currency
+from .formatting import format_currency, _product_link_line
 
 
 def _get_cart(session_row) -> list[dict]:
@@ -137,6 +137,7 @@ def _format_wishlist_summary(cart: list[dict]) -> str:
         line = f"• {item['product_name']} — ৳{format_currency(price)}"
         if qty > 1:
             line += f" × {qty} = ৳{format_currency(subtotal)}"
+        line += _product_link_line(item)
         lines.append(line)
     summary = "\n".join(lines)
     if len(cart) > 1:

@@ -23,6 +23,20 @@ def _price_line(p: dict) -> str:
     return f"৳{format_currency(p['price'])}"
 
 
+def _product_link_line(product) -> str:
+    """Return a newline-indented link suffix for a product row emitted in a
+    list, or an empty string if there's no link. Works with either a dict
+    (from the session cart / last_search_results) or an ORM Product row.
+    Kept in one place so every list keeps the same visual style — an
+    indented 🔗 line right under the product line."""
+    link = None
+    if isinstance(product, dict):
+        link = product.get("post_link")
+    else:
+        link = getattr(product, "post_link", None)
+    return f"\n  🔗 {link}" if link else ""
+
+
 def _format_charge(value) -> str:
     """Render a Numeric charge field for display — falls back to a "—" so a
     fresh business with unset settings still gets a readable form."""
