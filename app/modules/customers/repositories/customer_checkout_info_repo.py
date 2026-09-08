@@ -39,7 +39,6 @@ def upsert_from_order(db: Session, order: models.Order) -> None:
     if not all([
         order.customer_name,
         order.customer_phone,
-        order.customer_address,
         order.payer_phone,
     ]):
         return
@@ -51,11 +50,21 @@ def upsert_from_order(db: Session, order: models.Order) -> None:
             psid=order.psid,
             customer_name=order.customer_name,
             phone=order.customer_phone,
-            address=order.customer_address,
             payer_phone=order.payer_phone,
+            district=order.district,
+            upazila=order.upazila,
+            union_area=order.union_area,
+            post_code=order.post_code,
+            street_address=order.street_address,
+            landmark=order.landmark,
         ))
     else:
         row.customer_name = order.customer_name
         row.phone = order.customer_phone
-        row.address = order.customer_address
         row.payer_phone = order.payer_phone
+        row.district = order.district
+        row.upazila = order.upazila
+        row.union_area = order.union_area
+        row.post_code = order.post_code
+        row.street_address = order.street_address
+        row.landmark = order.landmark

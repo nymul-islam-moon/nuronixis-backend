@@ -50,10 +50,30 @@
   },
   "form": {
     "copy_header": "পেমেন্ট সম্পন্ন হলে নিচের ফরমটি হুবহু কপি করে পূরণ করে পাঠান:",
-    "template_body": "Name: \nPhone: \nAddress: \nPayer Phone: \nTransaction ID: ",
     "saved_header": "🧾 আপনার আগের সংরক্ষিত তথ্য নিচে দেওয়া হলো।\n\nপ্রয়োজনে তথ্য সংশোধন করুন এবং Transaction ID যোগ করে পুরো ফরমটি পাঠান।",
-    "saved_body": "Name: {name}\nPhone: {phone}\nAddress: {address}\nPayer Phone: {payer_phone}\nTransaction ID: ",
+    "section": {
+      "contact": "━━━ যোগাযোগ ━━━",
+      "address": "━━━ ঠিকানা ━━━",
+      "payment": "━━━ পেমেন্ট ━━━"
+    },
+    "label": {
+      "name": "Name",
+      "contact_phone": "Contact Phone",
+      "payer_phone": "Payer Phone",
+      "payment_method": "Payment Method",
+      "transaction_id": "Transaction ID",
+      "district": "District (জেলা)",
+      "upazila": "Upazila (উপজেলা)",
+      "union_area": "Area (এলাকা)",
+      "post_code": "Post Code (পোস্ট কোড)",
+      "street_address": "Street/House (রোড/বাড়ি)",
+      "landmark": "Landmark (ল্যান্ডমার্ক)"
+    },
+    "hint": {
+      "payer_phone": "(যে নম্বর থেকে পেমেন্ট পাঠিয়েছেন)"
+    },
     "invalid_phone": "{fields} ফিল্ডে ফোন নম্বরটি ঠিক নেই। 🙏\nপ্রতিটি ফোন নম্বর ঠিক ১১ সংখ্যার হতে হবে (যেমন: 01712345678)।\n\n{template}",
+    "invalid_post_code": "পোস্ট কোডটি ঠিক নেই। 🙏\nপোস্ট কোড ঠিক ৪ সংখ্যার হতে হবে (যেমন: 1341)।\n\n{template}",
     "missing_fields": "ধন্যবাদ! ফরমটিতে কিছু তথ্য মিসিং আছে।\nদয়া করে এই ফিল্ডগুলো পূরণ করে আবার পাঠান: {fields}\n\n{template}"
   },
   "order": {
