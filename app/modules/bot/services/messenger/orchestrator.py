@@ -262,12 +262,6 @@ async def process_messaging_event(event: dict, page_id: str):
                         zone = orders.determine_delivery_zone(
                             biz.get("business_address"), _composed_addr,
                         )
-                        charge = biz.get("delivery_charge_default")
-                        for override in (biz.get("delivery_area_overrides") or []):
-                            area = (override.get("area") or "").lower()
-                            if area and area in _composed_addr.lower():
-                                charge = override.get("charge", charge)
-                                break
 
                         # Order is always built from the wishlist cart. Empty
                         # cart at this stage means the customer cleared items
@@ -275,13 +269,18 @@ async def process_messaging_event(event: dict, page_id: str):
                         # reject rather than fall back to last_search_results.
                         _session_row_for_order = conversation_session_repo.get_for_psid(db, sender_psid, page.id)
                         _order_cart = _get_cart(_session_row_for_order)
-                        _delivery = Decimal(str(charge)) if charge is not None else Decimal("0")
 
                         if not _order_cart:
                             reply = msg.get("cart.empty_on_form")
                             print(f"[S8.M10] Form submitted with empty cart psid={sender_psid} — rejected", flush=True)
                             await send_text_message(sender_psid, reply, page_id, access_token)
                             return
+
+                        # Additive delivery: area override/default + weight tier.
+                        from app.modules.catalog.services import delivery_charge_service as _dcs  # noqa: PLC0415
+                        _dc = _dcs.compute_delivery_charge(biz, _order_cart, _composed_addr)
+                        charge = _dc["total"]
+                        _delivery = charge
 
                         _cart_subtotal = sum(
                             Decimal(str(ci.get("discount_price") or ci.get("price") or 0))

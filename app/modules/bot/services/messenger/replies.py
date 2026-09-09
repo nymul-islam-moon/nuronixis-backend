@@ -1,3 +1,4 @@
+from app import models
 from app.shared import convo_log
 from app.constants import OrderStatus
 from app.integrations import top_selling_cache
@@ -61,6 +62,8 @@ def _serialize_product(row) -> dict:
         "discount_price": float(row.discount_price) if row.discount_price is not None else None,
         "stock": row.stock or 0,
         "post_link": row.post_link,
+        "availability_state": getattr(row, "availability_state", "in_stock") or "in_stock",
+        "weight_grams": getattr(row, "weight_grams", None),
     }
 
 
@@ -74,6 +77,27 @@ async def _reply_with_direct_product(
     convo_log.set_path(f"intent:product_search:tier=found:{log_tag}")
     intent.get_or_update_session(db, sender_psid, page.id, "product_search")
     intent.set_last_search_results(db, sender_psid, page.id, [p])
+
+    # Availability check — refuse cart operations and log an unmet-demand
+    # entry if the product is out-of-stock / discontinued.
+    from app.modules.catalog.services import stock_service  # noqa: PLC0415
+    from app.modules.pages.repositories import business_profile_repo as _bp_repo  # noqa: PLC0415
+    _prod_row = db.query(models.Product).filter(models.Product.id == p["id"]).one_or_none()
+    if _prod_row is not None:
+        _bp = _bp_repo.get_by_page_id(db, page.id)
+        _mgmt_on = bool(_bp and _bp.stock_management_enabled)
+        _avail = stock_service.classify_availability(_prod_row, _mgmt_on)
+        if _avail == "discontinued":
+            reply = stock_service.discontinued_reply(p["product_name"])
+            await send_text_message(sender_psid, reply, page_id, access_token)
+            return
+        if _avail == "out_of_stock":
+            stock_service.record_ask(db, page.id, _prod_row.id, sender_psid)
+            eta = _bp.restock_eta_days if _bp else None
+            reply = stock_service.out_of_stock_reply(eta)
+            await send_text_message(sender_psid, reply, page_id, access_token)
+            return
+
     _row = conversation_session_repo.get_for_psid(db, sender_psid, page.id)
     _cart = _get_cart(_row)
     _existing = next((c for c in _cart if c.get("id") == p["id"]), None)

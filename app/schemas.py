@@ -49,6 +49,10 @@ class BusinessProfileUpdate(BaseModel):
     cod_enabled: bool
     accepted_payment_methods: list  # [{"method": "bkash", "number": "017..."}, ...]
     delivery_area_overrides: Optional[list] = None  # Optional area-specific overrides
+    # Restock ETA (days) surfaced verbatim in the out-of-stock reply.
+    restock_eta_days: Optional[int] = None
+    # Weight-tier delivery table: [{"max_kg": 1, "charge": 60}, ..., {"max_kg": null, "charge": 250}]
+    delivery_weight_tiers: Optional[list] = None
     business_types: Optional[list] = None  # e.g. ["clothing_fashion", "electronics"]
     # Address fields the page owner wants to collect during checkout.
     # Shape: [{"key": <address_key>, "enabled": bool, "required": bool}, ...]
