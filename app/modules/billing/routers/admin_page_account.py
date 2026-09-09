@@ -73,6 +73,8 @@ def list_page_subscriptions(admin: models.Admin = Depends(_ADMIN),
             "server_paid_until": None,
             "grace_days_remaining": None,
             "catalog_status": "new",
+            "product_slots_used": 0,
+            "delete_button_enabled": False,
         }
         if acc is not None:
             snap = page_account_service.as_out_dict(acc, db)
@@ -86,6 +88,8 @@ def list_page_subscriptions(admin: models.Admin = Depends(_ADMIN),
                 "server_paid_until": snap["server_paid_until"],
                 "grace_days_remaining": snap["grace_days_remaining"],
                 "catalog_status": snap["catalog_status"],
+                "product_slots_used": acc.product_slots_used,
+                "delete_button_enabled": acc.delete_button_enabled,
             })
         items.append(row)
     return ok({"items": items, "count": len(items)},
