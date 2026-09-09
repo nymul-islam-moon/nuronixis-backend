@@ -14,7 +14,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app import models
-from app.constants import LedgerKind, LedgerReason, PeriodStatus
+from app.constants import LedgerReason, PeriodStatus
 
 
 # ── Periods ───────────────────────────────────────────────────────────────
@@ -100,22 +100,6 @@ def add_entry(
     db.add(entry)
     db.flush()
     return entry
-
-
-def list_for_period(db: Session, period_id: uuid.UUID) -> List[models.EntitlementLedger]:
-    return (db.query(models.EntitlementLedger)
-            .filter(models.EntitlementLedger.period_id == period_id)
-            .order_by(models.EntitlementLedger.created_at.asc())
-            .all())
-
-
-def balance(db: Session, period_id: uuid.UUID, kind: str) -> int:
-    """SUM(delta) for one kind within one period — the authoritative balance."""
-    total = (db.query(func.coalesce(func.sum(models.EntitlementLedger.delta), 0))
-             .filter(models.EntitlementLedger.period_id == period_id,
-                     models.EntitlementLedger.kind == kind)
-             .scalar())
-    return int(total or 0)
 
 
 def period_totals(db: Session, period_id: uuid.UUID) -> dict:
