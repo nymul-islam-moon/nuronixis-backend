@@ -41,6 +41,12 @@ def create(
     db.add(fp)
     db.commit()
     db.refresh(fp)
+
+    # The upload spent a product slot; the product failed on our side, so the
+    # merchant gets that slot back (system fault, not their mistake).
+    from app.modules.billing.repositories import page_account_repo
+    page_account_repo.refund_product_slot(db, page_id, ref_id=fp.id)
+
     logger.info(f"[FAILED_PRODUCT] {product_name}: {stage}/{error_type} - {reason}")
     return fp
 

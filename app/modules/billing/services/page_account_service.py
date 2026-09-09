@@ -125,3 +125,18 @@ def as_out_dict(acc: models.PageAccount, db: Optional[Session] = None) -> dict:
         "created_at": acc.created_at,
         "updated_at": acc.updated_at,
     }
+
+
+def assert_delete_allowed(db: Session, page_id: uuid.UUID) -> None:
+    """Raise 403 unless the admin has switched the owner's delete button on.
+
+    Deletes are hard and irreversible, so they stay locked by default: the
+    owner phones the admin, the admin flips the flag on, the owner deletes,
+    the admin flips it back off.
+    """
+    acc = get_for_page(db, page_id)
+    if acc is None or not acc.delete_button_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Delete is disabled for this page. Contact admin to enable it.",
+        )
