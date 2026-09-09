@@ -14,10 +14,12 @@ from app.core.database import get_db
 from app.schemas_admin import (
     PurchaseOut, PageAccountOut, CostLogOut,
     SubscriptionAssignRequest, SubscriptionAssignResponse,
+    TopupRequest, DeletePermissionRequest, RetentionSettingsRequest,
 )
 from app.modules.billing.services import (
     page_account_service, invoice_service,
     subscription_service, subscription_lifecycle_service, cost_cap_service,
+    topup_service, subscription_history_service,
 )
 from app.modules.billing.repositories import cost_log_repo, purchase_repo
 from app.core.api_response import ApiResponse, ok, paginated
@@ -172,3 +174,111 @@ def costs_summary(page_id: uuid.UUID,
                   db: Session = Depends(get_db)):
     summary = cost_log_repo.sum_for_page(db, page_id)
     return ok(summary, "Cost summary retrieved.")
+
+
+# ── Mid-period top-up ─────────────────────────────────────────────────────
+
+@router.post("/{page_id}/topup", response_model=ApiResponse)
+def apply_topup(page_id: uuid.UUID,
+                body: TopupRequest,
+                admin: models.Admin = Depends(_ADMIN),
+                db: Session = Depends(get_db)):
+    """Add messages / upload slots to the page's current period.
+
+    This is the Day-22 case: the plan still has days left but the message
+    balance ran out, the owner paid over the phone, and the admin credits it
+    here. The period's end date is NOT extended.
+    """
+    result = topup_service.apply_topup(
+        db, page_id,
+        messages=body.messages,
+        product_slots=body.product_slots,
+        note=body.note,
+        by_admin_id=admin.id,
+    )
+    system_log("subscription_topup", page_id=str(page_id), by_admin=admin.email,
+               messages=body.messages, product_slots=body.product_slots,
+               revived=result["revived"])
+    acc = result["page_account"]
+    return ok({
+        "page_id": str(page_id),
+        "messages_added": result["messages_added"],
+        "product_slots_added": result["product_slots_added"],
+        "messages_remaining": acc.messages_remaining,
+        "product_slots_purchased": acc.product_slots_purchased,
+        "product_slots_used": acc.product_slots_used,
+        "subscription_state": acc.subscription_state,
+        "server_paid_until": acc.server_paid_until.isoformat() if acc.server_paid_until else None,
+        "revived": result["revived"],
+    }, "Top-up applied.")
+
+
+# ── Owner delete permission ───────────────────────────────────────────────
+
+@router.post("/{page_id}/delete-permission", response_model=ApiResponse)
+def set_delete_permission(page_id: uuid.UUID,
+                          body: DeletePermissionRequest,
+                          admin: models.Admin = Depends(_ADMIN),
+                          db: Session = Depends(get_db)):
+    """Toggle the owner's hard-delete button. Off by default; admin turns it
+    on for one delete and back off afterwards."""
+    acc = page_account_service.get_or_ensure(db, page_id)
+    acc.delete_button_enabled = body.enabled
+    db.commit()
+    system_log("delete_permission_toggled", page_id=str(page_id),
+               by_admin=admin.email, enabled=body.enabled)
+    return ok({"page_id": str(page_id), "delete_button_enabled": body.enabled},
+              "Delete permission updated.")
+
+
+# ── Subscription history ──────────────────────────────────────────────────
+
+@router.get("/{page_id}/subscription-history", response_model=ApiResponse)
+def get_subscription_history(page_id: uuid.UUID,
+                             admin: models.Admin = Depends(_ADMIN),
+                             db: Session = Depends(get_db)):
+    """Period-grouped history for one page. Same payload shape the merchant
+    endpoint returns, so both panels render one shared component."""
+    return ok(subscription_history_service.get_history(db, page_id),
+              "Subscription history retrieved.")
+
+
+# ── Expiring soon ─────────────────────────────────────────────────────────
+
+@router.get("/subscriptions/expiring-soon", response_model=ApiResponse)
+def list_expiring_soon(days: int = Query(7, ge=1, le=90),
+                       admin: models.Admin = Depends(_ADMIN),
+                       db: Session = Depends(get_db)):
+    """Pages whose subscription lapses within `days` — the admin's call list.
+    Nothing automatic happens to these; the admin phones the owner."""
+    return ok(subscription_history_service.list_expiring_soon(db, days),
+              "Expiring subscriptions retrieved.")
+
+
+# ── Retention settings ────────────────────────────────────────────────────
+
+@router.get("/subscription/retention-settings", response_model=ApiResponse)
+def get_retention_settings(admin: models.Admin = Depends(_ADMIN),
+                           db: Session = Depends(get_db)):
+    """Current data-retention window — how many days after a subscription
+    lapses the page's data is kept before the sweep deletes it."""
+    from app.core import global_config
+    return ok({"grace_period_days": global_config.grace_period_days(db)},
+              "Retention settings retrieved.")
+
+
+@router.put("/subscription/retention-settings", response_model=ApiResponse)
+def update_retention_settings(body: RetentionSettingsRequest,
+                              admin: models.Admin = Depends(_ADMIN),
+                              db: Session = Depends(get_db)):
+    """Admin sets the retention window. The nightly sweep reads this value on
+    every run, so a change takes effect immediately for every page."""
+    from app.modules.billing.repositories import global_config_repo
+    global_config_repo.set_value(
+        db, "grace_period_days", str(body.grace_period_days),
+        description="Days a lapsed page's data is retained before hard delete.",
+    )
+    system_log("retention_settings_updated", by_admin=admin.email,
+               grace_period_days=body.grace_period_days)
+    return ok({"grace_period_days": body.grace_period_days},
+              "Retention settings updated.")
