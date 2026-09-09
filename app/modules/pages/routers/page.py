@@ -660,13 +660,16 @@ def delete_product(
     if not product:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
 
+    from app.modules.billing.services import page_account_service as _acc_svc
+    _acc_svc.assert_delete_allowed(db, page.id)
+
     category = product.category
     db.delete(product)
     db.commit()
-    # S6 slot-cap accounting — free the slot so the page can submit a
-    # replacement without needing to touch subscription state.
-    from app.modules.billing.services import page_account_service as _acc_svc
-    _acc_svc.release_product_slot(db, page.id, 1)
+    # The slot stays consumed. An upload spends a slot permanently; only a
+    # product that FAILED on our side gets one back (system fault, not the
+    # merchant's). Deleting to free a slot is exactly the loophole the cap
+    # exists to close.
     return ok({"deleted_product_id": product_id, "category": category}, "Product deleted.")
 
 
@@ -676,11 +679,12 @@ def delete_all_products(
     page: models.Page = Depends(auth.get_current_page),
     db: Session = Depends(get_db),
 ):
+    from app.modules.billing.services import page_account_service as _acc_svc
+    _acc_svc.assert_delete_allowed(db, page.id)
+
     deleted = page_operator_repo.delete_all_products_for_page(db, page.id)
     db.commit()
-    # S6 slot-cap accounting — reset used slots to reflect the wiped catalog.
-    from app.modules.billing.services import page_account_service as _acc_svc
-    _acc_svc.release_product_slot(db, page.id, deleted)
+    # Slots stay consumed — see delete_product above.
     return ok({"deleted_count": deleted}, f"Deleted {deleted} product(s).")
 
 

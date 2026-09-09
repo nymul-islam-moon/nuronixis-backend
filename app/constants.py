@@ -17,6 +17,30 @@ class SubscriptionState(str, Enum):
     GRACE    = "grace"
 
 
+class LedgerKind(str, Enum):
+    """What an entitlement_ledger row moves — product slots or messages."""
+    PRODUCT_SLOT = "product_slot"
+    MESSAGE      = "message"
+
+
+class LedgerReason(str, Enum):
+    """Why an entitlement_ledger row exists. Five reasons, no upgrade/rollover:
+    a period grants once, may be topped up in-period, and forfeits its
+    leftovers at expiry."""
+    INITIAL_GRANT         = "initial_grant"          # new period assigned
+    ADMIN_TOPUP           = "admin_topup"            # mid-period admin top-up
+    UPLOAD_CONSUME        = "upload_consume"         # product uploaded, -1 slot
+    FAILED_PRODUCT_REFUND = "failed_product_refund"  # product FAILED, +1 slot
+    MESSAGE_CONSUME       = "message_consume"        # bot replied, -1 message
+
+
+class PeriodStatus(str, Enum):
+    """A subscription period is live or done. No `superseded` — a new plan is
+    only ever bought after the previous period has ended."""
+    ACTIVE  = "active"
+    EXPIRED = "expired"
+
+
 class CatalogStatus(str, Enum):
     NEW               = "new"
     ACTIVE            = "active"

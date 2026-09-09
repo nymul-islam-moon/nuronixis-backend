@@ -64,6 +64,9 @@ def sweep_lifecycle(db: Session) -> dict:
             page = db.query(models.Page).filter(models.Page.id == acc.page_id).first()
             if page is not None and page.llm_enabled:
                 page.llm_enabled = False
+            # Close the subscription period too — its leftovers are forfeited.
+            from app.modules.billing.repositories import entitlement_ledger_repo
+            entitlement_ledger_repo.expire_active_periods(db, acc.page_id)
             _bump(transitions, f"{before}->grace")
             db.commit()
             from app.integrations import subscription_cache

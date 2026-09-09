@@ -93,6 +93,27 @@ class PageAccountOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class TopupRequest(BaseModel):
+    """Mid-period top-up. Adds quantity to the page's CURRENT period without
+    moving its end date — `ends_at` is fixed at purchase and nothing extends
+    it. At least one of messages / product_slots must be > 0."""
+    messages: int = Field(default=0, ge=0)
+    product_slots: int = Field(default=0, ge=0)
+    note: Optional[str] = None
+
+
+class DeletePermissionRequest(BaseModel):
+    """Admin flips the owner's hard-delete button on for a single delete,
+    then flips it back off."""
+    enabled: bool
+
+
+class RetentionSettingsRequest(BaseModel):
+    """Days a page's data is retained after its subscription lapses, before
+    the cron sweep hard-deletes it."""
+    grace_period_days: int = Field(ge=0, le=365)
+
+
 class SubscriptionAssignRequest(BaseModel):
     """S6.M10 — admin assigns a BundlePack to a page. `bundle_pack_code`
     matches the seed codes (trial / starter / growth / pro / ...).
