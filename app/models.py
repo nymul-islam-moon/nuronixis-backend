@@ -93,6 +93,16 @@ class BusinessProfile(Base):
     # Optional area-specific overrides: [{"area": "Dhaka", "charge": 60}, ...]
     delivery_area_overrides = Column(JSONB, default=list)
     max_delivery_days = Column(Integer, nullable=True)
+    # Restock ETA in days, used verbatim in the out-of-stock reply
+    # ("available in ~N days"). Null → generic "we'll notify you" message.
+    restock_eta_days = Column(Integer, nullable=True)
+    # Weight-based delivery-charge tiers. Shape:
+    #   [{"max_kg": 1, "charge": 60},
+    #    {"max_kg": 3, "charge": 100},
+    #    {"max_kg": null, "charge": 250}]   -- null max = "above top tier"
+    # Empty array → feature off, use delivery_charge_default + area override.
+    # When configured, final charge = area_charge + weight_charge (additive).
+    delivery_weight_tiers = Column(JSONB, default=list)
     return_policy = Column(Text, nullable=True)
     # Cash-on-delivery toggle. When true, customers asking for COD are quoted
     # the delivery charge (area-resolved) as the advance amount to send via
@@ -426,6 +436,19 @@ class Product(Base):
     # page admin's order-approve action; drives top-selling sort in the search
     # cascade. Persistent (no rolling window).
     sold_count = Column(Integer, nullable=False, default=0, server_default="0", index=True)
+
+    # Customer-facing availability state. Distinct from raw `stock` because
+    # even with stock_management_enabled=false the owner may want to say
+    # "out of stock" or "discontinued". The bot uses this to decide reply.
+    availability_state = Column(
+        SAEnum("in_stock", "out_of_stock", "discontinued",
+               name="product_availability_state_enum"),
+        default="in_stock", nullable=False, server_default="in_stock", index=True,
+    )
+
+    # Per-unit shipping weight in grams. Optional — products without weight
+    # contribute zero to the weight-based delivery charge calculation.
+    weight_grams = Column(Integer, nullable=True)
 
     # Review workflow — replaces the product_uploads staging table
     # pending: just uploaded, awaiting page-owner review submission
@@ -767,3 +790,34 @@ class WebhookEvent(Base):
 
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
     processed_at = Column(DateTime, nullable=True)
+
+
+class StockRequest(Base):
+    """One row per (page, product) tracking customers waiting for a
+    currently out-of-stock item. `waiting_psids` is a deduped list appended
+    to on every fresh ask; the row is resolved (and all PSIDs notified) when
+    the owner flips availability_state → in_stock or → discontinued.
+
+    Retention: `pending` rows persist until owner action. `resolved` rows are
+    trimmed to the 7 most recent per page (older auto-purged on new insert).
+    """
+    __tablename__ = "stock_requests"
+    __table_args__ = (
+        UniqueConstraint("page_id", "product_id", name="uq_stock_requests_page_product"),
+    )
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    page_id = Column(UUID(as_uuid=True), ForeignKey("pages.id", ondelete="CASCADE"),
+                     nullable=False, index=True)
+    product_id = Column(UUID(as_uuid=True), ForeignKey("products.id", ondelete="CASCADE"),
+                        nullable=False, index=True)
+    # Deduped list of PSIDs of customers who have asked for this product
+    # while it was unavailable. Notified on resolve.
+    waiting_psids = Column(JSONB, default=list, nullable=False)
+    status = Column(
+        SAEnum("pending", "resolved", name="stock_request_status_enum"),
+        default="pending", nullable=False, server_default="pending", index=True,
+    )
+    first_asked_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    last_asked_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    resolved_at = Column(DateTime, nullable=True)

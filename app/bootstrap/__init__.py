@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from sqlalchemy.engine import Engine
 
-from app.bootstrap.postgres import enable_extensions, create_indexes
+from app.bootstrap.postgres import enable_extensions, create_indexes, add_missing_columns
 from app.bootstrap.admin import sync_admin_from_env
 from app.bootstrap.subscription import seed_subscription
 from app.bootstrap.jobs import kill_orphaned_jobs
@@ -32,6 +32,7 @@ def run_startup(engine: Engine, session_factory) -> None:
       2. Admin sync      — reads .env, overwrites the single admin row every boot.
       3. Subscription seed — BundlePack + GlobalConfig from backend/config/*.json.
     """
+    add_missing_columns(engine)
     create_indexes(engine)
     db = session_factory()
     try:

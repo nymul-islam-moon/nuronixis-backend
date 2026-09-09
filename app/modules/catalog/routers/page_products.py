@@ -5,14 +5,27 @@ Page operators can see their products but NOT the enrichment costs.
 import uuid
 import logging
 from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel
+from typing import Optional
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.auth import get_current_page
 from app import models
 from app.core.api_response import ok
-from app.modules.catalog.services import product_service
+from app.modules.catalog.services import product_service, stock_service
 from app import schemas
 from app.constants import ReviewStatus
+
+
+_VALID_AVAILABILITY = {"in_stock", "out_of_stock", "discontinued"}
+
+
+class ProductAvailabilityUpdate(BaseModel):
+    availability_state: str
+
+
+class ProductWeightUpdate(BaseModel):
+    weight_grams: Optional[int] = None
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +46,8 @@ def _serialize(product: models.Product) -> dict:
         "review_status": product.review_status,
         "rejection_reason": product.rejection_reason,
         "enriched_metadata": product.enriched_metadata,
+        "availability_state": getattr(product, "availability_state", "in_stock") or "in_stock",
+        "weight_grams": product.weight_grams,
         "created_at": str(product.created_at),
     }
 
@@ -77,6 +92,48 @@ def merge_into_product(product_id: uuid.UUID, data: schemas.ProductUploadCreate,
     updated = product_service.merge_upload_data_into_product(db, product, data.model_dump())
     logger.info(f"[MERGE PRODUCT] Page {page.id} merged new data into product {product_id}")
     return ok(_serialize(updated), f"✅ Merged into existing product '{updated.product_name}'.")
+
+
+@router.patch("/{product_id}/availability")
+def update_availability(product_id: uuid.UUID,
+                        data: ProductAvailabilityUpdate,
+                        page: models.Page = Depends(get_current_page),
+                        db: Session = Depends(get_db)):
+    """Set availability_state (in_stock / out_of_stock / discontinued).
+    Flipping to in_stock or discontinued notifies every customer in the
+    product's stock-request row and resolves the row."""
+    if data.availability_state not in _VALID_AVAILABILITY:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail=f"availability_state must be one of {_VALID_AVAILABILITY}")
+    product = product_service.get_page_product(db, product_id, page.id)
+    if not product:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
+    old_state = product.availability_state or "in_stock"
+    product.availability_state = data.availability_state
+    db.commit()
+    db.refresh(product)
+    notified = 0
+    if old_state != data.availability_state and data.availability_state in ("in_stock", "discontinued"):
+        notified = stock_service.resolve_and_notify(db, page, product, data.availability_state)
+    return ok({"product": _serialize(product), "notified_customers": notified},
+              f"Availability set to '{data.availability_state}'.")
+
+
+@router.patch("/{product_id}/weight")
+def update_weight(product_id: uuid.UUID,
+                  data: ProductWeightUpdate,
+                  page: models.Page = Depends(get_current_page),
+                  db: Session = Depends(get_db)):
+    """Set weight_grams (accepts null to clear)."""
+    if data.weight_grams is not None and data.weight_grams <= 0:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="weight_grams must be > 0")
+    product = product_service.get_page_product(db, product_id, page.id)
+    if not product:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
+    product.weight_grams = data.weight_grams
+    db.commit()
+    db.refresh(product)
+    return ok(_serialize(product), "Weight updated.")
 
 
 @router.delete("/{product_id}")

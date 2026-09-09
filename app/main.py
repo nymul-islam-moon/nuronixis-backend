@@ -26,6 +26,7 @@ from app.modules.billing.routers import (
 from app.modules.catalog.routers import (
     admin_failed_products, admin_adaptive, page_product_upload,
     admin_product_upload, admin_product_costs, page_products, job_tracking,
+    page_stock_requests,
 )
 from app.modules.customers.routers import admin_inventory
 from app.modules.bot.routers import webhook as bot_webhook
@@ -106,6 +107,7 @@ app.include_router(page_product_upload.router)  # /api/page/uploads/*
 app.include_router(admin_product_upload.router) # /api/admin/product-uploads/*
 app.include_router(admin_product_costs.router)  # /api/admin/pages/{id}/products/*
 app.include_router(page_products.router)        # /api/page/products/*
+app.include_router(page_stock_requests.router)  # /api/page/stock-requests/*
 app.include_router(job_tracking.router)         # /api/page/jobs/*, /api/admin/jobs/*
 app.include_router(admin_inventory.router)      # /api/inventory/adjust/*
 app.include_router(bot_webhook.router)          # /webhook, /webhook/test-message, /webhook/messages, /admin/webhook/events

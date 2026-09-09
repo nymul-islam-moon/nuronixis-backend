@@ -20,6 +20,41 @@ def enable_extensions(engine: Engine) -> None:
         conn.execute(text("CREATE EXTENSION IF NOT EXISTS pg_trgm"))
 
 
+def add_missing_columns(engine: Engine) -> None:
+    """Idempotent ALTER TABLE for columns added after original create_all()
+    ran on a live database. `create_all()` only creates tables — it never
+    alters. This closes that gap without needing a full migration tool.
+
+    Runs AFTER create_all() so the target tables exist. Every statement is
+    guarded by `IF NOT EXISTS` (Postgres 9.6+ for columns, 12+ for
+    constraints) so re-running is a no-op.
+    """
+    statements = [
+        # Feature A — out-of-stock
+        "DO $$ BEGIN "
+        "IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname='product_availability_state_enum') THEN "
+        "CREATE TYPE product_availability_state_enum AS ENUM ('in_stock','out_of_stock','discontinued'); "
+        "END IF; END $$",
+        "ALTER TABLE products "
+        "ADD COLUMN IF NOT EXISTS availability_state product_availability_state_enum "
+        "NOT NULL DEFAULT 'in_stock'",
+        "CREATE INDEX IF NOT EXISTS ix_products_availability_state "
+        "ON products (availability_state)",
+        "ALTER TABLE business_profiles "
+        "ADD COLUMN IF NOT EXISTS restock_eta_days INTEGER",
+        # Feature B — weight-based delivery
+        "ALTER TABLE products ADD COLUMN IF NOT EXISTS weight_grams INTEGER",
+        "ALTER TABLE business_profiles "
+        "ADD COLUMN IF NOT EXISTS delivery_weight_tiers JSONB DEFAULT '[]'::jsonb",
+    ]
+    with engine.begin() as conn:
+        for stmt in statements:
+            try:
+                conn.execute(text(stmt))
+            except Exception as exc:  # noqa: BLE001
+                print(f"[bootstrap.postgres] column/type skipped: {exc}")
+
+
 def create_indexes(engine: Engine) -> None:
     """Indexes SQLAlchemy models can't declare natively:
       - HNSW on the three adaptive vector columns (cosine ops)
