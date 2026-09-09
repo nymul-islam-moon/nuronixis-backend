@@ -21,12 +21,13 @@ from app import models
 from app.core import global_config
 from app.modules.billing.repositories import (
     bundle_pack_repo,
+    entitlement_ledger_repo,
     page_account_repo,
     purchase_repo,
 )
 from app.modules.billing.services import bundle_pack_service
 from app.modules.pages.services import page_service
-from app.constants import SubscriptionState, CatalogStatus
+from app.constants import SubscriptionState, CatalogStatus, LedgerKind, LedgerReason
 from app.schemas_admin import SubscriptionAssignRequest
 
 
@@ -90,6 +91,41 @@ def assign_to_page(
     from app.integrations import subscription_cache
     subscription_cache.invalidate(page_id)
 
+    # Close any period still open and start a fresh one. No rollover: whatever
+    # the previous period had left is forfeited at expiry by design (v4 policy
+    # — the owner buys a new plan outright rather than upgrading).
+    entitlement_ledger_repo.expire_active_periods(db, page_id)
+    period = entitlement_ledger_repo.create_period(
+        db,
+        page_id=page_id,
+        pack_code=pack.code,
+        pack_name=pack.name,
+        pack_snapshot={
+            "code": pack.code,
+            "name": pack.name,
+            "price_bdt": pack.price_bdt,
+            "duration_days": grant["duration_days_granted"],
+            "messages": grant["messages_granted"],
+            "upload_slots": grant["upload_slots_granted"],
+            "selected_products": data.selected_products,
+        },
+        starts_at=now,
+        ends_at=acc.server_paid_until,
+        created_by_admin_id=by_admin_id,
+    )
+    if grant["messages_granted"]:
+        entitlement_ledger_repo.add_entry(
+            db, page_id, period.id, LedgerKind.MESSAGE,
+            grant["messages_granted"], LedgerReason.INITIAL_GRANT,
+            created_by_admin_id=by_admin_id,
+        )
+    if grant["upload_slots_granted"]:
+        entitlement_ledger_repo.add_entry(
+            db, page_id, period.id, LedgerKind.PRODUCT_SLOT,
+            grant["upload_slots_granted"], LedgerReason.INITIAL_GRANT,
+            created_by_admin_id=by_admin_id,
+        )
+
     amount_bdt = data.amount_paid_bdt if data.amount_paid_bdt is not None else pack.price_bdt
     purchase = models.Purchase(
         page_id=page_id,
@@ -111,6 +147,7 @@ def assign_to_page(
         "page_account": acc,
         "purchase": purchase,
         "grant": grant,
+        "period": period,
     }
 
 

@@ -202,6 +202,10 @@ class PageAccount(Base):
     selected_products = Column(Integer, nullable=True)      # slider value at last assignment
     grace_started_at = Column(DateTime, nullable=True)      # set when subscription_state → grace (S6.M14)
 
+    # Owner-initiated hard delete is off by default. Admin flips this ON for a
+    # single delete, the owner deletes, admin flips it back OFF.
+    delete_button_enabled = Column(Boolean, default=False, nullable=False)
+
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -232,6 +236,81 @@ class Purchase(Base):
     granted_server_days = Column(Integer, default=0, nullable=False)
 
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
+
+
+class SubscriptionPeriod(Base):
+    """One row per plan the page has ever bought. History is retained — a
+    period is never mutated after it expires, so the owner and admin can look
+    back at exactly what each plan granted.
+
+    Policy (v4, locked): no upgrades and no rollover. A period is created when
+    the admin assigns a pack, runs until `ends_at`, and forfeits any unused
+    balance at expiry. Mid-period the owner may top up messages/slots, which
+    adds ledger rows against THIS period and never moves `ends_at`.
+    """
+    __tablename__ = "subscription_periods"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    page_id = Column(UUID(as_uuid=True), ForeignKey("pages.id", ondelete="CASCADE"),
+                     nullable=False, index=True)
+
+    # Snapshot of the pack at purchase time — survives catalog edits/deletes.
+    pack_code = Column(String, nullable=True)
+    pack_name = Column(String, nullable=True)
+    pack_snapshot_json = Column(JSONB, nullable=True)
+
+    starts_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    ends_at = Column(DateTime, nullable=False, index=True)
+    status = Column(
+        SAEnum("active", "expired", name="period_status_enum"),
+        default="active", nullable=False, index=True,
+    )
+
+    created_by_admin_id = Column(UUID(as_uuid=True), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+
+    __table_args__ = (
+        Index("ix_subscription_periods_page_status", "page_id", "status"),
+    )
+
+
+class EntitlementLedger(Base):
+    """Append-only truth for message + product-slot balances.
+
+    Never updated, never deleted — every grant, top-up, consume and refund is
+    one row. `PageAccount.messages_remaining` / `product_slots_*` stay as
+    cached projections for the hot path; this table is what the subscription
+    history view reads and what any balance dispute is settled against.
+    """
+    __tablename__ = "entitlement_ledger"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    page_id = Column(UUID(as_uuid=True), ForeignKey("pages.id", ondelete="CASCADE"),
+                     nullable=False, index=True)
+    period_id = Column(UUID(as_uuid=True),
+                       ForeignKey("subscription_periods.id", ondelete="CASCADE"),
+                       nullable=False, index=True)
+
+    kind = Column(
+        SAEnum("product_slot", "message", name="ledger_kind_enum"),
+        nullable=False, index=True,
+    )
+    delta = Column(Integer, nullable=False)   # +grant / -consume
+    reason = Column(
+        SAEnum("initial_grant", "admin_topup", "upload_consume",
+               "failed_product_refund", "message_consume",
+               name="ledger_reason_enum"),
+        nullable=False, index=True,
+    )
+
+    ref_id = Column(UUID(as_uuid=True), nullable=True)   # purchase / product / job
+    note = Column(Text, nullable=True)                   # admin note on top-ups
+    created_by_admin_id = Column(UUID(as_uuid=True), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+
+    __table_args__ = (
+        Index("ix_entitlement_ledger_period_kind", "period_id", "kind"),
+    )
 
 
 class CostLog(Base):
