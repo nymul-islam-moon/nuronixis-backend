@@ -35,9 +35,9 @@ def product_slots_available(db: Session, page_id: uuid.UUID, delta: int = 1) -> 
     """S6 product-slot cap check for the catalog upload/enrichment gates.
 
     Returns (ok, remaining, purchased). `ok` is True if the page can consume
-    `delta` more slots without exceeding its BundlePack allocation. Uses the
-    live products count (authoritative) rather than the cached counter, so
-    pages with pre-fix drift are gated correctly on first check.
+    `delta` more slots without exceeding its BundlePack allocation. Reads the
+    stored counter, which is authoritative: a slot is spent at upload and
+    stays spent even if the product is later deleted.
     """
     acc = page_account_repo.get_by_page_id(db, page_id)
     if acc is None:
@@ -49,8 +49,8 @@ def product_slots_available(db: Session, page_id: uuid.UUID, delta: int = 1) -> 
 
 def consume_product_slot(db: Session, page_id: uuid.UUID) -> Optional[models.PageAccount]:
     """S6 product-slot cap enforcement — atomic slot consume on new-Product
-    creation. Re-checks the live-product count against the purchase cap
-    inside the same transaction so a concurrent enrichment can't slip past.
+    creation. Re-checks the stored counter against the purchase cap inside
+    the same transaction so a concurrent enrichment can't slip past.
     Returns the updated PageAccount on success, None if the cap was reached
     (caller must abort the Product insert)."""
     acc = page_account_repo.get_by_page_id(db, page_id)

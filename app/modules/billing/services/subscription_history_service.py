@@ -27,8 +27,7 @@ def _serialize_topup(row) -> dict:
         "kind": row.kind,
         "amount": row.delta,
         "note": row.note,
-        "created_at": row.created_at.isoformat() if row.created_at else None,
-        "created_by_admin_id": str(row.created_by_admin_id) if row.created_by_admin_id else None,
+        "created_at": row.created_at.isoformat(),
     }
 
 
@@ -48,12 +47,11 @@ def _serialize_period(db: Session, period, now: datetime) -> dict:
         "id": str(period.id),
         "pack_code": period.pack_code,
         "pack_name": period.pack_name,
-        "pack_snapshot": period.pack_snapshot_json,
-        "starts_at": period.starts_at.isoformat() if period.starts_at else None,
-        "ends_at": period.ends_at.isoformat() if period.ends_at else None,
+        "starts_at": period.starts_at.isoformat(),
+        "ends_at": period.ends_at.isoformat(),
         "status": PeriodStatus.EXPIRED if is_expired else PeriodStatus.ACTIVE,
         "days_remaining": days_remaining,
-        "created_at": period.created_at.isoformat() if period.created_at else None,
+        "created_at": period.created_at.isoformat(),
 
         # Nested top-up lines, oldest first.
         "topups": topups,
