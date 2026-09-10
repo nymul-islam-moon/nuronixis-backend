@@ -41,6 +41,8 @@ async def _subscription_lifecycle_loop():
     from app.modules.billing.services import subscription_lifecycle_service
     from app.shared.system_log import system_log
 
+    from app.modules.customers.services import order_retention
+
     while True:
         db = SessionLocal()
         try:
@@ -50,6 +52,18 @@ async def _subscription_lifecycle_loop():
             print(f"[SCHEDULER] lifecycle sweep failed: {exc}", flush=True)
         finally:
             db.close()
+
+        # Order-retention sweep runs in the same 24h beat but on its own
+        # session so a lifecycle-sweep exception can't leak state into it.
+        db = SessionLocal()
+        try:
+            deleted = order_retention.sweep_expired_orders(db)
+            system_log("order_retention_sweep", trigger="cron", **deleted)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[SCHEDULER] order retention sweep failed: {exc}", flush=True)
+        finally:
+            db.close()
+
         await asyncio.sleep(LIFECYCLE_SWEEP_INTERVAL_SECONDS)
 
 

@@ -110,9 +110,34 @@ class DeletePermissionRequest(BaseModel):
 
 
 class RetentionSettingsRequest(BaseModel):
-    """Days a page's data is retained after its subscription lapses, before
-    the cron sweep hard-deletes it."""
-    grace_period_days: int = Field(ge=0, le=365)
+    """Admin-set retention windows.
+
+    grace_period_days           — how long a lapsed page's data is kept.
+    default_retention_delivery_days — baseline delivery-days used by the order
+                                  retention sweep when a PageAccount has no
+                                  per-page override.
+    order_pending_review_days   — extra days a pending order can sit before
+                                  the sweep treats it as abandoned.
+    order_retention_buffer_days — safety margin added after delivery / pending
+                                  windows before the sweep deletes.
+    order_cancelled_retention_days — cancelled + rejected orders are kept
+                                  this many days after cancel/reject.
+
+    All fields optional so old clients that only send grace_period_days keep
+    working. Only fields present in the payload are updated.
+    """
+    grace_period_days: Optional[int] = Field(default=None, ge=0, le=365)
+    default_retention_delivery_days: Optional[int] = Field(default=None, ge=0, le=365)
+    order_pending_review_days: Optional[int] = Field(default=None, ge=0, le=365)
+    order_retention_buffer_days: Optional[int] = Field(default=None, ge=0, le=365)
+    order_cancelled_retention_days: Optional[int] = Field(default=None, ge=0, le=365)
+
+
+class PageRetentionDeliveryDaysRequest(BaseModel):
+    """Per-page override of the delivery-days baseline used by the order
+    retention sweep. Null clears the override and reverts the page to the
+    system default."""
+    retention_delivery_days: Optional[int] = Field(default=None, ge=0, le=365)
 
 
 class SubscriptionAssignRequest(BaseModel):
