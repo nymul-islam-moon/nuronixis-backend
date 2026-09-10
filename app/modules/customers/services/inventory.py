@@ -23,6 +23,80 @@ from app import models
 from app.modules.customers.repositories import inventory_repo
 
 
+class ShortStockError(Exception):
+    """Raised by reserve_or_split when a requested qty exceeds available stock
+    and backorder is disabled. Carries the details needed to explain the
+    shortage to the customer."""
+
+    def __init__(self, product_id, product_name: str, available: int, requested: int):
+        self.product_id = product_id
+        self.product_name = product_name
+        self.available = int(available)
+        self.requested = int(requested)
+        super().__init__(
+            f"Insufficient stock for {product_name}: "
+            f"available {self.available}, requested {self.requested}"
+        )
+
+
+def reserve_or_split(
+    db: Session,
+    product_id,
+    requested_qty: int,
+    *,
+    backorder_enabled: bool,
+) -> Tuple[int, int]:
+    """Reserve stock for one line item inside the caller's open transaction.
+
+    Locks the product row with SELECT ... FOR UPDATE, decrements stock by
+    the reservable portion, and returns (normal_qty, preorder_qty) — the
+    caller writes two OrderItem rows when preorder_qty > 0.
+
+    Does NOT commit; the caller owns transaction scope so the reservation
+    and Order/OrderItem inserts land atomically. If the caller rolls back,
+    the stock decrement is undone with everything else.
+
+    Raises ShortStockError when backorder is off and requested exceeds
+    available — no stock is touched in that case.
+    """
+    qty = int(requested_qty)
+    if qty <= 0:
+        return 0, 0
+
+    locked = inventory_repo.get_product_for_update(db, product_id)
+    if not locked:
+        raise ShortStockError(product_id, "Unknown product", 0, qty)
+
+    available = max(0, int(locked.stock or 0))
+    if qty <= available:
+        locked.stock = available - qty
+        db.add(locked)
+        return qty, 0
+
+    if not backorder_enabled:
+        raise ShortStockError(product_id, locked.product_name, available, qty)
+
+    # Backorder on + short: reserve what's available, preorder the excess.
+    if available > 0:
+        locked.stock = 0
+        db.add(locked)
+    return available, qty - available
+
+
+def release_reserved(db: Session, product_id, qty: int) -> None:
+    """Return `qty` units to stock inside the caller's transaction. Used when
+    a reserved order is rejected or cancelled. No-op for preorder lines
+    (they never held stock)."""
+    n = int(qty)
+    if n <= 0 or product_id is None:
+        return
+    locked = inventory_repo.get_product_for_update(db, product_id)
+    if not locked:
+        return
+    locked.stock = max(0, int(locked.stock or 0)) + n
+    db.add(locked)
+
+
 def check_stock_availability(
     db: Session,
     product_id: str,

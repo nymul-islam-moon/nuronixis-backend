@@ -311,15 +311,62 @@ async def process_messaging_event(event: dict, page_id: str):
                         )
                         db.add(new_order)
                         db.flush()  # need new_order.id before linking items
-                        for _ci in _order_cart:
-                            _ci_price = Decimal(str(_ci.get("discount_price") or _ci.get("price") or 0))
-                            db.add(models.OrderItem(
-                                order_id=new_order.id,
-                                product_id=uuid.UUID(_ci["id"]) if _ci.get("id") else None,
-                                product_name=_ci.get("product_name") or "Unknown product",
-                                price=_ci_price,
-                                quantity=int(_ci.get("qty") or 1),
-                            ))
+
+                        # Stock reservation gate. When stock management is on,
+                        # decrement Product.stock under a row lock inside the
+                        # same transaction as the Order/OrderItem inserts.
+                        # Backorder enabled → split into normal + preorder rows;
+                        # backorder off + short → refuse the whole order.
+                        from app.modules.customers.services import inventory as _inv  # noqa: PLC0415
+                        _mgmt_on = bool(_bp and _bp.stock_management_enabled)
+                        _back_on = bool(_bp and _bp.backorder_enabled)
+                        _any_preorder = False
+                        try:
+                            for _ci in _order_cart:
+                                _ci_price = Decimal(str(_ci.get("discount_price") or _ci.get("price") or 0))
+                                _pid = uuid.UUID(_ci["id"]) if _ci.get("id") else None
+                                _qty = int(_ci.get("qty") or 1)
+                                if _mgmt_on and _pid is not None:
+                                    _normal_qty, _preorder_qty = _inv.reserve_or_split(
+                                        db, _pid, _qty, backorder_enabled=_back_on,
+                                    )
+                                else:
+                                    _normal_qty, _preorder_qty = _qty, 0
+                                if _normal_qty > 0:
+                                    db.add(models.OrderItem(
+                                        order_id=new_order.id,
+                                        product_id=_pid,
+                                        product_name=_ci.get("product_name") or "Unknown product",
+                                        price=_ci_price,
+                                        quantity=_normal_qty,
+                                        item_kind="normal",
+                                    ))
+                                if _preorder_qty > 0:
+                                    _any_preorder = True
+                                    db.add(models.OrderItem(
+                                        order_id=new_order.id,
+                                        product_id=_pid,
+                                        product_name=_ci.get("product_name") or "Unknown product",
+                                        price=_ci_price,
+                                        quantity=_preorder_qty,
+                                        item_kind="preorder",
+                                    ))
+                        except _inv.ShortStockError as _sse:
+                            db.rollback()
+                            print(
+                                f"[STOCK] Short-stock refuse psid={sender_psid} page={page.id} "
+                                f"product={_sse.product_name!r} available={_sse.available} "
+                                f"requested={_sse.requested}",
+                                flush=True,
+                            )
+                            reply = msg.get(
+                                "stock.order_short_no_backorder",
+                                product=_sse.product_name,
+                                available=_sse.available,
+                                requested=_sse.requested,
+                            )
+                            await send_text_message(sender_psid, reply, page_id, access_token)
+                            return
                         try:
                             db.commit()
                         except IntegrityError:
@@ -345,6 +392,8 @@ async def process_messaging_event(event: dict, page_id: str):
                                 flush=True,
                             )
                             reply = msg.get("order.confirmed_received", order_code=new_order.order_code)
+                            if _any_preorder:
+                                reply = reply + "\n\n" + msg.get("stock.order_split_preorder_note")
                 await send_text_message(sender_psid, reply, page_id, access_token)
                 return
 

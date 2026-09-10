@@ -124,6 +124,13 @@ class BusinessProfile(Base):
     # Internal flag consumed by order-confirmation stock-deduction path (not customer-facing)
     stock_management_enabled = Column(Boolean, default=False)
 
+    # Backorder — when true, an order that asks for more than available stock
+    # is split into a normal line (available qty) plus a preorder line (excess).
+    # When false, such an order is refused with a "reduce quantity" reply.
+    backorder_enabled = Column(Boolean, default=False, nullable=False)
+    # Days added on top of max_delivery_days when quoting a preorder ETA.
+    backorder_extra_days = Column(Integer, default=7, nullable=False)
+
     # Page owner chooses which BD address fields to collect in checkout and
     # which are required. Array shape (order preserved for display):
     # [{"key": "district"|"upazila"|"union_area"|"post_code"|
@@ -604,6 +611,16 @@ class Order(Base):
     # S8.M11 page-owner decision (page_id already on the row identifies who acted)
     admin_note = Column(Text, nullable=True)                 # rejection reason (required on reject) — kept name for schema stability
     reviewed_at = Column(DateTime, nullable=True)
+    # Cancellation audit (customer via bot or page owner via Orders UI). Refund
+    # amount is snapshotted at cancel time; delivery charge is non-refundable
+    # when anything was collected upfront.
+    cancelled_at = Column(DateTime, nullable=True)
+    cancelled_by = Column(
+        SAEnum("customer", "page_owner", name="order_cancelled_by_enum"),
+        nullable=True,
+    )
+    cancel_reason = Column(Text, nullable=True)
+    refundable_amount_bdt = Column(Numeric, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -632,6 +649,14 @@ class OrderItem(Base):
     product_name = Column(Text, nullable=False)      # snapshot
     price = Column(Numeric, nullable=False)          # snapshot
     quantity = Column(Integer, default=1, nullable=False)
+    # normal → stock was reserved at order-place; preorder → excess-over-stock
+    # created when backorder_enabled and cart qty > available. Preorder rows
+    # never hold stock; the page owner promotes them to normal manually via
+    # the "Fulfil preorder" action once inventory is restocked.
+    item_kind = Column(
+        SAEnum("normal", "preorder", name="order_item_kind_enum"),
+        default="normal", nullable=False,
+    )
 
     order = relationship("Order", back_populates="items")
 

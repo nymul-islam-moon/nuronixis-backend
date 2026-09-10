@@ -46,6 +46,27 @@ def add_missing_columns(engine: Engine) -> None:
         "ALTER TABLE products ADD COLUMN IF NOT EXISTS weight_grams INTEGER",
         "ALTER TABLE business_profiles "
         "ADD COLUMN IF NOT EXISTS delivery_weight_tiers JSONB DEFAULT '[]'::jsonb",
+        # Feature C — backorder + preorder line kind + order cancellation audit
+        "ALTER TABLE business_profiles "
+        "ADD COLUMN IF NOT EXISTS backorder_enabled BOOLEAN NOT NULL DEFAULT false",
+        "ALTER TABLE business_profiles "
+        "ADD COLUMN IF NOT EXISTS backorder_extra_days INTEGER NOT NULL DEFAULT 7",
+        "DO $$ BEGIN "
+        "IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname='order_item_kind_enum') THEN "
+        "CREATE TYPE order_item_kind_enum AS ENUM ('normal','preorder'); "
+        "END IF; END $$",
+        "ALTER TABLE order_items "
+        "ADD COLUMN IF NOT EXISTS item_kind order_item_kind_enum "
+        "NOT NULL DEFAULT 'normal'",
+        "DO $$ BEGIN "
+        "IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname='order_cancelled_by_enum') THEN "
+        "CREATE TYPE order_cancelled_by_enum AS ENUM ('customer','page_owner'); "
+        "END IF; END $$",
+        "ALTER TABLE orders ADD COLUMN IF NOT EXISTS cancelled_at TIMESTAMP",
+        "ALTER TABLE orders "
+        "ADD COLUMN IF NOT EXISTS cancelled_by order_cancelled_by_enum",
+        "ALTER TABLE orders ADD COLUMN IF NOT EXISTS cancel_reason TEXT",
+        "ALTER TABLE orders ADD COLUMN IF NOT EXISTS refundable_amount_bdt NUMERIC",
     ]
     with engine.begin() as conn:
         for stmt in statements:
