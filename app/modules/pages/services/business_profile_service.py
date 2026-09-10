@@ -72,6 +72,8 @@ def _profile_dict(profile: models.BusinessProfile) -> dict:
         "max_delivery_days": profile.max_delivery_days,
         "restock_eta_days": profile.restock_eta_days,
         "delivery_weight_tiers": profile.delivery_weight_tiers or [],
+        "backorder_enabled": profile.backorder_enabled or False,
+        "backorder_extra_days": profile.backorder_extra_days if profile.backorder_extra_days is not None else 7,
         "return_policy": profile.return_policy,
         "cod_enabled": profile.cod_enabled or False,
         "accepted_payment_methods": profile.accepted_payment_methods or [],
@@ -118,6 +120,12 @@ def update_business_profile(db: Session, page: models.Page, data) -> dict:
         profile.restock_eta_days = data.restock_eta_days
     if data.delivery_weight_tiers is not None:
         profile.delivery_weight_tiers = _validate_weight_tiers(data.delivery_weight_tiers)
+    if data.backorder_enabled is not None:
+        profile.backorder_enabled = bool(data.backorder_enabled)
+    if data.backorder_extra_days is not None:
+        if int(data.backorder_extra_days) < 0:
+            raise HTTPException(status_code=400, detail="backorder_extra_days must be >= 0")
+        profile.backorder_extra_days = int(data.backorder_extra_days)
     if data.business_types is not None:
         # Validate keys
         valid_keys = {t["key"] for t in BUSINESS_TYPES}

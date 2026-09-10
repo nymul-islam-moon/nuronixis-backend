@@ -20,6 +20,7 @@ from app.modules.customers.repositories import (
     customer_checkout_info_repo,
     orders_repo,
 )
+from app.modules.customers.services import inventory
 
 
 def list_awaiting_review_for_page(
@@ -45,8 +46,11 @@ def approve_for_page(db: Session, order_id: uuid.UUID, page_id: uuid.UUID) -> Op
     # C3 — this is the moment "sold" is realized. Bump each item's product
     # sold_count so the top-selling ranking reflects reality. Items without
     # a resolved product_id (custom/legacy line items) are skipped.
+    # Preorder lines are not counted here — stock was never held for them;
+    # sold_count is bumped when the owner promotes them to normal via the
+    # manual "Fulfil preorder" action.
     for item in order.items:
-        if item.product_id is not None:
+        if item.product_id is not None and item.item_kind == "normal":
             product_repo.increment_sold_count(db, item.product_id, item.quantity)
     # Save the customer's checkout details so the NEXT order's payment form
     # is pre-filled. Silently skips if any required field is missing.
@@ -64,6 +68,11 @@ def reject_for_page(
     order = _get_scoped(db, order_id, page_id)
     if order is None or order.status != OrderStatus.AWAITING_ADMIN_REVIEW:
         return None
+    # Release the stock reserved at order-place. Preorder lines never held
+    # stock, so they contribute nothing to the release.
+    for item in order.items:
+        if item.product_id is not None and item.item_kind == "normal":
+            inventory.release_reserved(db, item.product_id, item.quantity)
     order.status = OrderStatus.REJECTED
     order.admin_note = note
     order.reviewed_at = datetime.utcnow()
