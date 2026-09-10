@@ -67,6 +67,21 @@ def add_missing_columns(engine: Engine) -> None:
         "ADD COLUMN IF NOT EXISTS cancelled_by order_cancelled_by_enum",
         "ALTER TABLE orders ADD COLUMN IF NOT EXISTS cancel_reason TEXT",
         "ALTER TABLE orders ADD COLUMN IF NOT EXISTS refundable_amount_bdt NUMERIC",
+        # Feature D — order retention (admin-set per-page delivery days override)
+        "ALTER TABLE page_accounts "
+        "ADD COLUMN IF NOT EXISTS retention_delivery_days INTEGER",
+        # order_items.order_id must cascade on parent delete so the retention
+        # sweep can drop an Order row without leaving orphaned line items.
+        "DO $$ BEGIN "
+        "IF EXISTS (SELECT 1 FROM information_schema.table_constraints "
+        "WHERE constraint_name='order_items_order_id_fkey' "
+        "AND table_name='order_items') THEN "
+        "ALTER TABLE order_items DROP CONSTRAINT order_items_order_id_fkey; "
+        "END IF; "
+        "ALTER TABLE order_items "
+        "ADD CONSTRAINT order_items_order_id_fkey "
+        "FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE; "
+        "END $$",
     ]
     with engine.begin() as conn:
         for stmt in statements:

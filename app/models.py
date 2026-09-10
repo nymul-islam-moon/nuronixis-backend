@@ -227,6 +227,12 @@ class PageAccount(Base):
     # single delete, the owner deletes, admin flips it back OFF.
     delete_button_enabled = Column(Boolean, default=False, nullable=False)
 
+    # Admin-controlled per-page override of the delivery-days number used by the
+    # order-retention sweep. Null → sweep falls back to
+    # GlobalConfig.default_retention_delivery_days. Owner cannot touch this;
+    # future paid tiers unlock a larger number here.
+    retention_delivery_days = Column(Integer, nullable=True)
+
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -644,7 +650,8 @@ class OrderItem(Base):
     __tablename__ = "order_items"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
-    order_id = Column(UUID(as_uuid=True), ForeignKey("orders.id"), index=True, nullable=False)
+    order_id = Column(UUID(as_uuid=True), ForeignKey("orders.id", ondelete="CASCADE"),
+                      index=True, nullable=False)
     product_id = Column(UUID(as_uuid=True), ForeignKey("products.id"), nullable=True)
     product_name = Column(Text, nullable=False)      # snapshot
     price = Column(Numeric, nullable=False)          # snapshot
