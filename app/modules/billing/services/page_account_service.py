@@ -98,6 +98,7 @@ def as_out_dict(acc: models.PageAccount, db: Optional[Session] = None) -> dict:
         "selected_products": acc.selected_products,
         "grace_started_at": acc.grace_started_at,
         "grace_days_remaining": grace_days,
+        "delete_button_enabled": acc.delete_button_enabled,
         "created_at": acc.created_at,
         "updated_at": acc.updated_at,
     }

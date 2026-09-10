@@ -13,6 +13,7 @@ from app.core.auth import get_current_page
 from app import models
 from app.core.api_response import ok
 from app.modules.catalog.services import product_service, stock_service
+from app.modules.billing.services import page_account_service
 from app import schemas
 from app.constants import ReviewStatus
 
@@ -140,7 +141,9 @@ def update_weight(product_id: uuid.UUID,
 def delete_product(product_id: uuid.UUID,
                    page: models.Page = Depends(get_current_page),
                    db: Session = Depends(get_db)):
-    """Delete a live product."""
+    """Hard-delete a product. Gated by the admin-controlled delete_button_enabled
+    flag on the page account."""
+    page_account_service.assert_delete_allowed(db, page.id)
     product = product_service.get_page_product(db, product_id, page.id)
     if not product:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")

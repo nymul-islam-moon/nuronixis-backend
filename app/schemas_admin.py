@@ -87,6 +87,7 @@ class PageAccountOut(BaseModel):
     selected_products: Optional[int] = None
     grace_started_at: Optional[datetime] = None
     grace_days_remaining: Optional[int] = None
+    delete_button_enabled: bool = False
     created_at: datetime
     updated_at: datetime
 

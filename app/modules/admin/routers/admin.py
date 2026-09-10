@@ -253,6 +253,7 @@ def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db: Sess
             "is_meta_connected": p.is_meta_connected,
             "llm_enabled": p.llm_enabled,
             "conversation_log_enabled": p.conversation_log_enabled,
+            "delete_button_enabled": acc.delete_button_enabled if acc else False,
             "created_at": p.created_at,
 
             "subscription": {
