@@ -6,6 +6,11 @@ Final charge = area_charge + weight_charge.
   no `weight_grams` contribute zero weight — the order still pays the
   area component.
 Empty `delivery_weight_tiers` → weight_charge = 0 (feature off).
+
+Tier range semantics (half-open, exclusive upper bound):
+  tier[0]        → 0 ≤ w < tier[0].max_kg
+  tier[i]        → tier[i-1].max_kg ≤ w < tier[i].max_kg
+  tier[last null] → w ≥ tier[prev].max_kg
 """
 from __future__ import annotations
 
@@ -53,7 +58,7 @@ def _resolve_weight_charge(biz: dict, cart_items: list[dict]) -> tuple[Decimal, 
     )
     for tier in sorted_tiers:
         max_kg = tier.get("max_kg")
-        if max_kg is None or total_kg <= Decimal(str(max_kg)):
+        if max_kg is None or total_kg < Decimal(str(max_kg)):
             return Decimal(str(tier.get("charge") or 0)), total_kg
     # Shouldn't happen if a null-max catch-all exists; fall through to
     # last tier's charge as a safe default.

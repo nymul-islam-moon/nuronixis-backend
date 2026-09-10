@@ -100,6 +100,10 @@ class BusinessProfile(Base):
     #   [{"max_kg": 1, "charge": 60},
     #    {"max_kg": 3, "charge": 100},
     #    {"max_kg": null, "charge": 250}]   -- null max = "above top tier"
+    # Ranges are half-open with EXCLUSIVE upper bound:
+    #   first tier   → 0 ≤ w < max_kg
+    #   middle tier  → prev.max_kg ≤ w < max_kg
+    #   null tier    → w ≥ prev.max_kg     (catch-all top)
     # Empty array → feature off, use delivery_charge_default + area override.
     # When configured, final charge = area_charge + weight_charge (additive).
     delivery_weight_tiers = Column(JSONB, default=list)
