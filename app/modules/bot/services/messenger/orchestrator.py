@@ -289,68 +289,34 @@ async def process_messaging_event(event: dict, page_id: str):
                         )
                         total = _cart_subtotal + _delivery
 
-                        new_order = models.Order(
-                            page_id=page.id,
-                            order_code=order_code_util.generate(),
-                            psid=sender_psid,
-                            customer_name=_parsed_form.get("customer_name"),
-                            customer_phone=_parsed_form.get("phone"),
-                            district=_parsed_form.get("district"),
-                            upazila=_parsed_form.get("upazila"),
-                            union_area=_parsed_form.get("union_area"),
-                            post_code=_parsed_form.get("post_code"),
-                            street_address=_parsed_form.get("street_address"),
-                            landmark=_parsed_form.get("landmark"),
-                            total_price=total,
-                            delivery_zone=zone,
-                            delivery_charge=charge,
-                            transaction_id=_txn,
-                            payer_phone=_parsed_form.get("payer_phone"),
-                            payment_method=_parsed_form.get("payment_method"),
-                            status=OrderStatus.AWAITING_ADMIN_REVIEW,
-                        )
-                        db.add(new_order)
-                        db.flush()  # need new_order.id before linking items
-
                         # Stock reservation gate. When stock management is on,
                         # decrement Product.stock under a row lock inside the
-                        # same transaction as the Order/OrderItem inserts.
-                        # Backorder enabled → split into normal + preorder rows;
-                        # backorder off + short → refuse the whole order.
+                        # same transaction. Backorder-enabled short lines carry
+                        # a preorder_qty that becomes a SEPARATE preorder Order
+                        # per product; the customer's cart may thus produce one
+                        # primary awaiting_admin_review Order plus N preorder
+                        # Orders (one per backordered product).
                         from app.modules.customers.services import inventory as _inv  # noqa: PLC0415
                         _mgmt_on = bool(_bp and _bp.stock_management_enabled)
                         _back_on = bool(_bp and _bp.backorder_enabled)
-                        _any_preorder = False
+                        _normal_lines = []
+                        _preorder_lines = []
                         try:
                             for _ci in _order_cart:
                                 _ci_price = Decimal(str(_ci.get("discount_price") or _ci.get("price") or 0))
                                 _pid = uuid.UUID(_ci["id"]) if _ci.get("id") else None
                                 _qty = int(_ci.get("qty") or 1)
+                                _pname = _ci.get("product_name") or "Unknown product"
                                 if _mgmt_on and _pid is not None:
-                                    _normal_qty, _preorder_qty = _inv.reserve_or_split(
+                                    _n, _p = _inv.reserve_or_split(
                                         db, _pid, _qty, backorder_enabled=_back_on,
                                     )
                                 else:
-                                    _normal_qty, _preorder_qty = _qty, 0
-                                if _normal_qty > 0:
-                                    db.add(models.OrderItem(
-                                        order_id=new_order.id,
-                                        product_id=_pid,
-                                        product_name=_ci.get("product_name") or "Unknown product",
-                                        price=_ci_price,
-                                        quantity=_normal_qty,
-                                        item_kind="normal",
-                                    ))
-                                if _preorder_qty > 0:
-                                    _any_preorder = True
-                                    db.add(models.OrderItem(
-                                        order_id=new_order.id,
-                                        product_id=_pid,
-                                        product_name=_ci.get("product_name") or "Unknown product",
-                                        price=_ci_price,
-                                        quantity=_preorder_qty,
-                                        item_kind="preorder",
-                                    ))
+                                    _n, _p = _qty, 0
+                                if _n > 0:
+                                    _normal_lines.append((_pid, _pname, _ci_price, _n))
+                                if _p > 0:
+                                    _preorder_lines.append((_pid, _pname, _ci_price, _p))
                         except _inv.ShortStockError as _sse:
                             db.rollback()
                             print(
@@ -367,13 +333,78 @@ async def process_messaging_event(event: dict, page_id: str):
                             )
                             await send_text_message(sender_psid, reply, page_id, access_token)
                             return
+
+                        _common = dict(
+                            page_id=page.id,
+                            psid=sender_psid,
+                            customer_name=_parsed_form.get("customer_name"),
+                            customer_phone=_parsed_form.get("phone"),
+                            district=_parsed_form.get("district"),
+                            upazila=_parsed_form.get("upazila"),
+                            union_area=_parsed_form.get("union_area"),
+                            post_code=_parsed_form.get("post_code"),
+                            street_address=_parsed_form.get("street_address"),
+                            landmark=_parsed_form.get("landmark"),
+                            delivery_zone=zone,
+                            payer_phone=_parsed_form.get("payer_phone"),
+                            payment_method=_parsed_form.get("payment_method"),
+                        )
+
+                        primary_order = None
+                        _any_preorder = bool(_preorder_lines)
+
+                        if _normal_lines:
+                            _subtotal = sum(price * qty for (_pid, _pname, price, qty) in _normal_lines)
+                            primary_order = models.Order(
+                                **_common,
+                                order_code=order_code_util.generate(),
+                                total_price=_subtotal + Decimal(str(charge)),
+                                delivery_charge=charge,
+                                transaction_id=_txn,
+                                status=OrderStatus.AWAITING_ADMIN_REVIEW,
+                            )
+                            db.add(primary_order)
+                            db.flush()
+                            for (_pid, _pname, _price, _qty) in _normal_lines:
+                                db.add(models.OrderItem(
+                                    order_id=primary_order.id,
+                                    product_id=_pid,
+                                    product_name=_pname,
+                                    price=_price,
+                                    quantity=_qty,
+                                ))
+
+                        for _idx, (_pid, _pname, _price, _qty) in enumerate(_preorder_lines):
+                            _is_carrier = (primary_order is None) and (_idx == 0)
+                            _po_delivery = Decimal(str(charge)) if _is_carrier else Decimal("0")
+                            _po = models.Order(
+                                **_common,
+                                order_code=order_code_util.generate(),
+                                total_price=_price * _qty + _po_delivery,
+                                delivery_charge=_po_delivery,
+                                transaction_id=_txn if _is_carrier else None,
+                                status=OrderStatus.PREORDER,
+                                parent_order_id=(primary_order.id if primary_order else None),
+                            )
+                            db.add(_po)
+                            db.flush()
+                            if _is_carrier:
+                                primary_order = _po
+                            db.add(models.OrderItem(
+                                order_id=_po.id,
+                                product_id=_pid,
+                                product_name=_pname,
+                                price=_price,
+                                quantity=_qty,
+                            ))
+
                         try:
                             db.commit()
                         except IntegrityError:
-                            # S8.M1 — safety belt for the concurrent-message
-                            # race where two identical form replies arrive
-                            # before either commits. The pre-check missed it;
-                            # the DB caught it. Ack as duplicate.
+                            # S8.M1 — duplicate form-reply guard. Only the
+                            # primary Order carries a non-null txn, so the
+                            # unique constraint fires there and rolls the
+                            # whole tx (including preorder children) back.
                             db.rollback()
                             print(
                                 f"[S8.M1] Race hit uq_orders_page_psid_txn "
@@ -382,16 +413,17 @@ async def process_messaging_event(event: dict, page_id: str):
                             )
                             reply = msg.get("order.already_received")
                         else:
-                            db.refresh(new_order)
+                            db.refresh(primary_order)
                             _clear_cart(db, _session_row_for_order)
                             order_lookup_cache.invalidate_for_psid(page.id, sender_psid)
                             print(
-                                f"[S8.M10] Order created id={new_order.id} psid={sender_psid} "
+                                f"[S8.M10] Order created id={primary_order.id} psid={sender_psid} "
                                 f"page={page.id} txn={_txn!r} "
-                                f"payer_phone={_parsed_form.get('payer_phone')!r} charge={charge}",
+                                f"payer_phone={_parsed_form.get('payer_phone')!r} charge={charge} "
+                                f"preorder_children={len(_preorder_lines) - (0 if _normal_lines else 1)}",
                                 flush=True,
                             )
-                            reply = msg.get("order.confirmed_received", order_code=new_order.order_code)
+                            reply = msg.get("order.confirmed_received", order_code=primary_order.order_code)
                             if _any_preorder:
                                 reply = reply + "\n\n" + msg.get("stock.order_split_preorder_note")
                 await send_text_message(sender_psid, reply, page_id, access_token)

@@ -322,7 +322,30 @@ def list_orders(
     db: Session = Depends(get_db),
 ):
     orders = page_operator_repo.list_orders_for_page(db, page.id, status=status_filter)
-    return ok({"count": len(orders), "orders": [_serialize_order(o) for o in orders]}, "Orders retrieved.")
+    # For preorders the UI needs current product stock + can_convert on each
+    # row so the Convert button can be gated without a second call. Preorder
+    # Orders carry exactly one line item by construction.
+    stock_by_pid: dict = {}
+    if status_filter == OrderStatus.PREORDER:
+        pids = {oi.product_id for o in orders for oi in o.items if oi.product_id}
+        if pids:
+            rows = (
+                db.query(models.Product.id, models.Product.stock)
+                .filter(models.Product.id.in_(pids))
+                .all()
+            )
+            stock_by_pid = {pid: int(stock or 0) for pid, stock in rows}
+    payload_orders = []
+    for o in orders:
+        row = _serialize_order(o)
+        if status_filter == OrderStatus.PREORDER and o.items:
+            line = o.items[0]
+            stock = stock_by_pid.get(line.product_id, 0)
+            qty = int(line.quantity or 0)
+            row["product_stock"] = stock
+            row["can_convert"] = bool(line.product_id and stock >= qty)
+        payload_orders.append(row)
+    return ok({"count": len(payload_orders), "orders": payload_orders}, "Orders retrieved.")
 
 
 # ==================== S8.M11 PENDING-ORDER APPROVAL (page-owner) ====================
@@ -455,10 +478,11 @@ async def spam_order(
             detail=f"Only pending orders can be rejected, current status: {order.status}",
         )
 
-    # Release any stock the normal-kind lines still hold, since we're wiping
-    # the order entirely — pending orders reserved at creation-time.
+    # Release any stock reserved at order-place. Preorder Orders never held
+    # stock so their delete needs no release (they can't hit this endpoint
+    # anyway — status guard above).
     for item in order.items:
-        if item.product_id is not None and item.item_kind == "normal":
+        if item.product_id is not None:
             inventory.release_reserved(db, item.product_id, item.quantity)
 
     session_row = page_operator_repo.find_session(db, order.psid, page.id)
@@ -488,6 +512,52 @@ def delete_order(
     db.delete(order)
     db.commit()
     return ok({"deleted_order_id": order_id}, "Order deleted.")
+
+
+@router.post("/orders/{order_id}/convert", response_model=ApiResponse)
+def convert_preorder_order(
+    order_id: uuid.UUID,
+    page: models.Page = Depends(auth.get_current_page),
+    db: Session = Depends(get_db),
+):
+    """Manually promote one preorder Order to awaiting_admin_review. Owner-
+    only override of strict-FIFO auto-promote. Refuses when product stock is
+    less than the order's single line-item quantity."""
+    order = _get_owned_order(db, order_id, page.id)
+    if not order:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Order not found")
+    if order.status != OrderStatus.PREORDER:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Only preorder orders can be converted, current status: {order.status}",
+        )
+    items = list(order.items)
+    if len(items) != 1 or items[0].product_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Preorder order must have exactly one product line item.",
+        )
+    line = items[0]
+    locked = page_operator_repo.lock_product_for_update(db, line.product_id)
+    if locked is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found.")
+    need = int(line.quantity or 0)
+    available = int(locked.stock or 0)
+    if available < need:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Stock ({available}) is less than preorder quantity ({need}). Refill first.",
+        )
+    locked.stock = available - need
+    order.status = OrderStatus.AWAITING_ADMIN_REVIEW
+    db.add(locked)
+    db.add(order)
+    db.commit()
+    db.refresh(order)
+    return ok(
+        {**_serialize_order(order), "product_stock_after": int(locked.stock)},
+        "Preorder converted.",
+    )
 
 
 # S8.C6 — /customer-profiles and /cart endpoints removed. Orders are the only
