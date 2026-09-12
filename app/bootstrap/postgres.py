@@ -18,6 +18,8 @@ def enable_extensions(engine: Engine) -> None:
     with engine.begin() as conn:
         conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
         conn.execute(text("CREATE EXTENSION IF NOT EXISTS pg_trgm"))
+        # pgcrypto provides gen_random_uuid() for the preorder-split backfill.
+        conn.execute(text("CREATE EXTENSION IF NOT EXISTS pgcrypto"))
 
 
 def add_missing_columns(engine: Engine) -> None:
@@ -51,13 +53,51 @@ def add_missing_columns(engine: Engine) -> None:
         "ADD COLUMN IF NOT EXISTS backorder_enabled BOOLEAN NOT NULL DEFAULT false",
         "ALTER TABLE business_profiles "
         "ADD COLUMN IF NOT EXISTS backorder_extra_days INTEGER NOT NULL DEFAULT 7",
-        "DO $$ BEGIN "
-        "IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname='order_item_kind_enum') THEN "
-        "CREATE TYPE order_item_kind_enum AS ENUM ('normal','preorder'); "
-        "END IF; END $$",
-        "ALTER TABLE order_items "
-        "ADD COLUMN IF NOT EXISTS item_kind order_item_kind_enum "
-        "NOT NULL DEFAULT 'normal'",
+        # Preorder becomes an Order status (not a line-item kind). Add the
+        # enum value; add parent_order_id on orders. The item_kind column is
+        # dropped further down after the backfill copies preorder line items
+        # into their own preorder Orders.
+        "ALTER TYPE order_status_enum ADD VALUE IF NOT EXISTS 'preorder'",
+        "ALTER TABLE orders "
+        "ADD COLUMN IF NOT EXISTS parent_order_id UUID "
+        "REFERENCES orders(id) ON DELETE SET NULL",
+        "CREATE INDEX IF NOT EXISTS ix_orders_parent_order_id "
+        "ON orders (parent_order_id)",
+        # Backfill: for each preorder OrderItem, spin off a new Order (status
+        # 'preorder', parent link back to the original) and move the row to it.
+        # Idempotent: guarded on the item_kind column still existing.
+        "DO $$ "
+        "DECLARE r RECORD; new_oid UUID; "
+        "BEGIN "
+        "IF EXISTS (SELECT 1 FROM information_schema.columns "
+        "           WHERE table_name='order_items' AND column_name='item_kind') THEN "
+        "  FOR r IN "
+        "    SELECT oi.id AS oi_id, oi.quantity, oi.price, "
+        "           o.id AS orig_id, o.page_id, o.psid, o.customer_name, "
+        "           o.customer_phone, o.district, o.upazila, o.union_area, "
+        "           o.post_code, o.street_address, o.landmark, "
+        "           o.payer_phone, o.payment_method "
+        "    FROM order_items oi JOIN orders o ON o.id = oi.order_id "
+        "    WHERE oi.item_kind = 'preorder' "
+        "  LOOP "
+        "    new_oid := gen_random_uuid(); "
+        "    INSERT INTO orders (id, page_id, psid, customer_name, customer_phone, "
+        "                        district, upazila, union_area, post_code, "
+        "                        street_address, landmark, total_price, "
+        "                        delivery_charge, transaction_id, payer_phone, "
+        "                        payment_method, status, parent_order_id, "
+        "                        created_at, updated_at) "
+        "    VALUES (new_oid, r.page_id, r.psid, r.customer_name, r.customer_phone, "
+        "            r.district, r.upazila, r.union_area, r.post_code, "
+        "            r.street_address, r.landmark, r.quantity * r.price, 0, NULL, "
+        "            r.payer_phone, r.payment_method, 'preorder', r.orig_id, "
+        "            NOW(), NOW()); "
+        "    UPDATE order_items SET order_id = new_oid WHERE id = r.oi_id; "
+        "  END LOOP; "
+        "END IF; "
+        "END $$",
+        "ALTER TABLE order_items DROP COLUMN IF EXISTS item_kind",
+        "DROP TYPE IF EXISTS order_item_kind_enum",
         "DO $$ BEGIN "
         "IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname='order_cancelled_by_enum') THEN "
         "CREATE TYPE order_cancelled_by_enum AS ENUM ('customer','page_owner'); "
@@ -83,12 +123,15 @@ def add_missing_columns(engine: Engine) -> None:
         "FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE; "
         "END $$",
     ]
-    with engine.begin() as conn:
-        for stmt in statements:
-            try:
+    # Each statement runs in its own transaction. `ALTER TYPE ... ADD VALUE`
+    # commits before the newly-added enum value becomes usable in subsequent
+    # statements, so a shared transaction would break the preorder backfill.
+    for stmt in statements:
+        try:
+            with engine.begin() as conn:
                 conn.execute(text(stmt))
-            except Exception as exc:  # noqa: BLE001
-                print(f"[bootstrap.postgres] column/type skipped: {exc}")
+        except Exception as exc:  # noqa: BLE001
+            print(f"[bootstrap.postgres] column/type skipped: {exc}")
 
 
 def create_indexes(engine: Engine) -> None:

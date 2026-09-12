@@ -53,6 +53,7 @@ class OrderStatus(str, Enum):
     DRAFT               = "draft"
     PENDING             = "pending"
     AWAITING_ADMIN_REVIEW = "awaiting_admin_review"
+    PREORDER            = "preorder"
     CONFIRMED           = "confirmed"
     REJECTED            = "rejected"
     CANCELLED           = "cancelled"
