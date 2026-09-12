@@ -490,6 +490,97 @@ def delete_order(
     return ok({"deleted_order_id": order_id}, "Order deleted.")
 
 
+# ==================== PREORDERS (page-owner FIFO queue + manual convert) ====================
+@router.get("/preorders", response_model=ApiResponse)
+def list_preorders(
+    page: models.Page = Depends(auth.get_current_page),
+    db: Session = Depends(get_db),
+):
+    """FIFO list of every preorder OrderItem for this page. Each row carries
+    the product's current stock so the UI can enable/disable the Convert
+    button without a second call."""
+    rows = (
+        db.query(models.OrderItem, models.Order, models.Product)
+        .join(models.Order, models.Order.id == models.OrderItem.order_id)
+        .join(models.Product, models.Product.id == models.OrderItem.product_id, isouter=True)
+        .filter(
+            models.Order.page_id == page.id,
+            models.OrderItem.item_kind == "preorder",
+        )
+        .order_by(models.Order.created_at.asc(), models.OrderItem.id.asc())
+        .all()
+    )
+    items = []
+    for oi, order, product in rows:
+        qty = int(oi.quantity or 0)
+        stock = int(product.stock or 0) if product else 0
+        items.append({
+            "item_id": str(oi.id),
+            "order_id": str(order.id),
+            "order_code": order.order_code,
+            "product_id": str(oi.product_id) if oi.product_id else None,
+            "product_name": oi.product_name,
+            "quantity": qty,
+            "unit_price": float(oi.price) if oi.price is not None else None,
+            "product_stock": stock,
+            "can_convert": bool(oi.product_id and stock >= qty),
+            "customer_name": order.customer_name,
+            "customer_phone": order.customer_phone,
+            "created_at": order.created_at,
+        })
+    return ok({"items": items, "count": len(items)}, f"{len(items)} preorder line(s).")
+
+
+@router.post("/preorders/{item_id}/convert", response_model=ApiResponse)
+def convert_preorder(
+    item_id: uuid.UUID,
+    page: models.Page = Depends(auth.get_current_page),
+    db: Session = Depends(get_db),
+):
+    """Manually promote one preorder line to normal. Owner-only override of
+    strict-FIFO. Refuses when product stock is less than the line's quantity."""
+    row = (
+        db.query(models.OrderItem, models.Order)
+        .join(models.Order, models.Order.id == models.OrderItem.order_id)
+        .filter(
+            models.OrderItem.id == item_id,
+            models.Order.page_id == page.id,
+        )
+        .first()
+    )
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Preorder line not found.")
+    oi, _order = row
+    if oi.item_kind != "preorder":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Line is not a preorder.")
+    if oi.product_id is None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Line has no product reference.")
+    locked = page_operator_repo.lock_product_for_update(db, oi.product_id)
+    if locked is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found.")
+    need = int(oi.quantity or 0)
+    available = int(locked.stock or 0)
+    if available < need:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Stock ({available}) is less than preorder quantity ({need}). Refill first.",
+        )
+    locked.stock = available - need
+    oi.item_kind = "normal"
+    db.add(locked)
+    db.add(oi)
+    db.commit()
+    return ok(
+        {
+            "item_id": str(oi.id),
+            "product_id": str(oi.product_id),
+            "quantity": need,
+            "product_stock_after": int(locked.stock),
+        },
+        "Preorder converted.",
+    )
+
+
 # S8.C6 — /customer-profiles and /cart endpoints removed. Orders are the only
 # customer-facing surface now; the S8.M9-M12 direct-order flow will replace
 # the multi-item cart with a single-form checkout.
