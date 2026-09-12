@@ -608,11 +608,22 @@ class Order(Base):
     # S8.M10 payment metadata snapshotted from the customer's form reply.
     payer_phone = Column(Text, nullable=True)                # customer's bKash/Rocket number
     payment_method = Column(Text, nullable=True)             # matched against BusinessProfile at admin-review time
-    # status: draft | pending | awaiting_admin_review | confirmed | rejected | cancelled
+    # status: draft | pending | awaiting_admin_review | preorder | confirmed | rejected | cancelled
+    # preorder — backordered portion of a split cart; converted to
+    # awaiting_admin_review when stock is refilled (auto FIFO or manual).
     status = Column(
-        SAEnum("draft", "pending", "awaiting_admin_review", "confirmed", "rejected", "cancelled",
+        SAEnum("draft", "pending", "awaiting_admin_review", "preorder",
+               "confirmed", "rejected", "cancelled",
                name="order_status_enum"),
         default="draft",
+    )
+    # When an original cart is split into a primary order + N preorder orders
+    # (one per backordered product), the preorder rows point back at the
+    # primary via parent_order_id so the UI can render the linkage.
+    parent_order_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("orders.id", ondelete="SET NULL"),
+        nullable=True, index=True,
     )
     # S8.M11 page-owner decision (page_id already on the row identifies who acted)
     admin_note = Column(Text, nullable=True)                 # rejection reason (required on reject) — kept name for schema stability
@@ -656,14 +667,6 @@ class OrderItem(Base):
     product_name = Column(Text, nullable=False)      # snapshot
     price = Column(Numeric, nullable=False)          # snapshot
     quantity = Column(Integer, default=1, nullable=False)
-    # normal → stock was reserved at order-place; preorder → excess-over-stock
-    # created when backorder_enabled and cart qty > available. Preorder rows
-    # never hold stock; the page owner promotes them to normal manually via
-    # the "Fulfil preorder" action once inventory is restocked.
-    item_kind = Column(
-        SAEnum("normal", "preorder", name="order_item_kind_enum"),
-        default="normal", nullable=False,
-    )
 
     order = relationship("Order", back_populates="items")
 

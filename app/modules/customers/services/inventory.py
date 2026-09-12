@@ -84,39 +84,43 @@ def reserve_or_split(
 
 
 def promote_preorders(db: Session, product_id) -> int:
-    """FIFO-promote fully-coverable preorder lines to normal after a stock
-    refill. Iterates oldest→newest; for each preorder line whose full quantity
-    fits into current stock, decrements stock and flips item_kind to 'normal'.
-    Partially-coverable lines are skipped (all-or-nothing per user rule).
-    Returns the count of promoted lines. Caller owns the transaction — commits.
+    """Strict-FIFO promotion of preorder Orders for one product after a stock
+    refill. Each preorder Order carries exactly one OrderItem (backordered
+    portion). Walks the queue oldest→newest: if the head line fits into the
+    current stock, decrement + flip the Order.status to 'awaiting_admin_review'
+    and continue to the next head. The FIRST line that doesn't fit STOPS the
+    loop — never reach past a non-fitting head to serve a smaller line behind
+    it. Owner uses the manual Convert button to break FIFO on purpose.
+    Returns the count of promoted Orders. Commits before returning.
     """
     if product_id is None:
         return 0
     locked = inventory_repo.get_product_for_update(db, product_id)
     if not locked:
         return 0
-    lines = (
-        db.query(models.OrderItem)
-        .join(models.Order, models.Order.id == models.OrderItem.order_id)
+    rows = (
+        db.query(models.Order, models.OrderItem)
+        .join(models.OrderItem, models.OrderItem.order_id == models.Order.id)
         .filter(
+            models.Order.status == "preorder",
             models.OrderItem.product_id == product_id,
-            models.OrderItem.item_kind == "preorder",
         )
         .order_by(models.Order.created_at.asc(), models.OrderItem.id.asc())
         .all()
     )
     promoted = 0
-    for line in lines:
-        need = int(line.quantity or 0)
+    for order, item in rows:
+        need = int(item.quantity or 0)
         if need <= 0:
             continue
         available = int(locked.stock or 0)
-        if available >= need:
-            locked.stock = available - need
-            line.item_kind = "normal"
-            db.add(locked)
-            db.add(line)
-            promoted += 1
+        if available < need:
+            break
+        locked.stock = available - need
+        order.status = "awaiting_admin_review"
+        db.add(locked)
+        db.add(order)
+        promoted += 1
     db.commit()
     return promoted
 

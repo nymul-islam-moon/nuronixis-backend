@@ -204,16 +204,16 @@ def top_selling_for_page(
 
 
 def pending_quantity_map(db: Session, page_id: uuid.UUID) -> dict[uuid.UUID, int]:
-    """Sum preorder OrderItem.quantity per product_id for live orders on this
-    page. Returns {product_id: total_preorder_qty}. Products with no preorder
-    demand are absent from the map."""
+    """Sum OrderItem.quantity per product_id across every Order in status
+    'preorder' on this page. Returns {product_id: total_preorder_qty}.
+    Products with no preorder demand are absent from the map."""
     from sqlalchemy import func  # noqa: PLC0415
     rows = (
         db.query(models.OrderItem.product_id, func.sum(models.OrderItem.quantity))
         .join(models.Order, models.Order.id == models.OrderItem.order_id)
         .filter(
             models.Order.page_id == page_id,
-            models.OrderItem.item_kind == "preorder",
+            models.Order.status == "preorder",
             models.OrderItem.product_id.isnot(None),
         )
         .group_by(models.OrderItem.product_id)
@@ -223,13 +223,14 @@ def pending_quantity_map(db: Session, page_id: uuid.UUID) -> dict[uuid.UUID, int
 
 
 def next_preorder_line(db: Session, product_id: uuid.UUID) -> Optional[models.OrderItem]:
-    """FIFO — the oldest live preorder OrderItem for this product, or None."""
+    """FIFO — the oldest OrderItem belonging to a preorder Order for this
+    product, or None. Used by the product edit modal to hint the refill qty."""
     return (
         db.query(models.OrderItem)
         .join(models.Order, models.Order.id == models.OrderItem.order_id)
         .filter(
             models.OrderItem.product_id == product_id,
-            models.OrderItem.item_kind == "preorder",
+            models.Order.status == "preorder",
         )
         .order_by(models.Order.created_at.asc(), models.OrderItem.id.asc())
         .first()
