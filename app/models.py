@@ -93,9 +93,6 @@ class BusinessProfile(Base):
     # Optional area-specific overrides: [{"area": "Dhaka", "charge": 60}, ...]
     delivery_area_overrides = Column(JSONB, default=list)
     max_delivery_days = Column(Integer, nullable=True)
-    # Restock ETA in days, used verbatim in the out-of-stock reply
-    # ("available in ~N days"). Null → generic "we'll notify you" message.
-    restock_eta_days = Column(Integer, nullable=True)
     # Weight-based delivery-charge tiers. Shape:
     #   [{"max_kg": 1, "charge": 60},
     #    {"max_kg": 3, "charge": 100},

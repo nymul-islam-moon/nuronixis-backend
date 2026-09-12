@@ -37,9 +37,7 @@ def classify_availability(product: models.Product, stock_mgmt_on: bool) -> str:
     return "in_stock"
 
 
-def out_of_stock_reply(restock_eta_days: int | None) -> str:
-    if restock_eta_days and restock_eta_days > 0:
-        return msg.get("stock.out_of_stock_with_eta", days=restock_eta_days)
+def out_of_stock_reply() -> str:
     return msg.get("stock.out_of_stock_generic")
 
 
@@ -74,28 +72,14 @@ def resolve_and_notify(
     if row is None or row.status != "pending":
         return 0
 
-    biz = None
-    if new_state == "in_stock":
-        biz = db.query(models.BusinessProfile).filter(
-            models.BusinessProfile.page_id == page.id
-        ).one_or_none()
-
     notified = 0
     for psid in list(row.waiting_psids or []):
         if new_state == "discontinued":
             body = msg.get("stock.discontinued", product=product.product_name or "")
         else:
-            eta = getattr(biz, "restock_eta_days", None) if biz else None
-            if eta and eta > 0:
-                body = msg.get(
-                    "stock.restock_notify_with_eta",
-                    product=product.product_name or "",
-                    days=eta,
-                )
-            else:
-                body = msg.get(
-                    "stock.restock_notify", product=product.product_name or ""
-                )
+            body = msg.get(
+                "stock.restock_notify", product=product.product_name or ""
+            )
         try:
             send_text_from_page(
                 page.meta_page_id, page.meta_page_access_token, psid, body,

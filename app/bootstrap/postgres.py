@@ -40,8 +40,7 @@ def add_missing_columns(engine: Engine) -> None:
         "NOT NULL DEFAULT 'in_stock'",
         "CREATE INDEX IF NOT EXISTS ix_products_availability_state "
         "ON products (availability_state)",
-        "ALTER TABLE business_profiles "
-        "ADD COLUMN IF NOT EXISTS restock_eta_days INTEGER",
+        "ALTER TABLE business_profiles DROP COLUMN IF EXISTS restock_eta_days",
         # Feature B — weight-based delivery
         "ALTER TABLE products ADD COLUMN IF NOT EXISTS weight_grams INTEGER",
         "ALTER TABLE business_profiles "
