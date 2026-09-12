@@ -83,6 +83,44 @@ def reserve_or_split(
     return available, qty - available
 
 
+def promote_preorders(db: Session, product_id) -> int:
+    """FIFO-promote fully-coverable preorder lines to normal after a stock
+    refill. Iterates oldest→newest; for each preorder line whose full quantity
+    fits into current stock, decrements stock and flips item_kind to 'normal'.
+    Partially-coverable lines are skipped (all-or-nothing per user rule).
+    Returns the count of promoted lines. Caller owns the transaction — commits.
+    """
+    if product_id is None:
+        return 0
+    locked = inventory_repo.get_product_for_update(db, product_id)
+    if not locked:
+        return 0
+    lines = (
+        db.query(models.OrderItem)
+        .join(models.Order, models.Order.id == models.OrderItem.order_id)
+        .filter(
+            models.OrderItem.product_id == product_id,
+            models.OrderItem.item_kind == "preorder",
+        )
+        .order_by(models.Order.created_at.asc(), models.OrderItem.id.asc())
+        .all()
+    )
+    promoted = 0
+    for line in lines:
+        need = int(line.quantity or 0)
+        if need <= 0:
+            continue
+        available = int(locked.stock or 0)
+        if available >= need:
+            locked.stock = available - need
+            line.item_kind = "normal"
+            db.add(locked)
+            db.add(line)
+            promoted += 1
+    db.commit()
+    return promoted
+
+
 def release_reserved(db: Session, product_id, qty: int) -> None:
     """Return `qty` units to stock inside the caller's transaction. Used when
     a reserved order is rejected or cancelled. No-op for preorder lines

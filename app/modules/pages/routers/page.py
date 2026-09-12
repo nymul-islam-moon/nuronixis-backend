@@ -401,7 +401,10 @@ async def approve_pending_order(
         page_name=page.page_name or "আমাদের পেজ",
     )
     notified = await _notify_customer_of_review(db, page, order, notify_text)
-    return ok({**_serialize_order(order), "notified": notified}, "Order approved.")
+    snapshot = _serialize_order(order)
+    db.delete(order)
+    db.commit()
+    return ok({**snapshot, "notified": notified, "deleted": True}, "Order approved.")
 
 
 @router.post("/orders/{order_id}/reject", response_model=ApiResponse)
@@ -430,71 +433,10 @@ async def reject_pending_order(
         "প্রয়োজন হলে আমাদের পেজে সরাসরি মেসেজ করুন।"
     )
     notified = await _notify_customer_of_review(db, page, order, msg)
-    return ok({**_serialize_order(order), "notified": notified}, "Order rejected.")
-
-
-@router.post("/orders/{order_id}/confirm", response_model=ApiResponse)
-async def confirm_order(
-    order_id: uuid.UUID,
-    page: models.Page = Depends(auth.get_current_page),
-    db: Session = Depends(get_db),
-):
-    order = _get_owned_order(db, order_id, page.id)
-    if not order:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Order not found")
-
-    if order.status != OrderStatus.PENDING:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Only pending orders can be confirmed, current status: {order.status}",
-        )
-
-    bp = page_operator_repo.get_business_profile(db, page.id)
-    is_stock_management_active = bool(bp and bp.stock_management_enabled)
-
-    if is_stock_management_active:
-        try:
-            for order_item in order.items:
-                if order_item.product_id:
-                    locked_product = page_operator_repo.lock_product_for_update(db, order_item.product_id)
-                    if not locked_product:
-                        db.rollback()
-                        raise HTTPException(
-                            status_code=status.HTTP_404_NOT_FOUND,
-                            detail="Product not found for order item",
-                        )
-                    if locked_product.stock < order_item.quantity:
-                        db.rollback()
-                        raise HTTPException(
-                            status_code=status.HTTP_400_BAD_REQUEST,
-                            detail=(f"Insufficient stock for {locked_product.product_name}. "
-                                    f"Available: {locked_product.stock}, Requested: {order_item.quantity}"),
-                        )
-                    locked_product.stock -= order_item.quantity
-                    db.add(locked_product)
-
-            order.status = OrderStatus.CONFIRMED
-            order.updated_at = datetime.utcnow()
-            db.commit()
-        except HTTPException:
-            raise
-        except Exception as e:
-            db.rollback()
-            print(f"[ORDER ERROR] Stock deduction failed for order_id={order.id}: {e}", flush=True)
-            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                                detail=f"Order confirmation failed: {str(e)}")
-    else:
-        order.status = OrderStatus.CONFIRMED
-        order.updated_at = datetime.utcnow()
-        db.commit()
-
-    db.refresh(order)
-
-    first_item = order.items[0].product_name if order.items else "আপনার অর্ডার"
-    reply = ORDER_CONFIRMED_REPLY.format(product_name=first_item, order_id=order.order_code or str(order.id).split("-")[0])
-    await send_text_message(order.psid, reply, page.meta_page_id, page.meta_page_access_token)
-
-    return ok(_serialize_order(order), "Order confirmed.")
+    snapshot = _serialize_order(order)
+    db.delete(order)
+    db.commit()
+    return ok({**snapshot, "notified": notified, "deleted": True}, "Order rejected.")
 
 
 @router.post("/orders/{order_id}/spam", response_model=ApiResponse)
@@ -513,21 +455,25 @@ async def spam_order(
             detail=f"Only pending orders can be rejected, current status: {order.status}",
         )
 
-    # S8.C2 + C6 — no trust_score, no CustomerProfile. Mark rejected and
-    # notify the customer; no fresh-draft rollover (that was cart-flow-specific).
-    order.status = OrderStatus.REJECTED
-    order.updated_at = datetime.utcnow()
+    # Release any stock the normal-kind lines still hold, since we're wiping
+    # the order entirely — pending orders reserved at creation-time.
+    for item in order.items:
+        if item.product_id is not None and item.item_kind == "normal":
+            inventory.release_reserved(db, item.product_id, item.quantity)
 
     session_row = page_operator_repo.find_session(db, order.psid, page.id)
     if session_row:
         session_row.phase = ConversationPhase.DISCOVERY
         session_row.awaiting_cancel_confirmation = False
+
+    snapshot = _serialize_order(order)
+    psid = order.psid
+    db.delete(order)
     db.commit()
-    db.refresh(order)
 
-    await send_text_message(order.psid, ORDER_SPAM_REPLY, page.meta_page_id, page.meta_page_access_token)
+    await send_text_message(psid, ORDER_SPAM_REPLY, page.meta_page_id, page.meta_page_access_token)
 
-    return ok(_serialize_order(order), "Order marked as spam.")
+    return ok({**snapshot, "deleted": True}, "Order marked as spam.")
 
 
 @router.delete("/orders/{order_id}")
@@ -574,8 +520,17 @@ def list_products(
     first load of a products page so the frontend gets totals + filters in a
     single call. Omit it on subsequent paginated scrolls to avoid recomputing
     the summary."""
+    from app.modules.catalog.repositories import product_repo
     items = page_operator_repo.list_products_for_page(db, page.id, offset=skip, limit=limit)
-    items_out = [schemas.ProductResponse.model_validate(p).model_dump(mode="json") for p in items]
+    pending_map = product_repo.pending_quantity_map(db, page.id)
+    items_out = []
+    for p in items:
+        row = schemas.ProductResponse.model_validate(p).model_dump(mode="json")
+        row["pending_order_qty"] = int(pending_map.get(p.id, 0))
+        if row["pending_order_qty"] > 0:
+            nxt = product_repo.next_preorder_line(db, p.id)
+            row["next_refill_qty"] = int(nxt.quantity) if nxt else None
+        items_out.append(row)
     if include_summary:
         return ok({"summary": _build_products_summary(db, page.id), "items": items_out}, "Products retrieved.")
     return paginated(items_out, len(items_out), skip, limit, "Products retrieved.")
@@ -627,8 +582,20 @@ def update_product_price_stock(
             db.commit()
 
             if rows_updated == 1:
+                from app.modules.catalog.repositories import product_repo
                 updated_product = page_operator_repo.get_product_by_id(db, product_id)
-                return ok(schemas.ProductResponse.model_validate(updated_product), "Product updated.")
+                promoted = 0
+                if update.stock is not None:
+                    promoted = inventory.promote_preorders(db, product_id)
+                    if promoted:
+                        updated_product = page_operator_repo.get_product_by_id(db, product_id)
+                payload = schemas.ProductResponse.model_validate(updated_product).model_dump(mode="json")
+                payload["pending_order_qty"] = int(product_repo.pending_quantity_map(db, page.id).get(product_id, 0))
+                if payload["pending_order_qty"] > 0:
+                    nxt = product_repo.next_preorder_line(db, product_id)
+                    payload["next_refill_qty"] = int(nxt.quantity) if nxt else None
+                payload["promoted_preorders"] = promoted
+                return ok(payload, "Product updated.")
 
             db.rollback()
             if attempt < max_retries - 1:

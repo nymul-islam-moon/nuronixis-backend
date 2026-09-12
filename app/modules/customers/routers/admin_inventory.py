@@ -24,4 +24,5 @@ def adjust_stock_manual(
     success, message = inventory.update_stock_manually(db, product_id, new_stock, reason)
     if not success:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=message)
-    return ok(None, message)
+    promoted = inventory.promote_preorders(db, product_id)
+    return ok({"promoted_preorders": promoted}, message)

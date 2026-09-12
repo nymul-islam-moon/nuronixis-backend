@@ -6,6 +6,7 @@ migrate call sites over from ad-hoc db.query() as each site is touched.
 from __future__ import annotations
 
 import uuid
+from typing import Optional
 
 from sqlalchemy.orm import Session
 
@@ -200,6 +201,39 @@ def top_selling_for_page(
     if category:
         q = q.filter(models.Product.category == category)
     return q.order_by(models.Product.sold_count.desc(), effective_price.asc()).limit(limit).all()
+
+
+def pending_quantity_map(db: Session, page_id: uuid.UUID) -> dict[uuid.UUID, int]:
+    """Sum preorder OrderItem.quantity per product_id for live orders on this
+    page. Returns {product_id: total_preorder_qty}. Products with no preorder
+    demand are absent from the map."""
+    from sqlalchemy import func  # noqa: PLC0415
+    rows = (
+        db.query(models.OrderItem.product_id, func.sum(models.OrderItem.quantity))
+        .join(models.Order, models.Order.id == models.OrderItem.order_id)
+        .filter(
+            models.Order.page_id == page_id,
+            models.OrderItem.item_kind == "preorder",
+            models.OrderItem.product_id.isnot(None),
+        )
+        .group_by(models.OrderItem.product_id)
+        .all()
+    )
+    return {pid: int(total or 0) for pid, total in rows if pid is not None}
+
+
+def next_preorder_line(db: Session, product_id: uuid.UUID) -> Optional[models.OrderItem]:
+    """FIFO — the oldest live preorder OrderItem for this product, or None."""
+    return (
+        db.query(models.OrderItem)
+        .join(models.Order, models.Order.id == models.OrderItem.order_id)
+        .filter(
+            models.OrderItem.product_id == product_id,
+            models.OrderItem.item_kind == "preorder",
+        )
+        .order_by(models.Order.created_at.asc(), models.OrderItem.id.asc())
+        .first()
+    )
 
 
 def increment_sold_count(
