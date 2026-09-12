@@ -93,8 +93,7 @@ async def _reply_with_direct_product(
             return
         if _avail == "out_of_stock":
             stock_service.record_ask(db, page.id, _prod_row.id, sender_psid)
-            eta = _bp.restock_eta_days if _bp else None
-            reply = stock_service.out_of_stock_reply(eta)
+            reply = stock_service.out_of_stock_reply()
             await send_text_message(sender_psid, reply, page_id, access_token)
             return
 

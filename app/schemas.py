@@ -49,8 +49,6 @@ class BusinessProfileUpdate(BaseModel):
     cod_enabled: bool
     accepted_payment_methods: list  # [{"method": "bkash", "number": "017..."}, ...]
     delivery_area_overrides: Optional[list] = None  # Optional area-specific overrides
-    # Restock ETA (days) surfaced verbatim in the out-of-stock reply.
-    restock_eta_days: Optional[int] = None
     # Weight-tier delivery table: [{"max_kg": 1, "charge": 60}, ..., {"max_kg": null, "charge": 250}]
     # max_kg is the EXCLUSIVE upper bound of each tier; null = catch-all top.
     delivery_weight_tiers: Optional[list] = None

@@ -70,7 +70,6 @@ def _profile_dict(profile: models.BusinessProfile) -> dict:
         "delivery_charge_default": float(profile.delivery_charge_default) if profile.delivery_charge_default else None,
         "delivery_area_overrides": profile.delivery_area_overrides or [],
         "max_delivery_days": profile.max_delivery_days,
-        "restock_eta_days": profile.restock_eta_days,
         "delivery_weight_tiers": profile.delivery_weight_tiers or [],
         "backorder_enabled": profile.backorder_enabled or False,
         "backorder_extra_days": profile.backorder_extra_days if profile.backorder_extra_days is not None else 7,
@@ -116,8 +115,6 @@ def update_business_profile(db: Session, page: models.Page, data) -> dict:
         profile.accepted_payment_methods = data.accepted_payment_methods
     if data.delivery_area_overrides is not None:
         profile.delivery_area_overrides = data.delivery_area_overrides
-    if data.restock_eta_days is not None:
-        profile.restock_eta_days = data.restock_eta_days
     if data.delivery_weight_tiers is not None:
         profile.delivery_weight_tiers = _validate_weight_tiers(data.delivery_weight_tiers)
     if data.backorder_enabled is not None:
