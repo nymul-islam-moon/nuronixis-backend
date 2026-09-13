@@ -335,6 +335,10 @@ def list_orders(
                 .all()
             )
             stock_by_pid = {pid: int(stock or 0) for pid, stock in rows}
+    # For awaiting_admin_review rows, expose the Meta 24-h messaging-window
+    # countdown so the UI can flag orders where the customer notification on
+    # approve/reject will be blocked.
+    from app.modules.bot.services import intent as bot_intent
     payload_orders = []
     for o in orders:
         row = _serialize_order(o)
@@ -344,6 +348,11 @@ def list_orders(
             qty = int(line.quantity or 0)
             row["product_stock"] = stock
             row["can_convert"] = bool(line.product_id and stock >= qty)
+        if o.status == OrderStatus.AWAITING_ADMIN_REVIEW:
+            row["payer_phone"] = o.payer_phone
+            row["messaging_window_remaining_seconds"] = bot_intent.meta_window_remaining_seconds(
+                db, o.psid, o.page_id,
+            )
         payload_orders.append(row)
     return ok({"count": len(payload_orders), "orders": payload_orders}, "Orders retrieved.")
 
