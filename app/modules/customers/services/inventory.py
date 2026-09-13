@@ -84,14 +84,14 @@ def reserve_or_split(
 
 
 def promote_preorders(db: Session, product_id) -> int:
-    """Strict-FIFO promotion of preorder Orders for one product after a stock
-    refill. Each preorder Order carries exactly one OrderItem (backordered
-    portion). Walks the queue oldest→newest: if the head line fits into the
-    current stock, decrement + flip the Order.status to 'awaiting_admin_review'
-    and continue to the next head. The FIRST line that doesn't fit STOPS the
-    loop — never reach past a non-fitting head to serve a smaller line behind
-    it. Owner uses the manual Convert button to break FIFO on purpose.
-    Returns the count of promoted Orders. Commits before returning.
+    """Strict-FIFO promote of preorder lines after a stock refill.
+
+    Walks the queue oldest→newest. If the head line fits into current stock,
+    reserve it (decrement + flip to 'normal') and continue to the next head.
+    The FIRST line that doesn't fit STOPS the loop — never reach past a
+    non-fitting head to serve a smaller line behind it. Owner uses the manual
+    Convert button in the Preorders page to break FIFO on purpose.
+    Returns the count of promoted lines. Commits before returning.
     """
     if product_id is None:
         return 0
@@ -117,9 +117,9 @@ def promote_preorders(db: Session, product_id) -> int:
         if available < need:
             break
         locked.stock = available - need
-        order.status = "awaiting_admin_review"
+        line.item_kind = "normal"
         db.add(locked)
-        db.add(order)
+        db.add(line)
         promoted += 1
     db.commit()
     return promoted

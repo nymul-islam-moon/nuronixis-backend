@@ -514,34 +514,75 @@ def delete_order(
     return ok({"deleted_order_id": order_id}, "Order deleted.")
 
 
-@router.post("/orders/{order_id}/convert", response_model=ApiResponse)
-def convert_preorder_order(
-    order_id: uuid.UUID,
+# ==================== PREORDERS (page-owner FIFO queue + manual convert) ====================
+@router.get("/preorders", response_model=ApiResponse)
+def list_preorders(
     page: models.Page = Depends(auth.get_current_page),
     db: Session = Depends(get_db),
 ):
-    """Manually promote one preorder Order to awaiting_admin_review. Owner-
-    only override of strict-FIFO auto-promote. Refuses when product stock is
-    less than the order's single line-item quantity."""
-    order = _get_owned_order(db, order_id, page.id)
-    if not order:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Order not found")
-    if order.status != OrderStatus.PREORDER:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Only preorder orders can be converted, current status: {order.status}",
+    """FIFO list of every preorder OrderItem for this page. Each row carries
+    the product's current stock so the UI can enable/disable the Convert
+    button without a second call."""
+    rows = (
+        db.query(models.OrderItem, models.Order, models.Product)
+        .join(models.Order, models.Order.id == models.OrderItem.order_id)
+        .join(models.Product, models.Product.id == models.OrderItem.product_id, isouter=True)
+        .filter(
+            models.Order.page_id == page.id,
+            models.OrderItem.item_kind == "preorder",
         )
-    items = list(order.items)
-    if len(items) != 1 or items[0].product_id is None:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Preorder order must have exactly one product line item.",
+        .order_by(models.Order.created_at.asc(), models.OrderItem.id.asc())
+        .all()
+    )
+    items = []
+    for oi, order, product in rows:
+        qty = int(oi.quantity or 0)
+        stock = int(product.stock or 0) if product else 0
+        items.append({
+            "item_id": str(oi.id),
+            "order_id": str(order.id),
+            "order_code": order.order_code,
+            "product_id": str(oi.product_id) if oi.product_id else None,
+            "product_name": oi.product_name,
+            "quantity": qty,
+            "unit_price": float(oi.price) if oi.price is not None else None,
+            "product_stock": stock,
+            "can_convert": bool(oi.product_id and stock >= qty),
+            "customer_name": order.customer_name,
+            "customer_phone": order.customer_phone,
+            "created_at": order.created_at,
+        })
+    return ok({"items": items, "count": len(items)}, f"{len(items)} preorder line(s).")
+
+
+@router.post("/preorders/{item_id}/convert", response_model=ApiResponse)
+def convert_preorder(
+    item_id: uuid.UUID,
+    page: models.Page = Depends(auth.get_current_page),
+    db: Session = Depends(get_db),
+):
+    """Manually promote one preorder line to normal. Owner-only override of
+    strict-FIFO. Refuses when product stock is less than the line's quantity."""
+    row = (
+        db.query(models.OrderItem, models.Order)
+        .join(models.Order, models.Order.id == models.OrderItem.order_id)
+        .filter(
+            models.OrderItem.id == item_id,
+            models.Order.page_id == page.id,
         )
-    line = items[0]
-    locked = page_operator_repo.lock_product_for_update(db, line.product_id)
+        .first()
+    )
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Preorder line not found.")
+    oi, _order = row
+    if oi.item_kind != "preorder":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Line is not a preorder.")
+    if oi.product_id is None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Line has no product reference.")
+    locked = page_operator_repo.lock_product_for_update(db, oi.product_id)
     if locked is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found.")
-    need = int(line.quantity or 0)
+    need = int(oi.quantity or 0)
     available = int(locked.stock or 0)
     if available < need:
         raise HTTPException(
@@ -549,13 +590,17 @@ def convert_preorder_order(
             detail=f"Stock ({available}) is less than preorder quantity ({need}). Refill first.",
         )
     locked.stock = available - need
-    order.status = OrderStatus.AWAITING_ADMIN_REVIEW
+    oi.item_kind = "normal"
     db.add(locked)
-    db.add(order)
+    db.add(oi)
     db.commit()
-    db.refresh(order)
     return ok(
-        {**_serialize_order(order), "product_stock_after": int(locked.stock)},
+        {
+            "item_id": str(oi.id),
+            "product_id": str(oi.product_id),
+            "quantity": need,
+            "product_stock_after": int(locked.stock),
+        },
         "Preorder converted.",
     )
 
