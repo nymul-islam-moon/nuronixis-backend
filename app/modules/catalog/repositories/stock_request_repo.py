@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Sequence
 
 from sqlalchemy import desc
 from sqlalchemy.orm import Session
@@ -66,39 +65,9 @@ def upsert_waiter(
     return row
 
 
-def list_pending_for_page(
-    db: Session, page_id: uuid.UUID
-) -> Sequence[models.StockRequest]:
-    return (
-        db.query(models.StockRequest)
-        .filter(
-            models.StockRequest.page_id == page_id,
-            models.StockRequest.status == "pending",
-        )
-        .order_by(desc(models.StockRequest.last_asked_at))
-        .all()
-    )
-
-
-def list_all_for_page(
-    db: Session, page_id: uuid.UUID
-) -> Sequence[models.StockRequest]:
-    return (
-        db.query(models.StockRequest)
-        .filter(models.StockRequest.page_id == page_id)
-        .order_by(desc(models.StockRequest.last_asked_at))
-        .all()
-    )
-
-
 def mark_resolved(db: Session, row: models.StockRequest) -> None:
     row.status = "resolved"
     row.resolved_at = datetime.utcnow()
-    db.commit()
-
-
-def delete(db: Session, row: models.StockRequest) -> None:
-    db.delete(row)
     db.commit()
 
 
