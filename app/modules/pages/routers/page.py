@@ -529,7 +529,7 @@ def list_preorders(
         .join(models.Product, models.Product.id == models.OrderItem.product_id, isouter=True)
         .filter(
             models.Order.page_id == page.id,
-            models.OrderItem.item_kind == "preorder",
+            models.Order.status == "preorder",
         )
         .order_by(models.Order.created_at.asc(), models.OrderItem.id.asc())
         .all()
@@ -574,8 +574,8 @@ def convert_preorder(
     )
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Preorder line not found.")
-    oi, _order = row
-    if oi.item_kind != "preorder":
+    oi, order = row
+    if order.status != "preorder":
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Line is not a preorder.")
     if oi.product_id is None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Line has no product reference.")
@@ -590,9 +590,9 @@ def convert_preorder(
             detail=f"Stock ({available}) is less than preorder quantity ({need}). Refill first.",
         )
     locked.stock = available - need
-    oi.item_kind = "normal"
+    order.status = "awaiting_admin_review"
     db.add(locked)
-    db.add(oi)
+    db.add(order)
     db.commit()
     return ok(
         {

@@ -67,6 +67,10 @@ def reserve_or_split(
     if not locked:
         raise ShortStockError(product_id, "Unknown product", 0, qty)
 
+    # Unmanaged product (stock never set) → unlimited: don't reserve or split.
+    if locked.stock is None:
+        return qty, 0
+
     available = max(0, int(locked.stock or 0))
     if qty <= available:
         locked.stock = available - qty
@@ -117,9 +121,9 @@ def promote_preorders(db: Session, product_id) -> int:
         if available < need:
             break
         locked.stock = available - need
-        line.item_kind = "normal"
+        order.status = "awaiting_admin_review"
         db.add(locked)
-        db.add(line)
+        db.add(order)
         promoted += 1
     db.commit()
     return promoted

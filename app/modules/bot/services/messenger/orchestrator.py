@@ -297,7 +297,6 @@ async def process_messaging_event(event: dict, page_id: str):
                         # primary awaiting_admin_review Order plus N preorder
                         # Orders (one per backordered product).
                         from app.modules.customers.services import inventory as _inv  # noqa: PLC0415
-                        _mgmt_on = bool(_bp and _bp.stock_management_enabled)
                         _back_on = bool(_bp and _bp.backorder_enabled)
                         _normal_lines = []
                         _preorder_lines = []
@@ -307,7 +306,7 @@ async def process_messaging_event(event: dict, page_id: str):
                                 _pid = uuid.UUID(_ci["id"]) if _ci.get("id") else None
                                 _qty = int(_ci.get("qty") or 1)
                                 _pname = _ci.get("product_name") or "Unknown product"
-                                if _mgmt_on and _pid is not None:
+                                if _pid is not None:
                                     _n, _p = _inv.reserve_or_split(
                                         db, _pid, _qty, backorder_enabled=_back_on,
                                     )
