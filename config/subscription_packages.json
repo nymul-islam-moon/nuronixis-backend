@@ -5,10 +5,10 @@
     {
       "code": "trial",
       "name": "Trial",
-      "price_bdt": 800,
+      "price_bdt": 1000,
       "duration_days": 2,
-      "base_messages": 500,
-      "max_products": 20,
+      "base_messages": 100,
+      "max_products": 500,
       "msg_per_skipped_product": 6,
       "is_active": true,
       "sort_order": 1,
