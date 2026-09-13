@@ -23,13 +23,6 @@ from app.modules.customers.repositories import (
 from app.modules.customers.services import inventory
 
 
-def list_awaiting_review_for_page(
-    db: Session, page_id: uuid.UUID, offset: int = 0, limit: int = 50,
-) -> dict:
-    rows, total = orders_repo.list_awaiting_review(db, page_id, offset, limit)
-    return {"items": rows, "total": total, "offset": offset, "limit": limit}
-
-
 def _get_scoped(db: Session, order_id: uuid.UUID, page_id: uuid.UUID) -> Optional[models.Order]:
     order = orders_repo.get_order_by_id(db, order_id)
     if order is None or order.page_id != page_id:

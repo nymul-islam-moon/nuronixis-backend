@@ -348,36 +348,7 @@ def list_orders(
     return ok({"count": len(payload_orders), "orders": payload_orders}, "Orders retrieved.")
 
 
-# ==================== S8.M11 PENDING-ORDER APPROVAL (page-owner) ====================
-@router.get("/orders/pending", response_model=ApiResponse)
-def list_pending_orders(
-    offset: int = Query(0, ge=0),
-    limit: int = Query(50, ge=1, le=200),
-    page: models.Page = Depends(auth.get_current_page),
-    db: Session = Depends(get_db),
-):
-    """Orders on THIS page awaiting the page-owner's review, each enriched
-    with the Meta 24-h messaging-window countdown so the UI can flag rows
-    where the customer notification will be blocked."""
-    from app.modules.customers.services import order_review
-    from app.modules.bot.services import intent as bot_intent
-    result = order_review.list_awaiting_review_for_page(db, page.id, offset, limit)
-    items = []
-    for o in result["items"]:
-        row = _serialize_order(o)
-        row["payer_phone"] = o.payer_phone
-        row["messaging_window_remaining_seconds"] = bot_intent.meta_window_remaining_seconds(
-            db, o.psid, o.page_id,
-        )
-        items.append(row)
-    return ok({
-        "items": items,
-        "total": result["total"],
-        "offset": result["offset"],
-        "limit": result["limit"],
-    }, f"{result['total']} order(s) awaiting your review.")
-
-
+# ==================== S8.M11 PAGE-OWNER APPROVAL ====================
 async def _notify_customer_of_review(db, page: models.Page, order: models.Order, message: str) -> bool:
     """Send `message` to the order's PSID iff we're still inside the Meta
     24-h window. Returns True if sent, False if blocked or send failed."""
@@ -514,69 +485,24 @@ def delete_order(
     return ok({"deleted_order_id": order_id}, "Order deleted.")
 
 
-# ==================== PREORDERS (page-owner FIFO queue + manual convert) ====================
-@router.get("/preorders", response_model=ApiResponse)
-def list_preorders(
+@router.post("/orders/{order_id}/convert", response_model=ApiResponse)
+def convert_preorder_order(
+    order_id: uuid.UUID,
     page: models.Page = Depends(auth.get_current_page),
     db: Session = Depends(get_db),
 ):
-    """FIFO list of every preorder OrderItem for this page. Each row carries
-    the product's current stock so the UI can enable/disable the Convert
-    button without a second call."""
-    rows = (
-        db.query(models.OrderItem, models.Order, models.Product)
-        .join(models.Order, models.Order.id == models.OrderItem.order_id)
-        .join(models.Product, models.Product.id == models.OrderItem.product_id, isouter=True)
-        .filter(
-            models.Order.page_id == page.id,
-            models.Order.status == "preorder",
-        )
-        .order_by(models.Order.created_at.asc(), models.OrderItem.id.asc())
-        .all()
-    )
-    items = []
-    for oi, order, product in rows:
-        qty = int(oi.quantity or 0)
-        stock = int(product.stock or 0) if product else 0
-        items.append({
-            "item_id": str(oi.id),
-            "order_id": str(order.id),
-            "order_code": order.order_code,
-            "product_id": str(oi.product_id) if oi.product_id else None,
-            "product_name": oi.product_name,
-            "quantity": qty,
-            "unit_price": float(oi.price) if oi.price is not None else None,
-            "product_stock": stock,
-            "can_convert": bool(oi.product_id and stock >= qty),
-            "customer_name": order.customer_name,
-            "customer_phone": order.customer_phone,
-            "created_at": order.created_at,
-        })
-    return ok({"items": items, "count": len(items)}, f"{len(items)} preorder line(s).")
-
-
-@router.post("/preorders/{item_id}/convert", response_model=ApiResponse)
-def convert_preorder(
-    item_id: uuid.UUID,
-    page: models.Page = Depends(auth.get_current_page),
-    db: Session = Depends(get_db),
-):
-    """Manually promote one preorder line to normal. Owner-only override of
-    strict-FIFO. Refuses when product stock is less than the line's quantity."""
-    row = (
-        db.query(models.OrderItem, models.Order)
-        .join(models.Order, models.Order.id == models.OrderItem.order_id)
-        .filter(
-            models.OrderItem.id == item_id,
-            models.Order.page_id == page.id,
-        )
-        .first()
-    )
-    if row is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Preorder line not found.")
-    oi, order = row
+    """Manually promote a preorder Order to awaiting_admin_review. Owner-only
+    override of strict-FIFO. Refuses when product stock is less than the
+    line's quantity. Preorder Orders carry exactly one OrderItem by
+    construction."""
+    order = _get_owned_order(db, order_id, page.id)
+    if order is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Order not found.")
     if order.status != "preorder":
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Line is not a preorder.")
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Order is not a preorder.")
+    if not order.items:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Order has no line items.")
+    oi = order.items[0]
     if oi.product_id is None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Line has no product reference.")
     locked = page_operator_repo.lock_product_for_update(db, oi.product_id)
@@ -596,7 +522,7 @@ def convert_preorder(
     db.commit()
     return ok(
         {
-            "item_id": str(oi.id),
+            "order_id": str(order.id),
             "product_id": str(oi.product_id),
             "quantity": need,
             "product_stock_after": int(locked.stock),
