@@ -553,6 +553,8 @@ async def process_messaging_event(event: dict, page_id: str):
                         _ci_line = f"পণ্য: {_ci.get('product_name')} — ৳{format_currency(_ci_price)}"
                         if _ci_qty > 1:
                             _ci_line += f" × {_ci_qty} = ৳{format_currency(_ci_subtotal)}"
+                        if _ci.get("is_preorder"):
+                            _ci_line += " [PRE-ORDER]"
                         _ci_line += _product_link_line(_ci)
                         summary_lines.append(_ci_line)
                     summary_lines.append("")
@@ -801,6 +803,52 @@ async def process_messaging_event(event: dict, page_id: str):
                         return
 
                 if _wq_did_something:
+                    # Preorder-awareness: for each cart line, check current stock.
+                    # All-or-nothing rule: qty>available + backorder ON → whole
+                    # line is preorder (tag it); qty>available + backorder OFF →
+                    # refuse and drop the offending qty change entirely.
+                    _wq_bp = business_profile_repo.get_by_page_id(db, page.id)
+                    _wq_back_on = bool(_wq_bp and _wq_bp.backorder_enabled)
+                    _wq_back_days = int(getattr(_wq_bp, "backorder_extra_days", 0) or 0) if _wq_bp else 0
+                    from app.modules.customers.repositories import inventory_repo as _wq_inv_repo  # noqa: PLC0415
+                    _wq_preorder_notes: list[str] = []
+                    _wq_refuse: tuple[str, int, int] | None = None
+                    for _c in _wq_cart:
+                        _c["is_preorder"] = False
+                        _c["preorder_days"] = 0
+                        _c_pid = _c.get("id")
+                        _c_qty = int(_c.get("qty") or 0)
+                        if not _c_pid or _c_qty <= 0:
+                            continue
+                        _c_prod = _wq_inv_repo.get_product(db, _c_pid)
+                        if not _c_prod or _c_prod.stock is None:
+                            continue
+                        _c_stock = max(0, int(_c_prod.stock or 0))
+                        if _c_qty <= _c_stock:
+                            continue
+                        if not _wq_back_on:
+                            _wq_refuse = (_c.get("product_name") or "", _c_stock, _c_qty)
+                            break
+                        _c["is_preorder"] = True
+                        _c["preorder_days"] = _wq_back_days
+                        _wq_preorder_notes.append(msg.get(
+                            "stock.cart_preorder_note",
+                            product=_c.get("product_name") or "",
+                            available=_c_stock,
+                            requested=_c_qty,
+                            days=_wq_back_days,
+                        ))
+                    if _wq_refuse is not None:
+                        reply = msg.get(
+                            "stock.order_short_no_backorder",
+                            product=_wq_refuse[0],
+                            available=_wq_refuse[1],
+                            requested=_wq_refuse[2],
+                        )
+                        convo_log.set_path("intent:wishlist_update:refuse_short")
+                        print(f"[REPLY] to={sender_psid} query={text!r} intent=wishlist_update:refuse_short reply={reply!r}", flush=True)
+                        await send_text_message(sender_psid, reply, page_id, access_token)
+                        return
                     _save_cart(db, session_row, _wq_cart)
                     if _wq_cart:
                         reply = msg.get(
@@ -809,6 +857,8 @@ async def process_messaging_event(event: dict, page_id: str):
                             summary=_format_wishlist_summary(_wq_cart),
                             hint=_hint_after_cart_update(_wq_cart[0]["product_name"]),
                         )
+                        if _wq_preorder_notes:
+                            reply = "\n".join(_wq_preorder_notes) + "\n\n" + reply
                     else:
                         reply = msg.get("cart.item_removed")
                     convo_log.set_path("intent:wishlist_update")
@@ -962,6 +1012,8 @@ async def process_messaging_event(event: dict, page_id: str):
                         _ci_line = f"পণ্য: {_ci.get('product_name')} — ৳{format_currency(_ci_price)}"
                         if _ci_qty > 1:
                             _ci_line += f" × {_ci_qty} = ৳{format_currency(_ci_subtotal)}"
+                        if _ci.get("is_preorder"):
+                            _ci_line += " [PRE-ORDER]"
                         _ci_line += _product_link_line(_ci)
                         summary_lines.append(_ci_line)
                     summary_lines.append("")

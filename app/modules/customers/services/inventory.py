@@ -46,18 +46,16 @@ def reserve_or_split(
     *,
     backorder_enabled: bool,
 ) -> Tuple[int, int]:
-    """Reserve stock for one line item inside the caller's open transaction.
+    """Reserve stock for one line item — all-or-nothing.
 
-    Locks the product row with SELECT ... FOR UPDATE, decrements stock by
-    the reservable portion, and returns (normal_qty, preorder_qty) — the
-    caller writes two OrderItem rows when preorder_qty > 0.
+    Locks the product row with SELECT ... FOR UPDATE. Three outcomes:
+      - qty <= available: decrement stock, return (qty, 0).
+      - qty > available + backorder ON: no decrement, return (0, qty) —
+        the entire line becomes preorder.
+      - qty > available + backorder OFF: raise ShortStockError.
 
     Does NOT commit; the caller owns transaction scope so the reservation
-    and Order/OrderItem inserts land atomically. If the caller rolls back,
-    the stock decrement is undone with everything else.
-
-    Raises ShortStockError when backorder is off and requested exceeds
-    available — no stock is touched in that case.
+    and Order/OrderItem inserts land atomically.
     """
     qty = int(requested_qty)
     if qty <= 0:
@@ -80,11 +78,8 @@ def reserve_or_split(
     if not backorder_enabled:
         raise ShortStockError(product_id, locked.product_name, available, qty)
 
-    # Backorder on + short: reserve what's available, preorder the excess.
-    if available > 0:
-        locked.stock = 0
-        db.add(locked)
-    return available, qty - available
+    # Backorder on + short: whole line is preorder, stock untouched.
+    return 0, qty
 
 
 def promote_preorders(db: Session, product_id) -> int:

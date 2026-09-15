@@ -138,6 +138,8 @@ def _format_wishlist_summary(cart: list[dict]) -> str:
         line = f"• {item['product_name']} — ৳{format_currency(price)}"
         if qty > 1:
             line += f" × {qty} = ৳{format_currency(subtotal)}"
+        if item.get("is_preorder"):
+            line += " [PRE-ORDER]"
         line += _product_link_line(item)
         lines.append(line)
     summary = "\n".join(lines)
