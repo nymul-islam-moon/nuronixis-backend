@@ -608,7 +608,7 @@ class Order(Base):
     delivery_charge = Column(Numeric, nullable=True)
     transaction_id = Column(Text, nullable=True)
     # S8.M10 payment metadata snapshotted from the customer's form reply.
-    payer_phone = Column(Text, nullable=True)                # customer's bKash/Rocket number
+    payment_phone = Column(Text, nullable=True)                # customer's bKash/Rocket number
     payment_method = Column(Text, nullable=True)             # matched against BusinessProfile at admin-review time
     # status: draft | pending | awaiting_admin_review | preorder | confirmed | rejected | cancelled
     # preorder — backordered portion of a split cart; converted to
@@ -699,7 +699,7 @@ class CustomerCheckoutInfo(Base):
     post_code = Column(String(4), nullable=True)
     street_address = Column(Text, nullable=True)
     landmark = Column(Text, nullable=True)
-    payer_phone = Column(Text, nullable=False)    # 11 digits (D2)
+    payment_phone = Column(Text, nullable=False)    # 11 digits (D2)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 

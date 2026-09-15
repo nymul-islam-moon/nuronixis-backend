@@ -220,7 +220,7 @@ async def process_messaging_event(event: dict, page_id: str):
                 _labels = {
                     "customer_name": "Name",
                     "phone": "Contact Phone",
-                    "payer_phone": "Payer Phone",
+                    "payment_phone": "Payer Phone",
                     "payment_method": "Payment Method",
                     "transaction_id": "Transaction ID",
                 }
@@ -345,7 +345,7 @@ async def process_messaging_event(event: dict, page_id: str):
                             street_address=_parsed_form.get("street_address"),
                             landmark=_parsed_form.get("landmark"),
                             delivery_zone=zone,
-                            payer_phone=_parsed_form.get("payer_phone"),
+                            payment_phone=_parsed_form.get("payment_phone"),
                             payment_method=_parsed_form.get("payment_method"),
                         )
 
@@ -418,7 +418,7 @@ async def process_messaging_event(event: dict, page_id: str):
                             print(
                                 f"[S8.M10] Order created id={primary_order.id} psid={sender_psid} "
                                 f"page={page.id} txn={_txn!r} "
-                                f"payer_phone={_parsed_form.get('payer_phone')!r} charge={charge} "
+                                f"payment_phone={_parsed_form.get('payment_phone')!r} charge={charge} "
                                 f"preorder_children={len(_preorder_lines) - (0 if _normal_lines else 1)}",
                                 flush=True,
                             )
@@ -669,7 +669,7 @@ async def process_messaging_event(event: dict, page_id: str):
                     return
 
             # C1 — unified 11-digit lookup. Every \d{11} token is checked
-            # against BOTH order_code and customer_phone/payer_phone in a
+            # against BOTH order_code and customer_phone/payment_phone in a
             # single query, scoped to (page, psid). Luhn no longer gates
             # input: an 11-digit phone won't Luhn-validate but IS a valid
             # lookup key. Redis-cached (5 min); invalidated on order create
