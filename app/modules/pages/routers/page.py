@@ -354,7 +354,10 @@ def list_orders(
             qty = int(line.quantity or 0)
             row["product_stock"] = stock
             row["can_convert"] = bool(line.product_id and stock >= qty)
-        if o.status == OrderStatus.AWAITING_ADMIN_REVIEW:
+        if o.status in (
+            OrderStatus.AWAITING_ADMIN_REVIEW,
+            OrderStatus.AWAITING_PAYMENT_CORRECTION,
+        ):
             row["payment_phone"] = o.payment_phone
             row["messaging_window_remaining_seconds"] = bot_intent.meta_window_remaining_seconds(
                 db, o.psid, o.page_id,
