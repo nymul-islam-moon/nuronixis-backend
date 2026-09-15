@@ -34,10 +34,6 @@ from app.modules.bot.messages import msg as bot_msg
 router = APIRouter(prefix="/api/page", tags=["page"])
 
 
-ORDER_SPAM_REPLY = (
-    "দুঃখিত, আপনার প্রদত্ত তথ্য যাচাই করা যায়নি। 😔 "
-    "দয়া করে সঠিক তথ্য দিয়ে আবার অর্ডার ফর্মটি পূরণ করুন।"
-)
 def _get_or_create_business_profile(db: Session, page: models.Page) -> models.BusinessProfile:
     bp = page_operator_repo.get_business_profile(db, page.id)
     if not bp:
@@ -420,87 +416,60 @@ async def approve_pending_order(
     return ok({**snapshot, "notified": notified, "deleted": True}, "Order approved.")
 
 
-@router.post("/orders/{order_id}/reject", response_model=ApiResponse)
-async def reject_pending_order(
+@router.post("/orders/{order_id}/mark-payment-correction", response_model=ApiResponse)
+async def mark_payment_correction(
     order_id: uuid.UUID,
-    payload: dict,
     page: models.Page = Depends(auth.get_current_page),
     db: Session = Depends(get_db),
 ):
+    """Owner clicked "Wrong Payment Data". Clears the order's payment
+    fields, flips status to awaiting_payment_correction, and sends the
+    customer a fresh payment form. Refuses (409) if the Meta 24h
+    messaging window is closed."""
     from app.modules.customers.services import order_review
-    note = (payload.get("admin_note") or "").strip()
-    if len(note) < 5:
+    from app.modules.bot.services.messenger.replies import _payment_form_lines
+    try:
+        order = order_review.mark_payment_correction_needed(db, order_id, page.id)
+    except order_review.MetaWindowClosed:
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="admin_note is required (min 5 chars).",
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "error": "meta_window_closed",
+                "message": (
+                    "কাস্টমারের সাথে ২৪ ঘণ্টার Messenger উইন্ডো বন্ধ। "
+                    "কাস্টমার আবার মেসেজ পাঠালে বাটনটি সক্রিয় হবে।"
+                ),
+            },
         )
-    order = order_review.reject_for_page(db, order_id, page.id, note)
     if order is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="Order not found or not in awaiting_admin_review state.",
+            detail="Order not found or not in a correctable state.",
         )
-    msg = (
-        "দুঃখিত, আপনার অর্ডারটি এই মুহূর্তে গ্রহণ করা যাচ্ছে না। 😔\n"
-        f"কারণ: {note}\n"
-        "প্রয়োজন হলে আমাদের পেজে সরাসরি মেসেজ করুন।"
+    header = bot_msg.get("payment.correction_needed")
+    _form_header, _form_body = _payment_form_lines(db, page.id, order.psid)
+    outbound = f"{header}\n\n{_form_header}\n\n{_form_body}"
+    notified = await _notify_customer_of_review(db, page, order, outbound)
+    return ok(
+        {**_serialize_order(order), "notified": notified},
+        "Order flagged for payment correction.",
     )
-    notified = await _notify_customer_of_review(db, page, order, msg)
-    snapshot = _serialize_order(order)
-    db.delete(order)
-    db.commit()
-    return ok({**snapshot, "notified": notified, "deleted": True}, "Order rejected.")
 
 
-@router.post("/orders/{order_id}/spam", response_model=ApiResponse)
-async def spam_order(
-    order_id: uuid.UUID,
-    page: models.Page = Depends(auth.get_current_page),
-    db: Session = Depends(get_db),
-):
-    order = _get_owned_order(db, order_id, page.id)
-    if not order:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Order not found")
-
-    if order.status != OrderStatus.PENDING:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Only pending orders can be rejected, current status: {order.status}",
-        )
-
-    # Release any stock reserved at order-place. Preorder Orders never held
-    # stock so their delete needs no release (they can't hit this endpoint
-    # anyway — status guard above).
-    for item in order.items:
-        if item.product_id is not None:
-            inventory.release_reserved(db, item.product_id, item.quantity)
-
-    session_row = page_operator_repo.find_session(db, order.psid, page.id)
-    if session_row:
-        session_row.phase = ConversationPhase.DISCOVERY
-
-    snapshot = _serialize_order(order)
-    psid = order.psid
-    db.delete(order)
-    db.commit()
-
-    await send_text_message(psid, ORDER_SPAM_REPLY, page.meta_page_id, page.meta_page_access_token)
-
-    return ok({**snapshot, "deleted": True}, "Order marked as spam.")
-
-
-@router.delete("/orders/{order_id}")
+@router.delete("/orders/{order_id}", response_model=ApiResponse)
 def delete_order(
     order_id: uuid.UUID,
     page: models.Page = Depends(auth.get_current_page),
     db: Session = Depends(get_db),
 ):
-    order = _get_owned_order(db, order_id, page.id)
-    if not order:
+    """Owner-initiated full delete: order + order_items + matching
+    customer_checkout_info row (only the row this order created; a
+    returning customer's prior row is untouched)."""
+    from app.modules.customers.services import order_review
+    ok_deleted = order_review.delete_order(db, order_id, page.id)
+    if not ok_deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Order not found")
-    db.delete(order)
-    db.commit()
-    return ok({"deleted_order_id": order_id}, "Order deleted.")
+    return ok({"deleted_order_id": str(order_id)}, "Order deleted.")
 
 
 # S8.C6 — /customer-profiles and /cart endpoints removed. Orders are the only

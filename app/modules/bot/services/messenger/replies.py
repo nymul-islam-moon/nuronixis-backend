@@ -1,6 +1,5 @@
 from app import models
 from app.shared import convo_log
-from app.constants import OrderStatus
 from app.integrations import top_selling_cache
 from app.modules.bot.messages import msg
 from app.modules.bot.repositories import conversation_session_repo
@@ -130,7 +129,7 @@ def _payment_form_lines(db, page_id, sender_psid: str) -> tuple[str, str]:
 
     saved_dict = {
         "customer_name": saved.customer_name,
-        "phone": saved.phone,
+        "phone": saved.contact_phone,
         "payment_phone": saved.payment_phone,
         "district": saved.district,
         "upazila": saved.upazila,
@@ -163,10 +162,7 @@ def _format_order_status_reply(order) -> str:
         status_bn = msg.get(f"order.status_labels.{order.status}")
     except KeyError:
         status_bn = order.status
-    reject_line = (
-        msg.get("order.reject_reason_line", note=order.admin_note)
-        if order.status == OrderStatus.REJECTED and order.admin_note else ""
-    )
+    reject_line = ""
     if order.items:
         items_text = msg.get("order.items_header") + "\n" + "\n".join(
             f"  • {item.product_name} — ৳{format_currency(item.price)}"

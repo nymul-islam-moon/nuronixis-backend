@@ -1,58 +1,32 @@
 """24h auto-cleanup of orders.
 
-Behavior:
-  - When an Order row is created via order-form submission, a matching row
-    is written to `cleanup_orders` with `clean_up_time = now() + 24h`.
-  - `sweep_cleanup_orders` deletes every Order whose `clean_up_time` has
-    passed. OrderItem + cleanup_orders rows cascade via FK ON DELETE CASCADE.
-  - CustomerCheckoutInfo is NOT touched — the saved-address memory is the
-    permanent counterpart of the ephemeral Order rows.
+Every Order carries a `cleanup_at` timestamp set at creation to `now() + 24h`.
+The hourly sweep deletes any Order past that time; order_items cascade via FK,
+and customer_checkout_info.order_id auto-nulls via FK ON DELETE SET NULL so the
+customer identity survives.
 
-Page owners must confirm/reject orders within the 24h window; otherwise
-the row is dropped. The customer's Messenger conversation is unaffected.
+Owner-initiated deletion (page.py DELETE /orders/{id}) is a separate flow —
+it also nukes the linked customer_checkout_info row, which this sweep does
+not do.
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta
-
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app import models
 
 
-CLEANUP_WINDOW = timedelta(hours=24)
-
-
-def schedule_for(db: Session, order: models.Order) -> models.CleanupOrder:
-    """Insert a cleanup row for `order`. Idempotent — noop if one already
-    exists. Caller owns transaction scope (piggybacks the order-create
-    commit)."""
-    existing = db.query(models.CleanupOrder).filter(
-        models.CleanupOrder.order_id == order.id,
-    ).first()
-    if existing is not None:
-        return existing
-    row = models.CleanupOrder(
-        order_id=order.id,
-        clean_up_time=datetime.utcnow() + CLEANUP_WINDOW,
-    )
-    db.add(row)
-    return row
-
-
 def sweep_cleanup_orders(db: Session) -> dict:
-    """Delete every Order whose cleanup_orders.clean_up_time is in the past.
-    Returns a summary dict with the count deleted. Commits before returning.
-    """
-    now = datetime.utcnow()
-    due = db.query(models.CleanupOrder).filter(
-        models.CleanupOrder.clean_up_time <= now,
-    ).all()
-    order_ids = [row.order_id for row in due]
-    if not order_ids:
+    """Delete every Order whose cleanup_at has passed. Commits before
+    returning. Returns a summary dict for system_log."""
+    q = db.query(models.Order).filter(
+        models.Order.cleanup_at.isnot(None),
+        models.Order.cleanup_at <= func.now(),
+    )
+    count = q.count()
+    if count == 0:
         return {"deleted": 0}
-    db.query(models.Order).filter(
-        models.Order.id.in_(order_ids),
-    ).delete(synchronize_session=False)
+    q.delete(synchronize_session=False)
     db.commit()
-    return {"deleted": len(order_ids)}
+    return {"deleted": count}

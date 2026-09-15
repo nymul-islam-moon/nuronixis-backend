@@ -148,6 +148,10 @@
     "order_split_preorder_note": "ℹ️ কিছু পণ্যের অংশ প্রি-অর্ডার হিসেবে যুক্ত হয়েছে (স্টক পুনরায় এলে ডেলিভারি হবে)।",
     "cart_preorder_note": "'{product}' এর স্টকে আছে {available}টি, আপনি চেয়েছেন {requested}টি — সম্পূর্ণ {requested}টি প্রি-অর্ডার হিসেবে যাবে (ডেলিভারি {days}+ দিন)।"
   },
+  "payment": {
+    "correction_needed": "আপনার পেমেন্টের তথ্যে সমস্যা রয়েছে। দয়া করে নিচের ফরমটি সঠিক Transaction ID / নম্বর দিয়ে আবার পাঠান।",
+    "updated_confirmation": "ধন্যবাদ! আপনার পেমেন্ট তথ্য আপডেট হয়েছে। অর্ডার #{order_code} এখন রিভিউয়ের জন্য অপেক্ষমাণ।"
+  },
   "delivery": {
     "weight_tier_header": "ডেলিভারি চার্জ (ওজন অনুযায়ী):",
     "weight_tier_line_capped": "• {max_kg} কেজি পর্যন্ত: ৳{charge}",

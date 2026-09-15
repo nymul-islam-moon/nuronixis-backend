@@ -50,12 +50,10 @@ class CatalogStatus(str, Enum):
 
 
 class OrderStatus(str, Enum):
-    DRAFT               = "draft"
-    PENDING             = "pending"
-    AWAITING_ADMIN_REVIEW = "awaiting_admin_review"
-    PREORDER            = "preorder"
-    CONFIRMED           = "confirmed"
-    REJECTED            = "rejected"
+    AWAITING_ADMIN_REVIEW       = "awaiting_admin_review"
+    AWAITING_PAYMENT_CORRECTION = "awaiting_payment_correction"
+    PREORDER                    = "preorder"
+    CONFIRMED                   = "confirmed"
 
 
 class UploadJobStatus(str, Enum):

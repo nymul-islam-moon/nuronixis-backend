@@ -6,7 +6,6 @@ carts with single-form checkout.
 Entry points still used by messenger:
     try_parse_order_form(text) -> dict         # extract Name/Phone/Address/Transaction ID lines
     determine_delivery_zone(biz_addr, cust_addr) -> "inside" | "outside"
-    get_active_draft_order(db, page_id, psid) -> Order | None
     get_order_by_status(db, page_id, psid, statuses) -> Order | None
 """
 from __future__ import annotations
@@ -164,12 +163,6 @@ def determine_delivery_zone(business_address: str | None, customer_address: str 
         if token in customer_lower:
             return "inside"
     return "outside"
-
-
-def get_active_draft_order(
-    db: Session, page_id: uuid.UUID, psid: str
-) -> Optional[models.Order]:
-    return orders_repo.get_active_draft_order(db, page_id, psid)
 
 
 def get_order_by_status(

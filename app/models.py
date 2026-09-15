@@ -600,16 +600,20 @@ class Order(Base):
     delivery_charge = Column(Numeric, nullable=True)
     transaction_id = Column(Text, nullable=True)
     # S8.M10 payment metadata snapshotted from the customer's form reply.
+    # Cleared when the owner clicks "Wrong Payment Data" so the customer can
+    # resubmit corrected payment info while the same Order row is updated.
     payment_phone = Column(Text, nullable=True)                # customer's bKash/Rocket number
     payment_method = Column(Text, nullable=True)             # matched against BusinessProfile at admin-review time
-    # status: draft | pending | awaiting_admin_review | preorder | confirmed | rejected
-    # preorder — backordered portion of a split cart; converted to
-    # awaiting_admin_review when stock is refilled (auto FIFO or manual).
+    # status: awaiting_admin_review | awaiting_payment_correction | preorder | confirmed
+    # awaiting_payment_correction — set by owner "Wrong Payment Data" action;
+    # customer's next form reply flips it back to awaiting_admin_review.
+    # preorder — backordered portion; promoted to awaiting_admin_review on
+    # stock refill.
     status = Column(
-        SAEnum("draft", "pending", "awaiting_admin_review", "preorder",
-               "confirmed", "rejected",
+        SAEnum("awaiting_admin_review", "awaiting_payment_correction",
+               "preorder", "confirmed",
                name="order_status_enum"),
-        default="draft",
+        default="awaiting_admin_review",
     )
     # When an original cart is split into a primary order + N preorder orders
     # (one per backordered product), the preorder rows point back at the
@@ -620,8 +624,12 @@ class Order(Base):
         nullable=True, index=True,
     )
     # S8.M11 page-owner decision (page_id already on the row identifies who acted)
-    admin_note = Column(Text, nullable=True)                 # rejection reason (required on reject) — kept name for schema stability
+    admin_note = Column(Text, nullable=True)                 # free-form note from page owner
     reviewed_at = Column(DateTime, nullable=True)
+    # Fixed 24h TTL from creation. The hourly _order_cleanup_loop deletes
+    # any Order past its cleanup_at; order_items cascade, customer_checkout_info
+    # FK auto-nulls to preserve customer identity.
+    cleanup_at = Column(DateTime, nullable=True, index=True)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -655,25 +663,6 @@ class OrderItem(Base):
     order = relationship("Order", back_populates="items")
 
 
-class CleanupOrder(Base):
-    """Schedule row for the 24h order purge. One row is inserted at order
-    form submission; the sweep job deletes the associated Order (cascades
-    to OrderItem) when clean_up_time passes. CustomerCheckoutInfo is left
-    intact — this is order-only cleanup."""
-    __tablename__ = "cleanup_orders"
-
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    order_id = Column(
-        UUID(as_uuid=True),
-        ForeignKey("orders.id", ondelete="CASCADE"),
-        nullable=False,
-        unique=True,
-        index=True,
-    )
-    clean_up_time = Column(DateTime, nullable=False, index=True)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
-
-
 class CustomerCheckoutInfo(Base):
     """Saved checkout details per (page, psid). Written on order approval,
     read on Place Order / checkout_intent to pre-fill the payment form so
@@ -690,8 +679,15 @@ class CustomerCheckoutInfo(Base):
     page_id = Column(UUID(as_uuid=True), ForeignKey("pages.id", ondelete="CASCADE"),
                      nullable=False, index=True)
     psid = Column(Text, nullable=False, index=True)
+    # Audit link back to the Order that created this row. FK sets NULL when
+    # that Order is 24h-purged so the customer identity survives.
+    order_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("orders.id", ondelete="SET NULL"),
+        nullable=True, index=True,
+    )
     customer_name = Column(Text, nullable=False)
-    phone = Column(Text, nullable=False)          # 11 digits (D2)
+    contact_phone = Column(Text, nullable=False)          # 11 digits (D2) — delivery callback
     # Structured BD address — mirrors Order fields; nullable individually
     # because the enabled/required set is driven per-page.
     district = Column(Text, nullable=True)
@@ -700,7 +696,7 @@ class CustomerCheckoutInfo(Base):
     post_code = Column(String(4), nullable=True)
     street_address = Column(Text, nullable=True)
     landmark = Column(Text, nullable=True)
-    payment_phone = Column(Text, nullable=False)    # 11 digits (D2)
+    payment_phone = Column(Text, nullable=False)    # 11 digits (D2) — bKash / Nagad
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 

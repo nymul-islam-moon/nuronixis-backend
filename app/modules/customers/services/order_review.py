@@ -1,13 +1,23 @@
-"""S8.M11 / S8.M12 — page-owner order-review service (page-scoped).
+"""Page-owner order-review service (page-scoped).
 
 Pass-through helpers so the page router never imports customer repositories
-directly (module-boundary rule 2). Every mutation is page-scoped: an order
-belonging to a different page is treated as not-found.
+directly. Every mutation is page-scoped: an order belonging to a different
+page is treated as not-found.
+
+Actions available to the owner:
+  - approve_for_page          → status → confirmed
+  - delete_order              → nukes Order + order_items + matching
+                                customer_checkout_info row (if that row was
+                                created by this order)
+  - mark_payment_correction   → clears payment fields, flips status to
+                                awaiting_payment_correction, sends the
+                                customer a new payment form via Messenger.
+                                Guarded by the Meta 24h messaging window.
 """
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Optional
 
 from sqlalchemy.orm import Session
@@ -23,6 +33,16 @@ from app.modules.customers.repositories import (
 from app.modules.customers.services import inventory
 
 
+META_MESSAGING_WINDOW = timedelta(hours=24)
+
+
+class MetaWindowClosed(Exception):
+    """Raised by mark_payment_correction_needed when the customer's last
+    inbound message is older than the Meta 24h messaging window. The
+    router surfaces this as a 409 so the frontend can show a helpful
+    inline error."""
+
+
 def _get_scoped(db: Session, order_id: uuid.UUID, page_id: uuid.UUID) -> Optional[models.Order]:
     order = orders_repo.get_order_by_id(db, order_id)
     if order is None or order.page_id != page_id:
@@ -36,19 +56,12 @@ def approve_for_page(db: Session, order_id: uuid.UUID, page_id: uuid.UUID) -> Op
         return None
     order.status = OrderStatus.CONFIRMED
     order.reviewed_at = datetime.utcnow()
-    # C3 — this is the moment "sold" is realized. Bump each item's product
-    # sold_count so the top-selling ranking reflects reality. Items without
-    # a resolved product_id (custom/legacy line items) are skipped. Preorder
-    # portions of the original cart live in their own preorder Order (status
-    # 'preorder') and never reach approve/reject until converted to
-    # awaiting_admin_review — so their sold_count bump happens when this
-    # function runs on the promoted order later.
+    # This is the moment "sold" is realized — bump each item's product
+    # sold_count so top-selling reflects reality. customer_checkout_info
+    # is written at order submission (insert-if-absent), not here.
     for item in order.items:
         if item.product_id is not None:
             product_repo.increment_sold_count(db, item.product_id, item.quantity)
-    # Save the customer's checkout details so the NEXT order's payment form
-    # is pre-filled. Silently skips if any required field is missing.
-    customer_checkout_info_repo.upsert_from_order(db, order)
     db.commit()
     db.refresh(order)
     order_lookup_cache.invalidate_for_psid(page_id, order.psid)
@@ -56,21 +69,64 @@ def approve_for_page(db: Session, order_id: uuid.UUID, page_id: uuid.UUID) -> Op
     return order
 
 
-def reject_for_page(
-    db: Session, order_id: uuid.UUID, page_id: uuid.UUID, note: str,
-) -> Optional[models.Order]:
+def delete_order(db: Session, order_id: uuid.UUID, page_id: uuid.UUID) -> bool:
+    """Owner-initiated full delete: order + order_items + matching
+    customer_checkout_info row (only if that row was created by this order
+    — a returning customer's prior row has a different order_id and stays).
+    Also releases any stock this order held."""
     order = _get_scoped(db, order_id, page_id)
-    if order is None or order.status != OrderStatus.AWAITING_ADMIN_REVIEW:
+    if order is None:
+        return False
+    # Release stock reservations for lines that held stock (preorder lines
+    # never held any). release_reserved is a no-op for null product_id.
+    if order.status != OrderStatus.PREORDER:
+        for item in order.items:
+            if item.product_id is not None:
+                inventory.release_reserved(db, item.product_id, item.quantity)
+    customer_checkout_info_repo.delete_by_order_id(db, order.id)
+    psid = order.psid
+    db.delete(order)  # cascades to order_items
+    db.commit()
+    order_lookup_cache.invalidate_for_psid(page_id, psid)
+    return True
+
+
+def mark_payment_correction_needed(
+    db: Session, order_id: uuid.UUID, page_id: uuid.UUID,
+) -> Optional[models.Order]:
+    """Owner clicked "Wrong Payment Data". Flip status to
+    awaiting_payment_correction, wipe payment fields so the resubmit
+    handler can UPDATE them, then send the customer a fresh payment form.
+
+    Raises MetaWindowClosed if the customer's last inbound message is
+    older than 24h — Meta would reject the outbound anyway."""
+    order = _get_scoped(db, order_id, page_id)
+    if order is None:
         return None
-    # Release the stock reserved at order-place. Rejecting an
-    # awaiting_admin_review Order only touches items in THAT order — sibling
-    # preorder Orders (linked by parent_order_id) keep their own state.
-    for item in order.items:
-        if item.product_id is not None:
-            inventory.release_reserved(db, item.product_id, item.quantity)
-    order.status = OrderStatus.REJECTED
-    order.admin_note = note
-    order.reviewed_at = datetime.utcnow()
+    if order.status not in (
+        OrderStatus.AWAITING_ADMIN_REVIEW,
+        OrderStatus.AWAITING_PAYMENT_CORRECTION,
+    ):
+        return None
+    # Meta 24h window check — look up the customer's conversation session.
+    session = (
+        db.query(models.ConversationSession)
+        .filter(
+            models.ConversationSession.page_id == page_id,
+            models.ConversationSession.psid == order.psid,
+        )
+        .first()
+    )
+    if session is None or session.last_message_at is None:
+        raise MetaWindowClosed()
+    if datetime.utcnow() - session.last_message_at > META_MESSAGING_WINDOW:
+        raise MetaWindowClosed()
+
+    order.status = OrderStatus.AWAITING_PAYMENT_CORRECTION
+    order.payment_phone = None
+    order.transaction_id = None
+    order.payment_method = None
+    order.updated_at = datetime.utcnow()
     db.commit()
     db.refresh(order)
     order_lookup_cache.invalidate_for_psid(page_id, order.psid)
