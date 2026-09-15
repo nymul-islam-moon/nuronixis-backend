@@ -10,6 +10,7 @@ from app.modules.bot.services import intent
 
 CACHE_CLEANUP_INTERVAL_SECONDS = 24 * 60 * 60
 LIFECYCLE_SWEEP_INTERVAL_SECONDS = 24 * 60 * 60
+ORDER_CLEANUP_INTERVAL_SECONDS = 60 * 60  # hourly — respects 24h deadline within ~1h
 
 
 async def _intent_cache_cleanup_loop():
@@ -41,8 +42,6 @@ async def _subscription_lifecycle_loop():
     from app.modules.billing.services import subscription_lifecycle_service
     from app.shared.system_log import system_log
 
-    from app.modules.customers.services import order_retention
-
     while True:
         db = SessionLocal()
         try:
@@ -53,18 +52,27 @@ async def _subscription_lifecycle_loop():
         finally:
             db.close()
 
-        # Order-retention sweep runs in the same 24h beat but on its own
-        # session so a lifecycle-sweep exception can't leak state into it.
+        await asyncio.sleep(LIFECYCLE_SWEEP_INTERVAL_SECONDS)
+
+
+async def _order_cleanup_loop():
+    """Hourly sweep of `cleanup_orders`. Deletes every Order whose
+    24h window has elapsed. Runs on its own beat so a slow lifecycle
+    sweep can't delay it."""
+    from app.modules.customers.services import order_cleanup
+    from app.shared.system_log import system_log
+
+    while True:
         db = SessionLocal()
         try:
-            deleted = order_retention.sweep_expired_orders(db)
-            system_log("order_retention_sweep", trigger="cron", **deleted)
+            summary = order_cleanup.sweep_cleanup_orders(db)
+            system_log("order_cleanup_sweep", trigger="cron", **summary)
         except Exception as exc:  # noqa: BLE001
-            print(f"[SCHEDULER] order retention sweep failed: {exc}", flush=True)
+            print(f"[SCHEDULER] order cleanup sweep failed: {exc}", flush=True)
         finally:
             db.close()
 
-        await asyncio.sleep(LIFECYCLE_SWEEP_INTERVAL_SECONDS)
+        await asyncio.sleep(ORDER_CLEANUP_INTERVAL_SECONDS)
 
 
 # S8.C6 — _cart_cleanup_loop removed alongside the Cart table.
@@ -75,6 +83,7 @@ def start_all():
     Called from FastAPI's on_event('startup')."""
     asyncio.create_task(_intent_cache_cleanup_loop())
     asyncio.create_task(_subscription_lifecycle_loop())
+    asyncio.create_task(_order_cleanup_loop())
 
 
 def seed_static_phrases():

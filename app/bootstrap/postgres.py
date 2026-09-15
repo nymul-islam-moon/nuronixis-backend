@@ -97,10 +97,6 @@ def add_missing_columns(engine: Engine) -> None:
         "END $$",
         "ALTER TABLE order_items DROP COLUMN IF EXISTS item_kind",
         "DROP TYPE IF EXISTS order_item_kind_enum",
-        "DO $$ BEGIN "
-        "IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname='order_cancelled_by_enum') THEN "
-        "CREATE TYPE order_cancelled_by_enum AS ENUM ('customer','page_owner'); "
-        "END IF; END $$",
         # Rename payer_phone -> payment_phone on orders + customer_checkout_info.
         "DO $$ BEGIN "
         "IF EXISTS (SELECT 1 FROM information_schema.columns "
@@ -114,21 +110,29 @@ def add_missing_columns(engine: Engine) -> None:
         "ALTER TABLE customer_checkout_info RENAME COLUMN payer_phone TO payment_phone; "
         "END IF; "
         "END $$",
-        "ALTER TABLE orders ADD COLUMN IF NOT EXISTS cancelled_at TIMESTAMP",
-        "ALTER TABLE orders "
-        "ADD COLUMN IF NOT EXISTS cancelled_by order_cancelled_by_enum",
-        "ALTER TABLE orders ADD COLUMN IF NOT EXISTS cancel_reason TEXT",
-        "ALTER TABLE orders ADD COLUMN IF NOT EXISTS refundable_amount_bdt NUMERIC",
+        # Order cancellation audit + retention infra dropped: cancellations
+        # now happen out-of-band (phone), and 24h auto-cleanup replaces the
+        # retention sweep. Delete any leftover cancelled orders + related
+        # columns / types / config so the schema matches the code.
+        "DELETE FROM orders WHERE status = 'cancelled'",
+        "ALTER TABLE orders DROP COLUMN IF EXISTS cancelled_at",
+        "ALTER TABLE orders DROP COLUMN IF EXISTS cancelled_by",
+        "ALTER TABLE orders DROP COLUMN IF EXISTS cancel_reason",
+        "ALTER TABLE orders DROP COLUMN IF EXISTS refundable_amount_bdt",
+        "DROP TYPE IF EXISTS order_cancelled_by_enum",
+        "ALTER TABLE conversation_sessions "
+        "DROP COLUMN IF EXISTS awaiting_cancel_confirmation",
+        "ALTER TABLE page_accounts DROP COLUMN IF EXISTS retention_delivery_days",
+        "DELETE FROM global_config WHERE key IN ("
+        "'default_retention_delivery_days','order_pending_review_days',"
+        "'order_retention_buffer_days','order_cancelled_retention_days')",
         # Feature — business profile Terms & Conditions acceptance gate
         "ALTER TABLE business_profiles "
         "ADD COLUMN IF NOT EXISTS terms_accepted BOOLEAN NOT NULL DEFAULT false",
         "ALTER TABLE business_profiles "
         "ADD COLUMN IF NOT EXISTS terms_accepted_at TIMESTAMP",
-        # Feature D — order retention (admin-set per-page delivery days override)
-        "ALTER TABLE page_accounts "
-        "ADD COLUMN IF NOT EXISTS retention_delivery_days INTEGER",
-        # order_items.order_id must cascade on parent delete so the retention
-        # sweep can drop an Order row without leaving orphaned line items.
+        # order_items.order_id must cascade on parent delete so the 24h
+        # cleanup sweep can drop an Order row without leaving orphaned rows.
         "DO $$ BEGIN "
         "IF EXISTS (SELECT 1 FROM information_schema.table_constraints "
         "WHERE constraint_name='order_items_order_id_fkey' "

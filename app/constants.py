@@ -56,7 +56,6 @@ class OrderStatus(str, Enum):
     PREORDER            = "preorder"
     CONFIRMED           = "confirmed"
     REJECTED            = "rejected"
-    CANCELLED           = "cancelled"
 
 
 class UploadJobStatus(str, Enum):

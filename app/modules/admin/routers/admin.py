@@ -254,7 +254,6 @@ def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db: Sess
             "llm_enabled": p.llm_enabled,
             "conversation_log_enabled": p.conversation_log_enabled,
             "delete_button_enabled": acc.delete_button_enabled if acc else False,
-            "retention_delivery_days": acc.retention_delivery_days if acc else None,
             "created_at": p.created_at,
 
             "subscription": {

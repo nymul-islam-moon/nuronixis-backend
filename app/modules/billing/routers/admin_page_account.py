@@ -14,8 +14,7 @@ from app.core.database import get_db
 from app.schemas_admin import (
     PurchaseOut, PageAccountOut, CostLogOut,
     SubscriptionAssignRequest, SubscriptionAssignResponse,
-    TopupRequest, DeletePermissionRequest, RetentionSettingsRequest,
-    PageRetentionDeliveryDaysRequest,
+    TopupRequest, DeletePermissionRequest,
 )
 from app.modules.billing.services import (
     page_account_service, invoice_service,
@@ -260,103 +259,3 @@ def list_expiring_soon(days: int = Query(7, ge=1, le=90),
               "Expiring subscriptions retrieved.")
 
 
-# ── Retention settings ────────────────────────────────────────────────────
-
-@router.get("/subscription/retention-settings", response_model=ApiResponse)
-def get_retention_settings(admin: models.Admin = Depends(_ADMIN),
-                           db: Session = Depends(get_db)):
-    """Current retention windows.
-
-    Bundles the subscription-grace window (used by the lifecycle sweep) and
-    the order-retention windows (used by the order retention sweep) so one
-    admin page can edit both."""
-    from app.core import global_config
-    return ok({
-        "grace_period_days": global_config.grace_period_days(db),
-        "default_retention_delivery_days": global_config.default_retention_delivery_days(db),
-        "order_pending_review_days": global_config.order_pending_review_days(db),
-        "order_retention_buffer_days": global_config.order_retention_buffer_days(db),
-        "order_cancelled_retention_days": global_config.order_cancelled_retention_days(db),
-    }, "Retention settings retrieved.")
-
-
-@router.put("/subscription/retention-settings", response_model=ApiResponse)
-def update_retention_settings(body: RetentionSettingsRequest,
-                              admin: models.Admin = Depends(_ADMIN),
-                              db: Session = Depends(get_db)):
-    """Admin sets one or more retention windows. Only fields present in the
-    payload are updated; the nightly sweeps re-read every value on each run
-    so a change takes effect immediately for every page."""
-    from app.modules.billing.repositories import global_config_repo
-    from app.core import global_config
-    updates = {
-        "grace_period_days": (
-            body.grace_period_days,
-            "Days a lapsed page's data is retained before hard delete.",
-        ),
-        "default_retention_delivery_days": (
-            body.default_retention_delivery_days,
-            "Baseline delivery-days used by order retention sweep when no per-page override.",
-        ),
-        "order_pending_review_days": (
-            body.order_pending_review_days,
-            "Extra days a pending order may sit unreviewed before the sweep drops it.",
-        ),
-        "order_retention_buffer_days": (
-            body.order_retention_buffer_days,
-            "Safety margin added after delivery/pending window before the sweep deletes.",
-        ),
-        "order_cancelled_retention_days": (
-            body.order_cancelled_retention_days,
-            "Days a cancelled or rejected order is kept before the sweep deletes it.",
-        ),
-    }
-    changed = {}
-    for key, (val, desc) in updates.items():
-        if val is not None:
-            global_config_repo.set_value(db, key, str(val), description=desc)
-            changed[key] = val
-
-    system_log("retention_settings_updated", by_admin=admin.email, **changed)
-    return ok({
-        "grace_period_days": global_config.grace_period_days(db),
-        "default_retention_delivery_days": global_config.default_retention_delivery_days(db),
-        "order_pending_review_days": global_config.order_pending_review_days(db),
-        "order_retention_buffer_days": global_config.order_retention_buffer_days(db),
-        "order_cancelled_retention_days": global_config.order_cancelled_retention_days(db),
-    }, "Retention settings updated.")
-
-
-# ── Per-page retention delivery-days override ──────────────────────────────
-
-@router.put("/{page_id}/retention-delivery-days", response_model=ApiResponse)
-def set_retention_delivery_days(page_id: uuid.UUID,
-                                body: PageRetentionDeliveryDaysRequest,
-                                admin: models.Admin = Depends(_ADMIN),
-                                db: Session = Depends(get_db)):
-    """Admin-only per-page override. Null clears the override and reverts to
-    the system default. Not exposed to page owners — future paid tiers unlock
-    higher values here."""
-    acc = page_account_service.get_or_ensure(db, page_id)
-    acc.retention_delivery_days = body.retention_delivery_days
-    db.commit()
-    system_log("retention_delivery_days_set",
-               page_id=str(page_id), by_admin=admin.email,
-               retention_delivery_days=body.retention_delivery_days)
-    return ok({
-        "page_id": str(page_id),
-        "retention_delivery_days": body.retention_delivery_days,
-    }, "Retention delivery-days override updated.")
-
-
-# ── Retention preview (dry-run counts) ─────────────────────────────────────
-
-@router.get("/subscription/retention-settings/preview", response_model=ApiResponse)
-def preview_retention_sweep(admin: models.Admin = Depends(_ADMIN),
-                            db: Session = Depends(get_db)):
-    """Counts what the next nightly order-retention sweep would delete, per
-    bucket, without touching any row. Powers the "N orders will be auto-
-    deleted at next sweep" line on the admin retention page."""
-    from app.modules.customers.services import order_retention
-    return ok(order_retention.preview_expired_orders(db),
-              "Retention sweep preview computed.")
