@@ -9,7 +9,7 @@ order's fields become the current pre-fill values.
 from __future__ import annotations
 
 import uuid
-from typing import Optional
+from typing import List, Optional
 
 from sqlalchemy.orm import Session
 
@@ -68,3 +68,28 @@ def upsert_from_order(db: Session, order: models.Order) -> None:
         row.post_code = order.post_code
         row.street_address = order.street_address
         row.landmark = order.landmark
+
+
+def list_all(
+    db: Session, page_id: Optional[uuid.UUID] = None,
+) -> List[models.CustomerCheckoutInfo]:
+    q = db.query(models.CustomerCheckoutInfo)
+    if page_id is not None:
+        q = q.filter(models.CustomerCheckoutInfo.page_id == page_id)
+    return q.order_by(models.CustomerCheckoutInfo.updated_at.desc()).all()
+
+
+def delete_by_id(db: Session, customer_id: uuid.UUID) -> bool:
+    row = db.query(models.CustomerCheckoutInfo).filter(
+        models.CustomerCheckoutInfo.id == customer_id,
+    ).first()
+    if row is None:
+        return False
+    db.delete(row)
+    return True
+
+
+def delete_all_for_page(db: Session, page_id: uuid.UUID) -> int:
+    return db.query(models.CustomerCheckoutInfo).filter(
+        models.CustomerCheckoutInfo.page_id == page_id,
+    ).delete(synchronize_session=False)
