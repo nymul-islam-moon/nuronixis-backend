@@ -313,7 +313,7 @@ def _serialize_order(order: models.Order) -> dict:
         "delivery_zone": order.delivery_zone,
         "delivery_charge": order.delivery_charge,
         "transaction_id": order.transaction_id,
-        "payer_phone": order.payer_phone,
+        "payment_phone": order.payment_phone,
         "payment_method": order.payment_method,
         "status": order.status,
         "created_at": order.created_at,
@@ -359,7 +359,7 @@ def list_orders(
             row["product_stock"] = stock
             row["can_convert"] = bool(line.product_id and stock >= qty)
         if o.status == OrderStatus.AWAITING_ADMIN_REVIEW:
-            row["payer_phone"] = o.payer_phone
+            row["payment_phone"] = o.payment_phone
             row["messaging_window_remaining_seconds"] = bot_intent.meta_window_remaining_seconds(
                 db, o.psid, o.page_id,
             )

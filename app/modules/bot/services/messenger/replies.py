@@ -131,7 +131,7 @@ def _payment_form_lines(db, page_id, sender_psid: str) -> tuple[str, str]:
     saved_dict = {
         "customer_name": saved.customer_name,
         "phone": saved.phone,
-        "payer_phone": saved.payer_phone,
+        "payment_phone": saved.payment_phone,
         "district": saved.district,
         "upazila": saved.upazila,
         "union_area": saved.union_area,

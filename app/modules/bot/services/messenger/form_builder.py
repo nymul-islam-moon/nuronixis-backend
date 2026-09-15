@@ -55,9 +55,9 @@ def build_form_body(
     payment = [
         msg.get("form.section.payment"),
         _line(_label("payment_method"), saved.get("payment_method", "")),
-        _line(_label("payer_phone"),
-              saved.get("payer_phone", ""),
-              hint=msg.get("form.hint.payer_phone")),
+        _line(_label("payment_phone"),
+              saved.get("payment_phone", ""),
+              hint=msg.get("form.hint.payment_phone")),
         _line(_label("transaction_id"), ""),  # per-order, never prefilled
     ]
 

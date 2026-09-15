@@ -220,7 +220,7 @@ class OrderResponse(BaseModel):
     delivery_zone: Optional[str] = None
     delivery_charge: Optional[Decimal] = None
     transaction_id: Optional[str] = None
-    payer_phone: Optional[str] = None
+    payment_phone: Optional[str] = None
     payment_method: Optional[str] = None
     status: str
     created_at: datetime

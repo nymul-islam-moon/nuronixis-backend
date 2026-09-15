@@ -29,10 +29,10 @@ _FIELD_PREFIXES = [
     (re.compile(r"^\s*name\s*:", re.IGNORECASE), "customer_name"),
     (re.compile(r"^\s*(?:contact\s*)?phone\s*:", re.IGNORECASE), "phone"),
 
-    # Payment section — payer_phone must beat the generic phone rule above;
+    # Payment section — payment_phone must beat the generic phone rule above;
     # scanner is order-sensitive so we insert it just below the pure phone
     # match with a leading anchor that requires the "payer" prefix.
-    (re.compile(r"^\s*payer\s*phone\s*:", re.IGNORECASE), "payer_phone"),
+    (re.compile(r"^\s*payer\s*phone\s*:", re.IGNORECASE), "payment_phone"),
     (re.compile(r"^\s*payment\s*method\s*:", re.IGNORECASE), "payment_method"),
     (re.compile(r"^\s*transaction\s*id\s*:", re.IGNORECASE), "transaction_id"),
     (re.compile(r"^\s*transaction\s*:", re.IGNORECASE), "transaction_id"),
@@ -50,15 +50,15 @@ _FIELD_PREFIXES = [
 
 # Payer phone must be checked BEFORE bare "phone" — put it first in the
 # scan order. The list above lists "phone" first for reader clarity, but at
-# runtime we reorder so the more specific payer_phone pattern wins.
-_FIELD_PREFIXES.sort(key=lambda p: 0 if p[1] == "payer_phone" else 1)
+# runtime we reorder so the more specific payment_phone pattern wins.
+_FIELD_PREFIXES.sort(key=lambda p: 0 if p[1] == "payment_phone" else 1)
 
 # Base fields that are always required, regardless of address config.
-_BASE_REQUIRED_FIELDS = ("customer_name", "phone", "payer_phone", "transaction_id")
+_BASE_REQUIRED_FIELDS = ("customer_name", "phone", "payment_phone", "transaction_id")
 
 # Phone fields must be exactly 11 digits. Common separators are stripped
 # before validation so "017 1234 5678" and "01712-345678" both work.
-PHONE_FIELDS = ("phone", "payer_phone")
+PHONE_FIELDS = ("phone", "payment_phone")
 _PHONE_STRIP_RE = re.compile(r"[\s\-+()]+")
 _PHONE_11_DIGITS_RE = re.compile(r"^\d{11}$")
 _POST_CODE_RE = re.compile(r"^\d{4}$")
@@ -83,7 +83,7 @@ def _normalize_phone(value: str) -> str:
 
 def try_parse_order_form(text: str) -> dict:
     """Line-based parse of a customer's checkout reply. Returns a partial dict
-    with whichever of {customer_name, phone, address, payer_phone,
+    with whichever of {customer_name, phone, address, payment_phone,
     transaction_id} were found. Phone fields are auto-normalized (separators
     stripped). Empty dict means the message doesn't look like a form reply."""
     if not text:
@@ -113,7 +113,7 @@ def has_form_signal(parsed_form: dict) -> bool:
     don't require every base field so partials still route to the form
     handler (which then re-prompts)."""
     signal_keys = (
-        "transaction_id", "payer_phone", "payment_method",
+        "transaction_id", "payment_phone", "payment_method",
         "district", "upazila", "union_area",
         "post_code", "street_address", "landmark",
     )

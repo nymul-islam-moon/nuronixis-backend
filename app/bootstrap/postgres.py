@@ -75,7 +75,7 @@ def add_missing_columns(engine: Engine) -> None:
         "           o.id AS orig_id, o.page_id, o.psid, o.customer_name, "
         "           o.customer_phone, o.district, o.upazila, o.union_area, "
         "           o.post_code, o.street_address, o.landmark, "
-        "           o.payer_phone, o.payment_method "
+        "           o.payment_phone, o.payment_method "
         "    FROM order_items oi JOIN orders o ON o.id = oi.order_id "
         "    WHERE oi.item_kind = 'preorder' "
         "  LOOP "
@@ -83,13 +83,13 @@ def add_missing_columns(engine: Engine) -> None:
         "    INSERT INTO orders (id, page_id, psid, customer_name, customer_phone, "
         "                        district, upazila, union_area, post_code, "
         "                        street_address, landmark, total_price, "
-        "                        delivery_charge, transaction_id, payer_phone, "
+        "                        delivery_charge, transaction_id, payment_phone, "
         "                        payment_method, status, parent_order_id, "
         "                        created_at, updated_at) "
         "    VALUES (new_oid, r.page_id, r.psid, r.customer_name, r.customer_phone, "
         "            r.district, r.upazila, r.union_area, r.post_code, "
         "            r.street_address, r.landmark, r.quantity * r.price, 0, NULL, "
-        "            r.payer_phone, r.payment_method, 'preorder', r.orig_id, "
+        "            r.payment_phone, r.payment_method, 'preorder', r.orig_id, "
         "            NOW(), NOW()); "
         "    UPDATE order_items SET order_id = new_oid WHERE id = r.oi_id; "
         "  END LOOP; "
@@ -101,6 +101,19 @@ def add_missing_columns(engine: Engine) -> None:
         "IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname='order_cancelled_by_enum') THEN "
         "CREATE TYPE order_cancelled_by_enum AS ENUM ('customer','page_owner'); "
         "END IF; END $$",
+        # Rename payer_phone -> payment_phone on orders + customer_checkout_info.
+        "DO $$ BEGIN "
+        "IF EXISTS (SELECT 1 FROM information_schema.columns "
+        "WHERE table_name='orders' AND column_name='payer_phone') THEN "
+        "ALTER TABLE orders RENAME COLUMN payer_phone TO payment_phone; "
+        "END IF; "
+        "END $$",
+        "DO $$ BEGIN "
+        "IF EXISTS (SELECT 1 FROM information_schema.columns "
+        "WHERE table_name='customer_checkout_info' AND column_name='payer_phone') THEN "
+        "ALTER TABLE customer_checkout_info RENAME COLUMN payer_phone TO payment_phone; "
+        "END IF; "
+        "END $$",
         "ALTER TABLE orders ADD COLUMN IF NOT EXISTS cancelled_at TIMESTAMP",
         "ALTER TABLE orders "
         "ADD COLUMN IF NOT EXISTS cancelled_by order_cancelled_by_enum",
