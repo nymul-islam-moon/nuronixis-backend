@@ -397,6 +397,13 @@ async def process_messaging_event(event: dict, page_id: str):
                                 quantity=_qty,
                             ))
 
+                        # Schedule 24h auto-cleanup for every order row we
+                        # just created (primary + any preorder children).
+                        from app.modules.customers.services import order_cleanup as _cleanup  # noqa: PLC0415
+                        for _order_row in db.new:
+                            if isinstance(_order_row, models.Order):
+                                _cleanup.schedule_for(db, _order_row)
+
                         try:
                             db.commit()
                         except IntegrityError:
