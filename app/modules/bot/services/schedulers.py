@@ -8,20 +8,8 @@ from app.core.database import SessionLocal
 from app.modules.bot.services import intent
 
 
-CACHE_CLEANUP_INTERVAL_SECONDS = 24 * 60 * 60
 LIFECYCLE_SWEEP_INTERVAL_SECONDS = 24 * 60 * 60
 ORDER_CLEANUP_INTERVAL_SECONDS = 60 * 60  # hourly — respects 24h deadline within ~1h
-
-
-async def _intent_cache_cleanup_loop():
-    """Runs cleanup_intent_cache() once/day for the life of the app."""
-    while True:
-        db = SessionLocal()
-        try:
-            intent.cleanup_intent_cache(db)
-        finally:
-            db.close()
-        await asyncio.sleep(CACHE_CLEANUP_INTERVAL_SECONDS)
 
 
 async def _subscription_lifecycle_loop():
@@ -81,7 +69,6 @@ async def _order_cleanup_loop():
 def start_all():
     """Register every background loop with the current asyncio event loop.
     Called from FastAPI's on_event('startup')."""
-    asyncio.create_task(_intent_cache_cleanup_loop())
     asyncio.create_task(_subscription_lifecycle_loop())
     asyncio.create_task(_order_cleanup_loop())
 
