@@ -478,7 +478,6 @@ async def spam_order(
     session_row = page_operator_repo.find_session(db, order.psid, page.id)
     if session_row:
         session_row.phase = ConversationPhase.DISCOVERY
-        session_row.awaiting_cancel_confirmation = False
 
     snapshot = _serialize_order(order)
     psid = order.psid

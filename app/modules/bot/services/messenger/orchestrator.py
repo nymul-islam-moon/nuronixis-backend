@@ -66,16 +66,6 @@ _PLACE_ORDER_RE = re.compile(r"\bplace\s+order\b", re.IGNORECASE)
 _WISHLIST_QTY_RE = re.compile(r"^(.+?)\s*\((\d+)\)\s*$")
 
 
-# Affirmative / negative shortlists for the cancel-confirmation prompt in the
-# checkout-lock path (Part 6). Kept small and code-level — like the follow-up
-# word lists in intent.py, these are grammatical function words rather than
-# business language, so no LLM/embedding is needed.
-CANCEL_AFFIRMATIVE = {"হ্যাঁ", "hae", "hae?", "haa", "ha", "yes", "y", "cancel", "cancel it",
-                       "বাতিল", "বাতিল করুন", "বাতিল কর"}
-CANCEL_NEGATIVE = {"না", "na", "no", "n", "nah"}
-CANCEL_EXPLICIT_KEYWORDS = {"cancel", "বাতিল"}
-
-
 # S8.C6 — _handle_checkout_flow removed. The whole "collect Name/Phone/Address/
 # Transaction ID one message at a time" flow depended on CustomerProfile fields.
 # Replaced by the single-shot COD form in S8.M9-M12 (bot sends payment number +

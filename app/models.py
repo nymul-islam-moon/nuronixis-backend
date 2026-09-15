@@ -229,12 +229,6 @@ class PageAccount(Base):
     # single delete, the owner deletes, admin flips it back OFF.
     delete_button_enabled = Column(Boolean, default=False, nullable=False)
 
-    # Admin-controlled per-page override of the delivery-days number used by the
-    # order-retention sweep. Null → sweep falls back to
-    # GlobalConfig.default_retention_delivery_days. Owner cannot touch this;
-    # future paid tiers unlock a larger number here.
-    retention_delivery_days = Column(Integer, nullable=True)
-
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -550,8 +544,6 @@ class ConversationSession(Base):
         default="discovery",
     )            # "discovery"|"product_search"|"checkout" —
                                                           # drives the checkout-lock in messenger.py
-    awaiting_cancel_confirmation = Column(Boolean, default=False)  # set while the bot is waiting for the
-                                                          # customer to answer "cancel your draft order?"
     # Gap 12 — stores soft session preferences that carry across turns.
     # Currently used for {"budget": {"min_price": <float|null>, "max_price": <float|null>}}
     # Written after a product_search that included a price filter; cleared when
@@ -610,12 +602,12 @@ class Order(Base):
     # S8.M10 payment metadata snapshotted from the customer's form reply.
     payment_phone = Column(Text, nullable=True)                # customer's bKash/Rocket number
     payment_method = Column(Text, nullable=True)             # matched against BusinessProfile at admin-review time
-    # status: draft | pending | awaiting_admin_review | preorder | confirmed | rejected | cancelled
+    # status: draft | pending | awaiting_admin_review | preorder | confirmed | rejected
     # preorder — backordered portion of a split cart; converted to
     # awaiting_admin_review when stock is refilled (auto FIFO or manual).
     status = Column(
         SAEnum("draft", "pending", "awaiting_admin_review", "preorder",
-               "confirmed", "rejected", "cancelled",
+               "confirmed", "rejected",
                name="order_status_enum"),
         default="draft",
     )
@@ -630,16 +622,6 @@ class Order(Base):
     # S8.M11 page-owner decision (page_id already on the row identifies who acted)
     admin_note = Column(Text, nullable=True)                 # rejection reason (required on reject) — kept name for schema stability
     reviewed_at = Column(DateTime, nullable=True)
-    # Cancellation audit (customer via bot or page owner via Orders UI). Refund
-    # amount is snapshotted at cancel time; delivery charge is non-refundable
-    # when anything was collected upfront.
-    cancelled_at = Column(DateTime, nullable=True)
-    cancelled_by = Column(
-        SAEnum("customer", "page_owner", name="order_cancelled_by_enum"),
-        nullable=True,
-    )
-    cancel_reason = Column(Text, nullable=True)
-    refundable_amount_bdt = Column(Numeric, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
