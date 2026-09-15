@@ -114,7 +114,7 @@ def add_missing_columns(engine: Engine) -> None:
         # now happen out-of-band (phone), and 24h auto-cleanup replaces the
         # retention sweep. Delete any leftover cancelled orders + related
         # columns / types / config so the schema matches the code.
-        "DELETE FROM orders WHERE status = 'cancelled'",
+        "DELETE FROM orders WHERE status::text = 'cancelled'",
         "ALTER TABLE orders DROP COLUMN IF EXISTS cancelled_at",
         "ALTER TABLE orders DROP COLUMN IF EXISTS cancelled_by",
         "ALTER TABLE orders DROP COLUMN IF EXISTS cancel_reason",
@@ -147,7 +147,7 @@ def add_missing_columns(engine: Engine) -> None:
         #    customer_checkout_info.order_id + contact_phone,
         #    order_status_enum shrink to 4 values.
         # Purge unmappable statuses BEFORE the enum rebuild.
-        "DELETE FROM orders WHERE status IN ('draft','pending','rejected')",
+        "DELETE FROM orders WHERE status::text IN ('draft','pending','rejected')",
         "ALTER TABLE orders ADD COLUMN IF NOT EXISTS cleanup_at TIMESTAMP",
         "CREATE INDEX IF NOT EXISTS ix_orders_cleanup_at ON orders (cleanup_at)",
         # Backfill cleanup_at from cleanup_orders (if that table still exists).
