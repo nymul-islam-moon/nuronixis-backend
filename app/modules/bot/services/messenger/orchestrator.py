@@ -422,7 +422,15 @@ async def process_messaging_event(event: dict, page_id: str):
                                 f"preorder_children={len(_preorder_lines) - (0 if _normal_lines else 1)}",
                                 flush=True,
                             )
-                            reply = msg.get("order.confirmed_received", order_code=primary_order.order_code)
+                            _cancel_contact_line = (
+                                msg.get("order.cancel_contact_line", contact_phone=_bp.contact_phone)
+                                if _bp and _bp.contact_phone else ""
+                            )
+                            reply = msg.get(
+                                "order.confirmed_received",
+                                order_code=primary_order.order_code,
+                                cancel_contact_line=_cancel_contact_line,
+                            )
                             if _any_preorder:
                                 reply = reply + "\n\n" + msg.get("stock.order_split_preorder_note")
                 await send_text_message(sender_psid, reply, page_id, access_token)
