@@ -59,7 +59,7 @@
     "label": {
       "name": "Name",
       "contact_phone": "Contact Phone",
-      "payer_phone": "Payer Phone",
+      "payment_phone": "Payment Phone",
       "payment_method": "Payment Method",
       "transaction_id": "Transaction ID",
       "district": "District (জেলা)",
@@ -70,7 +70,7 @@
       "landmark": "Landmark (ল্যান্ডমার্ক)"
     },
     "hint": {
-      "payer_phone": "(যে নম্বর থেকে পেমেন্ট পাঠিয়েছেন)"
+      "payment_phone": "(যে নম্বর থেকে পেমেন্ট পাঠিয়েছেন)"
     },
     "invalid_phone": "{fields} ফিল্ডে ফোন নম্বরটি ঠিক নেই। 🙏\nপ্রতিটি ফোন নম্বর ঠিক ১১ সংখ্যার হতে হবে (যেমন: 01712345678)।\n\n{template}",
     "invalid_post_code": "পোস্ট কোডটি ঠিক নেই। 🙏\nপোস্ট কোড ঠিক ৪ সংখ্যার হতে হবে (যেমন: 1341)।\n\n{template}",
