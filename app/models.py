@@ -136,6 +136,11 @@ class BusinessProfile(Base):
     # Invariant: required implies enabled; at least one enabled entry.
     address_field_config = Column(JSONB, default=list)
 
+    # Terms & Conditions acceptance. Save is gated on this being True. Once
+    # accepted, stays accepted; timestamp records the first acceptance.
+    terms_accepted = Column(Boolean, default=False, nullable=False)
+    terms_accepted_at = Column(DateTime, nullable=True)
+
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 

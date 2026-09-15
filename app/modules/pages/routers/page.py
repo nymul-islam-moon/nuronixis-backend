@@ -208,6 +208,16 @@ def update_business_info(
             )
         except ValueError as e:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    # Terms gate: if the profile hasn't accepted yet, the payload must set
+    # terms_accepted=True. Once accepted, further saves don't need to re-tick.
+    incoming_terms = payload.get("terms_accepted")
+    if not bp.terms_accepted and incoming_terms is not True:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="You must accept the Terms & Conditions to save your business profile.",
+        )
+    if incoming_terms is True and not bp.terms_accepted:
+        bp.terms_accepted_at = datetime.utcnow()
     for field, value in payload.items():
         if hasattr(bp, field):
             setattr(bp, field, value)

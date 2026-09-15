@@ -264,6 +264,9 @@ class BusinessInfoUpdate(BaseModel):
     business_types: Optional[list] = None
     # [{"key": <address_key>, "enabled": bool, "required": bool}, ...]
     address_field_config: Optional[list] = None
+    # Terms & Conditions acceptance. Must be True for save to succeed on a
+    # profile that hasn't accepted yet.
+    terms_accepted: Optional[bool] = None
 
     _v_contact_phone = field_validator("contact_phone")(_normalize_contact_phone)
 
@@ -280,6 +283,8 @@ class BusinessInfoResponse(BaseModel):
     accepted_payment_methods: list = []
     business_types: list = []
     address_field_config: list = []
+    terms_accepted: bool = False
+    terms_accepted_at: Optional[datetime] = None
 
     model_config = {"from_attributes": True}
 
