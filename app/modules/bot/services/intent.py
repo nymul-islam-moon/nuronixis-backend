@@ -62,6 +62,10 @@ CACHE_ROW_CAP = 100_000
 # Purchase language signals — used to distinguish order_intent from product_search
 CACHE_CLEANUP_AGE_DAYS = 90
 CACHE_CLEANUP_BATCH_SIZE = 500
+# Inline cleanup: after every N successful cache inserts, run the trim pass.
+# Amortizes the count() + delete cost so no periodic cron is needed.
+CACHE_CLEANUP_INSERT_INTERVAL = 1000
+_cache_insert_counter = 0
 
 VALID_INTENTS = {"greeting", "identity_probe", "business_info", "catalog_overview", "product_search",
                  "unrecognized", "order_intent", "checkout_intent",
@@ -427,6 +431,15 @@ async def classify_intent(db, text: str, recent_turns: list | None = None) -> di
         except IntegrityError:
             db.rollback()
             print(f"[INTENT] Cache insert skipped — query_text already exists (concurrent write): '{normalized}'", flush=True)
+        else:
+            global _cache_insert_counter
+            _cache_insert_counter += 1
+            if _cache_insert_counter >= CACHE_CLEANUP_INSERT_INTERVAL:
+                _cache_insert_counter = 0
+                try:
+                    cleanup_intent_cache(db)
+                except Exception as exc:  # noqa: BLE001 — never let cleanup break classify
+                    print(f"[INTENT] Inline cache cleanup failed: {exc}", flush=True)
 
     _log("llm", intent, text)
     result = {
@@ -580,12 +593,12 @@ def meta_window_remaining_seconds(db, psid: str, page_id) -> int | None:
 
 
 def cleanup_intent_cache(db):
-    """Bounded cache maintenance, meant to run once/day (see main.py's startup
-    scheduler). Only deletes rows older than CACHE_CLEANUP_AGE_DAYS, least-used
-    (lowest hit_count) first, in small batches — and ONLY once the table is
-    over CACHE_ROW_CAP. Never deletes rows younger than the age cutoff just to
-    force the count down; if there aren't enough eligible old rows, it stops
-    and warns instead."""
+    """Bounded cache maintenance — self-triggered inline from classify_intent
+    every CACHE_CLEANUP_INSERT_INTERVAL successful inserts. Only deletes rows
+    older than CACHE_CLEANUP_AGE_DAYS, least-used (lowest hit_count) first,
+    in small batches — and ONLY once the table is over CACHE_ROW_CAP. Never
+    deletes rows younger than the age cutoff just to force the count down; if
+    there aren't enough eligible old rows, it stops and warns instead."""
     count = intent_cache_repo.count(db)
     if count <= CACHE_ROW_CAP:
         print(f"[CACHE CLEANUP] {count} rows — under cap, no action", flush=True)
