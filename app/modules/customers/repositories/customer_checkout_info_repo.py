@@ -1,10 +1,11 @@
 """Repository for CustomerCheckoutInfo — the (page, psid) → saved
 checkout-form fields table.
 
-Written on order approval by `order_review.approve_for_page`; read when
-building the payment form so returning customers don't retype their info.
-One row per (page, psid); every approve UPSERTs so the latest approved
-order's fields become the current pre-fill values.
+Written at ORDER SUBMISSION time (insert-if-absent), never updated.
+Read on subsequent form builds so returning customers don't retype
+name/phone/address. One row per (page, psid); a link to the Order
+that created the row is preserved via `order_id` for admin traceability
+and for owner-initiated delete semantics.
 """
 from __future__ import annotations
 
@@ -20,7 +21,7 @@ def get_for_psid(
     db: Session, page_id: uuid.UUID, psid: str,
 ) -> Optional[models.CustomerCheckoutInfo]:
     """Return the saved checkout row for this customer on this page, or None
-    if they've never had an order approved yet."""
+    if they've never placed an order yet."""
     return (
         db.query(models.CustomerCheckoutInfo)
         .filter(
@@ -31,11 +32,10 @@ def get_for_psid(
     )
 
 
-def upsert_from_order(db: Session, order: models.Order) -> None:
-    """Save (or refresh) the customer's checkout details from an approved
-    order. Skips silently if any required field is missing on the order —
-    corrupt data must not pollute the pre-fill table. Caller is responsible
-    for the db.commit() (piggybacks on the approve commit)."""
+def insert_if_absent_from_order(db: Session, order: models.Order) -> None:
+    """Insert a customer_checkout_info row from `order` iff none exists yet
+    for (page_id, psid). Insert-only — never overwrites an existing row.
+    Caller owns the commit."""
     if not all([
         order.customer_name,
         order.customer_phone,
@@ -43,31 +43,34 @@ def upsert_from_order(db: Session, order: models.Order) -> None:
     ]):
         return
 
-    row = get_for_psid(db, order.page_id, order.psid)
-    if row is None:
-        db.add(models.CustomerCheckoutInfo(
-            page_id=order.page_id,
-            psid=order.psid,
-            customer_name=order.customer_name,
-            phone=order.customer_phone,
-            payment_phone=order.payment_phone,
-            district=order.district,
-            upazila=order.upazila,
-            union_area=order.union_area,
-            post_code=order.post_code,
-            street_address=order.street_address,
-            landmark=order.landmark,
-        ))
-    else:
-        row.customer_name = order.customer_name
-        row.phone = order.customer_phone
-        row.payment_phone = order.payment_phone
-        row.district = order.district
-        row.upazila = order.upazila
-        row.union_area = order.union_area
-        row.post_code = order.post_code
-        row.street_address = order.street_address
-        row.landmark = order.landmark
+    if get_for_psid(db, order.page_id, order.psid) is not None:
+        return
+
+    db.add(models.CustomerCheckoutInfo(
+        page_id=order.page_id,
+        psid=order.psid,
+        order_id=order.id,
+        customer_name=order.customer_name,
+        contact_phone=order.customer_phone,
+        payment_phone=order.payment_phone,
+        district=order.district,
+        upazila=order.upazila,
+        union_area=order.union_area,
+        post_code=order.post_code,
+        street_address=order.street_address,
+        landmark=order.landmark,
+    ))
+
+
+def delete_by_order_id(db: Session, order_id: uuid.UUID) -> int:
+    """Remove the customer_checkout_info row whose order_id == this order.
+    Called by the owner "Delete Order" flow so that the customer identity
+    row this specific order created is dropped alongside the order.
+    Returning customers' prior rows (with a different order_id) are
+    untouched. Caller owns the commit."""
+    return db.query(models.CustomerCheckoutInfo).filter(
+        models.CustomerCheckoutInfo.order_id == order_id,
+    ).delete(synchronize_session=False)
 
 
 def list_all(

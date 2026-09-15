@@ -34,7 +34,7 @@ def _serialize(row: models.CustomerCheckoutInfo, page_name: Optional[str]) -> di
         "page_name": page_name,
         "psid": row.psid,
         "customer_name": row.customer_name,
-        "phone": row.phone,
+        "contact_phone": row.contact_phone,
         "payment_phone": row.payment_phone,
         "address": address,
         "district": row.district,

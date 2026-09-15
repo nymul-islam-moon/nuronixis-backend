@@ -8,28 +8,11 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app import models
-from app.constants import OrderStatus
 
 
 def similarity_score(db: Session, product_name: str, normalized: str) -> Optional[float]:
     """pg_trgm similarity score between two strings, evaluated in the DB."""
     return db.query(func.similarity(product_name, normalized)).scalar()
-
-
-def get_active_draft_order(
-    db: Session, page_id: uuid.UUID, psid: str
-) -> Optional[models.Order]:
-    """Return the most recent 'draft' Order for a customer, or None."""
-    return (
-        db.query(models.Order)
-        .filter(
-            models.Order.page_id == page_id,
-            models.Order.psid == psid,
-            models.Order.status == OrderStatus.DRAFT,
-        )
-        .order_by(models.Order.created_at.desc())
-        .first()
-    )
 
 
 def get_order_by_id(db: Session, order_id: uuid.UUID) -> Optional[models.Order]:
@@ -84,19 +67,13 @@ def find_by_code_or_phone(
 def find_recent_by_psid(
     db: Session, page_id: uuid.UUID, psid: str,
 ) -> Optional[models.Order]:
-    """Return the customer's most recent non-draft order on this page.
-
-    Used when a customer asks about their order status without giving an
-    11-digit code (e.g. "amar order ta ki confirm hoyeche?"). Drafts are
-    excluded — they're payment-form starts that never completed, not real
-    orders, and telling a customer their draft is "under review" would be
-    misleading."""
+    """Return the customer's most recent order on this page. Used when a
+    customer asks about their order status without giving an 11-digit code."""
     return (
         db.query(models.Order)
         .filter(
             models.Order.page_id == page_id,
             models.Order.psid == psid,
-            models.Order.status != OrderStatus.DRAFT,
         )
         .order_by(models.Order.created_at.desc())
         .first()

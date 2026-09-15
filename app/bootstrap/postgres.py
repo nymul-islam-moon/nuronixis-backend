@@ -143,6 +143,68 @@ def add_missing_columns(engine: Engine) -> None:
         "ADD CONSTRAINT order_items_order_id_fkey "
         "FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE; "
         "END $$",
+        # ── Schema refactor: cleanup_orders → orders.cleanup_at,
+        #    customer_checkout_info.order_id + contact_phone,
+        #    order_status_enum shrink to 4 values.
+        # Purge unmappable statuses BEFORE the enum rebuild.
+        "DELETE FROM orders WHERE status IN ('draft','pending','rejected')",
+        "ALTER TABLE orders ADD COLUMN IF NOT EXISTS cleanup_at TIMESTAMP",
+        "CREATE INDEX IF NOT EXISTS ix_orders_cleanup_at ON orders (cleanup_at)",
+        # Backfill cleanup_at from cleanup_orders (if that table still exists).
+        "DO $$ BEGIN "
+        "IF EXISTS (SELECT 1 FROM information_schema.tables "
+        "WHERE table_name='cleanup_orders') THEN "
+        "UPDATE orders SET cleanup_at = c.clean_up_time "
+        "FROM cleanup_orders c WHERE c.order_id = orders.id "
+        "AND orders.cleanup_at IS NULL; "
+        "END IF; "
+        "END $$",
+        # Safety net for any lingering orders lacking cleanup_at: give them
+        # 24h from created_at.
+        "UPDATE orders SET cleanup_at = created_at + INTERVAL '24 hours' "
+        "WHERE cleanup_at IS NULL",
+        "DROP TABLE IF EXISTS cleanup_orders",
+        # customer_checkout_info: audit link + rename.
+        "ALTER TABLE customer_checkout_info "
+        "ADD COLUMN IF NOT EXISTS order_id UUID",
+        "CREATE INDEX IF NOT EXISTS ix_customer_checkout_info_order_id "
+        "ON customer_checkout_info (order_id)",
+        "DO $$ BEGIN "
+        "IF NOT EXISTS (SELECT 1 FROM information_schema.table_constraints "
+        "WHERE constraint_name='customer_checkout_info_order_id_fkey' "
+        "AND table_name='customer_checkout_info') THEN "
+        "ALTER TABLE customer_checkout_info ADD CONSTRAINT "
+        "customer_checkout_info_order_id_fkey "
+        "FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE SET NULL; "
+        "END IF; "
+        "END $$",
+        "DO $$ BEGIN "
+        "IF EXISTS (SELECT 1 FROM information_schema.columns "
+        "WHERE table_name='customer_checkout_info' AND column_name='phone') THEN "
+        "ALTER TABLE customer_checkout_info RENAME COLUMN phone TO contact_phone; "
+        "END IF; "
+        "END $$",
+        # Enum rebuild: order_status_enum → 4 values.
+        "DO $$ BEGIN "
+        "IF NOT EXISTS (SELECT 1 FROM pg_enum e "
+        "JOIN pg_type t ON t.oid = e.enumtypid "
+        "WHERE t.typname='order_status_enum' "
+        "AND e.enumlabel='awaiting_payment_correction') "
+        "OR EXISTS (SELECT 1 FROM pg_enum e "
+        "JOIN pg_type t ON t.oid = e.enumtypid "
+        "WHERE t.typname='order_status_enum' "
+        "AND e.enumlabel IN ('draft','pending','rejected')) THEN "
+        "CREATE TYPE order_status_enum_new AS ENUM "
+        "('awaiting_admin_review','awaiting_payment_correction',"
+        "'preorder','confirmed'); "
+        "ALTER TABLE orders ALTER COLUMN status DROP DEFAULT; "
+        "ALTER TABLE orders ALTER COLUMN status TYPE order_status_enum_new "
+        "USING status::text::order_status_enum_new; "
+        "ALTER TABLE orders ALTER COLUMN status SET DEFAULT 'awaiting_admin_review'; "
+        "DROP TYPE order_status_enum; "
+        "ALTER TYPE order_status_enum_new RENAME TO order_status_enum; "
+        "END IF; "
+        "END $$",
     ]
     # Each statement runs in its own transaction. `ALTER TYPE ... ADD VALUE`
     # commits before the newly-added enum value becomes usable in subsequent

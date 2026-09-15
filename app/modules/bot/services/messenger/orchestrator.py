@@ -1,6 +1,7 @@
 import re
 import traceback
 import uuid
+from datetime import datetime, timedelta
 from decimal import Decimal
 from difflib import SequenceMatcher
 
@@ -234,6 +235,41 @@ async def process_messaging_event(event: dict, page_id: str):
                     print(f"[S8.M10] Form incomplete missing={missing} psid={sender_psid}", flush=True)
                 else:
                     _txn = _parsed_form.get("transaction_id")
+                    # ── Payment-correction resubmit path ────────────────
+                    # If the customer has an Order sitting in
+                    # awaiting_payment_correction (owner clicked "Wrong
+                    # Payment Data"), UPDATE its payment fields with this
+                    # new submission and flip back to awaiting_admin_review.
+                    _pending_correction = (
+                        db.query(models.Order)
+                        .filter(
+                            models.Order.page_id == page.id,
+                            models.Order.psid == sender_psid,
+                            models.Order.status == OrderStatus.AWAITING_PAYMENT_CORRECTION,
+                        )
+                        .order_by(models.Order.created_at.desc())
+                        .first()
+                    )
+                    if _pending_correction is not None:
+                        _pending_correction.payment_phone = _parsed_form.get("payment_phone")
+                        _pending_correction.transaction_id = _txn
+                        _pending_correction.payment_method = _parsed_form.get("payment_method")
+                        _pending_correction.status = OrderStatus.AWAITING_ADMIN_REVIEW
+                        _pending_correction.updated_at = datetime.utcnow()
+                        db.commit()
+                        db.refresh(_pending_correction)
+                        order_lookup_cache.invalidate_for_psid(page.id, sender_psid)
+                        reply = msg.get(
+                            "payment.updated_confirmation",
+                            order_code=_pending_correction.order_code,
+                        )
+                        print(
+                            f"[PAYMENT-CORR] Order id={_pending_correction.id} psid={sender_psid} "
+                            f"page={page.id} txn={_txn!r} — updated, status→awaiting_admin_review",
+                            flush=True,
+                        )
+                        await send_text_message(sender_psid, reply, page_id, access_token)
+                        return
                     # S8.M1 — idempotency. Same (page, psid, txn) means the
                     # customer resent the form; treat as already-received
                     # instead of racing the DB unique constraint.
@@ -387,12 +423,21 @@ async def process_messaging_event(event: dict, page_id: str):
                                 quantity=_qty,
                             ))
 
-                        # Schedule 24h auto-cleanup for every order row we
-                        # just created (primary + any preorder children).
-                        from app.modules.customers.services import order_cleanup as _cleanup  # noqa: PLC0415
+                        # 24h auto-cleanup timestamp for every Order row we
+                        # just staged (primary + preorder children). Also
+                        # insert-if-absent a customer_checkout_info row —
+                        # first order for this (page, psid) creates it;
+                        # subsequent orders skip. Both persist in the same
+                        # transaction as the Order insert.
+                        _cleanup_at = datetime.utcnow() + timedelta(hours=24)
                         for _order_row in db.new:
                             if isinstance(_order_row, models.Order):
-                                _cleanup.schedule_for(db, _order_row)
+                                _order_row.cleanup_at = _cleanup_at
+                        if primary_order is not None:
+                            from app.modules.customers.repositories import (  # noqa: PLC0415
+                                customer_checkout_info_repo as _cci_repo,
+                            )
+                            _cci_repo.insert_if_absent_from_order(db, primary_order)
 
                         try:
                             db.commit()
