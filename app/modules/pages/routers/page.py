@@ -504,52 +504,6 @@ def delete_order(
     return ok({"deleted_order_id": order_id}, "Order deleted.")
 
 
-@router.post("/orders/{order_id}/convert", response_model=ApiResponse)
-def convert_preorder_order(
-    order_id: uuid.UUID,
-    page: models.Page = Depends(auth.get_current_page),
-    db: Session = Depends(get_db),
-):
-    """Manually promote a preorder Order to awaiting_admin_review. Owner-only
-    override of strict-FIFO. Refuses when product stock is less than the
-    line's quantity. Preorder Orders carry exactly one OrderItem by
-    construction."""
-    order = _get_owned_order(db, order_id, page.id)
-    if order is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Order not found.")
-    if order.status != "preorder":
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Order is not a preorder.")
-    if not order.items:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Order has no line items.")
-    oi = order.items[0]
-    if oi.product_id is None:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Line has no product reference.")
-    locked = page_operator_repo.lock_product_for_update(db, oi.product_id)
-    if locked is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found.")
-    need = int(oi.quantity or 0)
-    available = int(locked.stock or 0)
-    if available < need:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Stock ({available}) is less than preorder quantity ({need}). Refill first.",
-        )
-    locked.stock = available - need
-    order.status = "awaiting_admin_review"
-    db.add(locked)
-    db.add(order)
-    db.commit()
-    return ok(
-        {
-            "order_id": str(order.id),
-            "product_id": str(oi.product_id),
-            "quantity": need,
-            "product_stock_after": int(locked.stock),
-        },
-        "Preorder converted.",
-    )
-
-
 # S8.C6 — /customer-profiles and /cart endpoints removed. Orders are the only
 # customer-facing surface now; the S8.M9-M12 direct-order flow will replace
 # the multi-item cart with a single-form checkout.
