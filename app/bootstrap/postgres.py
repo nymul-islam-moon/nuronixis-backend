@@ -106,6 +106,11 @@ def add_missing_columns(engine: Engine) -> None:
         "ADD COLUMN IF NOT EXISTS cancelled_by order_cancelled_by_enum",
         "ALTER TABLE orders ADD COLUMN IF NOT EXISTS cancel_reason TEXT",
         "ALTER TABLE orders ADD COLUMN IF NOT EXISTS refundable_amount_bdt NUMERIC",
+        # Feature — business profile Terms & Conditions acceptance gate
+        "ALTER TABLE business_profiles "
+        "ADD COLUMN IF NOT EXISTS terms_accepted BOOLEAN NOT NULL DEFAULT false",
+        "ALTER TABLE business_profiles "
+        "ADD COLUMN IF NOT EXISTS terms_accepted_at TIMESTAMP",
         # Feature D — order retention (admin-set per-page delivery days override)
         "ALTER TABLE page_accounts "
         "ADD COLUMN IF NOT EXISTS retention_delivery_days INTEGER",
