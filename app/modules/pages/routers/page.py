@@ -280,14 +280,17 @@ def send_message(
 
 # ==================== ORDERS (S8.C6 — self-describing) ====================
 def _order_address(order: models.Order) -> str:
-    """Compose the structured BD address columns into a display string."""
+    """Compose the structured BD address columns into a display string.
+    Prefers the parent OrderGroup for the address so legacy Order copies
+    can be phased out; falls back to Order columns for legacy rows."""
+    src = order.group if order.group is not None else order
     return orders.compose_address({
-        "district": order.district,
-        "upazila": order.upazila,
-        "union_area": order.union_area,
-        "post_code": order.post_code,
-        "street_address": order.street_address,
-        "landmark": order.landmark,
+        "district": src.district,
+        "upazila": src.upazila,
+        "union_area": src.union_area,
+        "post_code": src.post_code,
+        "street_address": src.street_address,
+        "landmark": src.landmark,
     })
 
 

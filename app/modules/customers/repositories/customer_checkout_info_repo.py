@@ -33,32 +33,42 @@ def get_for_psid(
 
 
 def insert_if_absent_from_order(db: Session, order: models.Order) -> None:
-    """Insert a customer_checkout_info row from `order` iff none exists yet
-    for (page_id, psid). Insert-only — never overwrites an existing row.
-    Caller owns the commit."""
-    if not all([
-        order.customer_name,
-        order.customer_phone,
-        order.payment_phone,
-    ]):
+    """Insert a customer_checkout_info row for the customer that placed
+    `order`. Prefers the parent OrderGroup for the shared identity fields
+    since post-refactor the Order row's copies are throwaway; falls back
+    to Order columns for legacy rows that predate the group backfill.
+    Insert-only. Caller owns the commit."""
+    group = order.group
+    src_name = (group.customer_name if group else None) or order.customer_name
+    src_contact = (group.customer_phone if group else None) or order.customer_phone
+    src_payment = (group.payment_phone if group else None) or order.payment_phone
+    src_page_id = (group.page_id if group else None) or order.page_id
+    src_psid = (group.psid if group else None) or order.psid
+
+    if not all([src_name, src_contact, src_payment]):
         return
 
-    if get_for_psid(db, order.page_id, order.psid) is not None:
+    if get_for_psid(db, src_page_id, src_psid) is not None:
         return
+
+    def _addr(field: str) -> Optional[str]:
+        if group is not None and getattr(group, field, None) is not None:
+            return getattr(group, field)
+        return getattr(order, field, None)
 
     db.add(models.CustomerCheckoutInfo(
-        page_id=order.page_id,
-        psid=order.psid,
+        page_id=src_page_id,
+        psid=src_psid,
         order_id=order.id,
-        customer_name=order.customer_name,
-        contact_phone=order.customer_phone,
-        payment_phone=order.payment_phone,
-        district=order.district,
-        upazila=order.upazila,
-        union_area=order.union_area,
-        post_code=order.post_code,
-        street_address=order.street_address,
-        landmark=order.landmark,
+        customer_name=src_name,
+        contact_phone=src_contact,
+        payment_phone=src_payment,
+        district=_addr("district"),
+        upazila=_addr("upazila"),
+        union_area=_addr("union_area"),
+        post_code=_addr("post_code"),
+        street_address=_addr("street_address"),
+        landmark=_addr("landmark"),
     ))
 
 
