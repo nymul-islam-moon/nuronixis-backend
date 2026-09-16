@@ -208,15 +208,16 @@ async def process_messaging_event(event: dict, page_id: str):
                 _addr_cfg = _bp.address_field_config if _bp else None
                 _required = orders.required_form_fields(_addr_cfg)
 
-                _labels = {
-                    "customer_name": "Name",
-                    "phone": "Contact Phone",
-                    "payment_phone": "Payer Phone",
-                    "payment_method": "Payment Method",
-                    "transaction_id": "Transaction ID",
-                }
-                for _k in ("district", "upazila", "union_area", "post_code", "street_address", "landmark"):
+                _labels = {}
+                for _k in (
+                    "name", "contact_phone", "payment_method",
+                    "payment_phone", "transaction_id",
+                    "district", "upazila", "union_area", "post_code",
+                    "street_address", "landmark",
+                ):
                     _labels[_k] = msg.get(f"form.label.{_k}")
+                _labels["customer_name"] = _labels.pop("name")
+                _labels["phone"] = _labels.pop("contact_phone")
 
                 _template = build_form_body(_addr_cfg)
                 missing = [k for k in _required if not _parsed_form.get(k)]
