@@ -54,12 +54,17 @@ def _business_info_payload(bp: models.BusinessProfile) -> dict:
         "contact_phone": bp.contact_phone,
         "delivery_charge_default": float(bp.delivery_charge_default) if bp.delivery_charge_default is not None else None,
         "delivery_area_overrides": bp.delivery_area_overrides or [],
+        "delivery_weight_tiers": bp.delivery_weight_tiers or [],
         "max_delivery_days": bp.max_delivery_days,
         "return_policy": bp.return_policy,
         "cod_enabled": bp.cod_enabled,
         "accepted_payment_methods": bp.accepted_payment_methods or [],
         "business_types": bp.business_types or [],
         "address_field_config": _addr_fields.normalize_config(bp.address_field_config),
+        "backorder_enabled": bp.backorder_enabled,
+        "backorder_extra_days": bp.backorder_extra_days,
+        "terms_accepted": bp.terms_accepted,
+        "terms_accepted_at": bp.terms_accepted_at,
     }
 
 
