@@ -257,11 +257,14 @@ class BusinessInfoUpdate(BaseModel):
     contact_phone: Optional[str] = None
     delivery_charge_default: Optional[float] = None
     delivery_area_overrides: Optional[list] = None
+    delivery_weight_tiers: Optional[list] = None
     max_delivery_days: Optional[int] = None
     return_policy: Optional[str] = None
     cod_enabled: Optional[bool] = None
     accepted_payment_methods: Optional[list] = None
     business_types: Optional[list] = None
+    backorder_enabled: Optional[bool] = None
+    backorder_extra_days: Optional[int] = None
     # [{"key": <address_key>, "enabled": bool, "required": bool}, ...]
     address_field_config: Optional[list] = None
     # Terms & Conditions acceptance. Must be True for save to succeed on a
