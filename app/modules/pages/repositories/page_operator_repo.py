@@ -30,12 +30,37 @@ def list_orders_for_page(
     return q.order_by(models.Order.created_at.desc()).all()
 
 
+def list_groups_for_page(
+    db: Session, page_id: uuid.UUID, section_status: Optional[str] = None,
+) -> list[models.OrderGroup]:
+    """List OrderGroups for the page, optionally filtered to groups that
+    contain at least one section in the given status. Groups are ordered
+    newest-first. Callers should read `.sections` for the underlying rows.
+    """
+    q = db.query(models.OrderGroup).filter(models.OrderGroup.page_id == page_id)
+    if section_status:
+        q = q.join(models.Order, models.Order.group_id == models.OrderGroup.id).filter(
+            models.Order.status == section_status
+        ).distinct()
+    return q.order_by(models.OrderGroup.created_at.desc()).all()
+
+
 def find_owned_order(
     db: Session, order_id: uuid.UUID, page_id: uuid.UUID,
 ) -> Optional[models.Order]:
     return (
         db.query(models.Order)
         .filter(models.Order.id == order_id, models.Order.page_id == page_id)
+        .first()
+    )
+
+
+def find_owned_group(
+    db: Session, group_id: uuid.UUID, page_id: uuid.UUID,
+) -> Optional[models.OrderGroup]:
+    return (
+        db.query(models.OrderGroup)
+        .filter(models.OrderGroup.id == group_id, models.OrderGroup.page_id == page_id)
         .first()
     )
 
