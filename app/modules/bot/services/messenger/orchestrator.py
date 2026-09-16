@@ -839,7 +839,6 @@ async def process_messaging_event(event: dict, page_id: str):
                             "qty": _wq_qty,
                             "post_link": _wq_found.post_link,
                             "category": _wq_found.category,
-                            "weight_grams": _wq_found.weight_grams,
                         })
                     _wq_did_something = True
 

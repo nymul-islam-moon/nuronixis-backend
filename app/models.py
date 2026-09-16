@@ -93,17 +93,6 @@ class BusinessProfile(Base):
     # Optional area-specific overrides: [{"area": "Dhaka", "charge": 60}, ...]
     delivery_area_overrides = Column(JSONB, default=list)
     max_delivery_days = Column(Integer, nullable=True)
-    # Weight-based delivery-charge tiers. Shape:
-    #   [{"max_kg": 1, "charge": 60},
-    #    {"max_kg": 3, "charge": 100},
-    #    {"max_kg": null, "charge": 250}]   -- null max = "above top tier"
-    # Ranges are half-open with EXCLUSIVE upper bound:
-    #   first tier   → 0 ≤ w < max_kg
-    #   middle tier  → prev.max_kg ≤ w < max_kg
-    #   null tier    → w ≥ prev.max_kg     (catch-all top)
-    # Empty array → feature off, use delivery_charge_default + area override.
-    # When configured, final charge = area_charge + weight_charge (additive).
-    delivery_weight_tiers = Column(JSONB, default=list)
     return_policy = Column(Text, nullable=True)
     # Cash-on-delivery toggle. When true, customers asking for COD are quoted
     # the delivery charge (area-resolved) as the advance amount to send via
@@ -458,10 +447,6 @@ class Product(Base):
                name="product_availability_state_enum"),
         default="in_stock", nullable=False, server_default="in_stock", index=True,
     )
-
-    # Per-unit shipping weight in grams. Optional — products without weight
-    # contribute zero to the weight-based delivery charge calculation.
-    weight_grams = Column(Integer, nullable=True)
 
     # Review workflow — replaces the product_uploads staging table
     # pending: just uploaded, awaiting page-owner review submission

@@ -7,34 +7,6 @@ from app.modules.pages.services.business_types import BUSINESS_TYPES
 from app.modules.pages.services import address_fields
 
 
-def _validate_weight_tiers(tiers: list) -> list:
-    """Enforce shape: list of {max_kg, charge}. Sort ascending with null last.
-    Empty list allowed (feature disabled). Raises HTTPException on bad shape."""
-    if not isinstance(tiers, list):
-        raise HTTPException(status_code=400, detail="delivery_weight_tiers must be a list")
-    cleaned = []
-    for row in tiers:
-        if not isinstance(row, dict) or "charge" not in row:
-            raise HTTPException(status_code=400, detail="each tier needs 'charge'")
-        max_kg = row.get("max_kg")
-        if max_kg is not None:
-            try:
-                max_kg = float(max_kg)
-            except (TypeError, ValueError):
-                raise HTTPException(status_code=400, detail="max_kg must be number or null")
-            if max_kg <= 0:
-                raise HTTPException(status_code=400, detail="max_kg must be > 0")
-        try:
-            charge = float(row["charge"])
-        except (TypeError, ValueError):
-            raise HTTPException(status_code=400, detail="charge must be number")
-        if charge < 0:
-            raise HTTPException(status_code=400, detail="charge must be >= 0")
-        cleaned.append({"max_kg": max_kg, "charge": charge})
-    cleaned.sort(key=lambda t: (t["max_kg"] is None, t["max_kg"] or 0))
-    return cleaned
-
-
 def _is_profile_complete(profile: models.BusinessProfile) -> bool:
     return all([
         profile.business_address,
@@ -70,7 +42,6 @@ def _profile_dict(profile: models.BusinessProfile) -> dict:
         "delivery_charge_default": float(profile.delivery_charge_default) if profile.delivery_charge_default else None,
         "delivery_area_overrides": profile.delivery_area_overrides or [],
         "max_delivery_days": profile.max_delivery_days,
-        "delivery_weight_tiers": profile.delivery_weight_tiers or [],
         "backorder_enabled": profile.backorder_enabled or False,
         "backorder_extra_days": profile.backorder_extra_days if profile.backorder_extra_days is not None else 7,
         "return_policy": profile.return_policy,
@@ -115,8 +86,6 @@ def update_business_profile(db: Session, page: models.Page, data) -> dict:
         profile.accepted_payment_methods = data.accepted_payment_methods
     if data.delivery_area_overrides is not None:
         profile.delivery_area_overrides = data.delivery_area_overrides
-    if data.delivery_weight_tiers is not None:
-        profile.delivery_weight_tiers = _validate_weight_tiers(data.delivery_weight_tiers)
     if data.backorder_enabled is not None:
         profile.backorder_enabled = bool(data.backorder_enabled)
     if data.backorder_extra_days is not None:
