@@ -82,44 +82,172 @@ def reserve_or_split(
     return 0, qty
 
 
-def promote_preorders(db: Session, product_id) -> int:
-    """Strict-FIFO promote of preorder lines after a stock refill.
+def _section_items_subtotal(db: Session, section_id) -> Decimal:
+    rows = db.query(models.OrderItem.price, models.OrderItem.quantity).filter(
+        models.OrderItem.order_id == section_id,
+    ).all()
+    total = Decimal("0")
+    for price, qty in rows:
+        total += Decimal(str(price or 0)) * int(qty or 0)
+    return total
 
-    Walks the queue oldest→newest. If the head line fits into current stock,
-    reserve it (decrement + flip to 'normal') and continue to the next head.
-    The FIRST line that doesn't fit STOPS the loop — never reach past a
-    non-fitting head to serve a smaller line behind it. Owner uses the manual
-    Convert button in the Preorders page to break FIFO on purpose.
-    Returns the count of promoted lines. Commits before returning.
+
+def _recompute_group_totals(db: Session, group: "models.OrderGroup") -> None:
+    """Recompute section + group totals after items move between sections.
+    Delivery lives on Normal when it exists; else on Preorder. Group's
+    stored delivery_charge is the source of truth for the amount."""
+    db.flush()
+    normal = db.query(models.Order).filter(
+        models.Order.group_id == group.id,
+        models.Order.section == "normal",
+    ).first()
+    preorder = db.query(models.Order).filter(
+        models.Order.group_id == group.id,
+        models.Order.section == "preorder",
+    ).first()
+
+    group_delivery = Decimal(str(group.delivery_charge or 0))
+    subtotal_total = Decimal("0")
+
+    if normal is not None:
+        n_subtotal = _section_items_subtotal(db, normal.id)
+        normal.delivery_charge = group_delivery
+        normal.total_price = n_subtotal + group_delivery
+        db.add(normal)
+        subtotal_total += n_subtotal
+
+    if preorder is not None:
+        p_subtotal = _section_items_subtotal(db, preorder.id)
+        p_delivery = Decimal("0") if normal is not None else group_delivery
+        preorder.delivery_charge = p_delivery
+        preorder.total_price = p_subtotal + p_delivery
+        db.add(preorder)
+        subtotal_total += p_subtotal
+
+    group.subtotal = subtotal_total
+    group.total_price = subtotal_total + group_delivery
+    db.add(group)
+
+
+def _merge_item_into_normal(
+    db: Session, normal_section: "models.Order", preorder_item: "models.OrderItem",
+) -> None:
+    """Move `preorder_item` into `normal_section`. If Normal already has
+    an OrderItem for the same product_id, increment its quantity and
+    delete the source item; otherwise reparent the source item's
+    order_id."""
+    if preorder_item.product_id is not None:
+        existing = db.query(models.OrderItem).filter(
+            models.OrderItem.order_id == normal_section.id,
+            models.OrderItem.product_id == preorder_item.product_id,
+        ).first()
+        if existing is not None:
+            existing.quantity = int(existing.quantity or 0) + int(preorder_item.quantity or 0)
+            db.add(existing)
+            db.delete(preorder_item)
+            return
+    preorder_item.order_id = normal_section.id
+    db.add(preorder_item)
+
+
+def _delete_section_if_empty(db: Session, section: "models.Order") -> None:
+    db.flush()
+    remaining = db.query(models.OrderItem).filter(
+        models.OrderItem.order_id == section.id,
+    ).count()
+    if remaining == 0:
+        db.delete(section)
+
+
+def promote_preorders(db: Session, product_id) -> int:
+    """FIFO promote of preorder lines after a stock refill.
+
+    Walks preorder items for `product_id` oldest-first (group age, then
+    item id). For each line that fits into current stock, picks one of
+    three branches based on the parent group's state:
+
+    1. Group has a Normal section that's still awaiting review (either
+       awaiting_admin_review or awaiting_payment_correction) — merge
+       the preorder line into the Normal section, reserve stock,
+       recompute totals, delete the Preorder section if it ended up
+       empty. The customer's order becomes fulfillable in one go.
+    2. Group has NO Normal section AND group.normal_confirmed_at is
+       null (100% preorder cart, no Normal ever) — create a fresh
+       Normal section (status awaiting_admin_review) under the same
+       group, move the line in, reserve stock, recompute totals.
+    3. Group has NO Normal section AND normal_confirmed_at is set (a
+       Normal was previously approved on this group) — legacy path.
+       Flip the Preorder section's status from `preorder` to
+       `awaiting_admin_review` so the owner can approve it as a
+       standalone section, and reserve stock. The section stays a
+       Preorder section by fulfillment type; only its workflow status
+       moves.
+
+    The FIRST line that doesn't fit STOPS the loop — no reach-past
+    behavior; owner uses the manual Convert button to break FIFO.
+
+    Returns count of promoted lines. Commits before returning.
     """
     if product_id is None:
         return 0
     locked = inventory_repo.get_product_for_update(db, product_id)
     if not locked:
         return 0
+
     rows = (
-        db.query(models.Order, models.OrderItem)
+        db.query(models.Order, models.OrderItem, models.OrderGroup)
         .join(models.OrderItem, models.OrderItem.order_id == models.Order.id)
+        .join(models.OrderGroup, models.OrderGroup.id == models.Order.group_id)
         .filter(
+            models.Order.section == "preorder",
             models.Order.status == "preorder",
             models.OrderItem.product_id == product_id,
         )
-        .order_by(models.Order.created_at.asc(), models.OrderItem.id.asc())
+        .order_by(models.OrderGroup.created_at.asc(), models.OrderItem.id.asc())
         .all()
     )
+
     promoted = 0
-    for order, item in rows:
+    for preorder_section, item, group in rows:
         need = int(item.quantity or 0)
         if need <= 0:
             continue
         available = int(locked.stock or 0)
         if available < need:
             break
+
+        normal_section = db.query(models.Order).filter(
+            models.Order.group_id == group.id,
+            models.Order.section == "normal",
+        ).first()
+
+        merge_target = None
+        if normal_section is not None and normal_section.status in (
+            "awaiting_admin_review", "awaiting_payment_correction",
+        ):
+            merge_target = normal_section
+        elif normal_section is None and group.normal_confirmed_at is None:
+            merge_target = models.Order(
+                page_id=group.page_id,
+                group_id=group.id,
+                section="normal",
+                total_price=Decimal("0"),
+                delivery_charge=Decimal("0"),
+                status="awaiting_admin_review",
+            )
+            db.add(merge_target)
+            db.flush()
+
         locked.stock = available - need
-        order.status = "awaiting_admin_review"
-        db.add(locked)
-        db.add(order)
+        if merge_target is not None:
+            _merge_item_into_normal(db, merge_target, item)
+            _delete_section_if_empty(db, preorder_section)
+            _recompute_group_totals(db, group)
+        else:
+            preorder_section.status = "awaiting_admin_review"
+            db.add(preorder_section)
         promoted += 1
+
     db.commit()
     return promoted
 
