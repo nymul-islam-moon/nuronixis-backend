@@ -611,6 +611,15 @@ class OrderGroup(Base):
     # 24h TTL from creation. The hourly cleanup loop deletes groups past
     # cleanup_at; sections cascade via FK.
     cleanup_at = Column(DateTime, nullable=True, index=True)
+    # Timestamp of when this group's Normal section was approved. Set by
+    # the approve endpoint before the section row is deleted. Used by
+    # the preorder auto-promotion job to distinguish "Normal was
+    # approved earlier" (leave preorder as its own section, just flip
+    # status to awaiting_admin_review when stock arrives) from "Normal
+    # never existed" (100% preorder cart — create a fresh Normal
+    # section under the group and merge qualifying preorder lines into
+    # it). Null until the first Normal approval.
+    normal_confirmed_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 

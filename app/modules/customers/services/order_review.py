@@ -53,15 +53,23 @@ def _get_scoped(db: Session, order_id: uuid.UUID, page_id: uuid.UUID) -> Optiona
 def approve_for_page(db: Session, order_id: uuid.UUID, page_id: uuid.UUID) -> Optional[models.Order]:
     """Approve a single section (normal or preorder). Sibling sections
     on the same group are unaffected. The `sold` count is bumped per
-    line here — the moment approval realises the sale."""
+    line here — the moment approval realises the sale.
+
+    If the approved section is the group's Normal one, stamp
+    group.normal_confirmed_at so the preorder auto-promotion job knows
+    a Normal has already been approved on this group and switches to
+    the legacy status-flip flow for any leftover preorder lines."""
     order = _get_scoped(db, order_id, page_id)
     if order is None or order.status != OrderStatus.AWAITING_ADMIN_REVIEW:
         return None
+    now = datetime.utcnow()
     order.status = OrderStatus.CONFIRMED
-    order.reviewed_at = datetime.utcnow()
+    order.reviewed_at = now
     for item in order.items:
         if item.product_id is not None:
             product_repo.increment_sold_count(db, item.product_id, item.quantity)
+    if order.section == "normal" and order.group is not None:
+        order.group.normal_confirmed_at = now
     psid = order.group.psid
     db.commit()
     db.refresh(order)
