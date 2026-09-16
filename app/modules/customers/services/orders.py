@@ -1,21 +1,12 @@
-"""S8.C6 — order-checkout helpers used by messenger.py. Cart / CartItem paths
-removed; orders now key on (page_id, psid) directly. resolve_cart_item is gone
-because Cart is gone — the S8.M9-M12 direct-order flow replaces multi-item
-carts with single-form checkout.
+"""Order-checkout helpers used by the messenger orchestrator.
 
-Entry points still used by messenger:
-    try_parse_order_form(text) -> dict         # extract Name/Phone/Address/Transaction ID lines
-    determine_delivery_zone(biz_addr, cust_addr) -> "inside" | "outside"
-    get_order_by_status(db, page_id, psid, statuses) -> Order | None
+Entry points:
+    try_parse_order_form(text) -> dict           # extract form lines
+    determine_delivery_zone(biz_addr, cust_addr) # "inside" | "outside"
 """
 from __future__ import annotations
 
 import re
-import uuid
-from typing import Iterable, Optional
-from sqlalchemy.orm import Session
-from app import models
-from app.modules.customers.repositories import orders_repo
 from app.modules.pages.services import address_fields
 
 
@@ -165,15 +156,3 @@ def determine_delivery_zone(business_address: str | None, customer_address: str 
     return "outside"
 
 
-def get_order_by_status(
-    db: Session, page_id: uuid.UUID, psid: str, statuses: Iterable[str]
-) -> Optional[models.Order]:
-    return orders_repo.get_order_by_status(db, page_id, psid, statuses)
-
-
-def find_by_txn(
-    db: Session, page_id: uuid.UUID, psid: str, transaction_id: str
-) -> Optional[models.Order]:
-    """S8.M1 — cross-module callers (messenger) use this to short-circuit
-    duplicate form submissions before hitting the unique constraint."""
-    return orders_repo.find_by_txn(db, page_id, psid, transaction_id)

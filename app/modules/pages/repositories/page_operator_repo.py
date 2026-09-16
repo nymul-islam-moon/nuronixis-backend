@@ -21,15 +21,6 @@ from app import models
 
 # ─── Orders (S8.C6 — self-describing, no CustomerProfile join) ─────────────
 
-def list_orders_for_page(
-    db: Session, page_id: uuid.UUID, status: Optional[str] = None,
-) -> list[models.Order]:
-    q = db.query(models.Order).filter(models.Order.page_id == page_id)
-    if status:
-        q = q.filter(models.Order.status == status)
-    return q.order_by(models.Order.created_at.desc()).all()
-
-
 def list_groups_for_page(
     db: Session, page_id: uuid.UUID, section_status: Optional[str] = None,
 ) -> list[models.OrderGroup]:
@@ -43,16 +34,6 @@ def list_groups_for_page(
             models.Order.status == section_status
         ).distinct()
     return q.order_by(models.OrderGroup.created_at.desc()).all()
-
-
-def find_owned_order(
-    db: Session, order_id: uuid.UUID, page_id: uuid.UUID,
-) -> Optional[models.Order]:
-    return (
-        db.query(models.Order)
-        .filter(models.Order.id == order_id, models.Order.page_id == page_id)
-        .first()
-    )
 
 
 def find_owned_group(

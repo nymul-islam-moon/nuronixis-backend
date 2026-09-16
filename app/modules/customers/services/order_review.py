@@ -51,41 +51,52 @@ def _get_scoped(db: Session, order_id: uuid.UUID, page_id: uuid.UUID) -> Optiona
 
 
 def approve_for_page(db: Session, order_id: uuid.UUID, page_id: uuid.UUID) -> Optional[models.Order]:
+    """Approve a single section (normal or preorder). Sibling sections
+    on the same group are unaffected. The `sold` count is bumped per
+    line here — the moment approval realises the sale."""
     order = _get_scoped(db, order_id, page_id)
     if order is None or order.status != OrderStatus.AWAITING_ADMIN_REVIEW:
         return None
     order.status = OrderStatus.CONFIRMED
     order.reviewed_at = datetime.utcnow()
-    # This is the moment "sold" is realized — bump each item's product
-    # sold_count so top-selling reflects reality. customer_checkout_info
-    # is written at order submission (insert-if-absent), not here.
     for item in order.items:
         if item.product_id is not None:
             product_repo.increment_sold_count(db, item.product_id, item.quantity)
+    psid = order.group.psid
     db.commit()
     db.refresh(order)
-    order_lookup_cache.invalidate_for_psid(page_id, order.psid)
+    order_lookup_cache.invalidate_for_psid(page_id, psid)
     top_selling_cache.invalidate(page_id)
     return order
 
 
 def delete_order(db: Session, order_id: uuid.UUID, page_id: uuid.UUID) -> bool:
-    """Owner-initiated full delete: order + order_items + matching
-    customer_checkout_info row (only if that row was created by this order
-    — a returning customer's prior row has a different order_id and stays).
-    Also releases any stock this order held."""
+    """Owner-initiated full delete of a section. Releases stock held by
+    that section's items (preorder items hold no stock). If this was the
+    only section under the group, the group is deleted too — cascading
+    to any customer_checkout_info row created by this checkout."""
     order = _get_scoped(db, order_id, page_id)
     if order is None:
         return False
-    # Release stock reservations for lines that held stock (preorder lines
-    # never held any). release_reserved is a no-op for null product_id.
     if order.status != OrderStatus.PREORDER:
         for item in order.items:
             if item.product_id is not None:
                 inventory.release_reserved(db, item.product_id, item.quantity)
-    customer_checkout_info_repo.delete_by_order_id(db, order.id)
-    psid = order.psid
-    db.delete(order)  # cascades to order_items
+    group = order.group
+    psid = group.psid
+    db.delete(order)
+    db.flush()
+    # If the group has no sections left, remove the group entirely (and
+    # its customer_checkout_info row via the ON DELETE CASCADE on the
+    # order_id FK will have been handled below).
+    remaining = (
+        db.query(models.Order)
+        .filter(models.Order.group_id == group.id)
+        .count()
+    )
+    if remaining == 0:
+        customer_checkout_info_repo.delete_by_order_id(db, order.id)
+        db.delete(group)
     db.commit()
     order_lookup_cache.invalidate_for_psid(page_id, psid)
     return True
@@ -94,16 +105,14 @@ def delete_order(db: Session, order_id: uuid.UUID, page_id: uuid.UUID) -> bool:
 def mark_payment_correction_needed(
     db: Session, order_id: uuid.UUID, page_id: uuid.UUID,
 ) -> Optional[models.Order]:
-    """Owner clicked "Wrong Payment Data" on a section row. Since payment
-    is shared across every section in the group, this clears payment on
-    the parent OrderGroup and flips every section (normal + preorder)
-    to awaiting_payment_correction together.
+    """Owner clicked "Wrong Payment Data" on a section row. Payment is
+    shared across sections, so this clears payment on the parent
+    OrderGroup and flips every section (normal + preorder) to
+    awaiting_payment_correction together.
 
-    Returns the section the owner clicked on (for the router's message
-    template compatibility) or None if not found or not correctable.
-
-    Raises MetaWindowClosed if the customer's last inbound message is
-    older than 24h — Meta would reject the outbound anyway."""
+    Returns the section the owner clicked on for the router's message
+    template. Raises MetaWindowClosed if the customer's last inbound
+    message is older than 24h."""
     order = _get_scoped(db, order_id, page_id)
     if order is None:
         return None
@@ -112,12 +121,12 @@ def mark_payment_correction_needed(
         OrderStatus.AWAITING_PAYMENT_CORRECTION,
     ):
         return None
-    # Meta 24h window check — look up the customer's conversation session.
+    group = order.group
     session = (
         db.query(models.ConversationSession)
         .filter(
             models.ConversationSession.page_id == page_id,
-            models.ConversationSession.psid == order.psid,
+            models.ConversationSession.psid == group.psid,
         )
         .first()
     )
@@ -127,31 +136,18 @@ def mark_payment_correction_needed(
         raise MetaWindowClosed()
 
     now = datetime.utcnow()
-    group = order.group
-    if group is not None:
-        group.payment_phone = None
-        group.transaction_id = None
-        group.payment_method = None
-        group.updated_at = now
-        for sec in group.sections:
-            if sec.status in (
-                OrderStatus.AWAITING_ADMIN_REVIEW,
-                OrderStatus.AWAITING_PAYMENT_CORRECTION,
-            ):
-                sec.status = OrderStatus.AWAITING_PAYMENT_CORRECTION
-                # Dual-write compat until Order columns are dropped.
-                sec.payment_phone = None
-                sec.transaction_id = None
-                sec.payment_method = None
-                sec.updated_at = now
-    else:
-        # Legacy row with no group yet (shouldn't happen post-backfill).
-        order.status = OrderStatus.AWAITING_PAYMENT_CORRECTION
-        order.payment_phone = None
-        order.transaction_id = None
-        order.payment_method = None
-        order.updated_at = now
+    group.payment_phone = None
+    group.transaction_id = None
+    group.payment_method = None
+    group.updated_at = now
+    for sec in group.sections:
+        if sec.status in (
+            OrderStatus.AWAITING_ADMIN_REVIEW,
+            OrderStatus.AWAITING_PAYMENT_CORRECTION,
+        ):
+            sec.status = OrderStatus.AWAITING_PAYMENT_CORRECTION
+            sec.updated_at = now
     db.commit()
     db.refresh(order)
-    order_lookup_cache.invalidate_for_psid(page_id, order.psid)
+    order_lookup_cache.invalidate_for_psid(page_id, group.psid)
     return order

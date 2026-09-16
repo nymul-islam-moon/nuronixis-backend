@@ -173,7 +173,7 @@ def _format_order_status_reply(order) -> str:
         items_text = ""
     return msg.get(
         "order.status_summary",
-        order_code=order.order_code,
+        order_code=order.group.order_code,
         items_text=items_text,
         status=status_bn,
         reject_line=reject_line,
