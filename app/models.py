@@ -566,22 +566,109 @@ class UnrecognizedQuery(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
-class Order(Base):
-    """A single order captured from a Facebook Messenger customer.
+class OrderGroup(Base):
+    """Parent of a single customer's checkout event. Owns the identity fields
+    (customer / address / payment / totals / order_code) that are shared by
+    every fulfillment section beneath it. A group has at most two Order
+    sections underneath: `normal` (in-stock items) and `preorder` (backordered
+    items). The 11-digit order_code exposed to the customer belongs to the
+    group, not to any single section — so when a customer quotes their code
+    we always land on the whole purchase and can then show the two sections.
 
-    S8.C6: fully self-describing. Customer name / phone / address + Meta PSID
-    are snapshotted onto the row at creation time; there is no CustomerProfile
-    lookup and no Cart. status: draft → pending → confirmed / rejected / cancelled.
-    Line items live in OrderItem rows."""
+    Introduced by the order-groups refactor. During the transition the
+    parallel columns on `orders` remain populated as a compat shim; they are
+    dropped in a later step once every read path has migrated to the group.
+    """
+    __tablename__ = "order_groups"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    page_id = Column(UUID(as_uuid=True), ForeignKey("pages.id", ondelete="CASCADE"),
+                     index=True, nullable=False)
+    # 11-digit Luhn code — this is THE customer-facing identifier.
+    order_code = Column(String(11), unique=True, index=True, nullable=True)
+    psid = Column(Text, index=True, nullable=False)
+    # Shared identity — snapshot from the checkout form.
+    customer_name = Column(Text, nullable=True)
+    customer_phone = Column(Text, nullable=True)
+    district = Column(Text, nullable=True)
+    upazila = Column(Text, nullable=True)
+    union_area = Column(Text, nullable=True)
+    post_code = Column(String(4), nullable=True)
+    street_address = Column(Text, nullable=True)
+    landmark = Column(Text, nullable=True)
+    # Roll-ups across all sections. Kept as columns (not derived) so read
+    # paths can filter/sort on totals without a join+aggregate.
+    subtotal = Column(Numeric, nullable=True)
+    delivery_zone = Column(Text, nullable=True)              # "inside" | "outside"
+    delivery_charge = Column(Numeric, nullable=True)
+    total_price = Column(Numeric, nullable=True)
+    # Payment snapshot. Group-level because a single payment covers the
+    # whole checkout — clearing this (Wrong Payment) reverts every section
+    # to awaiting_payment_correction together.
+    transaction_id = Column(Text, nullable=True)
+    payment_phone = Column(Text, nullable=True)
+    payment_method = Column(Text, nullable=True)
+    # 24h TTL from creation. The hourly cleanup loop deletes groups past
+    # cleanup_at; sections cascade via FK.
+    cleanup_at = Column(DateTime, nullable=True, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    sections = relationship(
+        "Order",
+        back_populates="group",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+    # One group per checkout event: (page_id, psid, transaction_id) is the
+    # natural key. Idempotency for the S8.M1 race moves here from `orders`.
+    __table_args__ = (
+        UniqueConstraint(
+            "page_id", "psid", "transaction_id",
+            name="uq_order_groups_page_psid_txn",
+        ),
+    )
+
+
+class Order(Base):
+    """A single fulfillment section within an OrderGroup.
+
+    Post-refactor: an Order is a `normal` or `preorder` section of a parent
+    OrderGroup — customer/address/payment/totals live on the group. The row
+    carries only what varies per section (status, admin note, review
+    timestamp) plus the group_id link. Line items live in OrderItem rows
+    and point at the section.
+
+    Transition state: during the dual-write phase, the group_id / section
+    columns are added alongside the legacy customer/payment/etc columns.
+    Once every path has migrated, the legacy columns are dropped.
+    """
     __tablename__ = "orders"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
     page_id = Column(UUID(as_uuid=True), ForeignKey("pages.id", ondelete="CASCADE"),
                      index=True, nullable=False)
+    # Parent OrderGroup — the identity of the customer's checkout event.
+    # Nullable during the dual-write transition; becomes NOT NULL in the
+    # cleanup step once every write path populates it.
+    group_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("order_groups.id", ondelete="CASCADE"),
+        nullable=True, index=True,
+    )
+    # Which section of the parent group this row represents. Enforced
+    # unique per group in the cleanup step; nullable during transition.
+    section = Column(
+        SAEnum("normal", "preorder", name="order_section_enum"),
+        nullable=True,
+    )
     # Customer-facing 11-digit self-validating code (Luhn checksum). Used
     # instead of the UUID for status lookups over Messenger — see
     # app/shared/order_code.py. UNIQUE so `is_valid_format()` + DB lookup
     # resolves a customer's message unambiguously.
+    # Deprecated on Order — belongs to OrderGroup now. Kept as a compat
+    # shim during dual-write; dropped in the cleanup step.
     order_code = Column(String(11), unique=True, index=True, nullable=True)
     psid = Column(Text, index=True, nullable=False)          # Meta PSID — how we message the customer back
     customer_name = Column(Text, nullable=True)
@@ -639,6 +726,7 @@ class Order(Base):
         cascade="all, delete-orphan",
         passive_deletes=True,
     )
+    group = relationship("OrderGroup", back_populates="sections")
 
     # S8.M1 — idempotent order creation. Two identical form replies from
     # the same customer with the same transaction id must resolve to one

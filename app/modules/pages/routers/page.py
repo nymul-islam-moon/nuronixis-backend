@@ -280,18 +280,26 @@ def send_message(
 
 # ==================== ORDERS (S8.C6 — self-describing) ====================
 def _order_address(order: models.Order) -> str:
-    """Compose the structured BD address columns into a display string."""
+    """Compose the structured BD address columns into a display string.
+    Prefers the parent OrderGroup for the address so legacy Order copies
+    can be phased out; falls back to Order columns for legacy rows."""
+    src = order.group if order.group is not None else order
     return orders.compose_address({
-        "district": order.district,
-        "upazila": order.upazila,
-        "union_area": order.union_area,
-        "post_code": order.post_code,
-        "street_address": order.street_address,
-        "landmark": order.landmark,
+        "district": src.district,
+        "upazila": src.upazila,
+        "union_area": src.union_area,
+        "post_code": src.post_code,
+        "street_address": src.street_address,
+        "landmark": src.landmark,
     })
 
 
 def _serialize_order(order: models.Order) -> dict:
+    """Serialize a single section (Order row). The group_* keys let the
+    UI group sections into their parent OrderGroup without a second call.
+    Legacy top-level fields (customer_name / address / payment) remain
+    populated during the dual-write phase; they are dropped in the
+    cleanup step."""
     items = [
         {"product_name": oi.product_name, "price": oi.price, "quantity": oi.quantity}
         for oi in order.items
@@ -299,6 +307,8 @@ def _serialize_order(order: models.Order) -> dict:
     return {
         "id": order.id,
         "order_code": order.order_code,
+        "group_id": order.group_id,
+        "section": order.section,
         "page_id": order.page_id,
         "psid": order.psid,
         "customer_name": order.customer_name,
@@ -322,6 +332,38 @@ def _serialize_order(order: models.Order) -> dict:
     }
 
 
+def _serialize_group(group: models.OrderGroup) -> dict:
+    """Serialize an OrderGroup with its sections nested underneath. This
+    is the shape the new grouped order table consumes; each section
+    carries its own status + items so the UI can render one collapsible
+    row per group."""
+    return {
+        "id": group.id,
+        "order_code": group.order_code,
+        "page_id": group.page_id,
+        "psid": group.psid,
+        "customer_name": group.customer_name,
+        "customer_phone": group.customer_phone,
+        "district": group.district,
+        "upazila": group.upazila,
+        "union_area": group.union_area,
+        "post_code": group.post_code,
+        "street_address": group.street_address,
+        "landmark": group.landmark,
+        "subtotal": group.subtotal,
+        "delivery_zone": group.delivery_zone,
+        "delivery_charge": group.delivery_charge,
+        "total_price": group.total_price,
+        "transaction_id": group.transaction_id,
+        "payment_phone": group.payment_phone,
+        "payment_method": group.payment_method,
+        "cleanup_at": group.cleanup_at,
+        "created_at": group.created_at,
+        "updated_at": group.updated_at,
+        "sections": [_serialize_order(s) for s in group.sections],
+    }
+
+
 def _get_owned_order(db: Session, order_id: uuid.UUID, page_id):
     return page_operator_repo.find_owned_order(db, order_id, page_id)
 
@@ -332,10 +374,19 @@ def list_orders(
     page: models.Page = Depends(auth.get_current_page),
     db: Session = Depends(get_db),
 ):
+    """List page orders. Response carries two shapes side-by-side during
+    the frontend migration:
+
+      * `orders`  — legacy flat list, one entry per Order section. The
+                    section is enriched with `group_id` and `section` so
+                    older UIs can group manually.
+      * `groups`  — new nested shape, one entry per OrderGroup with its
+                    sections underneath. This is what the redesigned
+                    order table should read.
+    """
     orders = page_operator_repo.list_orders_for_page(db, page.id, status=status_filter)
     # For preorders the UI needs current product stock + can_convert on each
-    # row so the Convert button can be gated without a second call. Preorder
-    # Orders carry exactly one line item by construction.
+    # row so the Convert button can be gated without a second call.
     stock_by_pid: dict = {}
     if status_filter == OrderStatus.PREORDER:
         pids = {oi.product_id for o in orders for oi in o.items if oi.product_id}
@@ -354,11 +405,17 @@ def list_orders(
     for o in orders:
         row = _serialize_order(o)
         if status_filter == OrderStatus.PREORDER and o.items:
-            line = o.items[0]
-            stock = stock_by_pid.get(line.product_id, 0)
-            qty = int(line.quantity or 0)
-            row["product_stock"] = stock
-            row["can_convert"] = bool(line.product_id and stock >= qty)
+            for line in o.items:
+                stock = stock_by_pid.get(line.product_id, 0)
+                qty = int(line.quantity or 0)
+                # Aggregate: `can_convert` iff every line has enough stock.
+                row.setdefault("product_stocks", []).append(
+                    {"product_id": str(line.product_id) if line.product_id else None,
+                     "stock": stock}
+                )
+                row["can_convert"] = row.get("can_convert", True) and bool(
+                    line.product_id and stock >= qty
+                )
         if o.status in (
             OrderStatus.AWAITING_ADMIN_REVIEW,
             OrderStatus.AWAITING_PAYMENT_CORRECTION,
@@ -368,7 +425,31 @@ def list_orders(
                 db, o.psid, o.page_id,
             )
         payload_orders.append(row)
-    return ok({"count": len(payload_orders), "orders": payload_orders}, "Orders retrieved.")
+
+    groups = page_operator_repo.list_groups_for_page(
+        db, page.id, section_status=status_filter,
+    )
+    payload_groups = []
+    for g in groups:
+        row = _serialize_group(g)
+        for sec_row, sec in zip(row["sections"], g.sections):
+            if sec.status in (
+                OrderStatus.AWAITING_ADMIN_REVIEW,
+                OrderStatus.AWAITING_PAYMENT_CORRECTION,
+            ):
+                sec_row["messaging_window_remaining_seconds"] = (
+                    bot_intent.meta_window_remaining_seconds(db, g.psid, g.page_id)
+                )
+        payload_groups.append(row)
+
+    return ok(
+        {
+            "count": len(payload_orders),
+            "orders": payload_orders,
+            "groups": payload_groups,
+        },
+        "Orders retrieved.",
+    )
 
 
 # ==================== S8.M11 PAGE-OWNER APPROVAL ====================

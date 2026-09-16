@@ -18,15 +18,29 @@ from app import models
 
 
 def sweep_cleanup_orders(db: Session) -> dict:
-    """Delete every Order whose cleanup_at has passed. Commits before
-    returning. Returns a summary dict for system_log."""
-    q = db.query(models.Order).filter(
+    """Delete every OrderGroup whose cleanup_at has passed. Sections
+    cascade via FK, order_items cascade behind that, and
+    customer_checkout_info.order_id auto-nulls.
+
+    A legacy pass follows for any un-grouped orders (shouldn't happen
+    post-backfill, but the guard is cheap)."""
+    g_q = db.query(models.OrderGroup).filter(
+        models.OrderGroup.cleanup_at.isnot(None),
+        models.OrderGroup.cleanup_at <= func.now(),
+    )
+    g_count = g_q.count()
+    if g_count:
+        g_q.delete(synchronize_session=False)
+
+    o_q = db.query(models.Order).filter(
+        models.Order.group_id.is_(None),
         models.Order.cleanup_at.isnot(None),
         models.Order.cleanup_at <= func.now(),
     )
-    count = q.count()
-    if count == 0:
-        return {"deleted": 0}
-    q.delete(synchronize_session=False)
-    db.commit()
-    return {"deleted": count}
+    o_count = o_q.count()
+    if o_count:
+        o_q.delete(synchronize_session=False)
+
+    if g_count or o_count:
+        db.commit()
+    return {"deleted": g_count + o_count, "groups": g_count, "orphan_orders": o_count}

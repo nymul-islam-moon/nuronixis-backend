@@ -201,14 +201,18 @@ class OrderItemResponse(BaseModel):
     quantity: int
 
 class OrderResponse(BaseModel):
-    """S8.C6 — fully self-describing order. Customer info + Meta PSID are
-    snapshotted on the row itself; no CustomerProfile join."""
+    """One fulfillment section (normal or preorder) inside an OrderGroup.
+    Customer identity, address, and payment live on the parent group.
+    Legacy top-level copies are populated during the dual-write phase for
+    older clients; new clients should read the `group` payload instead."""
     id: uuid.UUID
+    group_id: Optional[uuid.UUID] = None
+    section: Optional[str] = None            # "normal" | "preorder"
     page_id: uuid.UUID
     psid: str
     customer_name: Optional[str] = None
     customer_phone: Optional[str] = None
-    # Structured BD address — mirrors Order columns.
+    # Structured BD address — mirrors Order columns during dual-write.
     district: Optional[str] = None
     upazila: Optional[str] = None
     union_area: Optional[str] = None
@@ -229,9 +233,41 @@ class OrderResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class OrderGroupResponse(BaseModel):
+    """An OrderGroup — the customer-facing identity for a single checkout.
+    Carries the shared customer/address/payment/totals and up to two
+    Order sections (normal + preorder) underneath."""
+    id: uuid.UUID
+    order_code: Optional[str] = None
+    page_id: uuid.UUID
+    psid: str
+    customer_name: Optional[str] = None
+    customer_phone: Optional[str] = None
+    district: Optional[str] = None
+    upazila: Optional[str] = None
+    union_area: Optional[str] = None
+    post_code: Optional[str] = None
+    street_address: Optional[str] = None
+    landmark: Optional[str] = None
+    subtotal: Optional[Decimal] = None
+    delivery_zone: Optional[str] = None
+    delivery_charge: Optional[Decimal] = None
+    total_price: Optional[Decimal] = None
+    transaction_id: Optional[str] = None
+    payment_phone: Optional[str] = None
+    payment_method: Optional[str] = None
+    cleanup_at: Optional[datetime] = None
+    created_at: datetime
+    updated_at: datetime
+    sections: list[OrderResponse] = []
+
+    model_config = {"from_attributes": True}
+
+
 class OrderListResponse(BaseModel):
     count: int
     orders: list[OrderResponse]
+    groups: list[OrderGroupResponse] = []
 
 
 class RowError(BaseModel):

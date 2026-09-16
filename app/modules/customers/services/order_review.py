@@ -94,9 +94,13 @@ def delete_order(db: Session, order_id: uuid.UUID, page_id: uuid.UUID) -> bool:
 def mark_payment_correction_needed(
     db: Session, order_id: uuid.UUID, page_id: uuid.UUID,
 ) -> Optional[models.Order]:
-    """Owner clicked "Wrong Payment Data". Flip status to
-    awaiting_payment_correction, wipe payment fields so the resubmit
-    handler can UPDATE them, then send the customer a fresh payment form.
+    """Owner clicked "Wrong Payment Data" on a section row. Since payment
+    is shared across every section in the group, this clears payment on
+    the parent OrderGroup and flips every section (normal + preorder)
+    to awaiting_payment_correction together.
+
+    Returns the section the owner clicked on (for the router's message
+    template compatibility) or None if not found or not correctable.
 
     Raises MetaWindowClosed if the customer's last inbound message is
     older than 24h — Meta would reject the outbound anyway."""
@@ -122,11 +126,31 @@ def mark_payment_correction_needed(
     if datetime.utcnow() - session.last_message_at > META_MESSAGING_WINDOW:
         raise MetaWindowClosed()
 
-    order.status = OrderStatus.AWAITING_PAYMENT_CORRECTION
-    order.payment_phone = None
-    order.transaction_id = None
-    order.payment_method = None
-    order.updated_at = datetime.utcnow()
+    now = datetime.utcnow()
+    group = order.group
+    if group is not None:
+        group.payment_phone = None
+        group.transaction_id = None
+        group.payment_method = None
+        group.updated_at = now
+        for sec in group.sections:
+            if sec.status in (
+                OrderStatus.AWAITING_ADMIN_REVIEW,
+                OrderStatus.AWAITING_PAYMENT_CORRECTION,
+            ):
+                sec.status = OrderStatus.AWAITING_PAYMENT_CORRECTION
+                # Dual-write compat until Order columns are dropped.
+                sec.payment_phone = None
+                sec.transaction_id = None
+                sec.payment_method = None
+                sec.updated_at = now
+    else:
+        # Legacy row with no group yet (shouldn't happen post-backfill).
+        order.status = OrderStatus.AWAITING_PAYMENT_CORRECTION
+        order.payment_phone = None
+        order.transaction_id = None
+        order.payment_method = None
+        order.updated_at = now
     db.commit()
     db.refresh(order)
     order_lookup_cache.invalidate_for_psid(page_id, order.psid)
