@@ -808,61 +808,14 @@ async def process_messaging_event(event: dict, page_id: str):
                     _wq_did_something = True
 
                 for _wq_name, _wq_qty in _wq_adds:
-                    _wq_search = await search.search_products(db, page.id, _wq_name, limit=6)
-                    _wq_found_ok = False
-                    _wq_results = _wq_search.get("results") or []
-
-                    # Filter to only results whose name is a close match to the query
-                    _wq_close = [
-                        p for p in _wq_results
-                        if SequenceMatcher(None, _wq_name.lower(), (p.get("product_name") or "").lower()).ratio() >= 0.65
-                    ]
-
-                    if len(_wq_close) > 1:
-                        # Multiple close matches → ask user to pick the exact one
-                        _wq_opts = "\n".join(
-                            f"• {p['product_name']} ({_price_line(p)}){_product_link_line(p)}"
-                            for p in sorted(_wq_close, key=lambda p: float(p.get("discount_price") or p.get("price") or 0))[:5]
-                        )
-                        reply = msg.get(
-                            "cart.multiple_matches",
-                            name=_wq_name,
-                            options=_wq_opts,
-                            example_name=_wq_close[0]['product_name'],
-                            qty=_wq_qty,
-                        )
-                        _wq_did_something = True
-                        convo_log.set_path("intent:wishlist_update:ambiguous")
-                        print(f"[REPLY] to={sender_psid} query={text!r} intent=wishlist_update:ambiguous reply={reply!r}", flush=True)
-                        await send_text_message(sender_psid, reply, page_id, access_token)
-                        return
-                    elif len(_wq_close) == 1:
-                        _wq_found = _wq_close[0]
-                        _existing_in_cart = next(
-                            (c for c in _wq_cart if c.get("id") == _wq_found.get("id")), None
-                        )
-                        if _existing_in_cart:
-                            _existing_in_cart["qty"] = _wq_qty
-                        else:
-                            # cascade._serialize returns raw Decimal for price
-                            # fields; JSONB serialization on _save_cart fails
-                            # unless we coerce to float here (same pattern as
-                            # intent.set_last_search_results).
-                            _wq_price = _wq_found.get("price")
-                            _wq_disc = _wq_found.get("discount_price")
-                            _wq_cart.append({
-                                "id": _wq_found.get("id"),
-                                "product_name": _wq_found.get("product_name"),
-                                "price": float(_wq_price) if _wq_price is not None else None,
-                                "discount_price": float(_wq_disc) if _wq_disc is not None else None,
-                                "qty": _wq_qty,
-                                "post_link": _wq_found.get("post_link"),
-                                "category": _wq_found.get("category"),
-                            })
-                        _wq_found_ok = True
-                        _wq_did_something = True
-
-                    if not _wq_found_ok:
+                    # Cart adds must resolve to a real product on this page
+                    # by EXACT case-insensitive name. Any fuzzy tolerance
+                    # here means a customer typing a name we don't sell can
+                    # end up buying a similarly-named product — a fake
+                    # order. If the name doesn't match a live catalog row
+                    # exactly, we refuse and tell the customer.
+                    _wq_found = product_repo.get_by_name_for_page(db, page.id, _wq_name)
+                    if _wq_found is None:
                         _wq_did_something = True
                         _wq_help = _hint_after_cart_update(_wq_cart[0]["product_name"]) if _wq_cart else ""
                         reply = msg.get("cart.not_found_hint", name=_wq_name, hint=_wq_help)
@@ -870,6 +823,25 @@ async def process_messaging_event(event: dict, page_id: str):
                         print(f"[REPLY] to={sender_psid} query={text!r} intent=wishlist_update:not_found reply={reply!r}", flush=True)
                         await send_text_message(sender_psid, reply, page_id, access_token)
                         return
+                    _existing_in_cart = next(
+                        (c for c in _wq_cart if c.get("id") == str(_wq_found.id)), None
+                    )
+                    if _existing_in_cart:
+                        _existing_in_cart["qty"] = _wq_qty
+                    else:
+                        # Numeric columns come back as Decimal; coerce to
+                        # float so the cart survives JSONB serialization.
+                        _wq_cart.append({
+                            "id": str(_wq_found.id),
+                            "product_name": _wq_found.product_name,
+                            "price": float(_wq_found.price) if _wq_found.price is not None else None,
+                            "discount_price": float(_wq_found.discount_price) if _wq_found.discount_price is not None else None,
+                            "qty": _wq_qty,
+                            "post_link": _wq_found.post_link,
+                            "category": _wq_found.category,
+                            "weight_grams": _wq_found.weight_grams,
+                        })
+                    _wq_did_something = True
 
                 if _wq_did_something:
                     # Preorder-awareness: for each cart line, check current stock.
