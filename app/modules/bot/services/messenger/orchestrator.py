@@ -237,47 +237,66 @@ async def process_messaging_event(event: dict, page_id: str):
                 else:
                     _txn = _parsed_form.get("transaction_id")
                     # ── Payment-correction resubmit path ────────────────
-                    # If the customer has an Order sitting in
-                    # awaiting_payment_correction (owner clicked "Wrong
-                    # Payment Data"), UPDATE its payment fields with this
-                    # new submission and flip back to awaiting_admin_review.
-                    _pending_correction = (
-                        db.query(models.Order)
+                    # If the customer has an OrderGroup with any section
+                    # sitting in awaiting_payment_correction (owner clicked
+                    # "Wrong Payment Data"), UPDATE the group's payment
+                    # fields and flip every awaiting_payment_correction
+                    # section back to awaiting_admin_review together.
+                    _pending_group = (
+                        db.query(models.OrderGroup)
+                        .join(models.Order, models.Order.group_id == models.OrderGroup.id)
                         .filter(
-                            models.Order.page_id == page.id,
-                            models.Order.psid == sender_psid,
+                            models.OrderGroup.page_id == page.id,
+                            models.OrderGroup.psid == sender_psid,
                             models.Order.status == OrderStatus.AWAITING_PAYMENT_CORRECTION,
                         )
-                        .order_by(models.Order.created_at.desc())
+                        .order_by(models.OrderGroup.created_at.desc())
                         .first()
                     )
-                    if _pending_correction is not None:
-                        _pending_correction.payment_phone = _parsed_form.get("payment_phone")
-                        _pending_correction.transaction_id = _txn
-                        _pending_correction.payment_method = _parsed_form.get("payment_method")
-                        _pending_correction.status = OrderStatus.AWAITING_ADMIN_REVIEW
-                        _pending_correction.updated_at = datetime.utcnow()
+                    if _pending_group is not None:
+                        _pending_group.payment_phone = _parsed_form.get("payment_phone")
+                        _pending_group.transaction_id = _txn
+                        _pending_group.payment_method = _parsed_form.get("payment_method")
+                        _pending_group.updated_at = datetime.utcnow()
+                        for _sec in _pending_group.sections:
+                            if _sec.status == OrderStatus.AWAITING_PAYMENT_CORRECTION:
+                                _sec.status = OrderStatus.AWAITING_ADMIN_REVIEW
+                                _sec.updated_at = datetime.utcnow()
+                            # Dual-write compat — keep legacy Order columns
+                            # in sync until commit #5 drops them.
+                            _sec.payment_phone = _parsed_form.get("payment_phone")
+                            _sec.transaction_id = _txn
+                            _sec.payment_method = _parsed_form.get("payment_method")
                         db.commit()
-                        db.refresh(_pending_correction)
+                        db.refresh(_pending_group)
                         order_lookup_cache.invalidate_for_psid(page.id, sender_psid)
                         reply = msg.get(
                             "payment.updated_confirmation",
-                            order_code=_pending_correction.order_code,
+                            order_code=_pending_group.order_code,
                         )
                         print(
-                            f"[PAYMENT-CORR] Order id={_pending_correction.id} psid={sender_psid} "
-                            f"page={page.id} txn={_txn!r} — updated, status→awaiting_admin_review",
+                            f"[PAYMENT-CORR] Group id={_pending_group.id} psid={sender_psid} "
+                            f"page={page.id} txn={_txn!r} — updated, sections→awaiting_admin_review",
                             flush=True,
                         )
                         await send_text_message(sender_psid, reply, page_id, access_token)
                         return
                     # S8.M1 — idempotency. Same (page, psid, txn) means the
                     # customer resent the form; treat as already-received
-                    # instead of racing the DB unique constraint.
-                    existing = orders.find_by_txn(db, page.id, sender_psid, _txn)
-                    if existing is not None:
+                    # instead of racing the DB unique constraint on
+                    # order_groups.
+                    existing_group = (
+                        db.query(models.OrderGroup)
+                        .filter(
+                            models.OrderGroup.page_id == page.id,
+                            models.OrderGroup.psid == sender_psid,
+                            models.OrderGroup.transaction_id == _txn,
+                        )
+                        .first()
+                    )
+                    if existing_group is not None:
                         print(
-                            f"[S8.M1] Duplicate form reply id={existing.id} "
+                            f"[S8.M1] Duplicate form reply group_id={existing_group.id} "
                             f"psid={sender_psid} page={page.id} txn={_txn!r} — "
                             f"acking as already-received",
                             flush=True,
@@ -360,7 +379,51 @@ async def process_messaging_event(event: dict, page_id: str):
                             await send_text_message(sender_psid, reply, page_id, access_token)
                             return
 
-                        _common = dict(
+                        # Build one OrderGroup for the whole checkout, then
+                        # attach at most two Order sections underneath —
+                        # `normal` (in-stock items) and `preorder` (all
+                        # backordered items consolidated into one row).
+                        _normal_subtotal = sum(
+                            price * qty for (_pid, _pname, price, qty) in _normal_lines
+                        )
+                        _preorder_subtotal = sum(
+                            price * qty for (_pid, _pname, price, qty) in _preorder_lines
+                        )
+                        _group_subtotal = _normal_subtotal + _preorder_subtotal
+                        _group_total = _group_subtotal + Decimal(str(charge))
+                        _any_preorder = bool(_preorder_lines)
+                        _cleanup_at = datetime.utcnow() + timedelta(hours=24)
+                        _group_code = order_code_util.generate()
+
+                        group = models.OrderGroup(
+                            page_id=page.id,
+                            psid=sender_psid,
+                            order_code=_group_code,
+                            customer_name=_parsed_form.get("customer_name"),
+                            customer_phone=_parsed_form.get("phone"),
+                            district=_parsed_form.get("district"),
+                            upazila=_parsed_form.get("upazila"),
+                            union_area=_parsed_form.get("union_area"),
+                            post_code=_parsed_form.get("post_code"),
+                            street_address=_parsed_form.get("street_address"),
+                            landmark=_parsed_form.get("landmark"),
+                            subtotal=_group_subtotal,
+                            delivery_zone=zone,
+                            delivery_charge=Decimal(str(charge)),
+                            total_price=_group_total,
+                            transaction_id=_txn,
+                            payment_phone=_parsed_form.get("payment_phone"),
+                            payment_method=_parsed_form.get("payment_method"),
+                            cleanup_at=_cleanup_at,
+                        )
+                        db.add(group)
+                        db.flush()
+
+                        # Legacy Order columns are still populated during the
+                        # dual-write phase so read paths that haven't migrated
+                        # to the group yet keep working. They are dropped in
+                        # commit #5.
+                        _legacy_common = dict(
                             page_id=page.id,
                             psid=sender_psid,
                             customer_name=_parsed_form.get("customer_name"),
@@ -374,18 +437,22 @@ async def process_messaging_event(event: dict, page_id: str):
                             delivery_zone=zone,
                             payment_phone=_parsed_form.get("payment_phone"),
                             payment_method=_parsed_form.get("payment_method"),
+                            cleanup_at=_cleanup_at,
                         )
 
+                        # `normal` section — delivery charge lives here so
+                        # per-section totals sum to the group total. If the
+                        # cart is 100% preorder, delivery moves onto the
+                        # preorder section instead.
                         primary_order = None
-                        _any_preorder = bool(_preorder_lines)
-
                         if _normal_lines:
-                            _subtotal = sum(price * qty for (_pid, _pname, price, qty) in _normal_lines)
                             primary_order = models.Order(
-                                **_common,
-                                order_code=order_code_util.generate(),
-                                total_price=_subtotal + Decimal(str(charge)),
-                                delivery_charge=charge,
+                                **_legacy_common,
+                                group_id=group.id,
+                                section="normal",
+                                order_code=_group_code,
+                                total_price=_normal_subtotal + Decimal(str(charge)),
+                                delivery_charge=Decimal(str(charge)),
                                 transaction_id=_txn,
                                 status=OrderStatus.AWAITING_ADMIN_REVIEW,
                             )
@@ -400,69 +467,60 @@ async def process_messaging_event(event: dict, page_id: str):
                                     quantity=_qty,
                                 ))
 
-                        for _idx, (_pid, _pname, _price, _qty) in enumerate(_preorder_lines):
-                            _is_carrier = (primary_order is None) and (_idx == 0)
-                            _po_delivery = Decimal(str(charge)) if _is_carrier else Decimal("0")
-                            _po = models.Order(
-                                **_common,
-                                order_code=order_code_util.generate(),
-                                total_price=_price * _qty + _po_delivery,
+                        if _preorder_lines:
+                            _po_delivery = Decimal("0") if primary_order else Decimal(str(charge))
+                            preorder_order = models.Order(
+                                **_legacy_common,
+                                group_id=group.id,
+                                section="preorder",
+                                order_code=(_group_code if primary_order is None
+                                            else order_code_util.generate()),
+                                total_price=_preorder_subtotal + _po_delivery,
                                 delivery_charge=_po_delivery,
-                                transaction_id=_txn if _is_carrier else None,
+                                transaction_id=(_txn if primary_order is None else None),
                                 status=OrderStatus.PREORDER,
                                 parent_order_id=(primary_order.id if primary_order else None),
                             )
-                            db.add(_po)
+                            db.add(preorder_order)
                             db.flush()
-                            if _is_carrier:
-                                primary_order = _po
-                            db.add(models.OrderItem(
-                                order_id=_po.id,
-                                product_id=_pid,
-                                product_name=_pname,
-                                price=_price,
-                                quantity=_qty,
-                            ))
+                            if primary_order is None:
+                                primary_order = preorder_order
+                            for (_pid, _pname, _price, _qty) in _preorder_lines:
+                                db.add(models.OrderItem(
+                                    order_id=preorder_order.id,
+                                    product_id=_pid,
+                                    product_name=_pname,
+                                    price=_price,
+                                    quantity=_qty,
+                                ))
 
-                        # 24h auto-cleanup timestamp for every Order row we
-                        # just staged (primary + preorder children). Also
-                        # insert-if-absent a customer_checkout_info row —
-                        # first order for this (page, psid) creates it;
-                        # subsequent orders skip. Both persist in the same
-                        # transaction as the Order insert.
-                        _cleanup_at = datetime.utcnow() + timedelta(hours=24)
-                        for _order_row in db.new:
-                            if isinstance(_order_row, models.Order):
-                                _order_row.cleanup_at = _cleanup_at
-                        if primary_order is not None:
-                            from app.modules.customers.repositories import (  # noqa: PLC0415
-                                customer_checkout_info_repo as _cci_repo,
-                            )
-                            _cci_repo.insert_if_absent_from_order(db, primary_order)
+                        from app.modules.customers.repositories import (  # noqa: PLC0415
+                            customer_checkout_info_repo as _cci_repo,
+                        )
+                        _cci_repo.insert_if_absent_from_order(db, primary_order)
 
                         try:
                             db.commit()
                         except IntegrityError:
-                            # S8.M1 — duplicate form-reply guard. Only the
-                            # primary Order carries a non-null txn, so the
-                            # unique constraint fires there and rolls the
-                            # whole tx (including preorder children) back.
+                            # S8.M1 — duplicate form-reply guard. The unique
+                            # constraint on order_groups (page_id, psid,
+                            # transaction_id) fires here.
                             db.rollback()
                             print(
-                                f"[S8.M1] Race hit uq_orders_page_psid_txn "
+                                f"[S8.M1] Race hit uq_order_groups_page_psid_txn "
                                 f"psid={sender_psid} page={page.id} txn={_txn!r}",
                                 flush=True,
                             )
                             reply = msg.get("order.already_received")
                         else:
-                            db.refresh(primary_order)
+                            db.refresh(group)
                             _clear_cart(db, _session_row_for_order)
                             order_lookup_cache.invalidate_for_psid(page.id, sender_psid)
                             print(
-                                f"[S8.M10] Order created id={primary_order.id} psid={sender_psid} "
+                                f"[S8.M10] OrderGroup created id={group.id} psid={sender_psid} "
                                 f"page={page.id} txn={_txn!r} "
                                 f"payment_phone={_parsed_form.get('payment_phone')!r} charge={charge} "
-                                f"preorder_children={len(_preorder_lines) - (0 if _normal_lines else 1)}",
+                                f"normal={bool(_normal_lines)} preorder={_any_preorder}",
                                 flush=True,
                             )
                             _cancel_contact_line = (
@@ -471,7 +529,7 @@ async def process_messaging_event(event: dict, page_id: str):
                             )
                             reply = msg.get(
                                 "order.confirmed_received",
-                                order_code=primary_order.order_code,
+                                order_code=group.order_code,
                                 cancel_contact_line=_cancel_contact_line,
                             )
                             if _any_preorder:
