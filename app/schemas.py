@@ -200,33 +200,17 @@ class OrderItemResponse(BaseModel):
     price: Decimal
     quantity: int
 
-class OrderResponse(BaseModel):
-    """One fulfillment section (normal or preorder) inside an OrderGroup.
-    Customer identity, address, and payment live on the parent group.
-    Legacy top-level copies are populated during the dual-write phase for
-    older clients; new clients should read the `group` payload instead."""
+class OrderSectionResponse(BaseModel):
+    """One section (normal or preorder) of an OrderGroup."""
     id: uuid.UUID
-    group_id: Optional[uuid.UUID] = None
-    section: Optional[str] = None            # "normal" | "preorder"
-    page_id: uuid.UUID
-    psid: str
-    customer_name: Optional[str] = None
-    customer_phone: Optional[str] = None
-    # Structured BD address — mirrors Order columns during dual-write.
-    district: Optional[str] = None
-    upazila: Optional[str] = None
-    union_area: Optional[str] = None
-    post_code: Optional[str] = None
-    street_address: Optional[str] = None
-    landmark: Optional[str] = None
+    group_id: uuid.UUID
+    section: str                              # "normal" | "preorder"
     items: List[OrderItemResponse]
     total_price: Decimal
-    delivery_zone: Optional[str] = None
     delivery_charge: Optional[Decimal] = None
-    transaction_id: Optional[str] = None
-    payment_phone: Optional[str] = None
-    payment_method: Optional[str] = None
     status: str
+    admin_note: Optional[str] = None
+    reviewed_at: Optional[datetime] = None
     created_at: datetime
     updated_at: datetime
 
@@ -234,9 +218,8 @@ class OrderResponse(BaseModel):
 
 
 class OrderGroupResponse(BaseModel):
-    """An OrderGroup — the customer-facing identity for a single checkout.
-    Carries the shared customer/address/payment/totals and up to two
-    Order sections (normal + preorder) underneath."""
+    """The customer-facing identity for one checkout event. Owns
+    customer/address/payment/totals and up to two Order sections."""
     id: uuid.UUID
     order_code: Optional[str] = None
     page_id: uuid.UUID
@@ -259,15 +242,14 @@ class OrderGroupResponse(BaseModel):
     cleanup_at: Optional[datetime] = None
     created_at: datetime
     updated_at: datetime
-    sections: list[OrderResponse] = []
+    sections: list[OrderSectionResponse] = []
 
     model_config = {"from_attributes": True}
 
 
 class OrderListResponse(BaseModel):
     count: int
-    orders: list[OrderResponse]
-    groups: list[OrderGroupResponse] = []
+    groups: list[OrderGroupResponse]
 
 
 class RowError(BaseModel):

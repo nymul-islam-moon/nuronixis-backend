@@ -649,74 +649,37 @@ class Order(Base):
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
     page_id = Column(UUID(as_uuid=True), ForeignKey("pages.id", ondelete="CASCADE"),
                      index=True, nullable=False)
-    # Parent OrderGroup — the identity of the customer's checkout event.
-    # Nullable during the dual-write transition; becomes NOT NULL in the
-    # cleanup step once every write path populates it.
+    # Parent OrderGroup — identity, address, payment, and totals all live
+    # on the group. Every section belongs to exactly one group.
     group_id = Column(
         UUID(as_uuid=True),
         ForeignKey("order_groups.id", ondelete="CASCADE"),
-        nullable=True, index=True,
+        nullable=False, index=True,
     )
-    # Which section of the parent group this row represents. Enforced
-    # unique per group in the cleanup step; nullable during transition.
+    # `normal` = in-stock items, ships now.
+    # `preorder` = backordered items, waits for stock.
     section = Column(
         SAEnum("normal", "preorder", name="order_section_enum"),
-        nullable=True,
+        nullable=False,
     )
-    # Customer-facing 11-digit self-validating code (Luhn checksum). Used
-    # instead of the UUID for status lookups over Messenger — see
-    # app/shared/order_code.py. UNIQUE so `is_valid_format()` + DB lookup
-    # resolves a customer's message unambiguously.
-    # Deprecated on Order — belongs to OrderGroup now. Kept as a compat
-    # shim during dual-write; dropped in the cleanup step.
-    order_code = Column(String(11), unique=True, index=True, nullable=True)
-    psid = Column(Text, index=True, nullable=False)          # Meta PSID — how we message the customer back
-    customer_name = Column(Text, nullable=True)
-    customer_phone = Column(Text, nullable=True)
-    # Structured BD address — page owner chooses which fields to collect via
-    # BusinessProfile.address_field_config; only enabled fields are asked for
-    # in the checkout form, and only required ones cause parse failure.
-    district = Column(Text, nullable=True)
-    upazila = Column(Text, nullable=True)
-    union_area = Column(Text, nullable=True)
-    post_code = Column(String(4), nullable=True)
-    street_address = Column(Text, nullable=True)
-    landmark = Column(Text, nullable=True)
+    # Per-section totals — sum of items in this section (+ delivery on
+    # the normal section when both sections exist; on the preorder
+    # section when the cart is 100% preorder).
     total_price = Column(Numeric, nullable=False)
-    delivery_zone = Column(Text, nullable=True)              # "inside" | "outside"
     delivery_charge = Column(Numeric, nullable=True)
-    transaction_id = Column(Text, nullable=True)
-    # S8.M10 payment metadata snapshotted from the customer's form reply.
-    # Cleared when the owner clicks "Wrong Payment Data" so the customer can
-    # resubmit corrected payment info while the same Order row is updated.
-    payment_phone = Column(Text, nullable=True)                # customer's bKash/Rocket number
-    payment_method = Column(Text, nullable=True)             # matched against BusinessProfile at admin-review time
-    # status: awaiting_admin_review | awaiting_payment_correction | preorder | confirmed
-    # awaiting_payment_correction — set by owner "Wrong Payment Data" action;
-    # customer's next form reply flips it back to awaiting_admin_review.
-    # preorder — backordered portion; promoted to awaiting_admin_review on
-    # stock refill.
+    # Workflow status of this section:
+    #   awaiting_admin_review     — waiting for owner approval
+    #   awaiting_payment_correction — owner clicked "Wrong Payment"
+    #   preorder                  — preorder section waiting for stock
+    #   confirmed                 — approved (section is deleted right after)
     status = Column(
         SAEnum("awaiting_admin_review", "awaiting_payment_correction",
                "preorder", "confirmed",
                name="order_status_enum"),
         default="awaiting_admin_review",
     )
-    # When an original cart is split into a primary order + N preorder orders
-    # (one per backordered product), the preorder rows point back at the
-    # primary via parent_order_id so the UI can render the linkage.
-    parent_order_id = Column(
-        UUID(as_uuid=True),
-        ForeignKey("orders.id", ondelete="SET NULL"),
-        nullable=True, index=True,
-    )
-    # S8.M11 page-owner decision (page_id already on the row identifies who acted)
-    admin_note = Column(Text, nullable=True)                 # free-form note from page owner
+    admin_note = Column(Text, nullable=True)
     reviewed_at = Column(DateTime, nullable=True)
-    # Fixed 24h TTL from creation. The hourly _order_cleanup_loop deletes
-    # any Order past its cleanup_at; order_items cascade, customer_checkout_info
-    # FK auto-nulls to preserve customer identity.
-    cleanup_at = Column(DateTime, nullable=True, index=True)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -728,16 +691,9 @@ class Order(Base):
     )
     group = relationship("OrderGroup", back_populates="sections")
 
-    # S8.M1 — idempotent order creation. Two identical form replies from
-    # the same customer with the same transaction id must resolve to one
-    # order, not two. Nullable transaction_id rows (draft, non-form path)
-    # don't participate in the constraint (Postgres treats NULLs as
-    # distinct by default), so this only guards the S8.M10 form path.
+    # At most one section of each kind per group.
     __table_args__ = (
-        UniqueConstraint(
-            "page_id", "psid", "transaction_id",
-            name="uq_orders_page_psid_txn",
-        ),
+        UniqueConstraint("group_id", "section", name="uq_orders_group_id_section"),
     )
 
 

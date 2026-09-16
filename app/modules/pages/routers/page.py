@@ -278,65 +278,52 @@ def send_message(
     }, "Message sent.")
 
 
-# ==================== ORDERS (S8.C6 — self-describing) ====================
-def _order_address(order: models.Order) -> str:
-    """Compose the structured BD address columns into a display string.
-    Prefers the parent OrderGroup for the address so legacy Order copies
-    can be phased out; falls back to Order columns for legacy rows."""
-    src = order.group if order.group is not None else order
+# ==================== ORDERS ====================
+def _group_address(group: models.OrderGroup) -> str:
     return orders.compose_address({
-        "district": src.district,
-        "upazila": src.upazila,
-        "union_area": src.union_area,
-        "post_code": src.post_code,
-        "street_address": src.street_address,
-        "landmark": src.landmark,
+        "district": group.district,
+        "upazila": group.upazila,
+        "union_area": group.union_area,
+        "post_code": group.post_code,
+        "street_address": group.street_address,
+        "landmark": group.landmark,
     })
 
 
-def _serialize_order(order: models.Order) -> dict:
-    """Serialize a single section (Order row). The group_* keys let the
-    UI group sections into their parent OrderGroup without a second call.
-    Legacy top-level fields (customer_name / address / payment) remain
-    populated during the dual-write phase; they are dropped in the
-    cleanup step."""
+def _serialize_section(order: models.Order, product_stocks: dict) -> dict:
+    """Serialize one section (normal or preorder) under a group. For
+    preorder sections we attach current per-line stock + a `can_convert`
+    flag so the UI can gate the Convert button without a second call."""
     items = [
         {"product_name": oi.product_name, "price": oi.price, "quantity": oi.quantity}
         for oi in order.items
     ]
-    return {
+    row = {
         "id": order.id,
-        "order_code": order.order_code,
         "group_id": order.group_id,
         "section": order.section,
-        "page_id": order.page_id,
-        "psid": order.psid,
-        "customer_name": order.customer_name,
-        "customer_phone": order.customer_phone,
-        "district": order.district,
-        "upazila": order.upazila,
-        "union_area": order.union_area,
-        "post_code": order.post_code,
-        "street_address": order.street_address,
-        "landmark": order.landmark,
         "items": items,
         "total_price": order.total_price,
-        "delivery_zone": order.delivery_zone,
         "delivery_charge": order.delivery_charge,
-        "transaction_id": order.transaction_id,
-        "payment_phone": order.payment_phone,
-        "payment_method": order.payment_method,
         "status": order.status,
+        "admin_note": order.admin_note,
+        "reviewed_at": order.reviewed_at,
         "created_at": order.created_at,
         "updated_at": order.updated_at,
     }
+    if order.section == "preorder" and order.items:
+        can_convert = True
+        for line in order.items:
+            stock = product_stocks.get(line.product_id, 0)
+            qty = int(line.quantity or 0)
+            can_convert = can_convert and bool(line.product_id and stock >= qty)
+        row["can_convert"] = can_convert
+    return row
 
 
-def _serialize_group(group: models.OrderGroup) -> dict:
-    """Serialize an OrderGroup with its sections nested underneath. This
-    is the shape the new grouped order table consumes; each section
-    carries its own status + items so the UI can render one collapsible
-    row per group."""
+def _serialize_group(group: models.OrderGroup, product_stocks: dict,
+                     window_seconds: Optional[int]) -> dict:
+    """Serialize an OrderGroup with its sections nested underneath."""
     return {
         "id": group.id,
         "order_code": group.order_code,
@@ -360,12 +347,9 @@ def _serialize_group(group: models.OrderGroup) -> dict:
         "cleanup_at": group.cleanup_at,
         "created_at": group.created_at,
         "updated_at": group.updated_at,
-        "sections": [_serialize_order(s) for s in group.sections],
+        "messaging_window_remaining_seconds": window_seconds,
+        "sections": [_serialize_section(s, product_stocks) for s in group.sections],
     }
-
-
-def _get_owned_order(db: Session, order_id: uuid.UUID, page_id):
-    return page_operator_repo.find_owned_order(db, order_id, page_id)
 
 
 @router.get("/orders", response_model=ApiResponse)
@@ -374,109 +358,76 @@ def list_orders(
     page: models.Page = Depends(auth.get_current_page),
     db: Session = Depends(get_db),
 ):
-    """List page orders. Response carries two shapes side-by-side during
-    the frontend migration:
-
-      * `orders`  — legacy flat list, one entry per Order section. The
-                    section is enriched with `group_id` and `section` so
-                    older UIs can group manually.
-      * `groups`  — new nested shape, one entry per OrderGroup with its
-                    sections underneath. This is what the redesigned
-                    order table should read.
+    """List OrderGroups for the page. If `status` is given, only groups
+    with at least one section in that status are returned; sections of
+    other statuses on the same group still appear underneath.
     """
-    orders = page_operator_repo.list_orders_for_page(db, page.id, status=status_filter)
-    # For preorders the UI needs current product stock + can_convert on each
-    # row so the Convert button can be gated without a second call.
-    stock_by_pid: dict = {}
-    if status_filter == OrderStatus.PREORDER:
-        pids = {oi.product_id for o in orders for oi in o.items if oi.product_id}
-        if pids:
-            rows = (
-                db.query(models.Product.id, models.Product.stock)
-                .filter(models.Product.id.in_(pids))
-                .all()
-            )
-            stock_by_pid = {pid: int(stock or 0) for pid, stock in rows}
-    # For awaiting_admin_review rows, expose the Meta 24-h messaging-window
-    # countdown so the UI can flag orders where the customer notification on
-    # approve/reject will be blocked.
     from app.modules.bot.services import intent as bot_intent
-    payload_orders = []
-    for o in orders:
-        row = _serialize_order(o)
-        if status_filter == OrderStatus.PREORDER and o.items:
-            for line in o.items:
-                stock = stock_by_pid.get(line.product_id, 0)
-                qty = int(line.quantity or 0)
-                # Aggregate: `can_convert` iff every line has enough stock.
-                row.setdefault("product_stocks", []).append(
-                    {"product_id": str(line.product_id) if line.product_id else None,
-                     "stock": stock}
-                )
-                row["can_convert"] = row.get("can_convert", True) and bool(
-                    line.product_id and stock >= qty
-                )
-        if o.status in (
-            OrderStatus.AWAITING_ADMIN_REVIEW,
-            OrderStatus.AWAITING_PAYMENT_CORRECTION,
-        ):
-            row["payment_phone"] = o.payment_phone
-            row["messaging_window_remaining_seconds"] = bot_intent.meta_window_remaining_seconds(
-                db, o.psid, o.page_id,
-            )
-        payload_orders.append(row)
-
     groups = page_operator_repo.list_groups_for_page(
         db, page.id, section_status=status_filter,
     )
-    payload_groups = []
+    # Bulk-load stock for every preorder line in the payload so we can
+    # decide `can_convert` per section without N+1 queries.
+    pids = {
+        oi.product_id
+        for g in groups for sec in g.sections for oi in sec.items
+        if sec.section == "preorder" and oi.product_id
+    }
+    stock_by_pid: dict = {}
+    if pids:
+        rows = (
+            db.query(models.Product.id, models.Product.stock)
+            .filter(models.Product.id.in_(pids))
+            .all()
+        )
+        stock_by_pid = {pid: int(stock or 0) for pid, stock in rows}
+
+    payload = []
     for g in groups:
-        row = _serialize_group(g)
-        for sec_row, sec in zip(row["sections"], g.sections):
-            if sec.status in (
+        # Meta 24h window is per-conversation; compute once per group.
+        needs_window = any(
+            sec.status in (
                 OrderStatus.AWAITING_ADMIN_REVIEW,
                 OrderStatus.AWAITING_PAYMENT_CORRECTION,
-            ):
-                sec_row["messaging_window_remaining_seconds"] = (
-                    bot_intent.meta_window_remaining_seconds(db, g.psid, g.page_id)
-                )
-        payload_groups.append(row)
+            )
+            for sec in g.sections
+        )
+        window_seconds = (
+            bot_intent.meta_window_remaining_seconds(db, g.psid, g.page_id)
+            if needs_window else None
+        )
+        payload.append(_serialize_group(g, stock_by_pid, window_seconds))
 
-    return ok(
-        {
-            "count": len(payload_orders),
-            "orders": payload_orders,
-            "groups": payload_groups,
-        },
-        "Orders retrieved.",
-    )
+    return ok({"count": len(payload), "groups": payload}, "Orders retrieved.")
 
 
-# ==================== S8.M11 PAGE-OWNER APPROVAL ====================
-async def _notify_customer_of_review(db, page: models.Page, order: models.Order, message: str) -> bool:
-    """Send `message` to the order's PSID iff we're still inside the Meta
-    24-h window. Returns True if sent, False if blocked or send failed."""
+# ==================== PAGE-OWNER APPROVAL ====================
+async def _notify_customer(db, page: models.Page, group: models.OrderGroup, message: str) -> bool:
+    """Send `message` to the group's PSID iff we're inside the Meta 24-h
+    window. Returns True if sent, False if blocked or send failed."""
     from app.modules.bot.services import intent as bot_intent
-    remaining = bot_intent.meta_window_remaining_seconds(db, order.psid, order.page_id)
+    remaining = bot_intent.meta_window_remaining_seconds(db, group.psid, group.page_id)
     if remaining is None or remaining <= 0:
         return False
     try:
         send_text_from_page(
             page.meta_page_id, page.meta_page_access_token,
-            order.psid, message,
+            group.psid, message,
         )
         return True
     except Exception as exc:
-        print(f"[S8.M12] send failed order={order.id} err={exc}", flush=True)
+        print(f"[notify] send failed group={group.id} err={exc}", flush=True)
         return False
 
 
 @router.post("/orders/{order_id}/approve", response_model=ApiResponse)
-async def approve_pending_order(
+async def approve_section(
     order_id: uuid.UUID,
     page: models.Page = Depends(auth.get_current_page),
     db: Session = Depends(get_db),
 ):
+    """Approve one section under an OrderGroup. The section is deleted
+    after approval; its sibling section (if any) stays."""
     from app.modules.customers.services import order_review
     order = order_review.approve_for_page(db, order_id, page.id)
     if order is None:
@@ -484,6 +435,7 @@ async def approve_pending_order(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Order not found or not in awaiting_admin_review state.",
         )
+    group = order.group
     bp = page_operator_repo.get_business_profile(db, page.id)
     max_days = bp.max_delivery_days if bp else None
     days_str = str(max_days) if max_days else "কয়েক"
@@ -494,15 +446,18 @@ async def approve_pending_order(
     notify_text = bot_msg.get(
         "order.approved_confirmation",
         days=days_str,
-        address=_order_address(order) or "—",
+        address=_group_address(group) or "—",
         contact_line=contact_line,
         page_name=page.page_name or "আমাদের পেজ",
     )
-    notified = await _notify_customer_of_review(db, page, order, notify_text)
-    snapshot = _serialize_order(order)
+    notified = await _notify_customer(db, page, group, notify_text)
     db.delete(order)
     db.commit()
-    return ok({**snapshot, "notified": notified, "deleted": True}, "Order approved.")
+    return ok(
+        {"id": str(order_id), "group_id": str(group.id),
+         "notified": notified, "deleted": True},
+        "Order approved.",
+    )
 
 
 @router.post("/orders/{order_id}/mark-payment-correction", response_model=ApiResponse)
@@ -511,10 +466,9 @@ async def mark_payment_correction(
     page: models.Page = Depends(auth.get_current_page),
     db: Session = Depends(get_db),
 ):
-    """Owner clicked "Wrong Payment Data". Clears the order's payment
-    fields, flips status to awaiting_payment_correction, and sends the
-    customer a fresh payment form. Refuses (409) if the Meta 24h
-    messaging window is closed."""
+    """Group-level action: clears payment on the OrderGroup, flips every
+    section to awaiting_payment_correction, and re-sends the payment
+    form. Refuses (409) if the Meta 24h window is closed."""
     from app.modules.customers.services import order_review
     from app.modules.bot.services.messenger.replies import _payment_form_lines
     try:
@@ -535,13 +489,14 @@ async def mark_payment_correction(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Order not found or not in a correctable state.",
         )
+    group = order.group
     header = bot_msg.get("payment.correction_needed")
-    _form_header, _form_body = _payment_form_lines(db, page.id, order.psid)
+    _form_header, _form_body = _payment_form_lines(db, page.id, group.psid)
     outbound = f"{header}\n\n{_form_header}\n\n{_form_body}"
-    notified = await _notify_customer_of_review(db, page, order, outbound)
+    notified = await _notify_customer(db, page, group, outbound)
     return ok(
-        {**_serialize_order(order), "notified": notified},
-        "Order flagged for payment correction.",
+        {"id": str(order_id), "group_id": str(group.id), "notified": notified},
+        "Payment correction requested — customer notified.",
     )
 
 

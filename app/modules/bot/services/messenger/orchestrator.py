@@ -262,11 +262,6 @@ async def process_messaging_event(event: dict, page_id: str):
                             if _sec.status == OrderStatus.AWAITING_PAYMENT_CORRECTION:
                                 _sec.status = OrderStatus.AWAITING_ADMIN_REVIEW
                                 _sec.updated_at = datetime.utcnow()
-                            # Dual-write compat — keep legacy Order columns
-                            # in sync until commit #5 drops them.
-                            _sec.payment_phone = _parsed_form.get("payment_phone")
-                            _sec.transaction_id = _txn
-                            _sec.payment_method = _parsed_form.get("payment_method")
                         db.commit()
                         db.refresh(_pending_group)
                         order_lookup_cache.invalidate_for_psid(page.id, sender_psid)
@@ -419,41 +414,18 @@ async def process_messaging_event(event: dict, page_id: str):
                         db.add(group)
                         db.flush()
 
-                        # Legacy Order columns are still populated during the
-                        # dual-write phase so read paths that haven't migrated
-                        # to the group yet keep working. They are dropped in
-                        # commit #5.
-                        _legacy_common = dict(
-                            page_id=page.id,
-                            psid=sender_psid,
-                            customer_name=_parsed_form.get("customer_name"),
-                            customer_phone=_parsed_form.get("phone"),
-                            district=_parsed_form.get("district"),
-                            upazila=_parsed_form.get("upazila"),
-                            union_area=_parsed_form.get("union_area"),
-                            post_code=_parsed_form.get("post_code"),
-                            street_address=_parsed_form.get("street_address"),
-                            landmark=_parsed_form.get("landmark"),
-                            delivery_zone=zone,
-                            payment_phone=_parsed_form.get("payment_phone"),
-                            payment_method=_parsed_form.get("payment_method"),
-                            cleanup_at=_cleanup_at,
-                        )
-
-                        # `normal` section — delivery charge lives here so
-                        # per-section totals sum to the group total. If the
-                        # cart is 100% preorder, delivery moves onto the
-                        # preorder section instead.
+                        # `normal` section — carries the delivery charge
+                        # when the cart is mixed. When the cart is 100%
+                        # preorder, delivery moves onto the preorder
+                        # section instead.
                         primary_order = None
                         if _normal_lines:
                             primary_order = models.Order(
-                                **_legacy_common,
+                                page_id=page.id,
                                 group_id=group.id,
                                 section="normal",
-                                order_code=_group_code,
                                 total_price=_normal_subtotal + Decimal(str(charge)),
                                 delivery_charge=Decimal(str(charge)),
-                                transaction_id=_txn,
                                 status=OrderStatus.AWAITING_ADMIN_REVIEW,
                             )
                             db.add(primary_order)
@@ -470,16 +442,12 @@ async def process_messaging_event(event: dict, page_id: str):
                         if _preorder_lines:
                             _po_delivery = Decimal("0") if primary_order else Decimal(str(charge))
                             preorder_order = models.Order(
-                                **_legacy_common,
+                                page_id=page.id,
                                 group_id=group.id,
                                 section="preorder",
-                                order_code=(_group_code if primary_order is None
-                                            else order_code_util.generate()),
                                 total_price=_preorder_subtotal + _po_delivery,
                                 delivery_charge=_po_delivery,
-                                transaction_id=(_txn if primary_order is None else None),
                                 status=OrderStatus.PREORDER,
-                                parent_order_id=(primary_order.id if primary_order else None),
                             )
                             db.add(preorder_order)
                             db.flush()
@@ -497,7 +465,7 @@ async def process_messaging_event(event: dict, page_id: str):
                         from app.modules.customers.repositories import (  # noqa: PLC0415
                             customer_checkout_info_repo as _cci_repo,
                         )
-                        _cci_repo.insert_if_absent_from_order(db, primary_order)
+                        _cci_repo.insert_if_absent_from_group(db, group, primary_order.id)
 
                         try:
                             db.commit()
@@ -630,7 +598,7 @@ async def process_messaging_event(event: dict, page_id: str):
                 delivery_charge_raw = biz.get("delivery_charge_default")
                 delivery_charge = Decimal(str(delivery_charge_raw)) if delivery_charge_raw is not None else Decimal("0")
                 _has_area_overrides = bool(biz.get("delivery_area_overrides"))
-                _pending = orders_repo.find_recent_by_psid(db, page.id, sender_psid)
+                _pending = orders_repo.find_recent_section_by_psid(db, page.id, sender_psid)
                 _pending_reminder = ""
                 if _pending is not None and _pending.status == OrderStatus.AWAITING_ADMIN_REVIEW:
                     _pending_reminder = msg.get(
@@ -784,12 +752,12 @@ async def process_messaging_event(event: dict, page_id: str):
                     print(f"[REPLY] to={sender_psid} query={text!r} intent=order_status_lookup(cache) token={_candidate}", flush=True)
                     await send_text_message(sender_psid, _cached_reply, page_id, access_token)
                     return
-                _order = orders_repo.find_by_code_or_phone(db, page.id, sender_psid, _candidate)
+                _order = orders_repo.find_section_by_code_or_phone(db, page.id, sender_psid, _candidate)
                 if _order is not None:
                     convo_log.set_path("intent:order_status_lookup")
                     reply = _format_order_status_reply(_order) + msg.get("order.status_lookup_suffix")
                     order_lookup_cache.set_reply(page.id, sender_psid, _candidate, reply)
-                    print(f"[REPLY] to={sender_psid} query={text!r} intent=order_status_lookup order={_order.order_code} reply={reply!r}", flush=True)
+                    print(f"[REPLY] to={sender_psid} query={text!r} intent=order_status_lookup order={_order.group.order_code} reply={reply!r}", flush=True)
                     await send_text_message(sender_psid, reply, page_id, access_token)
                     return
             # No 11-digit token matched an order or phone — fall through so
@@ -1071,7 +1039,7 @@ async def process_messaging_event(event: dict, page_id: str):
 
             elif intent_result["intent"] == "checkout_intent":
                 # checkout_intent (e.g. "checkout korbo") → same as "Place Order".
-                _pending = orders_repo.find_recent_by_psid(db, page.id, sender_psid)
+                _pending = orders_repo.find_recent_section_by_psid(db, page.id, sender_psid)
                 _pending_reminder = ""
                 if _pending is not None and _pending.status == OrderStatus.AWAITING_ADMIN_REVIEW:
                     _pending_reminder = msg.get(

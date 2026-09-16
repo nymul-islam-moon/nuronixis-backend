@@ -1,5 +1,6 @@
-"""S8.C6 — repository layer for orders. Cart / CartItem helpers removed;
-orders now key on (page_id, psid) directly since CustomerProfile is gone."""
+"""Repository layer for OrderGroups and their Order sections. Customer-side
+lookups all resolve to a group (by code, phone, txn, or recency); the
+page-owner side reaches through Order → OrderGroup as needed."""
 from __future__ import annotations
 
 import uuid
@@ -11,7 +12,6 @@ from app import models
 
 
 def similarity_score(db: Session, product_name: str, normalized: str) -> Optional[float]:
-    """pg_trgm similarity score between two strings, evaluated in the DB."""
     return db.query(func.similarity(product_name, normalized)).scalar()
 
 
@@ -22,10 +22,8 @@ def get_order_by_id(db: Session, order_id: uuid.UUID) -> Optional[models.Order]:
 def find_group_by_code_for_psid(
     db: Session, page_id: uuid.UUID, psid: str, code: str,
 ) -> Optional[models.OrderGroup]:
-    """Resolve a customer's 11-digit code (Luhn) to their OrderGroup.
-    Scoped to (page, psid) so a caller who guesses another customer's
-    code gets None back. The group carries both the normal and preorder
-    sections underneath — callers pick which one to display."""
+    """Resolve an 11-digit Luhn code to its OrderGroup, scoped to
+    (page, psid) so a caller guessing someone else's code gets None."""
     needle = (code or "").strip()
     if not needle:
         return None
@@ -43,9 +41,8 @@ def find_group_by_code_for_psid(
 def find_group_by_code_or_phone(
     db: Session, page_id: uuid.UUID, psid: str, token: str,
 ) -> Optional[models.OrderGroup]:
-    """C1 — unified 11-digit lookup at the group level. Matches `token`
-    against order_code, customer_phone, and payment_phone on the group.
-    Returns the most recent match when multiple would match."""
+    """Match `token` against order_code / customer_phone / payment_phone
+    on the group. Most recent match wins."""
     needle = (token or "").strip()
     if not needle:
         return None
@@ -66,8 +63,7 @@ def find_group_by_code_or_phone(
 def find_recent_group_by_psid(
     db: Session, page_id: uuid.UUID, psid: str,
 ) -> Optional[models.OrderGroup]:
-    """Return the customer's most recent OrderGroup on this page. Used when
-    a customer asks about their order status without giving a code."""
+    """Most recent OrderGroup for this customer on this page."""
     return (
         db.query(models.OrderGroup)
         .filter(
@@ -82,9 +78,9 @@ def find_recent_group_by_psid(
 def find_group_by_txn(
     db: Session, page_id: uuid.UUID, psid: str, transaction_id: str,
 ) -> Optional[models.OrderGroup]:
-    """Look up an existing OrderGroup for a (page, customer, txn) triple.
-    Duplicate form replies resolve to the same group instead of racing
-    the unique constraint."""
+    """Existing OrderGroup for the (page, customer, txn) triple. Duplicate
+    form replies resolve to the same group instead of racing the unique
+    constraint."""
     return (
         db.query(models.OrderGroup)
         .filter(
@@ -96,13 +92,9 @@ def find_group_by_txn(
     )
 
 
-# ── Legacy Order-based lookups — thin shims onto the group finders so
-# call sites don't break during the transition. They return the group's
-# "primary" section (normal if present, else preorder) which historically
-# played the role of the anchor row. Callers that need both sections
-# should migrate to the *_group variants above.
-
 def _primary_section(group: Optional[models.OrderGroup]) -> Optional[models.Order]:
+    """Pick the section a customer's status-lookup should surface: the
+    `normal` section if present, otherwise the `preorder` section."""
     if group is None or not group.sections:
         return None
     for sec in group.sections:
@@ -111,39 +103,31 @@ def _primary_section(group: Optional[models.OrderGroup]) -> Optional[models.Orde
     return group.sections[0]
 
 
-def find_by_code_for_psid(
-    db: Session, page_id: uuid.UUID, psid: str, code: str,
-) -> Optional[models.Order]:
-    return _primary_section(find_group_by_code_for_psid(db, page_id, psid, code))
-
-
-def find_by_code_or_phone(
+def find_section_by_code_or_phone(
     db: Session, page_id: uuid.UUID, psid: str, token: str,
 ) -> Optional[models.Order]:
+    """Same lookup as find_group_by_code_or_phone but returns the primary
+    section directly — used by the customer-side status-lookup reply
+    which quotes items and total from one section."""
     return _primary_section(find_group_by_code_or_phone(db, page_id, psid, token))
 
 
-def find_recent_by_psid(
+def find_recent_section_by_psid(
     db: Session, page_id: uuid.UUID, psid: str,
 ) -> Optional[models.Order]:
+    """Primary section of the customer's most recent OrderGroup on this
+    page, or None if they've never checked out."""
     return _primary_section(find_recent_group_by_psid(db, page_id, psid))
 
 
-def find_by_txn(
-    db: Session, page_id: uuid.UUID, psid: str, transaction_id: str,
+def get_section_by_status_for_group(
+    db: Session, group_id: uuid.UUID, statuses: Iterable[str],
 ) -> Optional[models.Order]:
-    return _primary_section(find_group_by_txn(db, page_id, psid, transaction_id))
-
-
-def get_order_by_status(
-    db: Session, page_id: uuid.UUID, psid: str, statuses: Iterable[str]
-) -> Optional[models.Order]:
-    """First Order for this (page_id, psid) matching any of the given statuses."""
+    """First section under the given group matching any of `statuses`."""
     return (
         db.query(models.Order)
         .filter(
-            models.Order.page_id == page_id,
-            models.Order.psid == psid,
+            models.Order.group_id == group_id,
             models.Order.status.in_(list(statuses)),
         )
         .first()
