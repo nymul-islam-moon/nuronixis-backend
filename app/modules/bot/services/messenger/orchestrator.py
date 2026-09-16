@@ -918,7 +918,10 @@ async def process_messaging_event(event: dict, page_id: str):
                         print(f"[REPLY] to={sender_psid} query={text!r} intent=wishlist_update:refuse_short reply={reply!r}", flush=True)
                         await send_text_message(sender_psid, reply, page_id, access_token)
                         return
-                    _save_cart(db, session_row, _wq_cart)
+                    session_row = _save_cart(
+                        db, session_row, _wq_cart,
+                        psid=sender_psid, page_id=page.id,
+                    )
                     if _wq_cart:
                         reply = msg.get(
                             "cart.updated_summary",
