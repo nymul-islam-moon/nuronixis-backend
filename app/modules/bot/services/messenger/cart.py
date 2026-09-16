@@ -72,47 +72,39 @@ def _clear_cart(db, session_row) -> None:
     wishlist_cache.invalidate(session_row.page_id, session_row.psid)
 
 
-def _wishlist_fuzzy_match(cart: list[dict], query: str, threshold: float = 0.75) -> dict | None:
-    """C4 — return the cart item whose product_name best matches `query`
-    (SequenceMatcher ratio ≥ threshold), or None. Substring match on the
-    lowercased name short-circuits with the highest score."""
+def _wishlist_fuzzy_match(cart: list[dict], query: str) -> dict | None:
+    """Return the cart item whose product_name is exactly `query`
+    (case-insensitive, trimmed), or None. Used by the product-search
+    path to short-circuit with an "already in cart" reply. Exact match
+    only — variant products share long prefixes so any fuzzy tolerance
+    misleads the customer about which variant is already saved."""
     if not cart or not query:
         return None
-    from difflib import SequenceMatcher  # noqa: PLC0415
     q = query.strip().lower()
-    best: tuple[float, dict] | None = None
     for item in cart:
         name = (item.get("product_name") or "").strip().lower()
-        if not name:
-            continue
-        if q in name or name in q:
-            score = 1.0
-        else:
-            score = SequenceMatcher(None, q, name).ratio()
-        if score >= threshold and (best is None or score > best[0]):
-            best = (score, item)
-    return best[1] if best else None
+        if name and name == q:
+            return item
+    return None
 
 
-def _fuzzy_match_cart_item(cart: list[dict], name: str, threshold: float = 0.75) -> dict | None:
-    """Return the cart item whose product_name best matches `name`, or None.
-
-    Tries exact match first (free), then substring containment, then
-    SequenceMatcher ratio — so common cases never pay the ratio cost."""
-    needle = name.strip().lower()
-    best_item: dict | None = None
-    best_ratio = 0.0
+def _fuzzy_match_cart_item(cart: list[dict], name: str) -> dict | None:
+    """Return the cart item whose product_name is exactly `name`
+    (case-insensitive, trimmed), or None. Fuzzy string matching is
+    intentionally not used here: catalog names share prefixes and
+    differ only by variant markers ("Rice - Miniket (1kg/L)" vs
+    "Rice - Miniket (2kg/L)") — any tolerance would silently update
+    the wrong item's quantity. Callers that don't find a match fall
+    through to a catalog search which resolves the product ID and
+    then de-dupes by ID."""
+    needle = (name or "").strip().lower()
+    if not needle:
+        return None
     for item in cart:
-        haystack = (item.get("product_name") or "").lower()
+        haystack = (item.get("product_name") or "").strip().lower()
         if haystack == needle:
             return item
-        if needle in haystack or haystack in needle:
-            return item
-        ratio = SequenceMatcher(None, needle, haystack).ratio()
-        if ratio > best_ratio:
-            best_ratio = ratio
-            best_item = item
-    return best_item if best_ratio >= threshold else None
+    return None
 
 
 def _cart_add_product(db, session_row, product: dict, qty: int = 1) -> tuple[list[dict], bool]:
