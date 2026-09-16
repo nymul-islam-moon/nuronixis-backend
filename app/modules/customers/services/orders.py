@@ -31,7 +31,7 @@ _FIELD_PREFIXES = [
     # Payment section — payment_phone must beat the generic phone rule above;
     # scanner is order-sensitive so we insert it just below the pure phone
     # match with a leading anchor that requires the "payer" prefix.
-    (re.compile(r"^\s*payer\s*phone\s*:", re.IGNORECASE), "payment_phone"),
+    (re.compile(r"^\s*(?:payment|payer)\s*phone\s*:", re.IGNORECASE), "payment_phone"),
     (re.compile(r"^\s*payment\s*method\s*:", re.IGNORECASE), "payment_method"),
     (re.compile(r"^\s*transaction\s*id\s*:", re.IGNORECASE), "transaction_id"),
     (re.compile(r"^\s*transaction\s*:", re.IGNORECASE), "transaction_id"),
