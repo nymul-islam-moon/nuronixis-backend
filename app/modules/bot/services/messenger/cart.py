@@ -129,7 +129,6 @@ def _cart_add_product(db, session_row, product: dict, qty: int = 1) -> tuple[lis
         "qty": qty,
         "post_link": product.get("post_link"),
         "category": product.get("category"),
-        "weight_grams": product.get("weight_grams"),
     })
     _save_cart(db, session_row, cart)
     return cart, True

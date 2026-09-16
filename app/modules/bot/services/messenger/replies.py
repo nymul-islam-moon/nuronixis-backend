@@ -62,7 +62,6 @@ def _serialize_product(row) -> dict:
         "stock": row.stock or 0,
         "post_link": row.post_link,
         "availability_state": getattr(row, "availability_state", "in_stock") or "in_stock",
-        "weight_grams": getattr(row, "weight_grams", None),
     }
 
 

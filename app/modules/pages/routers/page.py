@@ -54,7 +54,6 @@ def _business_info_payload(bp: models.BusinessProfile) -> dict:
         "contact_phone": bp.contact_phone,
         "delivery_charge_default": float(bp.delivery_charge_default) if bp.delivery_charge_default is not None else None,
         "delivery_area_overrides": bp.delivery_area_overrides or [],
-        "delivery_weight_tiers": bp.delivery_weight_tiers or [],
         "max_delivery_days": bp.max_delivery_days,
         "return_policy": bp.return_policy,
         "cod_enabled": bp.cod_enabled,

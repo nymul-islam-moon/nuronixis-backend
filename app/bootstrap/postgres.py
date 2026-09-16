@@ -43,10 +43,6 @@ def add_missing_columns(engine: Engine) -> None:
         "CREATE INDEX IF NOT EXISTS ix_products_availability_state "
         "ON products (availability_state)",
         "ALTER TABLE business_profiles DROP COLUMN IF EXISTS restock_eta_days",
-        # Feature B — weight-based delivery
-        "ALTER TABLE products ADD COLUMN IF NOT EXISTS weight_grams INTEGER",
-        "ALTER TABLE business_profiles "
-        "ADD COLUMN IF NOT EXISTS delivery_weight_tiers JSONB DEFAULT '[]'::jsonb",
         # Feature C — backorder + preorder line kind + order cancellation audit
         "ALTER TABLE business_profiles "
         "ADD COLUMN IF NOT EXISTS backorder_enabled BOOLEAN NOT NULL DEFAULT false",

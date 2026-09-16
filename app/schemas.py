@@ -49,9 +49,6 @@ class BusinessProfileUpdate(BaseModel):
     cod_enabled: bool
     accepted_payment_methods: list  # [{"method": "bkash", "number": "017..."}, ...]
     delivery_area_overrides: Optional[list] = None  # Optional area-specific overrides
-    # Weight-tier delivery table: [{"max_kg": 1, "charge": 60}, ..., {"max_kg": null, "charge": 250}]
-    # max_kg is the EXCLUSIVE upper bound of each tier; null = catch-all top.
-    delivery_weight_tiers: Optional[list] = None
     # Backorder: when true, a cart qty above available stock is split into a
     # normal + preorder line pair instead of being refused.
     backorder_enabled: Optional[bool] = None
@@ -276,7 +273,6 @@ class BusinessInfoUpdate(BaseModel):
     contact_phone: Optional[str] = None
     delivery_charge_default: Optional[float] = None
     delivery_area_overrides: Optional[list] = None
-    delivery_weight_tiers: Optional[list] = None
     max_delivery_days: Optional[int] = None
     return_policy: Optional[str] = None
     cod_enabled: Optional[bool] = None

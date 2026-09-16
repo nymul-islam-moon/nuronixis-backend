@@ -26,9 +26,6 @@ class ProductAvailabilityUpdate(BaseModel):
     availability_state: str
 
 
-class ProductWeightUpdate(BaseModel):
-    weight_grams: Optional[int] = None
-
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/page/products", tags=["page-products"])
@@ -49,7 +46,6 @@ def _serialize(product: models.Product, *, pending_qty: int = 0, next_refill_qty
         "rejection_reason": product.rejection_reason,
         "enriched_metadata": product.enriched_metadata,
         "availability_state": getattr(product, "availability_state", "in_stock") or "in_stock",
-        "weight_grams": product.weight_grams,
         "pending_order_qty": pending_qty,
         "next_refill_qty": next_refill_qty,
         "created_at": str(product.created_at),
@@ -135,23 +131,6 @@ def update_availability(product_id: uuid.UUID,
         notified = stock_service.resolve_and_notify(db, page, product, data.availability_state)
     return ok({"product": _serialize(product), "notified_customers": notified},
               f"Availability set to '{data.availability_state}'.")
-
-
-@router.patch("/{product_id}/weight")
-def update_weight(product_id: uuid.UUID,
-                  data: ProductWeightUpdate,
-                  page: models.Page = Depends(get_current_page),
-                  db: Session = Depends(get_db)):
-    """Set weight_grams (accepts null to clear)."""
-    if data.weight_grams is not None and data.weight_grams <= 0:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="weight_grams must be > 0")
-    product = product_service.get_page_product(db, product_id, page.id)
-    if not product:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
-    product.weight_grams = data.weight_grams
-    db.commit()
-    db.refresh(product)
-    return ok(_serialize(product), "Weight updated.")
 
 
 @router.delete("/{product_id}")
