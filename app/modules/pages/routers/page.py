@@ -100,19 +100,6 @@ def my_account(page: models.Page = Depends(auth.get_current_page),
     return ok(payload, "Account overview retrieved.")
 
 
-@router.get("/me/costs", response_model=ApiResponse)
-def my_costs(offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=500),
-             page: models.Page = Depends(auth.get_current_page),
-             db: Session = Depends(get_db)):
-    """Page-owner sees their own cost logs."""
-    from app.modules.billing.services import cost_log_service
-    from app.schemas_admin import CostLogOut
-    items = cost_log_service.list_for_page(db, page.id, offset, limit)
-    total = cost_log_service.count_for_page(db, page.id)
-    out = [CostLogOut.model_validate(c).model_dump() for c in items]
-    return paginated(out, total, offset, limit, "Cost logs retrieved.")
-
-
 # ==================== BUSINESS INFO ====================
 # Single endpoint answers every business question an end customer might ask
 # (location, delivery, return policy, payment, business types).

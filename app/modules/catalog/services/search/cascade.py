@@ -20,7 +20,6 @@ import re
 
 from app import models
 from app.shared import convo_log
-from app.shared.cost_logger import log_cost
 from app.core import cache
 from app.core.settings import settings
 from app.modules.catalog.repositories import product_search_repo
@@ -230,11 +229,7 @@ async def search_products(
     attributes: dict | None = None,
     vertical_hint: str | None = None,
 ) -> dict:
-    """Public entry — thin wrapper around _run_cascade that owns caching + metrics.
-
-    Keeps every internal return path free of logging concerns; every resolved
-    search now produces one `product_search_decision` row for admin analytics
-    (Q3) without touching the individual layer resolvers.
+    """Public entry — thin wrapper around _run_cascade that owns caching.
 
     `attributes` is a schema-typed dict of structured filters extracted upstream
     by the query analyzer (taste, dietary, cuisine, meal, spice/sweet ranges,
@@ -256,7 +251,6 @@ async def search_products(
         cached = search_cache.get(str(page_id), cache_key)
         if cached is not None:
             context["cache_hit"] = True
-            _emit_decision_log(db, page_id, query, cached, context)
             return cached
 
     result = await _run_cascade(
@@ -269,37 +263,7 @@ async def search_products(
         from app.modules.catalog.services.search import search_cache
         search_cache.set(str(page_id), cache_key, result)
 
-    _emit_decision_log(db, page_id, query, result, context)
     return result
-
-
-def _emit_decision_log(db, page_id, query: str, result: dict, context: dict) -> None:
-    """Q3 — one row per resolved search, non-blocking, cost=0.
-    Errors are swallowed inside log_cost so a logging hiccup never fails a search."""
-    try:
-        top_score = None
-        if result.get("results"):
-            top_score = result["results"][0].get("relevance_score")
-        log_cost(
-            db=db,
-            page_id=page_id,
-            operation="product_search_decision",
-            cost_usd=0, cost_bdt=0,
-            extra={
-                "tier": result.get("tier"),
-                "match_layer": result.get("match_layer"),
-                "query_length": len((query or "").split()),
-                "query_has_bangla": _has_bangla_script(query or ""),
-                "rewriter_fired": bool(context.get("rewriter_fired")),
-                "type_gate_penalized": bool(context.get("type_gate_penalized")),
-                "type_gate_bypassed": bool(context.get("type_gate_bypassed")),
-                "cache_hit": bool(context.get("cache_hit")),
-                "top_score": float(top_score) if top_score is not None else None,
-            },
-            commit=False,
-        )
-    except Exception:  # noqa: BLE001
-        pass  # never let metrics kill the reply
 
 
 async def _run_cascade(

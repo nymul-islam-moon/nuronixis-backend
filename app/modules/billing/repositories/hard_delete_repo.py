@@ -1,9 +1,10 @@
 """Bulk-delete helpers for the S6.M15 hard-delete cascade.
 
 Wipes every per-page row for a given page_id per Appendix F.3 (PageAccount,
-Product, ProductUpload history, Order history, ConversationSession).
+Product, ProductUpload history, Order history, ConversationSession,
+PageCostSummary).
 Keeps: the Page row (login credentials + Meta id), BusinessProfile
-(merchant re-onboard convenience), Purchase / CostLog (financial audit),
+(merchant re-onboard convenience), Purchase (financial audit),
 and any global tables (IntentCache / UnrecognizedQuery — no page_id).
 
 Order matters: children before parents.
@@ -61,6 +62,10 @@ def wipe_for_page(db: Session, page_id: uuid.UUID) -> dict[str, int]:
 
     counts["page_accounts"] = _bulk_delete(
         db, delete(models.PageAccount).where(models.PageAccount.page_id == page_id)
+    )
+
+    counts["page_cost_summary"] = _bulk_delete(
+        db, delete(models.PageCostSummary).where(models.PageCostSummary.page_id == page_id)
     )
 
     db.commit()

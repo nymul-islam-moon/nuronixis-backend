@@ -15,7 +15,6 @@ from app.integrations.redis_rate_limiter import acquire_llm_sync, acquire_embed_
 from sqlalchemy.orm import Session
 from app import models
 from app.modules.catalog.repositories import failed_product_repo, product_repo
-from app.shared.cost_logger import log_cost
 from app.modules.catalog.services.cost_calculator import calculate_actual_costs
 from app.modules.catalog.services.attribute_schemas import schemas as _schemas
 from app.constants import ReviewStatus, NormalizationTier, NormalizationStatus, FailedProductErrorType
@@ -158,6 +157,15 @@ def enrich_product(db: Session, product_id, job_id: uuid.UUID = None) -> models.
         product.version = (product.version or 0) + 1
         db.commit()
         db.refresh(product)
+
+        try:
+            from app.modules.billing.services import cost_log_service
+            cost_log_service.record_product_cost(
+                db, page_id=page_id, product_id=product.id,
+                cost_usd=total_cost_usd, cost_bdt=total_cost_bdt,
+            )
+        except Exception:  # noqa: BLE001
+            logger.exception(f"[ENRICH] Failed to update page_cost_summary for {product_id}")
 
         # C1 — the product is now searchable; drop any stale cached hits
         # for this page. Lazy import keeps enrichment independent of the
@@ -343,10 +351,6 @@ listed vocab for the chosen vertical. Making up new tokens breaks deterministic 
     output_tokens = response.usage.completion_tokens
     cost_usd, cost_bdt = calculate_actual_costs(input_tokens, output_tokens, 0)
 
-    log_cost(db=db, page_id=product.page_id, operation="product_enrich_normalize",
-             model="gpt-4o-mini", tokens_input=input_tokens, tokens_output=output_tokens,
-             cost_usd=float(cost_usd), cost_bdt=float(cost_bdt))
-
     try:
         metadata = json.loads(response.choices[0].message.content)
         # Belt-and-braces — LLM occasionally returns a vertical outside the
@@ -375,9 +379,5 @@ def _embed_text(db: Session, product: models.Product, text: str) -> tuple[list, 
 
     tokens = response.usage.prompt_tokens
     cost_usd, cost_bdt = calculate_actual_costs(0, 0, tokens)
-
-    log_cost(db=db, page_id=product.page_id, operation="product_embed_vector",
-             model="text-embedding-3-small", tokens_input=tokens, tokens_output=0,
-             cost_usd=float(cost_usd), cost_bdt=float(cost_bdt))
 
     return response.data[0].embedding, cost_usd, cost_bdt, tokens

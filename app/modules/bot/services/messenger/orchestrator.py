@@ -122,17 +122,6 @@ async def process_messaging_event(event: dict, page_id: str):
             return
 
 
-        # Log the anchor per-message cost (0.051 BDT). Fine-grained per-call
-        # instrumentation is added later; this gives admin the per-page total.
-        try:
-            from app.shared.cost_logger import log_cost, ANCHOR_PER_MESSAGE_BDT
-            log_cost(db, page_id=page.id, operation="webhook_message",
-                     cost_bdt=ANCHOR_PER_MESSAGE_BDT,
-                     endpoint="/webhook",
-                     extra={"psid": sender_psid, "mid": message.get("mid")})
-        except Exception as exc:
-            print(f"[COST LOG] failed for page={page_id}: {exc}", flush=True)
-
         # S8.C6 — CustomerProfile removed. Nothing to eager-create; the bot
         # keys everything on (page_id, psid) directly. Orders will snapshot
         # customer name / phone / address when the S8.M10 form parser lands.

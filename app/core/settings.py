@@ -57,13 +57,6 @@ class Settings(BaseSettings):
     SEARCH_RATE_LIMIT_PER_CUSTOMER: int = 60
     SEARCH_RATE_LIMIT_PER_IP: int = 120
 
-    # --- Cost cap (S9.M4) ---
-    # When today's cumulative OpenAI cost (USD) exceeds this, non-critical
-    # LLM calls (enrichment / embeddings) are throttled. Critical calls
-    # (webhook intent classify) still run. Set to 0 to disable the cap.
-    DAILY_OPENAI_USD_CAP: float = 10.0
-    COST_CAP_REFRESH_SECONDS: int = 60
-
     # --- Search overhaul flags (see docs/reports/product-search-gap-analysis-20260827.md) ---
     # Defaults tuned for correctness of live-user follow-up flow (Bangla / Banglish
     # customer transcripts confirm the legacy defaults broke pronoun resolution and

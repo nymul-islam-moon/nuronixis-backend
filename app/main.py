@@ -95,7 +95,7 @@ async def _close_integrations():
 app.include_router(auth_routes.router)          # /api/auth/*
 app.include_router(admin.router)                # /api/admin/*
 app.include_router(admin_bundle_pack.router)    # /api/admin/bundle-packs/*
-app.include_router(admin_page_account.router)   # /api/admin/pages/{id}/account, /purchases, /costs
+app.include_router(admin_page_account.router)   # /api/admin/pages/{id}/account, /purchases, /costs/summary
 app.include_router(page_purchases.router)       # /api/page/purchases/*, /invoice.pdf
 app.include_router(page_subscription.router)    # /api/page/subscription, /bundle-packs
 app.include_router(admin_failed_products.router)  # /api/admin/pages/{id}/failed-products

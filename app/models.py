@@ -325,31 +325,37 @@ class EntitlementLedger(Base):
     )
 
 
-class CostLog(Base):
-    """Per-operation cost row — every LLM/embedding/API call the platform makes.
-    Server infrastructure cost (EC2/RDS share) is NOT logged here yet; it will
-    be added as a monthly rollup entry once we're on AWS.
-    See blueprint section 12 (cost_logs) and section 12.3 R9."""
-    __tablename__ = "cost_logs"
+class PageCostSummary(Base):
+    """Lightweight per-page, per-subscription-period cost aggregate. Replaces
+    the old per-call cost_logs table — one upserted row instead of N rows per
+    product, so it stays cheap regardless of catalog volume.
 
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    Updated by the enrichment pipeline (per-product cost, contributes to
+    total + max/min) and the bulk adaptive ingest pipeline (per-batch cost,
+    contributes to total only — no single-product cost exists there).
+    """
+    __tablename__ = "page_cost_summary"
+
     page_id = Column(UUID(as_uuid=True), ForeignKey("pages.id", ondelete="CASCADE"),
-                     nullable=True, index=True)
+                     primary_key=True)
+    subscription_period_id = Column(UUID(as_uuid=True),
+                                    ForeignKey("subscription_periods.id", ondelete="CASCADE"),
+                                    primary_key=True)
 
-    operation = Column(String, nullable=False, index=True)
-    # intent_classify | query_embed | rerank | response_format | enrichment | product_embed | webhook_message
+    total_cost_usd = Column(Numeric(12, 6), nullable=False, default=0)
+    total_cost_bdt = Column(Numeric(12, 4), nullable=False, default=0)
 
-    model = Column(String, nullable=True)             # e.g. gpt-4o-mini, text-embedding-3-small
-    tokens_input = Column(Integer, nullable=True)
-    tokens_output = Column(Integer, nullable=True)
+    max_cost_usd = Column(Numeric(12, 6), nullable=True)
+    max_cost_bdt = Column(Numeric(12, 4), nullable=True)
+    max_product_id = Column(UUID(as_uuid=True), nullable=True)
 
-    cost_usd = Column(Numeric(12, 6), nullable=True)
-    cost_bdt = Column(Numeric(12, 4), nullable=False, default=0)
+    min_cost_usd = Column(Numeric(12, 6), nullable=True)
+    min_cost_bdt = Column(Numeric(12, 4), nullable=True)
+    min_product_id = Column(UUID(as_uuid=True), nullable=True)
 
-    endpoint = Column(String, nullable=True)          # e.g. /webhook, /upload/enrich
-    extra = Column(JSONB, default=dict)               # any per-call metadata
+    product_count = Column(Integer, nullable=False, default=0)
 
-    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
 
