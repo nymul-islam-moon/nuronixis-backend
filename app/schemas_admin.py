@@ -62,6 +62,15 @@ class BundlePackOut(BaseModel):
     created_at: datetime
     updated_at: datetime
 
+    # Phase 3 (server/subscription capacity link) — live status computed
+    # against the current server config + currently allocated pages. None
+    # when the plan doesn't consume product capacity (messages-only) or the
+    # server isn't configured yet; see server_capacity_service.capacity_for_plan.
+    capacity_configured: bool = True
+    capacity_activatable_now: Optional[int] = None
+    capacity_blocked: bool = False
+    capacity_message: Optional[str] = None
+
     model_config = {"from_attributes": True}
 
 

@@ -26,6 +26,7 @@ from app.modules.billing.repositories import (
     purchase_repo,
 )
 from app.modules.billing.services import bundle_pack_service
+from app.modules.billing.services import server_capacity_service
 from app.modules.pages.services import page_service
 from app.constants import SubscriptionState, CatalogStatus, LedgerKind, LedgerReason
 from app.schemas_admin import SubscriptionAssignRequest
@@ -61,6 +62,14 @@ def assign_to_page(
 
     pack = _get_pack_or_400(db, data.bundle_pack_code)
     grant = bundle_pack_service.compute_grant(pack, data.selected_products)
+
+    # Phase 3 (server/subscription capacity link) — hard gate. Assigning a
+    # plan whose product slots would exceed the server's remaining capacity
+    # is refused with a clear message, not silently allowed (matches the
+    # live capacity status already shown on every plan in the admin list).
+    server_capacity_service.assert_capacity_for_assignment(
+        db, page_id, grant["upload_slots_granted"]
+    )
 
     acc = page_account_repo.get_or_create(db, page_id)
 
