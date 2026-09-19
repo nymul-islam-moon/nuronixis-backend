@@ -42,8 +42,6 @@ from app.integrations.openai_client import (
     get_client_with_timeout,
     CircuitOpenError,
 )
-from app.shared.cost_logger import log_cost
-from app.modules.catalog.services.cost_calculator import calculate_actual_costs
 from app.modules.catalog.services.attribute_schemas import schemas as _schemas
 from app.modules.bot.messages import msg
 from app import models
@@ -283,8 +281,6 @@ async def analyze(db, page_id, session, raw_text: str) -> dict:
     except Exception:  # noqa: BLE001
         return _passthrough(raw_text)
 
-    _log_cost(db, page_id, response, raw_text, raw_json)
-
     intent = parsed.get("intent")
     conf = parsed.get("confidence", "low")
     if intent not in _VALID_INTENTS or conf == "low":
@@ -323,25 +319,3 @@ async def analyze(db, page_id, session, raw_text: str) -> dict:
     }
 
 
-def _log_cost(db, page_id, response, raw_text: str, raw_json: str) -> None:
-    try:
-        usage = getattr(response, "usage", None)
-        if usage is None:
-            return
-        in_tok = getattr(usage, "prompt_tokens", 0) or 0
-        out_tok = getattr(usage, "completion_tokens", 0) or 0
-        cost_usd, cost_bdt = calculate_actual_costs(in_tok, out_tok, 0)
-        log_cost(
-            db=db,
-            page_id=page_id,
-            operation="query_analyzer",
-            model="gpt-4o-mini",
-            tokens_input=in_tok,
-            tokens_output=out_tok,
-            cost_usd=float(cost_usd),
-            cost_bdt=float(cost_bdt),
-            extra={"raw": raw_text[:200], "response": raw_json[:200]},
-            commit=False,
-        )
-    except Exception:  # noqa: BLE001
-        pass

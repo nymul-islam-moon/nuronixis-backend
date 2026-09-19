@@ -25,6 +25,7 @@ from app.core.database import SessionLocal
 from app import models
 from app.constants import UploadJobStatus
 from app.shared.system_log import system_log
+from app.modules.catalog.services.cost_calculator import USD_TO_BDT
 
 REQUIRED_FIELDS = ["product_name", "category", "price", "stock", "description", "post_link"]
 
@@ -277,7 +278,7 @@ def process_upload(job_id: uuid.UUID, page_id, rows: list[dict], column_map: dic
     # Lazy imports to avoid circular dependency: ingest ← search ← intent ← ingest
     from app.modules.bot.services import intent
     from app.modules.catalog.repositories import product_repo, upload_job_repo
-    from app.shared.cost_logger import log_cost
+    from app.modules.billing.services import cost_log_service
     _upload_started_at = time.perf_counter()  # SYSTEM_LOG
     system_log("upload", stage="received", job_id=str(job_id), page_id=str(page_id),  # SYSTEM_LOG
                rows=len(rows), columns_mapped=list(column_map.keys()))
@@ -349,8 +350,7 @@ def process_upload(job_id: uuid.UUID, page_id, rows: list[dict], column_map: dic
         # -------- Adaptive pipeline: classify -> normalize -> embed --------
         # process_batch normalizes per-row (tier prompts differ) and embeds in
         # bulk (one OpenAI call for all products under the token budget).
-        # Cost logging keeps the same per-batch estimate/actual pattern the
-        # old pipeline used so admin dashboards still line up.
+        # Actual batch cost rolls into the page's cost summary below.
         from app.modules.catalog.services.search.adaptive import pipeline as adaptive_pipeline
         from app.modules.catalog.services.search.adaptive.normalizer import LLM_MODEL as NORMALIZER_MODEL
         from app.modules.catalog.services.search.adaptive.embedder import EMBEDDING_MODEL as ADAPTIVE_EMBED_MODEL
@@ -375,16 +375,6 @@ def process_upload(job_id: uuid.UUID, page_id, rows: list[dict], column_map: dic
             batch_prepared = [all_prepared[i] for i in plan.row_indices]
             batch_original = [new_rows[i] for i in plan.row_indices]
 
-            log_cost(db, page_id=page_id, operation="adaptive_estimate",
-                     model=NORMALIZER_MODEL,
-                     cost_usd=plan.projected_cost_usd,
-                     cost_bdt=plan.projected_cost_bdt,
-                     tokens_input=plan.projected_input_tokens,
-                     tokens_output=plan.projected_output_tokens,
-                     endpoint="/upload/adaptive",
-                     extra={"job_id": str(job_id), "batch": batch_index,
-                            "rows": len(batch_prepared), "kind": "estimate"})
-
             try:
                 processed = adaptive_pipeline.process_batch(batch_prepared)
             except Exception as batch_exc:
@@ -403,23 +393,26 @@ def process_upload(job_id: uuid.UUID, page_id, rows: list[dict], column_map: dic
             total_output = sum(p.llm_usage.get("output_tokens", 0) for p in processed)
             total_embed = sum(p.embed_tokens for p in processed)
 
+            batch_cost_usd = Decimal("0")
             if total_input or total_output:
                 normalize_usd = (
                     total_input * MINI_INPUT_USD_PER_M / 1_000_000
                     + total_output * MINI_OUTPUT_USD_PER_M / 1_000_000
                 )
-                log_cost(db, page_id=page_id, operation="adaptive_normalize",
-                         model=NORMALIZER_MODEL, cost_usd=normalize_usd,
-                         tokens_input=total_input, tokens_output=total_output,
-                         endpoint="/upload/adaptive",
-                         extra={"job_id": str(job_id), "batch": batch_index, "kind": "actual"})
+                batch_cost_usd += Decimal(str(normalize_usd))
             if total_embed:
                 embed_usd = total_embed * EMBED_SMALL_USD_PER_M / 1_000_000
-                log_cost(db, page_id=page_id, operation="adaptive_embed",
-                         model=ADAPTIVE_EMBED_MODEL, cost_usd=embed_usd,
-                         tokens_input=total_embed,
-                         endpoint="/upload/adaptive",
-                         extra={"job_id": str(job_id), "batch": batch_index, "kind": "actual"})
+                batch_cost_usd += Decimal(str(embed_usd))
+            if batch_cost_usd > 0:
+                try:
+                    cost_log_service.record_batch_cost(
+                        db, page_id=page_id,
+                        cost_usd=batch_cost_usd,
+                        cost_bdt=batch_cost_usd * USD_TO_BDT,
+                    )
+                except Exception:  # noqa: BLE001
+                    system_log("adaptive_cost", stage="summary_update_failed",
+                               job_id=str(job_id), batch=batch_index)
             system_log("adaptive_cost", stage="processed", job_id=str(job_id),
                        batch=batch_index, rows=len(processed),
                        normalize_input=total_input, normalize_output=total_output,

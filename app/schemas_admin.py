@@ -65,8 +65,7 @@ class BundlePackOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
-# ── Page Accounts + Purchases + Cost Logs ─────────────────────────────────
-
+# ── Page Accounts + Purchases ──────────────────────────────────────────────
 
 
 class PageAccountOut(BaseModel):
@@ -179,21 +178,6 @@ class PurchaseOut(BaseModel):
     granted_product_slots: int
     granted_messages: int
     granted_server_days: int
-    created_at: datetime
-
-    model_config = {"from_attributes": True}
-
-
-class CostLogOut(BaseModel):
-    id: uuid.UUID
-    page_id: Optional[uuid.UUID] = None
-    operation: str
-    model: Optional[str] = None
-    tokens_input: Optional[int] = None
-    tokens_output: Optional[int] = None
-    cost_usd: Optional[float] = None
-    cost_bdt: float
-    endpoint: Optional[str] = None
     created_at: datetime
 
     model_config = {"from_attributes": True}

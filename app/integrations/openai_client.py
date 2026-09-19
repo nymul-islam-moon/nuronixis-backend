@@ -64,13 +64,6 @@ class NoActiveSubscriptionError(RuntimeError):
     and converted into a Bangla halt/grace reply or a job-skip."""
 
 
-class CostCapExceededError(RuntimeError):
-    """S9.M4 — raised when today's OpenAI USD spend has hit
-    DAILY_OPENAI_USD_CAP and a *non-critical* call was attempted.
-    Enrichment / embedding paths catch it and skip the batch; messenger /
-    intent-classify pass `critical=True` and are never blocked here."""
-
-
 @contextmanager
 def subscription_context(page_id: Optional[uuid.UUID]):
     """Bind a page_id to the current asyncio task / thread for the duration
@@ -134,24 +127,15 @@ def call_openai(fn: Callable[[], T], *,
                 timeout_s: float = OPENAI_CALL_TIMEOUT_S,
                 critical: bool = False) -> T:
     """Guard `fn` (a zero-arg lambda that runs a single OpenAI SDK call)
-    behind the circuit breaker + the S9.M4 daily USD cap.
+    behind the circuit breaker.
 
     Args:
-        critical: True for webhook-path calls (intent classify) — bypasses
-            the cost cap. False for enrichment / embeddings — those get
-            throttled once the daily cap is hit.
+        critical: True for webhook-path calls (intent classify).
 
     Raises:
         CircuitOpenError: breaker is open.
-        CostCapExceededError: non-critical call hit the daily cap.
     """
     _check_subscription_active()
-    if not critical:
-        from app.modules.billing.services import cost_cap_service
-        if cost_cap_service.is_capped():
-            raise CostCapExceededError(
-                "Daily OpenAI USD cap reached — non-critical call blocked"
-            )
     if openai_breaker.is_open():
         raise CircuitOpenError(
             f"OpenAI circuit breaker is open — cool-down in progress"
@@ -174,5 +158,4 @@ __all__ = [
     "OPENAI_CALL_TIMEOUT_S",
     "subscription_context",
     "NoActiveSubscriptionError",
-    "CostCapExceededError",
 ]
