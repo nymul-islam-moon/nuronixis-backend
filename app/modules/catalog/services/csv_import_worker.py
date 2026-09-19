@@ -50,6 +50,19 @@ async def import_csv_rows_task(ctx: dict, job_id: str, page_id: str,
                 )
 
                 is_valid, errors = validate_product_upload(payload)
+                if not is_valid:
+                    # Phase 2 (subscription cost fix): CSV rows that exceed
+                    # field-length/token limits are rejected outright, not
+                    # inserted with a warning — an unbounded description here
+                    # would otherwise reach the LLM enrichment prompt uncapped.
+                    failed += 1
+                    reason = "; ".join(e.get("error", "") for e in errors)
+                    job_tracker_service.update_item_status(
+                        db, job_uuid, slot_id, "failed",
+                        f"❌ Row {row_num}: rejected — {reason}",
+                    )
+                    continue
+
                 product = models.Product(
                     page_id=page_uuid,
                     product_name=payload.get("product_name"),
@@ -64,10 +77,9 @@ async def import_csv_rows_task(ctx: dict, job_id: str, page_id: str,
                 db.add(product)
                 db.commit()
                 created += 1
-                warning = "" if is_valid else f" (validation issues: {', '.join(e.get('error','') for e in errors)})"
                 job_tracker_service.update_item_status(
                     db, job_uuid, slot_id, "completed",
-                    f"✅ Row {row_num}: created as pending{warning}",
+                    f"✅ Row {row_num}: created as pending",
                 )
             except Exception as exc:
                 failed += 1
