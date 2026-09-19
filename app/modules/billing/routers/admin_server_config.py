@@ -1,6 +1,8 @@
 """Admin CRUD for the single Server Settings record (Phase 1 — subscription/
 server capacity redesign). One server, admin edits it in place; every
 subscription plan's product capacity is computed against this record."""
+import os
+
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
@@ -10,6 +12,7 @@ from app.core.database import get_db
 from app.core.api_response import ApiResponse, ok
 from app.modules.billing.repositories import server_config_repo
 from app.modules.billing.services import server_capacity_service
+from app.modules.billing.services import message_cost_service
 from app.schemas_admin import ServerConfigIn, ServerConfigOut
 from app.shared.system_log import system_log
 
@@ -17,10 +20,20 @@ router = APIRouter(prefix="/api/admin/server-config", tags=["admin:server-config
 _ADMIN = auth.get_current_admin
 
 
+def _usd_to_bdt_rate() -> float:
+    """Same env-configurable rate token_estimator.py uses — one source of
+    truth for the USD/BDT conversion across the cost calculators."""
+    try:
+        return float(os.getenv("USD_TO_BDT_RATE", "120"))
+    except (TypeError, ValueError):
+        return 120.0
+
+
 def _to_out(db: Session) -> ServerConfigOut:
     cap = server_capacity_service.get_capacity(db)
+    msg_cost = message_cost_service.worst_case_message_cost(usd_to_bdt=_usd_to_bdt_rate())
     if not cap.configured:
-        return ServerConfigOut(configured=False)
+        return ServerConfigOut(configured=False, cost_per_message_bdt=msg_cost.total_bdt)
     return ServerConfigOut(
         configured=True,
         server_name=cap.server.name,
@@ -32,6 +45,7 @@ def _to_out(db: Session) -> ServerConfigOut:
         total_product_capacity=cap.total_product_capacity,
         allocated_product_slots=cap.allocated_product_slots,
         remaining_product_capacity=cap.remaining_product_capacity,
+        cost_per_message_bdt=msg_cost.total_bdt,
     )
 
 
