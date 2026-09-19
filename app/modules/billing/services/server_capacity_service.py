@@ -24,6 +24,7 @@ updating this file):
 Rounded to a clean, slightly conservative number so capacity estimates stay
 on the safe side (better to under-promise capacity than oversell the disk).
 """
+import uuid
 from dataclasses import dataclass
 from typing import Optional
 
@@ -76,17 +77,22 @@ def get_server_config(db: Session) -> Optional[ServerConfig]:
     )
 
 
-def _allocated_product_slots(db: Session) -> int:
-    rows = (
+def _allocated_product_slots(db: Session, exclude_page_id: Optional[uuid.UUID] = None) -> int:
+    q = (
         db.query(models.PageAccount.product_slots_purchased)
         .filter(models.PageAccount.subscription_state.in_(_OCCUPYING_STATES))
         .filter(models.PageAccount.catalog_status != "deleted")
-        .all()
     )
-    return sum(r[0] or 0 for r in rows)
+    if exclude_page_id is not None:
+        q = q.filter(models.PageAccount.page_id != exclude_page_id)
+    return sum(r[0] or 0 for r in q.all())
 
 
-def get_capacity(db: Session) -> ServerCapacity:
+def get_capacity(db: Session, exclude_page_id: Optional[uuid.UUID] = None) -> ServerCapacity:
+    """exclude_page_id — when checking capacity for a page that's being
+    RE-assigned (already has an allocation), exclude its current allocation
+    from the "already used" count first, so re-assigning the same page to
+    the same-sized (or smaller) plan never looks like it's over capacity."""
     server = get_server_config(db)
     if server is None:
         return ServerCapacity(
@@ -97,7 +103,7 @@ def get_capacity(db: Session) -> ServerCapacity:
 
     total_kb = server.size_gb * GB_TO_KB
     total_capacity = int(total_kb // PER_PRODUCT_KB)
-    allocated = _allocated_product_slots(db)
+    allocated = _allocated_product_slots(db, exclude_page_id=exclude_page_id)
     remaining = max(0, total_capacity - allocated)
 
     cost_per_gb = server.price_bdt / server.size_gb if server.size_gb else 0.0
@@ -113,11 +119,11 @@ def get_capacity(db: Session) -> ServerCapacity:
     )
 
 
-def capacity_for_plan(db: Session, max_products: int) -> dict:
+def capacity_for_plan(db: Session, max_products: int, exclude_page_id: Optional[uuid.UUID] = None) -> dict:
     """How many more instances of a plan with this max_products can be
     activated right now, given current remaining capacity. Used to drive the
     live green/red status shown against each BundlePack (Phase 3)."""
-    cap = get_capacity(db)
+    cap = get_capacity(db, exclude_page_id=exclude_page_id)
     if not cap.configured:
         return {"configured": False, "activatable_now": 0, "blocked": True,
                 "message": "No server configured yet — set up Server Settings first."}
@@ -139,3 +145,23 @@ def capacity_for_plan(db: Session, max_products: int) -> dict:
         "blocked": blocked,
         "message": message,
     }
+
+
+def assert_capacity_for_assignment(db: Session, page_id: uuid.UUID, max_products: int) -> None:
+    """Hard gate for the actual assignment endpoint (not just the list-view
+    status). Raises 409 if assigning this plan to this page would exceed the
+    server's remaining product capacity. exclude_page_id=page_id so
+    re-assigning a page already on a plan of the same/smaller size never
+    false-positives as over capacity."""
+    if max_products <= 0:
+        return  # messages-only plan — no product capacity consumed
+    status_ = capacity_for_plan(db, max_products, exclude_page_id=page_id)
+    if not status_["configured"]:
+        from fastapi import HTTPException, status as http_status
+        raise HTTPException(
+            status_code=http_status.HTTP_409_CONFLICT,
+            detail="No server configured yet — set up Server Settings before assigning plans with product slots.",
+        )
+    if status_["blocked"]:
+        from fastapi import HTTPException, status as http_status
+        raise HTTPException(status_code=http_status.HTTP_409_CONFLICT, detail=status_["message"])
