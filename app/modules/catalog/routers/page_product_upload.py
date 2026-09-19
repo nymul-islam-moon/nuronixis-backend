@@ -101,8 +101,28 @@ def create_product(data: ProductCreate,
                    db: Session = Depends(get_db)):
     """Upload a product. Lands as review_status='pending'.
 
+    Field lengths + total LLM-input-token budget are enforced here, at
+    creation time — not just at submit-for-review — so an oversized product
+    can never even land in the database (Phase 2, subscription cost fix:
+    this was previously only checked at submit-for-review, so create/edit
+    let unbounded text straight through).
+
     Plan slot cap is checked: pending + requested + live must be < product_slots_purchased.
     """
+    is_valid, errors = validate_product_upload({
+        "product_name": data.product_name,
+        "post_link": data.post_link,
+        "category": data.category,
+        "description": data.description,
+        "price": data.price,
+        "stock": data.stock,
+    })
+    if not is_valid:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Product has validation errors: {'; '.join(e.get('error','') for e in errors)}",
+        )
+
     from app.modules.billing.services import page_account_service
     acc = page_account_service.get_for_page(db, page.id)
     if acc is None or acc.product_slots_purchased <= 0:
@@ -153,6 +173,20 @@ def edit_product(product_id: uuid.UUID, data: ProductCreate,
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Cannot edit a product with status '{product.review_status}'. Only pending or rejected products can be edited.",
+        )
+
+    is_valid, errors = validate_product_upload({
+        "product_name": data.product_name,
+        "post_link": data.post_link,
+        "category": data.category,
+        "description": data.description,
+        "price": data.price,
+        "stock": data.stock,
+    })
+    if not is_valid:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Product has validation errors: {'; '.join(e.get('error','') for e in errors)}",
         )
 
     product.product_name = data.product_name

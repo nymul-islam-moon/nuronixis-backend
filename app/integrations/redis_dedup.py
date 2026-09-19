@@ -37,3 +37,39 @@ async def claim_mid(mid: str | None) -> bool:
     if not claimed:
         logger.info("[S9.M1] Duplicate webhook mid dropped: %s", mid)
     return claimed
+
+
+# Phase 2 (subscription cost fix) — per-sender frequency cap. A flood of
+# distinct (non-duplicate) messages from the same PSID would otherwise sail
+# straight past claim_mid and rack up ARQ jobs / LLM calls one by one. This
+# is a cheap Redis INCR+EXPIRE counter, checked at the webhook layer BEFORE
+# the message is enqueued — same cost-avoidance principle as claim_mid.
+_FREQ_KEY_PREFIX = "webhook:freq:"
+FREQ_WINDOW_SECONDS = 60
+FREQ_MAX_PER_WINDOW = 10  # generous for a real choose-driven conversation
+
+
+async def claim_frequency(psid: str | None, page_id: str | None) -> bool:
+    """Returns True if this sender is still within the per-minute message
+    budget (and increments the counter), False if they've exceeded it and
+    the message should be dropped without processing.
+
+    Fails open (returns True) if psid/page_id are missing or Redis errors —
+    never blocks a legitimate customer over an infra hiccup."""
+    if not psid or not page_id:
+        return True
+    try:
+        pool = await get_arq_pool()
+        key = f"{_FREQ_KEY_PREFIX}{page_id}:{psid}"
+        count = await pool.incr(key)
+        if count == 1:
+            await pool.expire(key, FREQ_WINDOW_SECONDS)
+        if count > FREQ_MAX_PER_WINDOW:
+            logger.warning(
+                "[Phase2] Frequency cap hit: page=%s psid=%s count=%s", page_id, psid, count
+            )
+            return False
+        return True
+    except Exception as exc:
+        logger.warning("[Phase2] claim_frequency failed open: %s", exc)
+        return True

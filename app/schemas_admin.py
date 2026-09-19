@@ -209,6 +209,11 @@ class ServerConfigOut(BaseModel):
     total_product_capacity: int = 0
     allocated_product_slots: int = 0
     remaining_product_capacity: int = 0
+    # Phase 2 — real worst-case per-message LLM cost (bounded pipeline).
+    # Independent of server config (messages don't consume disk), always
+    # populated so the BundlePack calculator has one real number, not a
+    # hardcoded guess.
+    cost_per_message_bdt: float = 0.0
 
 
 class FailedProductOut(BaseModel):

@@ -15,7 +15,7 @@ from app.core.database import get_db
 from app.core.api_response import ok
 from app.core.logger import webhook_logger, error_logger
 from app.integrations.meta_graph import valid_webhook_signature
-from app.integrations.redis_dedup import claim_mid
+from app.integrations.redis_dedup import claim_mid, claim_frequency
 from app.integrations.arq_queue import get_arq_pool
 from app.modules.bot.services import recent_messages
 from app.modules.bot.services.messenger import process_messaging_event
@@ -105,6 +105,13 @@ async def webhook_receive(
                             # per mid inside a 24 h window.
                             mid = message.get("mid")
                             if not await claim_mid(mid):
+                                dropped_duplicates += 1
+                                continue
+                            # Phase 2 (subscription cost fix) — per-sender
+                            # flood cap. Checked here, before enqueue, so a
+                            # burst of distinct messages never becomes a
+                            # burst of ARQ jobs / LLM calls.
+                            if not await claim_frequency(sender, page_id):
                                 dropped_duplicates += 1
                                 continue
                             recent_messages.add({
