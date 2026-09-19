@@ -165,7 +165,16 @@ def enrich_product(db: Session, product_id, job_id: uuid.UUID = None) -> models.
                 cost_usd=total_cost_usd, cost_bdt=total_cost_bdt,
             )
         except Exception:  # noqa: BLE001
+            # The product row above is already committed — a cost-summary
+            # failure here must never fail the product. But a failed flush
+            # leaves the SQLAlchemy session in "pending rollback" state; any
+            # later use of this session (retries, the next product in a
+            # batch) throws "transaction has been rolled back" until we
+            # explicitly roll back here. Without this, one page_cost_summary
+            # race (two products for the same page finishing at once) used
+            # to cascade into wrongly failing the product enrichment itself.
             logger.exception(f"[ENRICH] Failed to update page_cost_summary for {product_id}")
+            db.rollback()
 
         # C1 — the product is now searchable; drop any stale cached hits
         # for this page. Lazy import keeps enrichment independent of the

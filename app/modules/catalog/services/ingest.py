@@ -411,8 +411,12 @@ def process_upload(job_id: uuid.UUID, page_id, rows: list[dict], column_map: dic
                         cost_bdt=batch_cost_usd * USD_TO_BDT,
                     )
                 except Exception:  # noqa: BLE001
+                    # Same session-poisoning risk as the single-product path
+                    # (product_upload_enrichment.py) — a failed flush here
+                    # must not silently break every later batch in this loop.
                     system_log("adaptive_cost", stage="summary_update_failed",
                                job_id=str(job_id), batch=batch_index)
+                    db.rollback()
             system_log("adaptive_cost", stage="processed", job_id=str(job_id),
                        batch=batch_index, rows=len(processed),
                        normalize_input=total_input, normalize_output=total_output,
