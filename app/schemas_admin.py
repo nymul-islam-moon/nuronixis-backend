@@ -183,6 +183,34 @@ class PurchaseOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+# ── Server Settings (Phase 1 — subscription/server capacity redesign) ─────
+
+class ServerConfigIn(BaseModel):
+    """Single-server design: one record, admin edits it in place. size_gb
+    drives product-capacity math (see server_capacity_service)."""
+    server_name: str
+    server_size_gb: float = Field(gt=0)
+    server_price_bdt: int = Field(gt=0)
+    server_duration_days: int = Field(gt=0)
+
+    @field_validator("server_name")
+    @classmethod
+    def _v(cls, v): return _clean(v)
+
+
+class ServerConfigOut(BaseModel):
+    configured: bool
+    server_name: Optional[str] = None
+    server_size_gb: Optional[float] = None
+    server_price_bdt: Optional[int] = None
+    server_duration_days: Optional[int] = None
+    cost_per_gb_bdt: float = 0.0
+    cost_per_product_bdt: float = 0.0
+    total_product_capacity: int = 0
+    allocated_product_slots: int = 0
+    remaining_product_capacity: int = 0
+
+
 class FailedProductOut(BaseModel):
     id: uuid.UUID
     page_id: uuid.UUID
