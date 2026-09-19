@@ -1,0 +1,141 @@
+"""Server capacity math (Phase 1 — Server Settings).
+
+The system runs on a single server (single-server design; multi-server is a
+future phase). Every subscription plan's product limit ultimately has to fit
+on that one server's disk, so this module turns "server size in GB" into
+"how many product rows that actually holds," and turns "how many product
+slots are currently allocated to live pages" into "how much room is left."
+
+Per-product footprint derivation (kept as a named constant, not re-derived at
+request time, so capacity numbers don't drift if the schema changes without
+updating this file):
+
+  Product row (models.Product), worst-case-ish typical usage:
+    - text fields (product_name/category/description/post_link + the three
+      identity_text/semantic_text/full_text mirrors)        ~22 KB
+    - enriched_metadata JSONB + product_type_synonyms array  ~1.5 KB
+    - 3 pgvector columns, 1536 dims * 4 bytes + header each   ~18 KB
+    - Postgres row/tuple overhead                             ~0.03 KB
+  Raw row  ≈ 42 KB
+  + index overhead (GIN on attributes/synonyms, btree on category, the
+    vector ANN index) — conservatively ~100% of row size       -> ~85 KB
+  + 20% operational safety margin (WAL, vacuum bloat, etc.)     -> ~51 KB
+
+Rounded to a clean, slightly conservative number so capacity estimates stay
+on the safe side (better to under-promise capacity than oversell the disk).
+"""
+from dataclasses import dataclass
+from typing import Optional
+
+from sqlalchemy.orm import Session
+
+from app import models
+from app.modules.billing.repositories import server_config_repo
+
+# KB per product row, storage + index + safety margin included (see docstring).
+PER_PRODUCT_KB = 55.0
+
+GB_TO_KB = 1024 * 1024
+
+# States that still occupy allocated capacity on the server. A page whose
+# subscription is INACTIVE (never assigned / fully lapsed+wiped) or whose
+# catalog_status is DELETED no longer holds its product_slots_purchased
+# against the server — everything else (active/halted/grace) does, because
+# the rows are still physically on disk until hard-delete runs.
+_OCCUPYING_STATES = {"active", "halted", "grace"}
+
+
+@dataclass
+class ServerConfig:
+    name: str
+    size_gb: float
+    price_bdt: int
+    duration_days: int
+
+
+@dataclass
+class ServerCapacity:
+    configured: bool
+    server: Optional[ServerConfig]
+    total_product_capacity: int      # how many product rows the disk can hold
+    allocated_product_slots: int     # sum of product_slots_purchased on occupying pages
+    remaining_product_capacity: int  # total - allocated (floored at 0)
+    cost_per_gb_bdt: float
+    cost_per_product_bdt: float      # storage-only cost of one product slot
+
+
+def get_server_config(db: Session) -> Optional[ServerConfig]:
+    if not server_config_repo.is_configured(db):
+        return None
+    raw = server_config_repo.get_raw(db)
+    return ServerConfig(
+        name=raw["server_name"],
+        size_gb=float(raw["server_size_gb"]),
+        price_bdt=int(float(raw["server_price_bdt"])),
+        duration_days=int(float(raw["server_duration_days"])),
+    )
+
+
+def _allocated_product_slots(db: Session) -> int:
+    rows = (
+        db.query(models.PageAccount.product_slots_purchased)
+        .filter(models.PageAccount.subscription_state.in_(_OCCUPYING_STATES))
+        .filter(models.PageAccount.catalog_status != "deleted")
+        .all()
+    )
+    return sum(r[0] or 0 for r in rows)
+
+
+def get_capacity(db: Session) -> ServerCapacity:
+    server = get_server_config(db)
+    if server is None:
+        return ServerCapacity(
+            configured=False, server=None,
+            total_product_capacity=0, allocated_product_slots=0,
+            remaining_product_capacity=0, cost_per_gb_bdt=0.0, cost_per_product_bdt=0.0,
+        )
+
+    total_kb = server.size_gb * GB_TO_KB
+    total_capacity = int(total_kb // PER_PRODUCT_KB)
+    allocated = _allocated_product_slots(db)
+    remaining = max(0, total_capacity - allocated)
+
+    cost_per_gb = server.price_bdt / server.size_gb if server.size_gb else 0.0
+    cost_per_product = (PER_PRODUCT_KB / GB_TO_KB) * cost_per_gb
+
+    return ServerCapacity(
+        configured=True, server=server,
+        total_product_capacity=total_capacity,
+        allocated_product_slots=allocated,
+        remaining_product_capacity=remaining,
+        cost_per_gb_bdt=round(cost_per_gb, 4),
+        cost_per_product_bdt=round(cost_per_product, 6),
+    )
+
+
+def capacity_for_plan(db: Session, max_products: int) -> dict:
+    """How many more instances of a plan with this max_products can be
+    activated right now, given current remaining capacity. Used to drive the
+    live green/red status shown against each BundlePack (Phase 3)."""
+    cap = get_capacity(db)
+    if not cap.configured:
+        return {"configured": False, "activatable_now": 0, "blocked": True,
+                "message": "No server configured yet — set up Server Settings first."}
+    if max_products <= 0:
+        # messages-only plan — doesn't consume product capacity at all.
+        return {"configured": True, "activatable_now": None, "blocked": False, "message": None}
+
+    activatable = cap.remaining_product_capacity // max_products
+    blocked = activatable <= 0
+    message = None
+    if blocked:
+        message = (
+            f"Server limit reached — {cap.remaining_product_capacity} product slots left, "
+            f"this plan needs {max_products}. Increase server size in Settings to activate more."
+        )
+    return {
+        "configured": True,
+        "activatable_now": int(activatable),
+        "blocked": blocked,
+        "message": message,
+    }

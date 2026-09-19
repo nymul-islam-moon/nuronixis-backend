@@ -22,6 +22,7 @@ from app.modules.admin.routers import admin
 from app.modules.pages.routers import page, page_business_profile
 from app.modules.billing.routers import (
     admin_page_account, page_purchases, admin_bundle_pack, page_subscription,
+    admin_server_config,
 )
 from app.modules.catalog.routers import (
     admin_failed_products, admin_adaptive, page_product_upload,
@@ -98,6 +99,7 @@ app.include_router(admin_bundle_pack.router)    # /api/admin/bundle-packs/*
 app.include_router(admin_page_account.router)   # /api/admin/pages/{id}/account, /purchases, /costs/summary
 app.include_router(page_purchases.router)       # /api/page/purchases/*, /invoice.pdf
 app.include_router(page_subscription.router)    # /api/page/subscription, /bundle-packs
+app.include_router(admin_server_config.router)  # /api/admin/server-config
 app.include_router(admin_failed_products.router)  # /api/admin/pages/{id}/failed-products
 app.include_router(admin_adaptive.router)       # /api/admin/adaptive/*
 app.include_router(page.router)                 # /api/page/*
