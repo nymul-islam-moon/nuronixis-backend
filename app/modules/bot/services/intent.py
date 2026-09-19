@@ -356,6 +356,7 @@ async def classify_intent(db, text: str, recent_turns: list | None = None) -> di
             model="gpt-4o",
             messages=messages,
             temperature=0.2,
+            max_tokens=250,  # Phase 2: classify output is a short JSON object; bound it explicitly
         ), critical=True)
         from app.shared import convo_log
         usage = getattr(response, "usage", None)

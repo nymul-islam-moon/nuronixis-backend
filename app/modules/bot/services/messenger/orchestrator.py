@@ -55,6 +55,12 @@ from .replies import (
 from .send import send_text_message
 
 
+# Phase 2 (subscription cost fix) — hard ceiling on inbound customer text.
+# This bot is choose-driven (product name / short phrase / selection), not
+# free-text chat, so a legitimate message is always well under this. Tune
+# here if real usage patterns need a different ceiling.
+_MAX_INBOUND_MESSAGE_CHARS = 300
+
 # Customer-facing order code — 11 numeric digits. Every candidate that matches
 # this regex is Luhn-validated before we touch the DB (see order_code.py).
 _ORDER_CODE_RE = re.compile(r"\b(\d{11})\b")
@@ -121,6 +127,19 @@ async def process_messaging_event(event: dict, page_id: str):
             await send_text_message(sender_psid, reply_text, page_id, access_token)
             return
 
+        # Phase 2 (subscription cost fix) — bounded-input gate. This system
+        # is choose-driven, not free-text chat: a legitimate customer message
+        # is a product name, short phrase, or a selection — never a
+        # paragraph. Anything past this cap is rejected with a template
+        # reply BEFORE it ever reaches query_analyzer/intent/embeddings, so
+        # an oversized message (accidental or abusive) costs zero LLM spend
+        # instead of going to gpt-4o uncapped.
+        raw_text = message.get("text") or ""
+        if len(raw_text) > _MAX_INBOUND_MESSAGE_CHARS:
+            print(f"[GATE BLOCKED] page={page_id} psid={sender_psid} reason=message_too_long len={len(raw_text)}", flush=True)
+            convo_log.set_path("gated:message_too_long")
+            await send_text_message(sender_psid, msg.get("input.message_too_long"), page_id, access_token)
+            return
 
         # S8.C6 — CustomerProfile removed. Nothing to eager-create; the bot
         # keys everything on (page_id, psid) directly. Orders will snapshot
