@@ -215,7 +215,7 @@ def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db: Sess
     from datetime import datetime, timezone
     from app.modules.catalog.services import product_service
     from app.modules.billing.services import page_account_service
-    from app.modules.billing.repositories import purchase_repo
+    from app.modules.billing.repositories import purchase_repo, bundle_pack_repo
 
     p = page_service.get_page(db, page_id)
     if not p:
@@ -230,6 +230,15 @@ def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db: Sess
     if acc and acc.server_paid_until:
         delta = acc.server_paid_until - datetime.utcnow()
         server_days_left = max(0, delta.days)
+
+    # Phase 4 — current bundle pack's price, for the "paid vs actual cost"
+    # summary on the Page Details subscription section. Looked up by code
+    # since PageAccount only stores a denormalized code/name snapshot.
+    bundle_price_bdt = None
+    if acc and acc.bundle_pack_code:
+        current_pack = bundle_pack_repo.get_by_code(db, acc.bundle_pack_code)
+        if current_pack:
+            bundle_price_bdt = current_pack.price_bdt
 
     orders_q = db.query(models.Order).filter(models.Order.page_id == p.id)
     orders_total = orders_q.count()
@@ -271,6 +280,7 @@ def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db: Sess
                     "code": acc.bundle_pack_code,
                     "name": acc.bundle_pack_name,
                     "messages_total": acc.messages_total_granted,
+                    "price_bdt": bundle_price_bdt,
                 } if (acc and acc.bundle_pack_code) else None,
             },
 
