@@ -382,6 +382,24 @@ def toggle_conversation_log(page_id: uuid.UUID, admin: models.Admin = Depends(_A
     )
 
 
+@router.post("/pages/{page_id}/llm/toggle")
+def toggle_llm(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
+               db: Session = Depends(get_db)):
+    """Manual on/off switch for a page's bot replies. Enabling requires Meta
+    connected + an active subscription (page_service.toggle_llm enforces
+    this); disabling is always allowed and takes effect immediately — the
+    next inbound message hits the gate and gets the canned gate reply
+    instead of an LLM-generated one."""
+    p = page_service.toggle_llm(db, page_id)
+    status_text = "enabled" if p.llm_enabled else "disabled"
+    system_log("llm_manually_toggled", page_id=str(page_id),
+               llm_enabled=p.llm_enabled, by_admin=admin.email)
+    return ok(
+        {"page_id": str(p.id), "llm_enabled": p.llm_enabled},
+        f"CueBee {status_text} for this page.",
+    )
+
+
 @router.get("/pages/{page_id}/conversations")
 def list_conversation_logs(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
                            db: Session = Depends(get_db)):
