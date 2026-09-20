@@ -201,6 +201,9 @@ def add_missing_columns(engine: Engine) -> None:
         "ALTER TYPE order_status_enum_new RENAME TO order_status_enum; "
         "END IF; "
         "END $$",
+        # Manual-LLM-off sticks through assign/top-up (page_service.toggle_llm).
+        "ALTER TABLE pages "
+        "ADD COLUMN IF NOT EXISTS llm_manually_disabled BOOLEAN NOT NULL DEFAULT false",
     ]
     # Each statement runs in its own transaction. `ALTER TYPE ... ADD VALUE`
     # commits before the newly-added enum value becomes usable in subsequent

@@ -88,11 +88,14 @@ def assign_to_page(
     acc.catalog_status = CatalogStatus.ACTIVE if grant["upload_slots_granted"] > 0 else CatalogStatus.NEW
 
     # Assigning a subscription is an explicit "make this page live" signal —
-    # flip llm_enabled on unconditionally. Meta not being connected yet is
-    # harmless: the runtime gate blocks separately on is_meta_connected, and
-    # once Meta comes online, the bot starts responding without any extra
-    # admin click. Any prior manual disable is overwritten by design.
-    if not page.llm_enabled:
+    # flip llm_enabled on. Meta not being connected yet is harmless: the
+    # runtime gate blocks separately on is_meta_connected, and once Meta
+    # comes online, the bot starts responding without any extra admin
+    # click. Exception: if the admin explicitly turned CueBee off via the
+    # manual toggle (llm_manually_disabled), that decision sticks — a plan
+    # assignment/renewal is not an implicit "turn it back on" and must not
+    # silently undo the admin's own choice.
+    if not page.llm_enabled and not page.llm_manually_disabled:
         page.llm_enabled = True
 
     # Drop the cached gate snapshot — expiry, state, and message balance

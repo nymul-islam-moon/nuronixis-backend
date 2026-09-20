@@ -56,6 +56,17 @@ class Page(Base):
     # off keeps the admin UI honest.
     llm_enabled = Column(Boolean, default=False, nullable=False, index=True)
 
+    # True only when the ADMIN explicitly turned llm_enabled off via the
+    # manual toggle (page_service.toggle_llm) — distinct from llm_enabled
+    # being False for any other reason (never assigned yet, subscription
+    # lapsed). Assign-subscription and top-up-revive both auto-turn
+    # llm_enabled back on as part of "make this page live" — this flag lets
+    # them skip that auto-enable when the admin deliberately switched it
+    # off, so a manual off-switch sticks until the admin flips it back on
+    # themselves. Cleared whenever llm_enabled is turned back on for any
+    # reason.
+    llm_manually_disabled = Column(Boolean, default=False, nullable=False)
+
     # When true, every inbound customer message + outbound bot reply on this
     # page is appended to backend/logs/{page_username}/{psid}/conversation.log
     # for debugging / auditing. Off by default; admin flips it per page.

@@ -70,7 +70,14 @@ def toggle_llm(db: Session, page_id: uuid.UUID) -> models.Page:
                 detail="LLM cannot be enabled without active subscription"
             )
 
-    page_repo.set_llm_enabled(db, page, not page.llm_enabled)
+    turning_on = not page.llm_enabled
+    page_repo.set_llm_enabled(db, page, turning_on)
+    # Track WHY it's off: manual off must stick through the next assign/
+    # top-up (which otherwise auto-enable as "make this page live"). Any
+    # manual on clears the flag — it's back to normal auto-managed state.
+    page.llm_manually_disabled = not turning_on
+    db.commit()
+    db.refresh(page)
     return page
 
 
