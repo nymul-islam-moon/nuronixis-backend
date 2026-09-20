@@ -40,17 +40,23 @@ All JSON — config, static content, message catalogs — lives at `backend/conf
 Existing files:
 | File | Purpose |
 |---|---|
-| `config/subscription_packages.json` | Billing packages (source of truth for `app/bootstrap/subscription.py`) |
 | `config/bot_messages.json` | Bot user-facing message templates (loaded via `MessageRegistry`) |
 
-**How to load:**
+**How to load** (same pattern any new config file should follow):
 ```python
 from pathlib import Path
 
-# From backend/app/bootstrap/subscription.py:
-_CONFIG_PATH = Path(__file__).resolve().parent.parent.parent / "config" / "subscription_packages.json"
+# From wherever your loader module lives, count .parent up to backend/:
+_CONFIG_PATH = Path(__file__).resolve().parent.parent.parent / "config" / "your_file.json"
 ```
-Count `.parent` from your loader's depth up to `backend/`.
+
+Note: there is no `config/subscription_packages.json` anymore — BundlePacks (subscription
+plans) are no longer auto-seeded on startup. Create them from the admin panel
+(Subscription Packages), where the live cost calculator shows real cost/margin
+before a price is set. Auto-seeding fixed guesses on every fresh install stopped
+making sense once that calculator existed — it was also idempotent-insert-only,
+so a wrong seeded value (this happened — see `bundle_pack_service._auto_ratio`)
+stuck around forever until manually fixed in the admin panel.
 
 ### 2.2 Docs → `backend/docs/`
 - `docs/architecture/` — design docs

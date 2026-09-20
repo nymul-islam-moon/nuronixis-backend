@@ -18,7 +18,6 @@ from sqlalchemy.engine import Engine
 
 from app.bootstrap.postgres import enable_extensions, create_indexes, add_missing_columns
 from app.bootstrap.admin import sync_admin_from_env
-from app.bootstrap.subscription import seed_subscription
 from app.bootstrap.jobs import kill_orphaned_jobs
 
 __all__ = ["enable_extensions", "run_startup"]
@@ -28,16 +27,24 @@ def run_startup(engine: Engine, session_factory) -> None:
     """Called once from app.main after Base.metadata.create_all().
 
     Order matters:
-      1. Indexes         — tables must already exist (create_all ran before this).
-      2. Admin sync      — reads .env, overwrites the single admin row every boot.
-      3. Subscription seed — BundlePack + GlobalConfig from backend/config/*.json.
+      1. Indexes    — tables must already exist (create_all ran before this).
+      2. Admin sync — reads .env, overwrites the single admin row every boot.
+
+    No auto-seeded BundlePacks: plans are created from the admin panel
+    (Subscription Packages), where the real cost calculator (server storage
+    + message cost) shows the true cost/margin before a price is set —
+    seeding fixed guesses on every fresh install was actively misleading
+    once that calculator existed. GlobalConfig (grace_period_days, Bangla
+    halt/grace templates) also isn't seeded; every read falls back to a
+    hardcoded default (see app/core/global_config.py) when no row exists,
+    so nothing breaks without it — admin edits those values directly if a
+    non-default is ever needed.
     """
     add_missing_columns(engine)
     create_indexes(engine)
     db = session_factory()
     try:
         sync_admin_from_env(db)
-        seed_subscription(db)
         kill_orphaned_jobs(db)
     finally:
         db.close()
