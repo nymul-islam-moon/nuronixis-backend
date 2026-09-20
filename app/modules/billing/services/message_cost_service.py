@@ -23,12 +23,24 @@ fires), not an average, so "worst-case cost per message" is a true ceiling
 you can check plans against — same bounded-by-design principle as product
 uploads.
 """
+import os
 from dataclasses import dataclass
 
 from app.shared import convo_log
 from app.shared.token_estimator import count_tokens
 from app.modules.bot.services.intent import INTENT_SYSTEM_PROMPT
 from app.modules.bot.services.messenger.orchestrator import _MAX_INBOUND_MESSAGE_CHARS
+
+
+def usd_to_bdt_rate() -> float:
+    """Same env-configurable rate token_estimator.py uses — the one shared
+    source of truth for USD/BDT across every cost calculator (BundlePack
+    profit calculator, server settings, top-up preview)."""
+    try:
+        return float(os.getenv("USD_TO_BDT_RATE", "120"))
+    except (TypeError, ValueError):
+        return 120.0
+
 
 # Output ceilings — mirror the max_tokens actually set on each call site.
 _QUERY_ANALYZER_MAX_OUTPUT = 350   # query_analyzer.py
