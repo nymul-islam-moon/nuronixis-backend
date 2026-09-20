@@ -1,10 +1,14 @@
 """GlobalConfig read helpers.
 
 Thin wrappers over models.GlobalConfig for keys used across the subscription
-lifecycle (grace window + Bangla templates seeded from
-backend/config/subscription_packages.json).
+lifecycle (grace window + Bangla templates). No row is auto-seeded — every
+getter below falls back to a hardcoded default when the key is missing, so
+the system works with an empty table. There is currently no admin UI to
+write these keys; a row only exists if inserted directly (e.g. via
+global_config_repo.set_value from a script or shell), which is fine since
+the defaults are the intended values until that changes.
 
-Writes go through the admin CRUD; this module is read-only.
+This module is read-only.
 """
 from __future__ import annotations
 
