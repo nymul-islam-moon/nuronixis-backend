@@ -14,12 +14,13 @@ from app.core.database import get_db
 from app.schemas_admin import (
     PurchaseOut, PageAccountOut,
     SubscriptionAssignRequest, SubscriptionAssignResponse,
-    TopupRequest, DeletePermissionRequest,
+    TopupRequest, TopupCostPreview, DeletePermissionRequest,
 )
 from app.modules.billing.services import (
     page_account_service, invoice_service,
     subscription_service, subscription_lifecycle_service, cost_log_service,
     topup_service, subscription_history_service,
+    server_capacity_service, message_cost_service,
 )
 from app.modules.billing.repositories import purchase_repo
 from app.core.api_response import ApiResponse, ok, paginated
@@ -166,6 +167,57 @@ def costs_summary(page_id: uuid.UUID,
 
 
 # ── Mid-period top-up ─────────────────────────────────────────────────────
+
+@router.get("/{page_id}/topup/cost-preview", response_model=ApiResponse[TopupCostPreview])
+def preview_topup_cost(page_id: uuid.UUID,
+                       messages: int = Query(0, ge=0),
+                       product_slots: int = Query(0, ge=0),
+                       admin: models.Admin = Depends(_ADMIN),
+                       db: Session = Depends(get_db)):
+    """Real cost for a proposed top-up, computed live as the admin types
+    quantities — same rates the BundlePack calculator uses, so the admin
+    never has to guess what to charge (server storage cost for product
+    slots + real worst-case LLM cost for messages)."""
+    cap = server_capacity_service.get_capacity(db, exclude_page_id=page_id)
+    msg_cost = message_cost_service.worst_case_message_cost(
+        usd_to_bdt=message_cost_service.usd_to_bdt_rate()
+    )
+    cost_per_message = msg_cost.total_bdt
+    cost_per_product = cap.cost_per_product_bdt
+
+    message_cost_bdt = round(messages * cost_per_message, 4)
+    product_cost_bdt = round(product_slots * cost_per_product, 4)
+    total_cost_bdt = round(message_cost_bdt + product_cost_bdt, 4)
+
+    default_margin = 0.70
+    suggested_price = int(total_cost_bdt / (1 - default_margin)) + 1 if total_cost_bdt > 0 else 0
+
+    capacity_blocked = False
+    capacity_message = None
+    if product_slots > 0:
+        if not cap.configured:
+            capacity_blocked = True
+            capacity_message = "No server configured yet — set up Server Settings first."
+        elif product_slots > cap.remaining_product_capacity:
+            capacity_blocked = True
+            capacity_message = (
+                f"Server limit reached — {cap.remaining_product_capacity} product slots left, "
+                f"this top-up needs {product_slots}."
+            )
+
+    return ok(TopupCostPreview(
+        messages=messages,
+        product_slots=product_slots,
+        cost_per_message_bdt=round(cost_per_message, 4),
+        cost_per_product_bdt=round(cost_per_product, 6),
+        message_cost_bdt=message_cost_bdt,
+        product_cost_bdt=product_cost_bdt,
+        total_cost_bdt=total_cost_bdt,
+        suggested_price_bdt=suggested_price,
+        capacity_blocked=capacity_blocked,
+        capacity_message=capacity_message,
+    ), "Top-up cost preview computed.")
+
 
 @router.post("/{page_id}/topup", response_model=ApiResponse)
 def apply_topup(page_id: uuid.UUID,

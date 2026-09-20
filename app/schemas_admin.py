@@ -111,6 +111,22 @@ class TopupRequest(BaseModel):
     note: Optional[str] = None
 
 
+class TopupCostPreview(BaseModel):
+    """Real, automated cost for a proposed top-up — same rates the
+    BundlePack profit calculator uses (server_capacity_service +
+    message_cost_service), so the admin never has to guess what to charge."""
+    messages: int
+    product_slots: int
+    cost_per_message_bdt: float
+    cost_per_product_bdt: float
+    message_cost_bdt: float
+    product_cost_bdt: float
+    total_cost_bdt: float
+    suggested_price_bdt: int  # total_cost rounded up at a fixed default margin
+    capacity_blocked: bool
+    capacity_message: Optional[str] = None
+
+
 class DeletePermissionRequest(BaseModel):
     """Admin flips the owner's hard-delete button on for a single delete,
     then flips it back off."""

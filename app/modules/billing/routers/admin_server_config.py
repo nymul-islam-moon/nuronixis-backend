@@ -1,8 +1,6 @@
 """Admin CRUD for the single Server Settings record (Phase 1 — subscription/
 server capacity redesign). One server, admin edits it in place; every
 subscription plan's product capacity is computed against this record."""
-import os
-
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
@@ -20,18 +18,11 @@ router = APIRouter(prefix="/api/admin/server-config", tags=["admin:server-config
 _ADMIN = auth.get_current_admin
 
 
-def _usd_to_bdt_rate() -> float:
-    """Same env-configurable rate token_estimator.py uses — one source of
-    truth for the USD/BDT conversion across the cost calculators."""
-    try:
-        return float(os.getenv("USD_TO_BDT_RATE", "120"))
-    except (TypeError, ValueError):
-        return 120.0
-
-
 def _to_out(db: Session) -> ServerConfigOut:
     cap = server_capacity_service.get_capacity(db)
-    msg_cost = message_cost_service.worst_case_message_cost(usd_to_bdt=_usd_to_bdt_rate())
+    msg_cost = message_cost_service.worst_case_message_cost(
+        usd_to_bdt=message_cost_service.usd_to_bdt_rate()
+    )
     if not cap.configured:
         return ServerConfigOut(configured=False, cost_per_message_bdt=msg_cost.total_bdt)
     return ServerConfigOut(

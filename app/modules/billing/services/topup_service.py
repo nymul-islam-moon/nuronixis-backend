@@ -29,6 +29,7 @@ from app.modules.billing.repositories import (
     entitlement_ledger_repo,
     page_account_repo,
 )
+from app.modules.billing.services import server_capacity_service
 from app.modules.pages.services import page_service
 
 
@@ -78,6 +79,11 @@ def apply_topup(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Subscription period has ended — assign a new plan instead",
         )
+
+    # Same server-capacity gate as assigning a plan — a top-up adds real
+    # product rows too, so it must not be able to push the page (and the
+    # server) past what the disk can actually hold.
+    server_capacity_service.assert_capacity_for_topup(db, page_id, product_slots)
 
     # ── Ledger (truth) ────────────────────────────────────────────────────
     if messages:
