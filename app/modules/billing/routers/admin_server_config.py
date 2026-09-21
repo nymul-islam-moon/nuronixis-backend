@@ -11,6 +11,7 @@ from app.core.api_response import ApiResponse, ok
 from app.modules.billing.repositories import server_config_repo
 from app.modules.billing.services import server_capacity_service
 from app.modules.billing.services import message_cost_service
+from app.modules.billing.services import product_cost_service
 from app.schemas_admin import ServerConfigIn, ServerConfigOut
 from app.shared.system_log import system_log
 
@@ -20,11 +21,19 @@ _ADMIN = auth.get_current_admin
 
 def _to_out(db: Session) -> ServerConfigOut:
     cap = server_capacity_service.get_capacity(db)
-    msg_cost = message_cost_service.worst_case_message_cost(
-        usd_to_bdt=message_cost_service.usd_to_bdt_rate()
-    )
+    rate = message_cost_service.usd_to_bdt_rate()
+    msg_cost = message_cost_service.worst_case_message_cost(usd_to_bdt=rate)
+    product_llm_cost = product_cost_service.worst_case_product_llm_cost(usd_to_bdt=rate)
+
     if not cap.configured:
-        return ServerConfigOut(configured=False, cost_per_message_bdt=msg_cost.total_bdt)
+        return ServerConfigOut(
+            configured=False,
+            cost_per_message_bdt=msg_cost.total_bdt,
+            cost_per_product_llm_bdt=product_llm_cost.total_bdt,
+        )
+
+    cost_per_product_total = round(cap.cost_per_product_bdt + product_llm_cost.total_bdt, 6)
+
     return ServerConfigOut(
         configured=True,
         server_name=cap.server.name,
@@ -32,7 +41,9 @@ def _to_out(db: Session) -> ServerConfigOut:
         server_price_bdt=cap.server.price_bdt,
         server_duration_days=cap.server.duration_days,
         cost_per_gb_bdt=cap.cost_per_gb_bdt,
-        cost_per_product_bdt=cap.cost_per_product_bdt,
+        cost_per_product_storage_bdt=cap.cost_per_product_bdt,
+        cost_per_product_llm_bdt=product_llm_cost.total_bdt,
+        cost_per_product_bdt=cost_per_product_total,
         total_product_capacity=cap.total_product_capacity,
         allocated_product_slots=cap.allocated_product_slots,
         remaining_product_capacity=cap.remaining_product_capacity,

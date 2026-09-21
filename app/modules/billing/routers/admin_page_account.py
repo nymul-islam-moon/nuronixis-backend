@@ -20,7 +20,7 @@ from app.modules.billing.services import (
     page_account_service, invoice_service,
     subscription_service, subscription_lifecycle_service, cost_log_service,
     topup_service, subscription_history_service,
-    server_capacity_service, message_cost_service,
+    server_capacity_service, message_cost_service, product_cost_service,
 )
 from app.modules.billing.repositories import purchase_repo
 from app.core.api_response import ApiResponse, ok, paginated
@@ -176,14 +176,14 @@ def preview_topup_cost(page_id: uuid.UUID,
                        db: Session = Depends(get_db)):
     """Real cost for a proposed top-up, computed live as the admin types
     quantities — same rates the BundlePack calculator uses, so the admin
-    never has to guess what to charge (server storage cost for product
-    slots + real worst-case LLM cost for messages)."""
+    never has to guess what to charge (server storage + LLM enrichment
+    cost for product slots, real worst-case LLM cost for messages)."""
     cap = server_capacity_service.get_capacity(db, exclude_page_id=page_id)
-    msg_cost = message_cost_service.worst_case_message_cost(
-        usd_to_bdt=message_cost_service.usd_to_bdt_rate()
-    )
+    rate = message_cost_service.usd_to_bdt_rate()
+    msg_cost = message_cost_service.worst_case_message_cost(usd_to_bdt=rate)
+    product_llm_cost = product_cost_service.worst_case_product_llm_cost(usd_to_bdt=rate)
     cost_per_message = msg_cost.total_bdt
-    cost_per_product = cap.cost_per_product_bdt
+    cost_per_product = cap.cost_per_product_bdt + product_llm_cost.total_bdt
 
     message_cost_bdt = round(messages * cost_per_message, 4)
     product_cost_bdt = round(product_slots * cost_per_product, 4)

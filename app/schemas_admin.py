@@ -230,6 +230,16 @@ class ServerConfigOut(BaseModel):
     server_price_bdt: Optional[int] = None
     server_duration_days: Optional[int] = None
     cost_per_gb_bdt: float = 0.0
+    # Storage-only per-product cost (disk footprint x cost/GB). Kept
+    # separate for transparency — see cost_per_product_bdt for the number
+    # the profit calculator actually prices against.
+    cost_per_product_storage_bdt: float = 0.0
+    # Real worst-case LLM enrichment cost for one product (normalize +
+    # 3 embeddings, bounded by the same field-length caps enforced at
+    # product creation). Added on top of storage cost below — this was
+    # previously missing entirely from the calculator.
+    cost_per_product_llm_bdt: float = 0.0
+    # Total = storage + LLM. This is what the BundlePack calculator uses.
     cost_per_product_bdt: float = 0.0
     total_product_capacity: int = 0
     allocated_product_slots: int = 0
