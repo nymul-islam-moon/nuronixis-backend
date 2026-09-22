@@ -71,6 +71,16 @@ def assign_to_page(
         db, page_id, grant["upload_slots_granted"]
     )
 
+    # Worker-allocation redesign — sell-side gate, independent of the
+    # storage gate above. A page could pass storage but fail here (this
+    # plan tier's worker-slot ceiling is full) or vice versa; each is its
+    # own real block with its own message. This is a capacity-PLANNING
+    # check only — it never touches live worker dispatch (see
+    # server_capacity_service module notes on slots_for_plan).
+    server_capacity_service.assert_worker_slot_for_assignment(
+        db, page_id, pack.code, pack.worker_weight
+    )
+
     acc = page_account_repo.get_or_create(db, page_id)
 
     now = datetime.utcnow()

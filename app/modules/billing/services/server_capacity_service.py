@@ -178,3 +178,75 @@ def assert_capacity_for_assignment(db: Session, page_id: uuid.UUID, max_products
     # phase). See topup_service.py's module docstring for why. The only
     # capacity gate top-up needs is none — it's messages-only, and messages
     # don't consume storage or a fixed worker-slot tier.
+
+
+# ── Worker-slot ceiling (sell-side only — NEVER live dispatch) ────────────
+#
+# This is a capacity-PLANNING number, not a live reservation. It answers
+# "if every page on this plan tier were simultaneously maxed out at once
+# (the worst case), would the room still hold?" — nothing about how workers
+# are actually handed out moment-to-moment. Live dispatch (a page's workers
+# flowing to another page when it's idle, all pages on the same tier
+# splitting the room evenly when they're all busy, etc.) is a separate,
+# fully dynamic mechanism (see the weighted-fair dispatch layer) that never
+# consults this ceiling — this only gates whether a NEW subscription of a
+# given tier is safe to SELL right now.
+
+
+def _pages_on_plan(db: Session, pack_code: str, exclude_page_id: Optional[uuid.UUID] = None) -> int:
+    q = (
+        db.query(models.PageAccount.id)
+        .filter(models.PageAccount.bundle_pack_code == pack_code)
+        .filter(models.PageAccount.subscription_state.in_(_OCCUPYING_STATES))
+        .filter(models.PageAccount.catalog_status != "deleted")
+    )
+    if exclude_page_id is not None:
+        q = q.filter(models.PageAccount.page_id != exclude_page_id)
+    return q.count()
+
+
+def slots_for_plan(db: Session, pack_code: str, worker_weight: int,
+                   exclude_page_id: Optional[uuid.UUID] = None) -> dict:
+    """Worker-slot ceiling status for one plan tier. Mirrors
+    capacity_for_plan's shape (storage) so both render the same way in
+    the admin UI, but the numbers and meaning are independent —
+    a plan can be storage-blocked, worker-slot-blocked, both, or neither."""
+    if not settings.server_configured:
+        return {
+            "configured": False, "page_slots": None,
+            "slots_used": 0, "blocked": True,
+            "message": "No worker room configured yet — set SERVER_CORES in .env first.",
+        }
+
+    total = settings.total_workers
+    page_slots = total // worker_weight if worker_weight > 0 else 0
+    used = _pages_on_plan(db, pack_code, exclude_page_id=exclude_page_id)
+    blocked = used >= page_slots
+    message = None
+    if blocked:
+        message = (
+            f"This plan is full ({used}/{page_slots} page slots used) — the worker room has "
+            f"no spare capacity for another page on this tier right now. Downgrade or remove "
+            f"a lower-tier page to free a slot, then try again."
+        )
+    return {
+        "configured": True,
+        "page_slots": int(page_slots),
+        "slots_used": used,
+        "blocked": blocked,
+        "message": message,
+    }
+
+
+def assert_worker_slot_for_assignment(db: Session, page_id: uuid.UUID,
+                                      pack_code: str, worker_weight: int) -> None:
+    """Hard gate for the assignment endpoint — sibling to
+    assert_capacity_for_assignment (storage), independent check. Raises 409
+    if this plan tier's worker-slot ceiling is already full."""
+    status_ = slots_for_plan(db, pack_code, worker_weight, exclude_page_id=page_id)
+    if not status_["configured"]:
+        from fastapi import HTTPException, status as http_status
+        raise HTTPException(status_code=http_status.HTTP_409_CONFLICT, detail=status_["message"])
+    if status_["blocked"]:
+        from fastapi import HTTPException, status as http_status
+        raise HTTPException(status_code=http_status.HTTP_409_CONFLICT, detail=status_["message"])

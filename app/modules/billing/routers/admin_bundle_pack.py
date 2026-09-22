@@ -17,15 +17,25 @@ _ADMIN = auth.get_current_admin
 
 
 def _with_capacity(db: Session, pack: models.BundlePack, exclude_page_id: Optional[uuid.UUID] = None) -> dict:
-    """Phase 3 — attach live server-capacity status to one pack's payload.
+    """Attach live capacity status to one pack's payload — two independent
+    gates: storage (Phase 3) and worker-slot (worker-allocation redesign).
     exclude_page_id — pass the page being (re-)assigned so its own current
-    allocation isn't counted against itself (see server_capacity_service)."""
+    allocation isn't counted against itself in either check."""
     out = BundlePackOut.model_validate(pack).model_dump()
     cap = server_capacity_service.capacity_for_plan(db, pack.max_products, exclude_page_id=exclude_page_id)
     out["capacity_configured"] = cap["configured"]
     out["capacity_activatable_now"] = cap["activatable_now"]
     out["capacity_blocked"] = cap["blocked"]
     out["capacity_message"] = cap["message"]
+
+    slots = server_capacity_service.slots_for_plan(
+        db, pack.code, pack.worker_weight, exclude_page_id=exclude_page_id
+    )
+    out["worker_room_configured"] = slots["configured"]
+    out["worker_page_slots"] = slots["page_slots"]
+    out["worker_slots_used"] = slots["slots_used"]
+    out["worker_slots_blocked"] = slots["blocked"]
+    out["worker_slots_message"] = slots["message"]
     return out
 
 
