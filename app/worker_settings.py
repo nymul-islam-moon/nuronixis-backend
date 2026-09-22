@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 
+from app.core.settings import settings
 from app.integrations.arq_queue import get_redis_settings
 from app.modules.catalog.services.enrichment_worker import (
     enrich_upload_task,
@@ -21,10 +22,35 @@ from app.modules.bot.services.webhook_worker import process_webhook_event_task
 
 logger = logging.getLogger(__name__)
 
+# Worker room size — floor(SERVER_CORES * 2 * 0.70), computed once at process
+# start from .env (settings.total_workers). This is THE apply step for a
+# server-capacity change: ARQ's concurrency can only be set when a worker
+# process starts, so there is no live "apply" button anywhere — updating
+# SERVER_CORES in .env and restarting this container IS how a new room size
+# takes effect. Falls back to the pre-redesign default (4) when
+# SERVER_CORES isn't set yet, so an unconfigured server doesn't boot with
+# zero workers and silently stop processing everything.
+_FALLBACK_MAX_JOBS = 4
+_computed_max_jobs = settings.total_workers if settings.server_configured else _FALLBACK_MAX_JOBS
+
+if not settings.server_configured:
+    logger.warning(
+        "[ARQ:worker] SERVER_CORES not set in .env — falling back to max_jobs=%d. "
+        "Set SERVER_CORES (and SERVER_SIZE_GB/SERVER_PRICE_BDT/SERVER_DURATION_DAYS) "
+        "for a real, server-sized worker room.",
+        _FALLBACK_MAX_JOBS,
+    )
+else:
+    logger.info(
+        "[ARQ:worker] room sized from SERVER_CORES=%s -> max_jobs=%d "
+        "(floor(cores * 2 * 0.70))",
+        settings.SERVER_CORES, _computed_max_jobs,
+    )
+
 
 async def on_startup(ctx: dict) -> None:
-    logger.info("[ARQ:worker] startup — functions=%s",
-                [f.__name__ for f in WorkerSettings.functions])
+    logger.info("[ARQ:worker] startup — functions=%s max_jobs=%d",
+                [f.__name__ for f in WorkerSettings.functions], WorkerSettings.max_jobs)
 
 
 async def on_shutdown(ctx: dict) -> None:
@@ -45,7 +71,7 @@ class WorkerSettings:
     # embedding calls). Give jobs generous headroom; the orchestrator has
     # its own per-item timeouts.
     # 500 products × ~4s each ≈ 35 min; 2 h covers large bulk uploads safely.
-    max_jobs = 4              # page-level parallelism: up to 4 pages enriching simultaneously
+    max_jobs = _computed_max_jobs  # server-sized room (see above), or the 4-job fallback
     job_timeout = 60 * 120    # 2 hours per job
     keep_result = 60 * 60     # keep job result 1h for debugging
     max_tries = 3             # ARQ handles retries with backoff
