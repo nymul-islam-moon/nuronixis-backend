@@ -173,27 +173,8 @@ def assert_capacity_for_assignment(db: Session, page_id: uuid.UUID, max_products
         from fastapi import HTTPException, status as http_status
         raise HTTPException(status_code=http_status.HTTP_409_CONFLICT, detail=status_["message"])
 
-
-def assert_capacity_for_topup(db: Session, page_id: uuid.UUID, additional_product_slots: int) -> None:
-    """Hard gate for top-ups (adds to a page's current allocation instead of
-    replacing it — assert_capacity_for_assignment's math doesn't fit here).
-    Raises 409 if adding these slots would push the page's own total past
-    the server's remaining capacity."""
-    if additional_product_slots <= 0:
-        return
-    cap = get_capacity(db, exclude_page_id=page_id)
-    if not cap.configured:
-        from fastapi import HTTPException, status as http_status
-        raise HTTPException(
-            status_code=http_status.HTTP_409_CONFLICT,
-            detail="No server configured yet — set up Server Settings before topping up product slots.",
-        )
-    if additional_product_slots > cap.remaining_product_capacity:
-        from fastapi import HTTPException, status as http_status
-        raise HTTPException(
-            status_code=http_status.HTTP_409_CONFLICT,
-            detail=(
-                f"Server limit reached — {cap.remaining_product_capacity} product slots left, "
-                f"this top-up needs {additional_product_slots}. Increase server size in Settings first."
-            ),
-        )
+    # NOTE: no assert_capacity_for_topup here — top-up never adds product
+    # slots (subscription/server capacity redesign, worker-allocation
+    # phase). See topup_service.py's module docstring for why. The only
+    # capacity gate top-up needs is none — it's messages-only, and messages
+    # don't consume storage or a fixed worker-slot tier.

@@ -103,28 +103,24 @@ class PageAccountOut(BaseModel):
 
 
 class TopupRequest(BaseModel):
-    """Mid-period top-up. Adds quantity to the page's CURRENT period without
-    moving its end date — `ends_at` is fixed at purchase and nothing extends
-    it. At least one of messages / product_slots must be > 0."""
-    messages: int = Field(default=0, ge=0)
-    product_slots: int = Field(default=0, ge=0)
+    """Mid-period top-up. Adds messages to the page's CURRENT period
+    without moving its end date — `ends_at` is fixed at purchase and
+    nothing extends it. Messages only, must be > 0 — product slots are
+    never top-uppable (see topup_service module docstring)."""
+    messages: int = Field(gt=0)
     note: Optional[str] = None
 
 
 class TopupCostPreview(BaseModel):
-    """Real, automated cost for a proposed top-up — same rates the
-    BundlePack profit calculator uses (server_capacity_service +
-    message_cost_service), so the admin never has to guess what to charge."""
+    """Real, automated cost for a proposed top-up — same rate the
+    BundlePack profit calculator uses (message_cost_service), so the admin
+    never has to guess what to charge. Messages only — top-up never adds
+    product slots (see topup_service module docstring)."""
     messages: int
-    product_slots: int
     cost_per_message_bdt: float
-    cost_per_product_bdt: float
     message_cost_bdt: float
-    product_cost_bdt: float
     total_cost_bdt: float
     suggested_price_bdt: int  # total_cost rounded up at a fixed default margin
-    capacity_blocked: bool
-    capacity_message: Optional[str] = None
 
 
 class DeletePermissionRequest(BaseModel):
