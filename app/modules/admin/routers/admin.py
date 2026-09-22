@@ -208,7 +208,7 @@ def page_token_info(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
 
 
 @router.get("/pages/{page_id}")
-def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
+async def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
     """Full admin snapshot of a page — basics, subscription + bundle pack,
     catalog counts + enrichment cost, order counts, business profile, and
     purchase history. Powers the admin Pages → View Details modal."""
@@ -216,6 +216,8 @@ def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db: Sess
     from app.modules.catalog.services import product_service
     from app.modules.billing.services import page_account_service
     from app.modules.billing.repositories import purchase_repo, bundle_pack_repo
+    from app.core.settings import settings
+    from app.integrations.arq_queue import count_busy_workers_for_page
 
     p = page_service.get_page(db, page_id)
     if not p:
@@ -235,10 +237,22 @@ def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db: Sess
     # summary on the Page Details subscription section. Looked up by code
     # since PageAccount only stores a denormalized code/name snapshot.
     bundle_price_bdt = None
+    worker_weight = None
     if acc and acc.bundle_pack_code:
         current_pack = bundle_pack_repo.get_by_code(db, acc.bundle_pack_code)
         if current_pack:
             bundle_price_bdt = current_pack.price_bdt
+            worker_weight = current_pack.worker_weight
+
+    # Worker-allocation redesign — live per-page worker panel. "Allocated"
+    # is the plan's fair-share weight (a ceiling under contention, not a
+    # fixed reservation); "currently working" is a real, live count from
+    # the per-page busy counter each ARQ task maintains (see arq_queue.py).
+    worker_panel = {
+        "room_configured": settings.server_configured,
+        "allocated": worker_weight,
+        "currently_working": await count_busy_workers_for_page(str(p.id)),
+    }
 
     orders_q = db.query(models.Order).filter(models.Order.page_id == p.id)
     orders_total = orders_q.count()
@@ -283,6 +297,8 @@ def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db: Sess
                     "price_bdt": bundle_price_bdt,
                 } if (acc and acc.bundle_pack_code) else None,
             },
+
+            "worker_panel": worker_panel,
 
             "catalog": {
                 "products_count": products_count,

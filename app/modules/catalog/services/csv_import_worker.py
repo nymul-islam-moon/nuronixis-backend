@@ -33,6 +33,11 @@ async def import_csv_rows_task(ctx: dict, job_id: str, page_id: str,
 
     logger.info(f"[ARQ:csv_import] job={job_uuid} page={page_uuid} rows={len(rows)}")
 
+    from app.integrations.arq_queue import mark_page_busy, mark_page_idle
+    redis = ctx.get("redis")
+    if redis is not None:
+        await mark_page_busy(redis, page_id)
+
     db = SessionLocal()
     created = 0
     failed = 0
@@ -105,3 +110,5 @@ async def import_csv_rows_task(ctx: dict, job_id: str, page_id: str,
         raise
     finally:
         db.close()
+        if redis is not None:
+            await mark_page_idle(redis, page_id)
