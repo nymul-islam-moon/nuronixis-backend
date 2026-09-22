@@ -264,6 +264,10 @@ class ServerConfigOut(BaseModel):
     total_workers: int = 0
     busy_workers: int = 0
     free_workers: int = 0
+    # Step 6 — jobs sitting in the queue right now (not yet picked up).
+    # >= total_workers means the room is contended, which is exactly when
+    # weighted-fair enqueue (webhook.py) starts applying its delay.
+    queued_jobs: int = 0
 
 
 class FailedProductOut(BaseModel):

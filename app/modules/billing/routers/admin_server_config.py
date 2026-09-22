@@ -13,7 +13,7 @@ from app.core import auth
 from app.core.database import get_db
 from app.core.settings import settings
 from app.core.api_response import ApiResponse, ok
-from app.integrations.arq_queue import count_busy_workers
+from app.integrations.arq_queue import count_busy_workers, queue_depth
 from app.modules.billing.services import server_capacity_service
 from app.modules.billing.services import message_cost_service
 from app.modules.billing.services import product_cost_service
@@ -37,6 +37,7 @@ async def _to_out(db: Session) -> ServerConfigOut:
     # brief race right after a config change, should never show more busy
     # than total.
     busy_workers = min(busy_workers, total_workers)
+    queued = await queue_depth() if settings.server_configured else 0
 
     return ServerConfigOut(
         configured=cap.configured,
@@ -57,6 +58,7 @@ async def _to_out(db: Session) -> ServerConfigOut:
         total_workers=total_workers,
         busy_workers=busy_workers,
         free_workers=max(0, total_workers - busy_workers),
+        queued_jobs=queued,
     )
 
 

@@ -136,3 +136,63 @@ async def count_busy_workers_for_page(page_id: str) -> int:
         return max(0, int(raw))
     except (TypeError, ValueError):
         return 0
+
+
+# ── Weighted-fair enqueue (worker-allocation redesign, messages only) ──────
+#
+# ARQ picks jobs off "arq:queue" (a Redis sorted set) in ASCENDING score
+# order every poll — score defaults to enqueue time in ms
+# (arq/connections.py::enqueue_job), so plain FIFO is what happens with no
+# intervention. ARQ has no native per-tenant weighting.
+#
+# This does NOT predict or reserve anything. It looks at the queue depth
+# RIGHT NOW, at the moment this one job is enqueued:
+#   - Room not contended (queue shallower than the worker room) -> zero
+#     delay, byte-for-byte the same behavior as before this feature existed.
+#   - Room contended (more jobs already waiting than the room can run at
+#     once) -> a small delay, inversely proportional to this page's plan
+#     weight, pushed onto the job's OWN score via ARQ's native _defer_until.
+#     A higher-weight page's job gets less delay -> a lower score -> ARQ's
+#     own ascending-score poll naturally tends to run it first once a
+#     worker frees up. Nothing about ARQ itself changes; this only nudges
+#     the timestamp already used to build the score it was going to use.
+#
+# This is a same-moment snapshot, not a live recomputation — a job's delay
+# is fixed once enqueued, matching the "score-based delay at enqueue, not a
+# continuously-running custom dispatcher" design decision. It only ever
+# fires under real contention, so it is a pure no-op the rest of the time.
+DEFAULT_QUEUE_NAME = "arq:queue"
+_CONTENTION_BASE_DELAY_MS = 400  # weight=1 job's delay when the room is fully contended
+
+
+async def queue_depth() -> int:
+    """How many jobs are sitting in the default queue right now (waiting,
+    not yet picked up) — the contention signal for weighted enqueue."""
+    pool = await get_arq_pool()
+    return int(await pool.zcard(DEFAULT_QUEUE_NAME))
+
+
+async def enqueue_weighted(function: str, *args, worker_weight: int = 1, **kwargs):
+    """Same contract as pool.enqueue_job, plus worker_weight — the calling
+    page's plan tier weight. Delay is applied only when the room is
+    genuinely contended (queue_depth >= total_workers); otherwise this is
+    identical to a plain enqueue_job call.
+
+    Caller passes worker_weight=1 (the default) for any job that shouldn't
+    be weighted — a plain no-op, same as calling enqueue_job directly."""
+    from app.core.settings import settings
+
+    pool = await get_arq_pool()
+    weight = max(1, worker_weight)
+
+    delay_ms = 0
+    room = settings.total_workers
+    if room > 0:
+        depth = await queue_depth()
+        if depth >= room:
+            delay_ms = int(_CONTENTION_BASE_DELAY_MS / weight)
+
+    if delay_ms > 0:
+        from datetime import timedelta
+        return await pool.enqueue_job(function, *args, _defer_by=timedelta(milliseconds=delay_ms), **kwargs)
+    return await pool.enqueue_job(function, *args, **kwargs)
