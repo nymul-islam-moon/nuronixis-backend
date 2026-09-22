@@ -43,6 +43,10 @@ async def enrich_upload_task(ctx: dict, job_id: str, upload_id: str, admin_id: s
     logger.info(f"[ARQ:enrich_product] job={job_uuid} product={product_uuid} "
                 f"try={ctx.get('job_try', 1)}")
 
+    from app.integrations.arq_queue import mark_page_busy, mark_page_idle
+    redis = ctx.get("redis")
+    busy_page_id = None  # set once the product row (and its page) is resolved
+
     db = SessionLocal()
     try:
         job_tracker_service.mark_job_processing(db, job_uuid)
@@ -53,6 +57,10 @@ async def enrich_upload_task(ctx: dict, job_id: str, upload_id: str, admin_id: s
                                                    "failed", "Product not found")
             job_tracker_service.mark_job_failed(db, job_uuid, "Product not found")
             return {"status": "failed", "reason": "product_not_found"}
+
+        if redis is not None:
+            busy_page_id = str(product.page_id)
+            await mark_page_busy(redis, busy_page_id)
 
         try:
             with subscription_context(product.page_id):
@@ -83,6 +91,8 @@ async def enrich_upload_task(ctx: dict, job_id: str, upload_id: str, admin_id: s
         raise
     finally:
         db.close()
+        if redis is not None and busy_page_id is not None:
+            await mark_page_idle(redis, busy_page_id)
 
 
 async def enrich_bulk_task(ctx: dict, upload_ids: list[str],
@@ -98,6 +108,10 @@ async def enrich_bulk_task(ctx: dict, upload_ids: list[str],
 
     logger.info(f"[ARQ:enrich_bulk] job={job_uuid} count={len(product_uuids)} "
                 f"try={ctx.get('job_try', 1)}")
+
+    from app.integrations.arq_queue import mark_page_busy, mark_page_idle
+    redis = ctx.get("redis")
+    busy_page_id = None  # set once the first product (and its page) is resolved
 
     db = SessionLocal()
     try:
@@ -129,7 +143,14 @@ async def enrich_bulk_task(ctx: dict, upload_ids: list[str],
         batches = split_into_optimal_batches(products)
         logger.info(f"[ARQ:enrich_bulk] {len(batches)} batches for job={job_uuid}")
 
+        # Attribution note: a bulk job is usually one page's products (the
+        # router's own comment says as much), so the busy counter — like
+        # subscription_context below it — is charged to the first
+        # product's page even in the rare mixed-page case.
         page_id = products[0].page_id
+        if redis is not None:
+            busy_page_id = str(page_id)
+            await mark_page_busy(redis, busy_page_id)
         try:
             with subscription_context(page_id):
                 orchestrator = get_orchestrator(db)
@@ -157,3 +178,5 @@ async def enrich_bulk_task(ctx: dict, upload_ids: list[str],
         raise
     finally:
         db.close()
+        if redis is not None and busy_page_id is not None:
+            await mark_page_idle(redis, busy_page_id)

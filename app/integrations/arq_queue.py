@@ -76,11 +76,63 @@ _IN_PROGRESS_PREFIX = "arq:in-progress:"
 async def count_busy_workers() -> int:
     """Live count of jobs actively running right now, across every queue —
     this is what a worker slot being "busy" means. Used by the Server
-    Settings dashboard (free = total_workers - busy) and, later, the
-    per-page worker panel. SCAN-based (not KEYS) so this is safe to call
-    from a request handler even if the key count is large."""
+    Settings dashboard (free = total_workers - busy) and the per-page
+    worker panel's system-wide context. SCAN-based (not KEYS) so this is
+    safe to call from a request handler even if the key count is large."""
     pool = await get_arq_pool()
     count = 0
     async for _ in pool.scan_iter(match=f"{_IN_PROGRESS_PREFIX}*", count=200):
         count += 1
     return count
+
+
+# ── Per-page busy counter (Phase 5 — per-page worker panel) ────────────────
+# ARQ's own in-progress keys (above) tell us HOW MANY jobs are running, but
+# not WHICH page each one belongs to — that would require deserializing
+# every in-progress job's stored args (arq:job:{id}) on every dashboard
+# poll, which is slower and more fragile than just counting ourselves.
+# Instead, each task function increments this counter right after it
+# resolves which page it's working on, and decrements in a finally block —
+# a plain Redis INCR/DECR, always kept in sync with real task execution
+# because the task itself owns both sides of the counter's lifetime.
+_PAGE_BUSY_PREFIX = "cuebee:page-busy:"
+_PAGE_BUSY_TTL_SECONDS = 60 * 60 * 3  # safety net: self-heals if a decrement is ever missed (crash, etc.)
+
+
+async def mark_page_busy(redis, page_id: str) -> None:
+    """Call once a task has resolved which page it's working on (may not be
+    known at task start for enrichment tasks, which look it up from the
+    product row). `redis` is ctx['redis'] from inside a task, or the
+    enqueue-side pool from get_arq_pool() when called from the API side."""
+    if not page_id:
+        return
+    key = f"{_PAGE_BUSY_PREFIX}{page_id}"
+    await redis.incr(key)
+    await redis.expire(key, _PAGE_BUSY_TTL_SECONDS)
+
+
+async def mark_page_idle(redis, page_id: str) -> None:
+    """Pair for mark_page_busy — call in a finally block so it always runs,
+    success or failure. Floors at 0 (never goes negative even if paired
+    calls somehow raced or one was missed)."""
+    if not page_id:
+        return
+    key = f"{_PAGE_BUSY_PREFIX}{page_id}"
+    new_val = await redis.decr(key)
+    if new_val < 0:
+        await redis.set(key, 0)
+
+
+async def count_busy_workers_for_page(page_id: str) -> int:
+    """Live count of workers currently processing a job for this specific
+    page. Used by the Page Details worker panel."""
+    if not page_id:
+        return 0
+    pool = await get_arq_pool()
+    raw = await pool.get(f"{_PAGE_BUSY_PREFIX}{page_id}")
+    if raw is None:
+        return 0
+    try:
+        return max(0, int(raw))
+    except (TypeError, ValueError):
+        return 0
