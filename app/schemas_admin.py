@@ -208,23 +208,15 @@ class PurchaseOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
-# ── Server Settings (Phase 1 — subscription/server capacity redesign) ─────
-
-class ServerConfigIn(BaseModel):
-    """Single-server design: one record, admin edits it in place. size_gb
-    drives product-capacity math (see server_capacity_service)."""
-    server_name: str
-    server_size_gb: float = Field(gt=0)
-    server_price_bdt: int = Field(gt=0)
-    server_duration_days: int = Field(gt=0)
-
-    @field_validator("server_name")
-    @classmethod
-    def _v(cls, v): return _clean(v)
-
+# ── Server Settings (subscription/server capacity redesign) ───────────────
+# .env-driven (SERVER_NAME/SERVER_CORES/SERVER_SIZE_GB/SERVER_PRICE_BDT/
+# SERVER_DURATION_DAYS — see app.core.settings) since the worker-room
+# redesign: ARQ concurrency can only be set at process start, so there is
+# no live "apply" step to build an editable form around. This is a
+# read-only dashboard now — no ServerConfigIn / PUT endpoint.
 
 class ServerConfigOut(BaseModel):
-    configured: bool
+    configured: bool                    # server_fully_configured (storage/cost math ready)
     server_name: Optional[str] = None
     server_size_gb: Optional[float] = None
     server_price_bdt: Optional[int] = None
@@ -249,6 +241,15 @@ class ServerConfigOut(BaseModel):
     # populated so the BundlePack calculator has one real number, not a
     # hardcoded guess.
     cost_per_message_bdt: float = 0.0
+    # Worker room (Phase 5) — server_configured (SERVER_CORES alone is
+    # enough for this, independent of the storage/cost fields above, which
+    # need all four .env values — see settings.server_configured vs.
+    # settings.server_fully_configured).
+    worker_room_configured: bool = False
+    server_cores: Optional[int] = None
+    total_workers: int = 0
+    busy_workers: int = 0
+    free_workers: int = 0
 
 
 class FailedProductOut(BaseModel):

@@ -78,6 +78,13 @@ class Settings(BaseSettings):
     # these values read-only, never as an input form. See docs/plan for the
     # worker-room formula rationale (70% of double the cores; the rest is
     # left for Postgres/Redis/OS/the API process itself).
+    #
+    # SERVER_CORES alone drives the worker room (server_configured /
+    # total_workers below). The other three drive storage/cost math in
+    # server_capacity_service.py and are independent of worker sizing —
+    # a box can have cores set (workers sized) before its price/disk size
+    # is filled in, or vice versa; each capability gates on what it needs.
+    SERVER_NAME: str = "Server"
     SERVER_CORES: int | None = None
     SERVER_SIZE_GB: float | None = None
     SERVER_PRICE_BDT: int | None = None
@@ -85,7 +92,19 @@ class Settings(BaseSettings):
 
     @property
     def server_configured(self) -> bool:
+        """Worker room is knowable — only needs SERVER_CORES."""
         return self.SERVER_CORES is not None and self.SERVER_CORES > 0
+
+    @property
+    def server_fully_configured(self) -> bool:
+        """Storage/cost math is knowable — needs all four values, used by
+        server_capacity_service.get_server_config()."""
+        return (
+            self.server_configured
+            and self.SERVER_SIZE_GB is not None and self.SERVER_SIZE_GB > 0
+            and self.SERVER_PRICE_BDT is not None and self.SERVER_PRICE_BDT > 0
+            and self.SERVER_DURATION_DAYS is not None and self.SERVER_DURATION_DAYS > 0
+        )
 
     @property
     def total_workers(self) -> int:

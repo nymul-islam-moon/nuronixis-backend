@@ -61,3 +61,26 @@ async def close_arq_pool() -> None:
         await _pool.close()
         _pool = None
         logger.info("[ARQ] enqueue pool closed")
+
+
+# ── Live pool status (Phase 5 — worker capacity dashboard) ─────────────────
+# Every currently-executing ARQ job holds a Redis key "arq:in-progress:
+# {job_id}" for its duration (arq/constants.py:in_progress_key_prefix,
+# arq/worker.py — set right before the job runs, deleted/expired right
+# after). Counting those keys is the real, live "workers busy right now"
+# number — no separate bookkeeping needed, no risk of drifting from what
+# ARQ itself is actually doing.
+_IN_PROGRESS_PREFIX = "arq:in-progress:"
+
+
+async def count_busy_workers() -> int:
+    """Live count of jobs actively running right now, across every queue —
+    this is what a worker slot being "busy" means. Used by the Server
+    Settings dashboard (free = total_workers - busy) and, later, the
+    per-page worker panel. SCAN-based (not KEYS) so this is safe to call
+    from a request handler even if the key count is large."""
+    pool = await get_arq_pool()
+    count = 0
+    async for _ in pool.scan_iter(match=f"{_IN_PROGRESS_PREFIX}*", count=200):
+        count += 1
+    return count

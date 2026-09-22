@@ -31,7 +31,7 @@ from typing import Optional
 from sqlalchemy.orm import Session
 
 from app import models
-from app.modules.billing.repositories import server_config_repo
+from app.core.settings import settings
 
 # KB per product row, storage + index + safety margin included (see docstring).
 PER_PRODUCT_KB = 55.0
@@ -66,14 +66,21 @@ class ServerCapacity:
 
 
 def get_server_config(db: Session) -> Optional[ServerConfig]:
-    if not server_config_repo.is_configured(db):
+    """Server specs come from .env now (SERVER_NAME/SERVER_SIZE_GB/
+    SERVER_PRICE_BDT/SERVER_DURATION_DAYS — see app.core.settings), read
+    once at process start. server_fully_configured requires all three
+    numeric values (not just SERVER_CORES, which alone is enough for the
+    worker room — see settings.server_configured). The `db` param is kept
+    so every caller in this module doesn't need to change — capacity math
+    elsewhere in this file still takes a Session for the actual
+    PageAccount queries, this function just no longer needs it itself."""
+    if not settings.server_fully_configured:
         return None
-    raw = server_config_repo.get_raw(db)
     return ServerConfig(
-        name=raw["server_name"],
-        size_gb=float(raw["server_size_gb"]),
-        price_bdt=int(float(raw["server_price_bdt"])),
-        duration_days=int(float(raw["server_duration_days"])),
+        name=settings.SERVER_NAME,
+        size_gb=settings.SERVER_SIZE_GB,
+        price_bdt=settings.SERVER_PRICE_BDT,
+        duration_days=settings.SERVER_DURATION_DAYS,
     )
 
 
