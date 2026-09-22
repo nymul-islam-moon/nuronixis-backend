@@ -27,6 +27,11 @@ class BundlePackCreate(BaseModel):
     duration_days: int = Field(gt=0)
     base_messages: int = Field(ge=0)
     max_products: int = Field(ge=0)
+    # Worker-allocation redesign — how many workers a page on this plan is
+    # allocated when busy (fair-share ceiling, not a fixed reservation).
+    # Also derives the plan's sell-side page-slot ceiling
+    # (floor(total_workers / worker_weight)) — see server_capacity_service.
+    worker_weight: int = Field(default=1, ge=1)
     is_active: bool = True
     sort_order: int = 0
     description: Optional[str] = None
@@ -42,6 +47,7 @@ class BundlePackUpdate(BaseModel):
     duration_days: Optional[int] = Field(default=None, gt=0)
     base_messages: Optional[int] = Field(default=None, ge=0)
     max_products: Optional[int] = Field(default=None, ge=0)
+    worker_weight: Optional[int] = Field(default=None, ge=1)
     is_active: Optional[bool] = None
     sort_order: Optional[int] = None
     description: Optional[str] = None
@@ -56,6 +62,7 @@ class BundlePackOut(BaseModel):
     base_messages: int
     max_products: int
     msg_per_skipped_product: int
+    worker_weight: int
     is_active: bool
     sort_order: int
     description: Optional[str] = None
@@ -70,6 +77,17 @@ class BundlePackOut(BaseModel):
     capacity_activatable_now: Optional[int] = None
     capacity_blocked: bool = False
     capacity_message: Optional[str] = None
+
+    # Worker-allocation redesign — sell-side page-slot ceiling for this
+    # plan tier: floor(total_workers / worker_weight), how many pages on
+    # this plan the room can ever hold at once in the worst case (everyone
+    # simultaneously maxed out). NOT a live reservation — see
+    # server_capacity_service.slots_for_plan.
+    worker_room_configured: bool = False
+    worker_page_slots: Optional[int] = None
+    worker_slots_used: int = 0
+    worker_slots_blocked: bool = False
+    worker_slots_message: Optional[str] = None
 
     model_config = {"from_attributes": True}
 

@@ -204,6 +204,9 @@ def add_missing_columns(engine: Engine) -> None:
         # Manual-LLM-off sticks through assign/top-up (page_service.toggle_llm).
         "ALTER TABLE pages "
         "ADD COLUMN IF NOT EXISTS llm_manually_disabled BOOLEAN NOT NULL DEFAULT false",
+        # Worker-allocation redesign — plan tier's worker fair-share weight.
+        "ALTER TABLE bundle_packs "
+        "ADD COLUMN IF NOT EXISTS worker_weight INTEGER NOT NULL DEFAULT 1",
     ]
     # Each statement runs in its own transaction. `ALTER TYPE ... ADD VALUE`
     # commits before the newly-added enum value becomes usable in subsequent
