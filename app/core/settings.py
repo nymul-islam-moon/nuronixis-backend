@@ -69,5 +69,32 @@ class Settings(BaseSettings):
     SEARCH_CACHE_PER_PAGE: int = 500                 # C1 — LRU cap per page
     SEARCH_CACHE_PAGES: int = 500                    # C1 — LRU cap on tracked pages
 
+    # --- Server / worker capacity (subscription capacity redesign, Phase 5) ---
+    # Single source of truth for "how big is this box" — read once at process
+    # start by both the API and the ARQ worker. Not editable from the admin
+    # panel: ARQ's concurrency (max_jobs) can only be set when a worker
+    # process starts, so there is no live "apply" step to build a form
+    # around — .env + a container restart IS the apply step. Settings shows
+    # these values read-only, never as an input form. See docs/plan for the
+    # worker-room formula rationale (70% of double the cores; the rest is
+    # left for Postgres/Redis/OS/the API process itself).
+    SERVER_CORES: int | None = None
+    SERVER_SIZE_GB: float | None = None
+    SERVER_PRICE_BDT: int | None = None
+    SERVER_DURATION_DAYS: int | None = None
+
+    @property
+    def server_configured(self) -> bool:
+        return self.SERVER_CORES is not None and self.SERVER_CORES > 0
+
+    @property
+    def total_workers(self) -> int:
+        """floor(cores * 2 * 0.70) — the worker room size. 0 when the server
+        isn't configured yet (room-first rule: nothing worker-capacity-gated
+        can proceed without this being a real, positive number)."""
+        if not self.server_configured:
+            return 0
+        return int(self.SERVER_CORES * 2 * 0.70)
+
 
 settings = Settings()
