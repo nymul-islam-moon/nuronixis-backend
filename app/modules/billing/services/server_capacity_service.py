@@ -250,3 +250,30 @@ def assert_worker_slot_for_assignment(db: Session, page_id: uuid.UUID,
     if status_["blocked"]:
         from fastapi import HTTPException, status as http_status
         raise HTTPException(status_code=http_status.HTTP_409_CONFLICT, detail=status_["message"])
+
+
+def worker_weight_for_meta_page(db: Session, meta_page_id: str) -> int:
+    """Resolve a page's current plan worker_weight from Meta's page id —
+    used by the weighted-fair enqueue in webhook.py, which only ever has
+    the Meta id at hand (not our internal Page.id). Defaults to 1 (no
+    priority boost) for any page with no PageAccount row, no assigned
+    plan, or an unresolvable code — the same "worst case is plain FIFO"
+    fallback enqueue_weighted itself uses for worker_weight=1."""
+    from app import models
+    from app.modules.pages.services import page_service
+    from app.modules.billing.repositories import bundle_pack_repo
+
+    page = page_service.get_page_by_meta_id(db, meta_page_id)
+    if page is None:
+        return 1
+    acc = (
+        db.query(models.PageAccount)
+        .filter(models.PageAccount.page_id == page.id)
+        .first()
+    )
+    if acc is None or not acc.bundle_pack_code:
+        return 1
+    pack = bundle_pack_repo.get_by_code(db, acc.bundle_pack_code)
+    if pack is None:
+        return 1
+    return max(1, pack.worker_weight)

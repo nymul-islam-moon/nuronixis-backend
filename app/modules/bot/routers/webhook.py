@@ -16,7 +16,8 @@ from app.core.api_response import ok
 from app.core.logger import webhook_logger, error_logger
 from app.integrations.meta_graph import valid_webhook_signature
 from app.integrations.redis_dedup import claim_mid, claim_frequency
-from app.integrations.arq_queue import get_arq_pool
+from app.integrations.arq_queue import enqueue_weighted, queue_depth
+from app.core.settings import settings
 from app.modules.bot.services import recent_messages
 from app.modules.bot.services.messenger import process_messaging_event
 from app.modules.bot.services.webhook_service import (
@@ -91,7 +92,18 @@ async def webhook_receive(
         try:
             data = json.loads(raw or b"{}")
             if data.get("object") == "page":
-                pool = await get_arq_pool()
+                # Worker-allocation redesign — weighted-fair enqueue,
+                # messages only. Checked once per webhook POST (Meta
+                # batches events; contention doesn't meaningfully change
+                # within one request) rather than per message. A page's
+                # plan weight is only looked up (one indexed DB query) when
+                # the room is actually contended — the common case (room
+                # not contended) costs one cheap Redis ZCARD and nothing
+                # else, so this never threatens the 5s ack budget.
+                room_contended = False
+                if settings.server_configured:
+                    room_contended = await queue_depth() >= settings.total_workers
+
                 for entry in data.get("entry", []):
                     page_id = str(entry.get("id"))
                     for event in entry.get("messaging", []):
@@ -121,7 +133,19 @@ async def webhook_receive(
                                 "mid": mid,
                                 "received_at": datetime.utcnow().isoformat() + "Z",
                             })
-                            await pool.enqueue_job("process_webhook_event_task", event, page_id)
+                            weight = 1
+                            if room_contended:
+                                from app.core.database import SessionLocal
+                                from app.modules.billing.services import server_capacity_service
+                                _db = SessionLocal()
+                                try:
+                                    weight = server_capacity_service.worker_weight_for_meta_page(_db, page_id)
+                                finally:
+                                    _db.close()
+                            await enqueue_weighted(
+                                "process_webhook_event_task", event, page_id,
+                                worker_weight=weight,
+                            )
                             enqueued += 1
                             webhook_logger.debug(
                                 f"Enqueued message processing: page={page_id} sender={sender}"
