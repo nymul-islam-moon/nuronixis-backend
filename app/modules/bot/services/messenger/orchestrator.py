@@ -513,6 +513,36 @@ async def process_messaging_event(event: dict, page_id: str):
                 await send_text_message(sender_psid, reply, page_id, access_token)
                 return
 
+            # B0 — direct exact-name resolver on the RAW customer text,
+            # before the query analyzer ever touches it. Fixes a real bug:
+            # the analyzer's job is to "clean up" vague queries (e.g. "red
+            # saree size m" -> query="saree"), and for a catalog whose
+            # naming convention is "Name - Variant (size/unit)" — this
+            # page's products all look like "Apples - Fuji (2kg/L)" — the
+            # analyzer has no structured home for the size/unit qualifier
+            # and can strip it, occasionally down to almost nothing (seen
+            # live: a customer typed a product name character-for-character
+            # and the analyzer's rewrite embedded down to a single token,
+            # so the search found nothing even though the product was live
+            # on the page). Checking the raw text FIRST means a customer
+            # who names a product exactly always gets it, regardless of
+            # what any downstream rewrite would have done — the analyzer
+            # only ever runs when this direct check misses. Same guard
+            # rails as B1 below (single line, sane length) and the same
+            # shared reply helper, so behavior (wishlist-first, session
+            # update, log tag) is identical either way.
+            _direct_needle_raw = (text or "").strip()
+            if _direct_needle_raw and "\n" not in _direct_needle_raw and 3 <= len(_direct_needle_raw) <= 120:
+                _direct_hit_raw = product_repo.get_by_name_for_page(db, page.id, _direct_needle_raw)
+                if _direct_hit_raw is not None and _direct_hit_raw.review_status == "live":
+                    await _reply_with_direct_product(
+                        db, page, sender_psid, page_id, access_token,
+                        _serialize_product(_direct_hit_raw),
+                        header=msg.get("header.found_yes"),
+                        log_tag="direct_name_raw",
+                    )
+                    return
+
             # Query analyzer. Runs BEFORE follow-up matcher + intent classifier
             # on short messages that have session context. Returns a structured
             # routing decision:
