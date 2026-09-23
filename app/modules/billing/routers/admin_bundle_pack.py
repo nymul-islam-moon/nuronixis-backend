@@ -100,6 +100,26 @@ def cost_preview(
     }, "Plan cost preview computed.")
 
 
+@router.get("/message-suggestion", response_model=ApiResponse)
+def message_suggestion(
+    customers_per_day: int = Query(..., ge=0),
+    duration_days: int = Query(..., ge=1),
+    admin: models.Admin = Depends(_ADMIN),
+):
+    """Suggest base_messages from the admin's own estimate of daily customer
+    volume for a page on this plan — see plan_cost_service module note on
+    why this isn't a fully-automatic platform-wide standard yet (only one
+    real conversation has been logged so far)."""
+    s = plan_cost_service.suggest_base_messages(customers_per_day, duration_days)
+    return ok({
+        "suggested_messages": s.suggested_messages,
+        "customers_per_day": s.customers_per_day,
+        "duration_days": s.duration_days,
+        "messages_per_conversation": s.messages_per_conversation,
+        "note": s.note,
+    }, "Message suggestion computed.")
+
+
 @router.post("", response_model=ApiResponse)
 def create_pack(data: BundlePackCreate,
                 admin: models.Admin = Depends(_ADMIN),

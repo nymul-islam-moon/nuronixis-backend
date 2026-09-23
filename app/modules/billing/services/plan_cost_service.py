@@ -141,3 +141,52 @@ def compute_plan_cost(
         verdict=verdict,
         message=message,
     )
+
+
+# ── Message-count suggestion (for duration_days -> base_messages) ──────────
+#
+# Deliberately NOT a fixed "messages per page per day" standard: only one
+# real conversation has ever been logged (2026-09-23, 13 inbound messages,
+# browsing to a confirmed order), and generalizing a single sample into a
+# platform-wide daily rate would be exactly the kind of unverified
+# assumption this whole cost system was built to replace (see the "2-3%,
+# always profitable" comment this module's compute_plan_cost superseded).
+#
+# Instead: the admin supplies the one number only they can reasonably judge
+# (expected customers/day for a page on this plan — depends on the page's
+# own follower count, ad spend, etc., which this system has no visibility
+# into), and this multiplies that by the one real per-conversation message
+# count observed so far. Once enough real traffic accumulates across many
+# pages, MESSAGES_PER_CONVERSATION_SAMPLE should be replaced with a measured
+# average from messages.jsonl — this constant is a placeholder for that,
+# not a claim that 13 is "normal."
+MESSAGES_PER_CONVERSATION_SAMPLE = 13
+_SAMPLE_NOTE = (
+    "Based on one real logged conversation (2026-09-23), which took 13 customer "
+    "messages from first contact to a confirmed order. This is a single sample, "
+    "not a measured average — treat it as a rough reference, not a guarantee, "
+    "until more real conversations have been logged."
+)
+
+
+@dataclass
+class MessageSuggestion:
+    suggested_messages: int
+    customers_per_day: int
+    duration_days: int
+    messages_per_conversation: int
+    note: str
+
+
+def suggest_base_messages(customers_per_day: int, duration_days: int) -> MessageSuggestion:
+    """Suggest base_messages for a plan, given the admin's own estimate of
+    how many customers/day a page on this plan will get. See module note
+    above for why this isn't a fully-automatic platform-wide standard yet."""
+    suggested = customers_per_day * duration_days * MESSAGES_PER_CONVERSATION_SAMPLE
+    return MessageSuggestion(
+        suggested_messages=suggested,
+        customers_per_day=customers_per_day,
+        duration_days=duration_days,
+        messages_per_conversation=MESSAGES_PER_CONVERSATION_SAMPLE,
+        note=_SAMPLE_NOTE,
+    )
