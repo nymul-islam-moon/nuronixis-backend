@@ -78,6 +78,13 @@ def page_me(page: models.Page = Depends(auth.get_current_page)):
             "meta_page_id": page.meta_page_id,
             "is_meta_connected": page.is_meta_connected,
             "llm_enabled": page.llm_enabled,
+            # Privacy Policy transparency requirement — message content is
+            # NOT stored by default anywhere in the system; this flag is
+            # the one exception (admin-toggled per page, for debugging a
+            # specific merchant's bot behavior). The page owner's own
+            # dashboard must show a clear warning whenever this is true —
+            # never silently on.
+            "conversation_log_enabled": page.conversation_log_enabled,
             "created_at": page.created_at,
         },
         "Page profile retrieved.",
