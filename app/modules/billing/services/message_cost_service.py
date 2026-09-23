@@ -8,6 +8,13 @@ call in the messenger path now has an explicit max_tokens ceiling, the
 worst-case cost of one customer turn is a fixed, computable number — not a
 live average that needs reconciliation.
 
+The one text path exempt from _MAX_INBOUND_MESSAGE_CHARS is a recognized
+checkout-form reply (orchestrator.py's has_form_signal check) — it's
+naturally longer than a chat message, but it's parsed by regex only and
+never reaches any LLM call, so it can't add to this worst-case number. A
+separate, larger _MAX_INBOUND_HARD_CHARS ceiling still applies to it as a
+pure size/DoS backstop, unrelated to LLM cost.
+
 Call sites priced (see orchestrator.py's real call trace):
   1. query_analyzer.analyze     — gpt-4o-mini, capped output (query_analyzer.py)
   2. intent._embed (cache check) — text-embedding-3-small, one short call
