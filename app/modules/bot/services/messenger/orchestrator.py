@@ -55,11 +55,20 @@ from .replies import (
 from .send import send_text_message
 
 
-# Phase 2 (subscription cost fix) — hard ceiling on inbound customer text.
-# This bot is choose-driven (product name / short phrase / selection), not
-# free-text chat, so a legitimate message is always well under this. Tune
-# here if real usage patterns need a different ceiling.
+# Phase 2 (subscription cost fix) — cap on inbound FREE-TEXT chat. This bot
+# is choose-driven (product name / short phrase / selection), not free-text
+# chat, so a legitimate non-form message is always well under this. The one
+# structured exception is the checkout form (see _MAX_INBOUND_HARD_CHARS
+# below) — form-shaped text is recognized via orders.has_form_signal() and
+# exempted from this cap entirely, since it never reaches the LLM.
 _MAX_INBOUND_MESSAGE_CHARS = 300
+
+# Absolute ceiling applied to EVERY inbound message before any parsing, no
+# exceptions — including form replies. This is the only thing standing
+# between us and someone pasting megabytes of text; it costs one len()
+# check and is sized generously above the largest real order form (long
+# street address + landmark line) so it never rejects a genuine customer.
+_MAX_INBOUND_HARD_CHARS = 3500
 
 # Customer-facing order code — 11 numeric digits. Every candidate that matches
 # this regex is Luhn-validated before we touch the DB (see order_code.py).
@@ -127,15 +136,11 @@ async def process_messaging_event(event: dict, page_id: str):
             await send_text_message(sender_psid, reply_text, page_id, access_token)
             return
 
-        # Phase 2 (subscription cost fix) — bounded-input gate. This system
-        # is choose-driven, not free-text chat: a legitimate customer message
-        # is a product name, short phrase, or a selection — never a
-        # paragraph. Anything past this cap is rejected with a template
-        # reply BEFORE it ever reaches query_analyzer/intent/embeddings, so
-        # an oversized message (accidental or abusive) costs zero LLM spend
-        # instead of going to gpt-4o uncapped.
+        # Absolute hard ceiling — applies to every inbound message, form or
+        # not, before any parsing runs. This is the actual DoS backstop;
+        # nothing past this point does a single regex scan or DB write.
         raw_text = message.get("text") or ""
-        if len(raw_text) > _MAX_INBOUND_MESSAGE_CHARS:
+        if len(raw_text) > _MAX_INBOUND_HARD_CHARS:
             print(f"[GATE BLOCKED] page={page_id} psid={sender_psid} reason=message_too_long len={len(raw_text)}", flush=True)
             convo_log.set_path("gated:message_too_long")
             await send_text_message(sender_psid, msg.get("input.message_too_long"), page_id, access_token)
@@ -200,6 +205,14 @@ async def process_messaging_event(event: dict, page_id: str):
             conversation_logger.log_inbound(page, sender_psid, text)
             session_row = conversation_session_repo.get_for_psid(db, sender_psid, page.id)
 
+            # Recognize a filled-in checkout form BEFORE the chat-length gate.
+            # The form's own field labels (Name:, Transaction ID:, জেলা:,
+            # etc.) are ones we generate in form_builder.py, so this is an
+            # exact-match check against our own vocabulary, not shape-
+            # guessing — and it never reaches the LLM either way, so a real
+            # form (which naturally exceeds 300 chars once address + payment
+            # fields are filled in) must never be rejected as "too long".
+            #
             # S8.M10 — payment-form reply parser. Runs BEFORE any intent
             # classification so a filled-in form isn't misclassified as
             # greeting / small talk. On a complete parse we materialise a
@@ -208,6 +221,13 @@ async def process_messaging_event(event: dict, page_id: str):
             # parse we resend the template with the missing fields called out.
             _parsed_form = orders.try_parse_order_form(text)
             _has_form_signal = orders.has_form_signal(_parsed_form)
+
+            if not _has_form_signal and len(text) > _MAX_INBOUND_MESSAGE_CHARS:
+                print(f"[GATE BLOCKED] page={page_id} psid={sender_psid} reason=message_too_long len={len(text)}", flush=True)
+                convo_log.set_path("gated:message_too_long")
+                await send_text_message(sender_psid, msg.get("input.message_too_long"), page_id, access_token)
+                return
+
             if _has_form_signal:
                 # Load per-page address field config; the parser's required
                 # list + the re-emitted template both key off this so the
