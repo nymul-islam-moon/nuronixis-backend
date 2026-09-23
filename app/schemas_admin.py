@@ -89,6 +89,20 @@ class BundlePackOut(BaseModel):
     worker_slots_blocked: bool = False
     worker_slots_message: Optional[str] = None
 
+    # Combined worst-case cost/profit (plan_cost_service) — the one number
+    # that was missing from plan creation: message + product enrichment +
+    # storage + worker-share cost, checked against price_bdt.
+    cost_configured: bool = False
+    cost_message_bdt: Optional[float] = None
+    cost_product_bdt: Optional[float] = None
+    cost_storage_bdt: Optional[float] = None
+    cost_worker_bdt: Optional[float] = None
+    cost_total_bdt: Optional[float] = None
+    cost_profit_bdt: Optional[float] = None
+    cost_margin_pct: Optional[float] = None
+    cost_verdict: Optional[str] = None
+    cost_message: Optional[str] = None
+
     model_config = {"from_attributes": True}
 
 

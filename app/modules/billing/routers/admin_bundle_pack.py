@@ -8,7 +8,7 @@ from app import models
 from app.core import auth
 from app.core.database import get_db
 from app.schemas_admin import BundlePackCreate, BundlePackUpdate, BundlePackOut
-from app.modules.billing.services import bundle_pack_service, server_capacity_service
+from app.modules.billing.services import bundle_pack_service, server_capacity_service, plan_cost_service
 from app.core.api_response import ApiResponse, ok, paginated
 from app.shared.system_log import system_log
 
@@ -36,6 +36,21 @@ def _with_capacity(db: Session, pack: models.BundlePack, exclude_page_id: Option
     out["worker_slots_used"] = slots["slots_used"]
     out["worker_slots_blocked"] = slots["blocked"]
     out["worker_slots_message"] = slots["message"]
+
+    cost = plan_cost_service.compute_plan_cost(
+        db, pack.price_bdt, pack.duration_days, pack.base_messages,
+        pack.max_products, pack.worker_weight,
+    )
+    out["cost_configured"] = cost.configured
+    out["cost_message_bdt"] = cost.message_cost_bdt if cost.configured else None
+    out["cost_product_bdt"] = cost.product_cost_bdt if cost.configured else None
+    out["cost_storage_bdt"] = cost.storage_cost_bdt if cost.configured else None
+    out["cost_worker_bdt"] = cost.worker_cost_bdt if cost.configured else None
+    out["cost_total_bdt"] = cost.total_cost_bdt if cost.configured else None
+    out["cost_profit_bdt"] = cost.profit_bdt if cost.configured else None
+    out["cost_margin_pct"] = cost.margin_pct
+    out["cost_verdict"] = cost.verdict
+    out["cost_message"] = cost.message
     return out
 
 
@@ -53,6 +68,36 @@ def list_packs(
     packs, total = bundle_pack_service.list_packs_paginated(db, offset, limit, search, only_active)
     items = [_with_capacity(db, p, exclude_page_id=for_page_id) for p in packs]
     return paginated(items, total, offset, limit, "Bundle packs retrieved.")
+
+
+@router.get("/cost-preview", response_model=ApiResponse)
+def cost_preview(
+    price_bdt: int = Query(...),
+    duration_days: int = Query(...),
+    base_messages: int = Query(...),
+    max_products: int = Query(...),
+    worker_weight: int = Query(1),
+    admin: models.Admin = Depends(_ADMIN),
+    db: Session = Depends(get_db),
+):
+    """Live worst-case cost/profit for values the admin is still typing into
+    the create/edit form — same math _with_capacity attaches to a saved
+    pack, exposed standalone so the form can preview before saving."""
+    cost = plan_cost_service.compute_plan_cost(
+        db, price_bdt, duration_days, base_messages, max_products, worker_weight,
+    )
+    return ok({
+        "configured": cost.configured,
+        "message_bdt": cost.message_cost_bdt if cost.configured else None,
+        "product_bdt": cost.product_cost_bdt if cost.configured else None,
+        "storage_bdt": cost.storage_cost_bdt if cost.configured else None,
+        "worker_bdt": cost.worker_cost_bdt if cost.configured else None,
+        "total_bdt": cost.total_cost_bdt if cost.configured else None,
+        "profit_bdt": cost.profit_bdt if cost.configured else None,
+        "margin_pct": cost.margin_pct,
+        "verdict": cost.verdict,
+        "message": cost.message,
+    }, "Plan cost preview computed.")
 
 
 @router.post("", response_model=ApiResponse)
