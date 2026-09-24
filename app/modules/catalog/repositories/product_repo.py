@@ -130,6 +130,26 @@ def list_product_names_for_page(db: Session, page_id: uuid.UUID) -> list[str]:
     ]
 
 
+def product_status_breakdown(db: Session, page_id: uuid.UUID) -> dict:
+    """Real count of this page's products by review_status, straight from
+    the products table — not the entitlement ledger's slot-consumption
+    arithmetic. The two numbers CAN differ (e.g. a product stuck in
+    'processing', or one that failed enrichment and never went live), and
+    that gap is exactly the signal an admin needs to see."""
+    from sqlalchemy import func
+    rows = (
+        db.query(models.Product.review_status, func.count(models.Product.id))
+        .filter(models.Product.page_id == page_id)
+        .group_by(models.Product.review_status)
+        .all()
+    )
+    counts = {status.value: 0 for status in ReviewStatus}
+    for status, n in rows:
+        counts[status] = n
+    counts["total"] = sum(counts.values())
+    return counts
+
+
 def list_for_page(
     db: Session,
     page_id: uuid.UUID,

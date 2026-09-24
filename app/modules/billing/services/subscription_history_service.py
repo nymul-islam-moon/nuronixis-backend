@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from app.constants import LedgerKind, PeriodStatus
 from app.modules.billing.repositories import entitlement_ledger_repo
+from app.modules.catalog.repositories import product_repo
 
 
 def _serialize_topup(row) -> dict:
@@ -31,7 +32,7 @@ def _serialize_topup(row) -> dict:
     }
 
 
-def _serialize_period(db: Session, period, now: datetime) -> dict:
+def _serialize_period(db: Session, period, now: datetime, page_id: uuid.UUID, is_current: bool) -> dict:
     totals = entitlement_ledger_repo.period_totals(db, period.id)
     topups = [_serialize_topup(r) for r in entitlement_ledger_repo.list_topups(db, period.id)]
 
@@ -43,7 +44,7 @@ def _serialize_period(db: Session, period, now: datetime) -> dict:
     msg = totals[LedgerKind.MESSAGE]
     slot = totals[LedgerKind.PRODUCT_SLOT]
 
-    return {
+    out = {
         "id": str(period.id),
         "pack_code": period.pack_code,
         "pack_name": period.pack_name,
@@ -56,12 +57,25 @@ def _serialize_period(db: Session, period, now: datetime) -> dict:
         # Nested top-up lines, oldest first.
         "topups": topups,
 
-        # Per-kind rollup. For an expired period `remaining` is what was
-        # forfeited at expiry — the UI labels it that way.
+        # Per-kind rollup. This is entitlement-ledger ARITHMETIC (slots
+        # granted/used/remaining), not a live read of the products table —
+        # see product_status below for the real catalog state.
         "messages": msg,
         "product_slots": slot,
         "forfeited": is_expired,
     }
+
+    # Real product-table breakdown — only meaningful for the CURRENT period,
+    # since products belong to the page (not to a specific historical
+    # period) and an expired period's "used" count is frozen ledger math
+    # that no longer corresponds to what's actually on the page today.
+    # This can legitimately differ from product_slots.used (e.g. a product
+    # stuck in "processing", or one that failed enrichment and was never
+    # counted live) — that gap is exactly what was missing before.
+    if is_current:
+        out["product_status"] = product_repo.product_status_breakdown(db, page_id)
+
+    return out
 
 
 def get_history(db: Session, page_id: uuid.UUID) -> dict:
@@ -70,7 +84,10 @@ def get_history(db: Session, page_id: uuid.UUID) -> dict:
     periods = entitlement_ledger_repo.list_periods(db, page_id)
     return {
         "page_id": str(page_id),
-        "periods": [_serialize_period(db, p, now) for p in periods],
+        "periods": [
+            _serialize_period(db, p, now, page_id, is_current=(i == 0))
+            for i, p in enumerate(periods)
+        ],
     }
 
 
