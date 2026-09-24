@@ -24,7 +24,6 @@ from app.modules.billing.services import (
 )
 from app.modules.billing.repositories import purchase_repo
 from app.core.api_response import ApiResponse, ok, paginated
-from app.shared.system_log import system_log
 
 router = APIRouter(prefix="/api/admin/pages", tags=["admin:page-accounts"])
 _ADMIN = auth.get_current_admin
@@ -37,8 +36,6 @@ def sweep_subscription_lifecycle(admin: models.Admin = Depends(_ADMIN),
     sweep. Runs ACTIVE/HALTED → GRACE → hard-delete transitions and returns
     per-transition + wipe counts."""
     summary = subscription_lifecycle_service.sweep_lifecycle(db)
-    system_log("subscription_lifecycle_sweep",
-               trigger="admin", by_admin=admin.email, **summary)
     return ok(summary, "Subscription lifecycle sweep complete.")
 
 
@@ -112,14 +109,6 @@ def assign_subscription(page_id: uuid.UUID, data: SubscriptionAssignRequest,
     acc = result["page_account"]
     purchase = result["purchase"]
     grant = result["grant"]
-    system_log("subscription_assigned", page_id=str(page_id),
-               bundle_pack_code=data.bundle_pack_code,
-               selected_products=data.selected_products,
-               messages_granted=grant["messages_granted"],
-               upload_slots_granted=grant["upload_slots_granted"],
-               duration_days_granted=grant["duration_days_granted"],
-               amount_bdt=(data.amount_paid_bdt if data.amount_paid_bdt is not None else None),
-               by_admin=admin.email)
     payload = SubscriptionAssignResponse(
         page_account=PageAccountOut.model_validate(page_account_service.as_out_dict(acc, db)),
         purchase_id=purchase.id,
@@ -215,8 +204,6 @@ def apply_topup(page_id: uuid.UUID,
         note=body.note,
         by_admin_id=admin.id,
     )
-    system_log("subscription_topup", page_id=str(page_id), by_admin=admin.email,
-               messages=body.messages, revived=result["revived"])
     acc = result["page_account"]
     return ok({
         "page_id": str(page_id),
@@ -242,8 +229,6 @@ def set_delete_permission(page_id: uuid.UUID,
     acc = page_account_service.get_or_ensure(db, page_id)
     acc.delete_button_enabled = body.enabled
     db.commit()
-    system_log("delete_permission_toggled", page_id=str(page_id),
-               by_admin=admin.email, enabled=body.enabled)
     return ok({"page_id": str(page_id), "delete_button_enabled": body.enabled},
               "Delete permission updated.")
 

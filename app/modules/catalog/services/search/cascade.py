@@ -19,7 +19,7 @@ Entry point:
 import re
 
 from app import models
-from app.shared import convo_log
+from app.shared import llm_cost_tracker
 from app.core import cache
 from app.core.settings import settings
 from app.modules.catalog.repositories import product_search_repo
@@ -425,7 +425,7 @@ async def _run_cascade(
     query_vector = cache.get_cached_embedding(str(page_id), expanded_text, category)
     if query_vector is None:
         query_vector = adaptive_search.embed_query(expanded_text)
-        convo_log.record_llm(adaptive_search.EMBEDDING_MODEL, len(expanded_text.split()), 0, kind="embedding")
+        llm_cost_tracker.record_llm(adaptive_search.EMBEDDING_MODEL, len(expanded_text.split()), 0, kind="embedding")
         cache.set_cached_embedding(str(page_id), expanded_text, query_vector, category)
 
     hits = adaptive_search.multi_vector_search(

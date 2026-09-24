@@ -158,8 +158,11 @@ def compute_plan_cost(
 # into), and this multiplies that by the one real per-conversation message
 # count observed so far. Once enough real traffic accumulates across many
 # pages, MESSAGES_PER_CONVERSATION_SAMPLE should be replaced with a measured
-# average from messages.jsonl — this constant is a placeholder for that,
-# not a claim that 13 is "normal."
+# average from a real data source (e.g. an aggregate table built for this
+# purpose) — this constant is a placeholder for that, not a claim that 13
+# is "normal." There is no longer a standing raw message log to derive this
+# from; any future measurement should be built as its own explicit,
+# purpose-built aggregate rather than reading a diagnostic log file.
 MESSAGES_PER_CONVERSATION_SAMPLE = 13
 _SAMPLE_NOTE = (
     "Based on one real logged conversation (2026-09-23), which took 13 customer "

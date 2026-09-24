@@ -33,7 +33,7 @@ uploads.
 import os
 from dataclasses import dataclass
 
-from app.shared import convo_log
+from app.shared import llm_cost_tracker
 from app.shared.token_estimator import count_tokens
 from app.modules.bot.services.intent import INTENT_SYSTEM_PROMPT
 from app.modules.bot.services.messenger.orchestrator import _MAX_INBOUND_MESSAGE_CHARS
@@ -74,10 +74,11 @@ class MessageCostBreakdown:
 
 
 def _call_cost_usd(model: str, input_tokens: int, output_tokens: int) -> float:
-    # Reuses convo_log's pricing table directly — it's the one table with
-    # correct rates for every model actually in play here (gpt-4o included,
-    # unlike the enrichment-only tables in cost_calculator.py/token_estimator.py).
-    return convo_log._cost(model, input_tokens, output_tokens)
+    # Reuses llm_cost_tracker's pricing table directly — it's the one table
+    # with correct rates for every model actually in play here (gpt-4o
+    # included, unlike the enrichment-only tables in
+    # cost_calculator.py/token_estimator.py).
+    return llm_cost_tracker._cost(model, input_tokens, output_tokens)
 
 
 def worst_case_message_cost(usd_to_bdt: float = 120.0) -> MessageCostBreakdown:

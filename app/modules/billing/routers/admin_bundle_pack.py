@@ -10,7 +10,6 @@ from app.core.database import get_db
 from app.schemas_admin import BundlePackCreate, BundlePackUpdate, BundlePackOut
 from app.modules.billing.services import bundle_pack_service, server_capacity_service, plan_cost_service
 from app.core.api_response import ApiResponse, ok, paginated
-from app.shared.system_log import system_log
 
 router = APIRouter(prefix="/api/admin/bundle-packs", tags=["admin:bundle-packs"])
 _ADMIN = auth.get_current_admin
@@ -125,10 +124,6 @@ def create_pack(data: BundlePackCreate,
                 admin: models.Admin = Depends(_ADMIN),
                 db: Session = Depends(get_db)):
     pack = bundle_pack_service.create_pack(db, data)
-    system_log("bundle_pack_created", pack_id=str(pack.id), code=pack.code,
-               price_bdt=pack.price_bdt, duration_days=pack.duration_days,
-               base_messages=pack.base_messages, max_products=pack.max_products,
-               by_admin=admin.email)
     return ok(_with_capacity(db, pack), "Bundle pack created.")
 
 
@@ -145,9 +140,6 @@ def update_pack(pack_id: uuid.UUID, data: BundlePackUpdate,
                 admin: models.Admin = Depends(_ADMIN),
                 db: Session = Depends(get_db)):
     pack = bundle_pack_service.update_pack(db, pack_id, data)
-    system_log("bundle_pack_updated", pack_id=str(pack.id), code=pack.code,
-               changes=list(data.model_dump(exclude_unset=True).keys()),
-               by_admin=admin.email)
     return ok(_with_capacity(db, pack), "Bundle pack updated.")
 
 
@@ -155,7 +147,5 @@ def update_pack(pack_id: uuid.UUID, data: BundlePackUpdate,
 def delete_pack(pack_id: uuid.UUID,
                 admin: models.Admin = Depends(_ADMIN),
                 db: Session = Depends(get_db)):
-    pack = bundle_pack_service.get_pack(db, pack_id)
     bundle_pack_service.delete_pack(db, pack_id)
-    system_log("bundle_pack_deleted", pack_id=str(pack_id), code=pack.code, by_admin=admin.email)
     return ok(None, "Bundle pack deleted.")

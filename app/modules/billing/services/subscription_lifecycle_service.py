@@ -13,7 +13,7 @@ The ACTIVE→HALTED (msg=0) transition is event-driven and lives in
 page_account_repo.decrement_message — this sweep only picks up time-driven
 transitions.
 
-Returns a summary dict for system_log.
+Returns a summary dict, printed to stdout by the scheduler that calls this.
 """
 from __future__ import annotations
 

@@ -1,7 +1,6 @@
 import httpx
 
 from app.core.database import SessionLocal
-from app.shared import convo_log
 from app.modules.pages.services import page_service
 from app.modules.bot.services import conversation_logger
 
@@ -57,12 +56,10 @@ async def send_text_message(recipient_psid: str, message_text: str, page_id: str
         if resp.status_code == 200:
             last_result = resp.json()
             print(f"[SEND OK] to={recipient_psid} message_id={last_result.get('message_id')}", flush=True)
-            convo_log.record_outbound(chunk, kind="text")
             _log_outbound_if_enabled(page_id, recipient_psid, chunk)
             _decrement_message_count(page_id)
         else:
             print(f"[SEND ERROR] to={recipient_psid} status={resp.status_code} body={resp.text}", flush=True)
-            convo_log.record_outbound(chunk, kind="text", extra={"send_error": resp.text, "status": resp.status_code})
             return {"error": resp.text}
 
     return last_result

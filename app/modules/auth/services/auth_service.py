@@ -6,7 +6,6 @@ from sqlalchemy.orm import Session
 
 from app.core import auth
 from app.modules.admin.services import admin_service
-from app.shared.system_log import system_log
 
 
 def admin_login(db: Session, email: str, password: str):
@@ -36,5 +35,4 @@ def rotate_tokens(refresh_token: str) -> dict:
     identity = {k: v for k, v in payload.items() if k not in ("exp", "jti", "token_use")}
     new_access = auth.create_access_token(identity)
     new_refresh, _, _ = auth.create_refresh_token(identity)
-    system_log("token_refresh", result="ok", identity=identity.get("email") or identity.get("page_id"))
     return {"access_token": new_access, "refresh_token": new_refresh, "token_type": "bearer"}

@@ -9,13 +9,11 @@ Auth is via the AdminBearer JWT scheme in `app.auth`.
 """
 import uuid
 import logging
-from typing import Optional
 from datetime import datetime, timedelta
-from app.shared.system_log import system_log  # SYSTEM_LOG
 
 import io
 import pandas as pd
-from fastapi import APIRouter, Depends, HTTPException, status, Query, UploadFile, File, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, BackgroundTasks
 from fastapi.responses import JSONResponse
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -29,7 +27,6 @@ from app.core.database import get_db
 from app.integrations.meta_graph import fetch_meta_page, debug_token as meta_debug_token
 from app.modules.auth.services import auth_service
 from app.modules.pages.services import page_service
-from app.modules.admin.services import activity_log_service
 from app.modules.catalog.services import product_service
 from app.modules.admin.services import llm_stats_service
 from app.modules.admin.services import ttfv_service
@@ -69,13 +66,7 @@ Register a Facebook page. Creates the Page and seeds its BusinessProfile.
 def register_page(data: schemas.PageCreate,
                   admin: models.Admin = Depends(_ADMIN),
                   db: Session = Depends(get_db)):
-    try:
-        result = page_service.register_page(db, data, admin)
-    except Exception as exc:
-        system_log("page_register", result="fail", error=str(exc))  # SYSTEM_LOG
-        raise
-    system_log("page_register", result="success", page_username=data.page_username,  # SYSTEM_LOG
-               by_admin=admin.email)
+    result = page_service.register_page(db, data, admin)
     return ok(result, result.get("message", "Page registered."))
 
 
@@ -85,13 +76,7 @@ def connect_page_meta(page_id: uuid.UUID, data: schemas.PageMetaConnect,
                       db: Session = Depends(get_db)):
     """Verify Meta credentials via Graph API, fetch the real Facebook page name + ID,
     subscribe the page to the messages webhook, and mark is_meta_connected=True."""
-    try:
-        result = page_service.connect_meta(db, page_id, data, admin)
-    except Exception as exc:
-        system_log("page_meta_connect", result="fail", page_id=str(page_id), error=str(exc))  # SYSTEM_LOG
-        raise
-    system_log("page_meta_connect", result="success", page_id=str(page_id),  # SYSTEM_LOG
-               meta_page_id=result.get("meta_page_id"), by_admin=admin.email)
+    result = page_service.connect_meta(db, page_id, data, admin)
     return ok(result, result.get("message", "Meta connected."))
 
 
@@ -143,10 +128,6 @@ def admin_reset_page_password(page_id: uuid.UUID,
     invalidates every existing session, and gets the plaintext back ONCE
     for manual delivery."""
     result = page_service.admin_reset_page_password(db, page_id)
-    system_log("page_password_reset_admin", page_id=str(page_id),
-               page_username=result.get("page_username"),
-               new_session_epoch=result.get("session_epoch"),
-               by_admin=admin.email)
     return ok(result, result.get("message", "Password reset."))
 
 
@@ -159,9 +140,6 @@ def bulk_product_action(payload: schemas.BulkProductAction,
     across N product ids. Same per-id success/failure reporting shape as
     /pages/bulk."""
     result = product_service.bulk_action(db, payload.action, payload.product_ids)
-    system_log("admin_products_bulk", action=result["action"],
-               succeeded=result["succeeded_count"], failed=result["failed_count"],
-               by_admin=admin.email)
     return ok(result, f"{result['succeeded_count']} succeeded, {result['failed_count']} failed.")
 
 
@@ -408,8 +386,6 @@ def toggle_llm(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
     instead of an LLM-generated one."""
     p = page_service.toggle_llm(db, page_id)
     status_text = "enabled" if p.llm_enabled else "disabled"
-    system_log("llm_manually_toggled", page_id=str(page_id),
-               llm_enabled=p.llm_enabled, by_admin=admin.email)
     return ok(
         {"page_id": str(p.id), "llm_enabled": p.llm_enabled},
         f"CueBee {status_text} for this page.",
@@ -519,26 +495,5 @@ def admin_llm_stats(admin: models.Admin = Depends(_ADMIN), db: Session = Depends
     per entry, most recent activity."""
     stats = llm_stats_service.get_stats(db)
     return ok(stats, "LLM cache stats retrieved.")
-
-
-# ==================== ACTIVITY LOG (S2.M4) ====================
-@router.get("/activity-log")
-def admin_activity_log(
-    admin: models.Admin = Depends(_ADMIN),
-    kind: Optional[str] = Query(None, description="Exact event kind filter, e.g. admin_login."),
-    actor: Optional[str] = Query(None, description="Substring match against email / page_username / page_id / identity."),
-    result: Optional[str] = Query(None, description="Filter by result field, e.g. success | fail | issued."),
-    start_date: Optional[str] = Query(None, description="ISO date/datetime (inclusive lower bound)."),
-    end_date: Optional[str] = Query(None, description="ISO date/datetime (inclusive upper bound)."),
-    offset: int = Query(0, ge=0),
-    limit: int = Query(50, ge=1, le=500),
-):
-    """Reads system_log JSONL, applies filters, returns newest-first."""
-    result_bundle = activity_log_service.list_activity(
-        kind=kind, actor=actor, result=result,
-        start_date=start_date, end_date=end_date,
-        offset=offset, limit=limit,
-    )
-    return ok(result_bundle, f"Retrieved {len(result_bundle['items'])} activity rows.")
 
 

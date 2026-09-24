@@ -5,8 +5,9 @@ outbound message is appended as a JSON line to:
 
     backend/logs/{page_username}/{psid}/conversations.jsonl
 
-Each outbound entry carries LLM usage + cost pulled from the convo_log
-contextvar at the moment of writing, so cost is always per-reply accurate.
+Each outbound entry carries LLM usage + cost pulled from the
+llm_cost_tracker contextvar at the moment of writing, so cost is always
+per-reply accurate.
 """
 from __future__ import annotations
 
@@ -72,8 +73,8 @@ def log_outbound(
         return
     if text is None:
         return
-    from app.shared import convo_log
-    summary = convo_log.get_llm_summary()
+    from app.shared import llm_cost_tracker
+    summary = llm_cost_tracker.get_llm_summary()
     cost_usd = summary["cost_usd"]
     cost_bdt = round(cost_usd * USD_TO_BDT_RATE, 4)
     _append_json(_log_path(page, psid), {

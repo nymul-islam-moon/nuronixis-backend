@@ -24,7 +24,6 @@ from app.integrations.openai_client import get_client
 from app.core.database import SessionLocal
 from app import models
 from app.constants import UploadJobStatus
-from app.shared.system_log import system_log
 from app.modules.catalog.services.cost_calculator import USD_TO_BDT
 
 REQUIRED_FIELDS = ["product_name", "category", "price", "stock", "description", "post_link"]
@@ -279,9 +278,6 @@ def process_upload(job_id: uuid.UUID, page_id, rows: list[dict], column_map: dic
     from app.modules.bot.services import intent
     from app.modules.catalog.repositories import product_repo, upload_job_repo
     from app.modules.billing.services import cost_log_service
-    _upload_started_at = time.perf_counter()  # SYSTEM_LOG
-    system_log("upload", stage="received", job_id=str(job_id), page_id=str(page_id),  # SYSTEM_LOG
-               rows=len(rows), columns_mapped=list(column_map.keys()))
     db = SessionLocal()
     try:
         job = upload_job_repo.get_by_id(db, job_id)
@@ -298,16 +294,11 @@ def process_upload(job_id: uuid.UUID, page_id, rows: list[dict], column_map: dic
             if str(r.get(column_map["product_name"]) or "").strip() not in existing_names
         ]
         skipped = len(rows) - len(new_rows)
-        system_log("upload", stage="skip_check", job_id=str(job_id),  # SYSTEM_LOG
-                   total=len(rows), new=len(new_rows), skipped=skipped)
 
         if not new_rows:
             job.status = UploadJobStatus.DONE
             job.error = f"skipped:{skipped}"
             db.commit()
-            system_log("upload", stage="complete", job_id=str(job_id), result="success",  # SYSTEM_LOG
-                       processed=0, total=len(rows), skipped=skipped,
-                       total_ms=int((time.perf_counter() - _upload_started_at) * 1000))
             return
 
         # Prepare EVERY row up front so the token planner can size batches
@@ -338,12 +329,6 @@ def process_upload(job_id: uuid.UUID, page_id, rows: list[dict], column_map: dic
         # normalize successfully via chunk-and-merge for heavy tier.
         from app.shared.token_estimator import plan_enrichment_batches
         plans = plan_enrichment_batches(all_prepared)
-        system_log("upload", stage="tiktoken_preflight_done", job_id=str(job_id),
-                   batches_planned=len(plans),
-                   oversized=sum(1 for p in plans if p.oversized),
-                   total_projected_input=sum(p.projected_input_tokens for p in plans),
-                   total_projected_output=sum(p.projected_output_tokens for p in plans),
-                   total_projected_bdt=sum(p.projected_cost_bdt for p in plans))
 
         discount_col = column_map.get("discount_price")
 
@@ -368,8 +353,6 @@ def process_upload(job_id: uuid.UUID, page_id, rows: list[dict], column_map: dic
                                    model=NORMALIZER_MODEL)
                     job.failed = (job.failed or 0) + 1
                 db.commit()
-                system_log("upload", stage="batch_skipped_oversized", job_id=str(job_id),
-                           batch=batch_index, rows=len(plan.row_indices))
                 continue
 
             batch_prepared = [all_prepared[i] for i in plan.row_indices]
@@ -378,8 +361,6 @@ def process_upload(job_id: uuid.UUID, page_id, rows: list[dict], column_map: dic
             try:
                 processed = adaptive_pipeline.process_batch(batch_prepared)
             except Exception as batch_exc:
-                system_log("upload", stage="adaptive_batch_failed", job_id=str(job_id),
-                           batch=batch_index, error=str(batch_exc))
                 for pr, orig in zip(batch_prepared, batch_original):
                     _record_failed(db, page_id, job_id, pr, orig,
                                    stage="adaptive_pipeline", reason=str(batch_exc),
@@ -414,13 +395,7 @@ def process_upload(job_id: uuid.UUID, page_id, rows: list[dict], column_map: dic
                     # Same session-poisoning risk as the single-product path
                     # (product_upload_enrichment.py) — a failed flush here
                     # must not silently break every later batch in this loop.
-                    system_log("adaptive_cost", stage="summary_update_failed",
-                               job_id=str(job_id), batch=batch_index)
                     db.rollback()
-            system_log("adaptive_cost", stage="processed", job_id=str(job_id),
-                       batch=batch_index, rows=len(processed),
-                       normalize_input=total_input, normalize_output=total_output,
-                       embed_tokens=total_embed)
 
             # -------- Storage gate (G6): per-row insert --------
             for pos, product_result in enumerate(processed):
@@ -476,13 +451,8 @@ def process_upload(job_id: uuid.UUID, page_id, rows: list[dict], column_map: dic
                     job.failed = (job.failed or 0) + 1
                     db.commit()
 
-        system_log("upload", stage="embed_and_insert_done", job_id=str(job_id),  # SYSTEM_LOG
-                   processed=job.processed, total=job.total)
         job.status = UploadJobStatus.DONE
         db.commit()
-        system_log("upload", stage="complete", job_id=str(job_id), result="success",  # SYSTEM_LOG
-                   processed=job.processed, total=job.total,
-                   total_ms=int((time.perf_counter() - _upload_started_at) * 1000))
     except Exception as e:
         db.rollback()
         job = upload_job_repo.get_by_id(db, job_id)
@@ -491,7 +461,5 @@ def process_upload(job_id: uuid.UUID, page_id, rows: list[dict], column_map: dic
             job.error = str(e)
             db.commit()
         print(f"[UPLOAD ERROR] job={job_id} {e}", flush=True)
-        system_log("upload", stage="complete", job_id=str(job_id), result="fail", error=str(e),  # SYSTEM_LOG
-                   total_ms=int((time.perf_counter() - _upload_started_at) * 1000))
     finally:
         db.close()

@@ -218,12 +218,12 @@ def _light_clean_query(text: str) -> str:
 
 
 def _embed(text: str) -> list[float]:
-    from app.shared import convo_log
+    from app.shared import llm_cost_tracker
     client = get_client()
     response = client.embeddings.create(model=EMBEDDING_MODEL, input=[text], dimensions=EMBEDDING_DIM)
     usage = getattr(response, "usage", None)
     if usage is not None:
-        convo_log.record_llm(EMBEDDING_MODEL, getattr(usage, "prompt_tokens", 0), 0, kind="embedding")
+        llm_cost_tracker.record_llm(EMBEDDING_MODEL, getattr(usage, "prompt_tokens", 0), 0, kind="embedding")
     return response.data[0].embedding
 
 
@@ -358,10 +358,10 @@ async def classify_intent(db, text: str, recent_turns: list | None = None) -> di
             temperature=0.2,
             max_tokens=250,  # Phase 2: classify output is a short JSON object; bound it explicitly
         ), critical=True)
-        from app.shared import convo_log
+        from app.shared import llm_cost_tracker
         usage = getattr(response, "usage", None)
         if usage is not None:
-            convo_log.record_llm("gpt-4o", getattr(usage, "prompt_tokens", 0), getattr(usage, "completion_tokens", 0))
+            llm_cost_tracker.record_llm("gpt-4o", getattr(usage, "prompt_tokens", 0), getattr(usage, "completion_tokens", 0))
         parsed = json.loads(_strip_code_fences(response.choices[0].message.content))
         intent = parsed.get("intent")
         if intent not in VALID_INTENTS:

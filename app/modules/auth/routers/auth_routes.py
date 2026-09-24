@@ -15,7 +15,6 @@ from app.core.rate_limiting import limiter, LOGIN_RATE_LIMIT
 from app.modules.auth.services import auth_service
 from app.modules.pages.services import page_service
 from app.core.api_response import ok
-from app.shared.system_log import system_log
 
 
 def _issue_token_pair(payload: dict) -> dict:
@@ -32,13 +31,8 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 @router.post("/admin/login")
 @limiter.limit(LOGIN_RATE_LIMIT)
 def admin_login(request: Request, credentials: schemas.AdminLogin, db: Session = Depends(get_db)):
-    try:
-        admin = auth_service.admin_login(db, credentials.email, credentials.password)
-    except Exception as exc:
-        system_log("admin_login", result="fail", email=credentials.email, error=str(exc))
-        raise
+    admin = auth_service.admin_login(db, credentials.email, credentials.password)
     tokens = _issue_token_pair({"email": admin.email, "type": "admin"})
-    system_log("admin_login", result="success", email=admin.email)
     return ok(tokens, "Login successful.")
 
 
@@ -48,7 +42,6 @@ def admin_login(request: Request, credentials: schemas.AdminLogin, db: Session =
 def page_login(request: Request, credentials: schemas.PageLogin, db: Session = Depends(get_db)):
     page = page_service.get_page_by_username(db, credentials.page_username)
     if not page or not auth.verify_password(credentials.page_password, page.page_password_hash):
-        system_log("page_login", result="fail", page_username=credentials.page_username, reason="bad_credentials")
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid username or password.")
     cache.clear_page_cache(str(page.id))
     tokens = _issue_token_pair({
@@ -56,7 +49,6 @@ def page_login(request: Request, credentials: schemas.PageLogin, db: Session = D
         "type": "page",
         "session_epoch": int(page.session_epoch or 0),
     })
-    system_log("page_login", result="success", page_id=str(page.id), page_username=page.page_username)
     return ok(tokens, "Login successful.")
 
 

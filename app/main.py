@@ -15,7 +15,6 @@ from app.core.database import engine, Base, SessionLocal
 from app.core import rate_limiting
 from app.core import exception_handlers
 from app.core.api_response import ok
-from app.shared.system_log import SystemLogMiddleware
 
 from app.modules.auth.routers import auth_routes
 from app.modules.admin.routers import admin
@@ -67,8 +66,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-app.add_middleware(SystemLogMiddleware)
 
 app.state.limiter = rate_limiting.limiter
 app.add_exception_handler(RateLimitExceeded, rate_limiting.custom_rate_limit_exceeded_handler)
