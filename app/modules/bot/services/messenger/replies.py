@@ -1,5 +1,5 @@
 from app import models
-from app.shared import convo_log
+from app.shared import llm_cost_tracker
 from app.integrations import top_selling_cache
 from app.modules.bot.messages import msg
 from app.modules.bot.repositories import conversation_session_repo
@@ -72,7 +72,7 @@ async def _reply_with_direct_product(
     name). Sets last_search_results, checks the wishlist, and either surfaces
     the current cart state (avoids silent duplicate adds) or renders the
     product card. Sends the reply and returns."""
-    convo_log.set_path(f"intent:product_search:tier=found:{log_tag}")
+    llm_cost_tracker.set_path(f"intent:product_search:tier=found:{log_tag}")
     intent.get_or_update_session(db, sender_psid, page.id, "product_search")
     intent.set_last_search_results(db, sender_psid, page.id, [p])
 

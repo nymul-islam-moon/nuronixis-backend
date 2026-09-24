@@ -28,13 +28,12 @@ async def _subscription_lifecycle_loop():
     messages; this loop is what catches pages that have gone completely quiet.
     """
     from app.modules.billing.services import subscription_lifecycle_service
-    from app.shared.system_log import system_log
 
     while True:
         db = SessionLocal()
         try:
             summary = subscription_lifecycle_service.sweep_lifecycle(db)
-            system_log("subscription_lifecycle_sweep", trigger="cron", **summary)
+            print(f"[SCHEDULER] lifecycle sweep complete: {summary}", flush=True)
         except Exception as exc:  # noqa: BLE001 — a bad pass must not kill the loop
             print(f"[SCHEDULER] lifecycle sweep failed: {exc}", flush=True)
         finally:
@@ -48,13 +47,12 @@ async def _order_cleanup_loop():
     24h window has elapsed. Runs on its own beat so a slow lifecycle
     sweep can't delay it."""
     from app.modules.customers.services import order_cleanup
-    from app.shared.system_log import system_log
 
     while True:
         db = SessionLocal()
         try:
             summary = order_cleanup.sweep_cleanup_orders(db)
-            system_log("order_cleanup_sweep", trigger="cron", **summary)
+            print(f"[SCHEDULER] order cleanup sweep complete: {summary}", flush=True)
         except Exception as exc:  # noqa: BLE001
             print(f"[SCHEDULER] order cleanup sweep failed: {exc}", flush=True)
         finally:

@@ -10,7 +10,6 @@ import time
 import random
 from datetime import datetime, timedelta
 from typing import Optional
-from app.shared.system_log import system_log  # SYSTEM_LOG
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Query, status
 from sqlalchemy import func, case
@@ -194,7 +193,6 @@ def update_business_info(
 ):
     bp = _get_or_create_business_profile(db, page)
     payload = data.model_dump(exclude_unset=True)
-    updated_fields = list(payload.keys())
     if "address_field_config" in payload:
         try:
             payload["address_field_config"] = _addr_fields.validate_config(
@@ -217,7 +215,6 @@ def update_business_info(
             setattr(bp, field, value)
     db.commit()
     db.refresh(bp)
-    system_log("business_info_updated", page_id=str(page.id), fields=updated_fields)  # SYSTEM_LOG
     return ok(_business_info_payload(bp), "Business info updated.")
 
 

@@ -9,7 +9,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.core.database import SessionLocal
 from app import models
-from app.shared import convo_log
+from app.shared import llm_cost_tracker
 from app.modules.catalog.services.search import cascade as search
 from app.modules.bot.services import intent
 from app.modules.bot.services import query_analyzer
@@ -118,7 +118,7 @@ async def process_messaging_event(event: dict, page_id: str):
         access_token = page.meta_page_access_token
         _err_access_token = access_token
 
-        convo_log.start_event(
+        llm_cost_tracker.start_event(
             customer_id=None,
             page_id=page_id,
             psid=sender_psid,
@@ -131,7 +131,7 @@ async def process_messaging_event(event: dict, page_id: str):
         gate_ok, gate_reason = _llm_gate_check(db, page)
         if not gate_ok:
             print(f"[GATE BLOCKED] page={page_id} psid={sender_psid} reason={gate_reason}", flush=True)
-            convo_log.set_path(f"gated:{gate_reason}")
+            llm_cost_tracker.set_path(f"gated:{gate_reason}")
             reply_text = _gated_reply_for(db, page, gate_reason)
             await send_text_message(sender_psid, reply_text, page_id, access_token)
             return
@@ -142,7 +142,7 @@ async def process_messaging_event(event: dict, page_id: str):
         raw_text = message.get("text") or ""
         if len(raw_text) > _MAX_INBOUND_HARD_CHARS:
             print(f"[GATE BLOCKED] page={page_id} psid={sender_psid} reason=message_too_long len={len(raw_text)}", flush=True)
-            convo_log.set_path("gated:message_too_long")
+            llm_cost_tracker.set_path("gated:message_too_long")
             await send_text_message(sender_psid, msg.get("input.message_too_long"), page_id, access_token)
             return
 
@@ -171,7 +171,7 @@ async def process_messaging_event(event: dict, page_id: str):
             # URL(s) present but no product matched → tell the customer their
             # link isn't in this page's catalog. Beats a generic "type it out"
             # redirect when we know exactly what they meant.
-            convo_log.set_path("intent:post_link_no_match")
+            llm_cost_tracker.set_path("intent:post_link_no_match")
             _page_reload = page_service.get_page(db, page.id)
             _catalog_url = None
             if _page_reload:
@@ -190,7 +190,7 @@ async def process_messaging_event(event: dict, page_id: str):
         # No intent to classify here, so no session write — just a read-only
         # language lookup for a PSID that already switched to English earlier.
         if message.get("attachments"):
-            convo_log.set_path("attachment_redirect")
+            llm_cost_tracker.set_path("attachment_redirect")
             reply = msg.get("attachment.redirect")
             for attachment in message["attachments"]:
                 att_type = attachment.get("type")
@@ -224,7 +224,7 @@ async def process_messaging_event(event: dict, page_id: str):
 
             if not _has_form_signal and len(text) > _MAX_INBOUND_MESSAGE_CHARS:
                 print(f"[GATE BLOCKED] page={page_id} psid={sender_psid} reason=message_too_long len={len(text)}", flush=True)
-                convo_log.set_path("gated:message_too_long")
+                llm_cost_tracker.set_path("gated:message_too_long")
                 await send_text_message(sender_psid, msg.get("input.message_too_long"), page_id, access_token)
                 return
 
@@ -579,12 +579,12 @@ async def process_messaging_event(event: dict, page_id: str):
                 db, page.id, session_row, text,
             )
             if _routing["action"] == "reply":
-                convo_log.set_path(_routing.get("log", "analyzer:reply"))
+                llm_cost_tracker.set_path(_routing.get("log", "analyzer:reply"))
                 print(f"[REPLY] to={sender_psid} query={text!r} {_routing.get('log')} reply={_routing['text']!r}", flush=True)
                 await send_text_message(sender_psid, _routing["text"], page_id, access_token)
                 return
             if _routing["action"] == "order_status_prompt":
-                convo_log.set_path("analyzer:order_status")
+                llm_cost_tracker.set_path("analyzer:order_status")
                 reply = msg.get("order.status_prompt")
                 print(f"[REPLY] to={sender_psid} query={text!r} analyzer:order_status reply={reply!r}", flush=True)
                 await send_text_message(sender_psid, reply, page_id, access_token)
@@ -623,7 +623,7 @@ async def process_messaging_event(event: dict, page_id: str):
             # (what was just shown to THIS customer), not a general language pattern.
             followup_result = await intent.try_resolve_followup(db, sender_psid, page.id, text_for_search)
             if followup_result:
-                convo_log.set_path("followup")
+                llm_cost_tracker.set_path("followup")
                 intent.get_or_update_session(db, sender_psid, page.id, "product_search")
                 p = followup_result["results"][0]
                 reply = _build_product_reply(p, msg.get("header.found_yes"))
@@ -638,7 +638,7 @@ async def process_messaging_event(event: dict, page_id: str):
             # The `ProductName (N)` syntax is now the only way to mutate the cart
             # (see Stage 0a below); the old "Add Wishlist" phrase handler was removed.
             if _PLACE_ORDER_RE.search(text or ""):
-                convo_log.set_path("intent:place_order")
+                llm_cost_tracker.set_path("intent:place_order")
                 _po_row = conversation_session_repo.get_for_psid(db, sender_psid, page.id)
                 _po_cart = _get_cart(_po_row)
                 if not _po_cart:
@@ -806,13 +806,13 @@ async def process_messaging_event(event: dict, page_id: str):
             for _candidate in _ORDER_CODE_RE.findall(text or ""):
                 _cached_reply = order_lookup_cache.get(page.id, sender_psid, _candidate)
                 if _cached_reply is not None:
-                    convo_log.set_path("intent:order_status_lookup:cache_hit")
+                    llm_cost_tracker.set_path("intent:order_status_lookup:cache_hit")
                     print(f"[REPLY] to={sender_psid} query={text!r} intent=order_status_lookup(cache) token={_candidate}", flush=True)
                     await send_text_message(sender_psid, _cached_reply, page_id, access_token)
                     return
                 _order = orders_repo.find_section_by_code_or_phone(db, page.id, sender_psid, _candidate)
                 if _order is not None:
-                    convo_log.set_path("intent:order_status_lookup")
+                    llm_cost_tracker.set_path("intent:order_status_lookup")
                     reply = _format_order_status_reply(_order) + msg.get("order.status_lookup_suffix")
                     order_lookup_cache.set_reply(page.id, sender_psid, _candidate, reply)
                     print(f"[REPLY] to={sender_psid} query={text!r} intent=order_status_lookup order={_order.group.order_code} reply={reply!r}", flush=True)
@@ -847,7 +847,7 @@ async def process_messaging_event(event: dict, page_id: str):
                 # If all matched lines are qty=0 and none are in cart, stop here
                 if not _wq_updates and not _wq_adds and _wq_lines_matched:
                     reply = msg.get("cart.not_in_cart")
-                    convo_log.set_path("intent:wishlist_update:not_in_cart")
+                    llm_cost_tracker.set_path("intent:wishlist_update:not_in_cart")
                     print(f"[REPLY] to={sender_psid} query={text!r} intent=wishlist_update:not_in_cart reply={reply!r}", flush=True)
                     await send_text_message(sender_psid, reply, page_id, access_token)
                     return
@@ -877,7 +877,7 @@ async def process_messaging_event(event: dict, page_id: str):
                         _wq_did_something = True
                         _wq_help = _hint_after_cart_update(_wq_cart[0]["product_name"]) if _wq_cart else ""
                         reply = msg.get("cart.not_found_hint", name=_wq_name, hint=_wq_help)
-                        convo_log.set_path("intent:wishlist_update:not_found")
+                        llm_cost_tracker.set_path("intent:wishlist_update:not_found")
                         print(f"[REPLY] to={sender_psid} query={text!r} intent=wishlist_update:not_found reply={reply!r}", flush=True)
                         await send_text_message(sender_psid, reply, page_id, access_token)
                         return
@@ -943,7 +943,7 @@ async def process_messaging_event(event: dict, page_id: str):
                             available=_wq_refuse[1],
                             requested=_wq_refuse[2],
                         )
-                        convo_log.set_path("intent:wishlist_update:refuse_short")
+                        llm_cost_tracker.set_path("intent:wishlist_update:refuse_short")
                         print(f"[REPLY] to={sender_psid} query={text!r} intent=wishlist_update:refuse_short reply={reply!r}", flush=True)
                         await send_text_message(sender_psid, reply, page_id, access_token)
                         return
@@ -962,7 +962,7 @@ async def process_messaging_event(event: dict, page_id: str):
                             reply = "\n".join(_wq_preorder_notes) + "\n\n" + reply
                     else:
                         reply = msg.get("cart.item_removed")
-                    convo_log.set_path("intent:wishlist_update")
+                    llm_cost_tracker.set_path("intent:wishlist_update")
                     print(f"[REPLY] to={sender_psid} query={text!r} intent=wishlist_update reply={reply!r}", flush=True)
                     await send_text_message(sender_psid, reply, page_id, access_token)
                     return
@@ -973,7 +973,7 @@ async def process_messaging_event(event: dict, page_id: str):
             # silently adding the last-shown product to the wishlist.
             if re.match(r'^\s*\d+\s*$', text or ""):
                 reply = msg.get("order.digits_not_found")
-                convo_log.set_path("digits_only_guard")
+                llm_cost_tracker.set_path("digits_only_guard")
                 print(f"[REPLY] to={sender_psid} query={text!r} intent=digits_only_guard reply={reply!r}", flush=True)
                 await send_text_message(sender_psid, reply, page_id, access_token)
                 return
@@ -1007,7 +1007,7 @@ async def process_messaging_event(event: dict, page_id: str):
                 _raw_query = intent_result.get("normalized_query") or text.strip("?! ").strip()
                 intent_result = {"intent": "product_search", "normalized_query": _raw_query}
 
-            convo_log.set_path(f"intent:{intent_result['intent']}")
+            llm_cost_tracker.set_path(f"intent:{intent_result['intent']}")
 
             # S9.M3 — OpenAI circuit breaker fired. Serve the deterministic
             # Bangla "we're catching up" reply and short-circuit before any
@@ -1170,7 +1170,7 @@ async def process_messaging_event(event: dict, page_id: str):
                 _wl_cart = _wl_from_cache if _wl_from_cache is not None else _get_cart(session_row)
                 _wl_hit = _wishlist_fuzzy_match(_wl_cart, search_query)
                 if _wl_hit is not None:
-                    convo_log.set_path("intent:product_search:wishlist_hit")
+                    llm_cost_tracker.set_path("intent:product_search:wishlist_hit")
                     _wl_qty = _wl_hit.get("qty", 1)
                     reply = msg.get(
                         "cart.already_in_cart_short",
@@ -1224,7 +1224,7 @@ async def process_messaging_event(event: dict, page_id: str):
                         vertical_hint=_analyzer_vertical,
                     )
 
-                convo_log.set_path(
+                llm_cost_tracker.set_path(
                     f"intent:product_search:tier={result['tier']}"
                     + (f":cat={target_category}" if target_category else "")
                     + (f":budget_max={max_price}" if max_price else "")
@@ -1300,7 +1300,7 @@ async def process_messaging_event(event: dict, page_id: str):
                                 for p in _cheap
                             ]
                             intent.set_last_search_results(db, sender_psid, page.id, _cheap_dicts)
-                            convo_log.set_path(f"intent:product_search:tier=none:budget_catalog_dump")
+                            llm_cost_tracker.set_path(f"intent:product_search:tier=none:budget_catalog_dump")
                         else:
                             bl = _budget_label()
                             # Show the cheapest item we DO have so the customer has a reference
@@ -1314,7 +1314,7 @@ async def process_messaging_event(event: dict, page_id: str):
                                 )
                             else:
                                 reply = msg.get("product.none_available")
-                            convo_log.set_path(f"intent:product_search:tier=none:budget_none")
+                            llm_cost_tracker.set_path(f"intent:product_search:tier=none:budget_none")
                     else:
                         # Named-product miss — check if product exists outside budget first
                         budget_fallback_result = None
@@ -1332,7 +1332,7 @@ async def process_messaging_event(event: dict, page_id: str):
                             )
                             reply = msg.get("product.budget_exceeded", label=bl, lines=out_names)
                             intent.set_last_search_results(db, sender_psid, page.id, budget_fallback_result["results"])
-                            convo_log.set_path(f"intent:product_search:tier=none:budget_exceeded")
+                            llm_cost_tracker.set_path(f"intent:product_search:tier=none:budget_exceeded")
                         else:
                             # No products at all — try category upsell then catalog summary
                             category_items = []
@@ -1349,7 +1349,7 @@ async def process_messaging_event(event: dict, page_id: str):
                                     for p in category_items
                                 )
                                 reply = msg.get("product.category_upsell", category=target_category, lines=lines)
-                                convo_log.set_path(f"intent:product_search:tier=none:cat_upsell={target_category}")
+                                llm_cost_tracker.set_path(f"intent:product_search:tier=none:cat_upsell={target_category}")
                             else:
                                 catalog_summary = _get_catalog_summary(db, page.id)
                                 reply = msg.get("product.not_found_catalog", catalog_summary=catalog_summary)

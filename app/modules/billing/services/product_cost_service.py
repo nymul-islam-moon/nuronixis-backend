@@ -37,7 +37,7 @@ optional business_info call.
 """
 from dataclasses import dataclass
 
-from app.shared import convo_log
+from app.shared import llm_cost_tracker
 from app.shared.token_estimator import count_tokens
 
 # Field caps — product_upload_validation.py VALIDATION_RULES (enforced at
@@ -73,7 +73,7 @@ class ProductLlmCostBreakdown:
 
 
 def _call_cost_usd(model: str, input_tokens: int, output_tokens: int) -> float:
-    return convo_log._cost(model, input_tokens, output_tokens)
+    return llm_cost_tracker._cost(model, input_tokens, output_tokens)
 
 
 def worst_case_product_llm_cost(usd_to_bdt: float = 120.0) -> ProductLlmCostBreakdown:

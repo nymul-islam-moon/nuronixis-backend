@@ -19,7 +19,6 @@ from app.core.api_response import ApiResponse, ok, paginated
 from app.core.database import get_db
 from app.modules.catalog.repositories import adaptive_repo
 from app.modules.catalog.services.search.adaptive import admin_service
-from app.shared.system_log import system_log
 
 router = APIRouter(prefix="/api/admin/adaptive", tags=["admin:adaptive"])
 _ADMIN = auth.get_current_admin
@@ -94,19 +93,10 @@ def reprocess(
         include_unprocessed=payload.include_unprocessed,
         limit=payload.limit,
     )
-    system_log(
-        "adaptive_reprocess",
-        by_admin=admin.email,
-        page_id=str(payload.page_id) if payload.page_id else None,
-        selected=result["selected"],
-        updated=result["updated"],
-        failed=result["failed"],
-    )
     return ok(result, f"Reprocess complete: updated={result['updated']}, failed={result['failed']}")
 
 
 @router.post("/query-cache/clear", response_model=ApiResponse)
 def clear_query_cache(admin: models.Admin = Depends(_ADMIN)):
     removed = admin_service.clear_query_expansion_cache()
-    system_log("adaptive_query_cache_cleared", by_admin=admin.email, removed=removed)
     return ok({"removed_entries": removed}, "Query expansion cache cleared.")
