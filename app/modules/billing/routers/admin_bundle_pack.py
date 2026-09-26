@@ -36,6 +36,15 @@ def _with_capacity(db: Session, pack: models.BundlePack, exclude_page_id: Option
     out["worker_slots_blocked"] = slots["blocked"]
     out["worker_slots_message"] = slots["message"]
 
+    demand = server_capacity_service.total_worker_demand_status(
+        db, pack.worker_weight, exclude_page_id=exclude_page_id
+    )
+    out["worker_demand_total"] = demand["total_workers"]
+    out["worker_demand_committed"] = demand["committed"]
+    out["worker_demand_projected"] = demand["projected"]
+    out["worker_demand_blocked"] = demand["blocked"]
+    out["worker_demand_message"] = demand["message"]
+
     cost = plan_cost_service.compute_plan_cost(
         db, pack.price_bdt, pack.duration_days, pack.base_messages,
         pack.max_products, pack.worker_weight,
