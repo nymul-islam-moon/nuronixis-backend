@@ -87,5 +87,15 @@ networks:
     driver: bridge
 
 volumes:
+  # External: real data already exists here from before the project folder
+  # was renamed from backend/ to nuronixis-backend/ (Compose names volumes
+  # after the directory it's run from, unless told otherwise). Pointing at
+  # the old volume name by exact match instead of letting Compose create a
+  # fresh nuronixis-backend_postgres_data one preserves every existing
+  # subscription/order/product row rather than starting from an empty DB.
   postgres_data:
+    external: true
+    name: backend_postgres_data
   redis_data:
+    external: true
+    name: backend_redis_data
