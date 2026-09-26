@@ -29,7 +29,6 @@ def create_or_update_business_profile(data: schemas.BusinessProfileUpdate,
     - business_address: Shop address
     - delivery_charge_default: Default delivery fee (BDT)
     - max_delivery_days: Maximum delivery time in days
-    - return_policy: Return/refund policy text
     - cod_enabled: Cash on Delivery enabled?
     - accepted_payment_methods: [{"method": "bkash", "number": "017..."}, ...]
 

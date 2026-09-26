@@ -102,7 +102,7 @@ def _llm_gate_check(db, page: models.Page) -> tuple[bool, str]:
 async def _answer_business_info_query(page: models.Page, user_question: str) -> str:
     """Answer a business_info query by passing full business settings to LLM.
 
-    Fetches all business info fields (address, delivery, payment, hours, policy),
+    Fetches all business info fields (address, delivery, payment, hours),
     formats as JSON, and asks LLM to answer the user's question using only that data.
     If a field is empty/null, LLM is instructed to say 'not provided' rather than guess.
     """
@@ -115,7 +115,6 @@ async def _answer_business_info_query(page: models.Page, user_question: str) -> 
         "delivery_charge_default": float(bp.delivery_charge_default) if bp.delivery_charge_default else None,
         "delivery_area_overrides": bp.delivery_area_overrides or [],
         "max_delivery_days": bp.max_delivery_days,
-        "return_policy": bp.return_policy,
         "cod_enabled": bp.cod_enabled,
         "accepted_payment_methods": bp.accepted_payment_methods or [],
         "business_types": bp.business_types or [],

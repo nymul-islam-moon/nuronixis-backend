@@ -87,7 +87,7 @@ class Page(Base):
 class BusinessProfile(Base):
     """Single source of truth for anything an end customer asks about the shop.
     Only fields customers actually ask about live here: location, delivery,
-    return policy, payment methods, and the auto-generated catalog summary.
+    payment methods, and the auto-generated catalog summary.
     stock_management_enabled is internal (order-confirm flow), not exposed."""
     __tablename__ = "business_profiles"
 
@@ -104,7 +104,6 @@ class BusinessProfile(Base):
     # Optional area-specific overrides: [{"area": "Dhaka", "charge": 60}, ...]
     delivery_area_overrides = Column(JSONB, default=list)
     max_delivery_days = Column(Integer, nullable=True)
-    return_policy = Column(Text, nullable=True)
     # Cash-on-delivery toggle. When true, customers asking for COD are quoted
     # the delivery charge (area-resolved) as the advance amount to send via
     # one of the accepted_payment_methods entries.

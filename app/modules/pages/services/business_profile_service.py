@@ -12,7 +12,6 @@ def _is_profile_complete(profile: models.BusinessProfile) -> bool:
         profile.business_address,
         profile.delivery_charge_default is not None,
         profile.max_delivery_days,
-        profile.return_policy,
         profile.accepted_payment_methods,
         profile.business_types,          # at least one type must be selected
     ])
@@ -26,8 +25,6 @@ def _get_missing_fields(profile: models.BusinessProfile) -> list[str]:
         missing.append("delivery_charge_default")
     if not profile.max_delivery_days:
         missing.append("max_delivery_days")
-    if not profile.return_policy:
-        missing.append("return_policy")
     if not profile.accepted_payment_methods:
         missing.append("accepted_payment_methods")
     if not profile.business_types:
@@ -44,7 +41,6 @@ def _profile_dict(profile: models.BusinessProfile) -> dict:
         "max_delivery_days": profile.max_delivery_days,
         "backorder_enabled": profile.backorder_enabled or False,
         "backorder_extra_days": profile.backorder_extra_days if profile.backorder_extra_days is not None else 7,
-        "return_policy": profile.return_policy,
         "cod_enabled": profile.cod_enabled or False,
         "accepted_payment_methods": profile.accepted_payment_methods or [],
         "business_types": profile.business_types or [],
@@ -78,8 +74,6 @@ def update_business_profile(db: Session, page: models.Page, data) -> dict:
         profile.delivery_charge_default = data.delivery_charge_default
     if data.max_delivery_days is not None:
         profile.max_delivery_days = data.max_delivery_days
-    if data.return_policy is not None:
-        profile.return_policy = data.return_policy
     if data.cod_enabled is not None:
         profile.cod_enabled = data.cod_enabled
     if data.accepted_payment_methods is not None:

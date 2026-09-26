@@ -45,7 +45,6 @@ class BusinessProfileUpdate(BaseModel):
     contact_phone: Optional[str] = None
     delivery_charge_default: float
     max_delivery_days: int
-    return_policy: str
     cod_enabled: bool
     accepted_payment_methods: list  # [{"method": "bkash", "number": "017..."}, ...]
     delivery_area_overrides: Optional[list] = None  # Optional area-specific overrides
@@ -59,7 +58,7 @@ class BusinessProfileUpdate(BaseModel):
     # Full validation + normalization runs in the service layer.
     address_field_config: Optional[list] = None
 
-    @field_validator("business_address", "return_policy")
+    @field_validator("business_address")
     @classmethod
     def _not_blank(cls, v):
         if not v or not str(v).strip():
@@ -274,7 +273,6 @@ class BusinessInfoUpdate(BaseModel):
     delivery_charge_default: Optional[float] = None
     delivery_area_overrides: Optional[list] = None
     max_delivery_days: Optional[int] = None
-    return_policy: Optional[str] = None
     cod_enabled: Optional[bool] = None
     accepted_payment_methods: Optional[list] = None
     business_types: Optional[list] = None
@@ -296,7 +294,6 @@ class BusinessInfoResponse(BaseModel):
     delivery_charge_default: Optional[float] = None
     delivery_area_overrides: list = []
     max_delivery_days: Optional[int] = None
-    return_policy: Optional[str] = None
     cod_enabled: bool = False
     accepted_payment_methods: list = []
     business_types: list = []
