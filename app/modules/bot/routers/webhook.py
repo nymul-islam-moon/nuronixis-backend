@@ -1,5 +1,6 @@
 """Meta webhook routes — GET /webhook (verify), POST /webhook (receive),
 plus dev + admin helpers around the same bot ingest path."""
+import asyncio
 import os
 import json
 import uuid
@@ -11,7 +12,7 @@ from fastapi.responses import PlainTextResponse
 from sqlalchemy.orm import Session
 
 from app import models
-from app.core.database import get_db
+from app.core.database import get_db, SessionLocal
 from app.core.api_response import ok
 from app.core.logger import webhook_logger, error_logger
 from app.integrations.meta_graph import valid_webhook_signature
@@ -30,6 +31,17 @@ from app.modules.pages.services import page_service
 
 
 router = APIRouter(tags=["webhook"])
+
+
+def _process_webhook_payload_in_thread(raw_payload: bytes, signature_valid: bool) -> dict:
+    """Runs in a thread-pool worker. Opens its own DB session so SQLAlchemy
+    sessions are never shared across threads (same pattern as
+    batch_enrichment_orchestrator._enrich_in_thread)."""
+    db = SessionLocal()
+    try:
+        return process_webhook_payload(db, raw_payload, signature_valid)
+    finally:
+        db.close()
 
 
 # ── Meta webhook activation ────────────────────────────────────────────────
@@ -52,7 +64,6 @@ def webhook_verify(
 @router.post("/webhook")
 async def webhook_receive(
     request: Request,
-    db: Session = Depends(get_db),
 ):
     raw = await request.body()
     signature_header = request.headers.get("X-Hub-Signature-256", "")
@@ -75,7 +86,9 @@ async def webhook_receive(
     )
 
     try:
-        results = process_webhook_payload(db, raw, signature_valid)
+        # Sync DB work (WebhookEvent inserts/updates) offloaded to a thread
+        # so it never blocks the event loop other concurrent requests share.
+        results = await asyncio.to_thread(_process_webhook_payload_in_thread, raw, signature_valid)
 
         webhook_logger.info(
             f"Webhook processing complete: "
