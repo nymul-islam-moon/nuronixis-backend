@@ -8,6 +8,7 @@ from datetime import datetime
 from typing import Optional
 from pydantic import BaseModel, Field, field_validator
 from app.constants import PaymentMethod
+from app.core.settings import settings
 
 
 def _clean(v: str) -> str:
@@ -40,6 +41,13 @@ class BundlePackCreate(BaseModel):
     @classmethod
     def _v(cls, v): return _clean(v)
 
+    @field_validator("worker_weight")
+    @classmethod
+    def _v_worker_weight(cls, v):
+        if v > settings.total_workers:
+            raise ValueError(f"worker_weight cannot exceed total_workers ({settings.total_workers})")
+        return v
+
 
 class BundlePackUpdate(BaseModel):
     name: Optional[str] = None
@@ -51,6 +59,13 @@ class BundlePackUpdate(BaseModel):
     is_active: Optional[bool] = None
     sort_order: Optional[int] = None
     description: Optional[str] = None
+
+    @field_validator("worker_weight")
+    @classmethod
+    def _v_worker_weight(cls, v):
+        if v is not None and v > settings.total_workers:
+            raise ValueError(f"worker_weight cannot exceed total_workers ({settings.total_workers})")
+        return v
 
 
 class BundlePackOut(BaseModel):
