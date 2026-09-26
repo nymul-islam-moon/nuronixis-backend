@@ -1,10 +1,8 @@
 """Business profile service — business logic layer."""
 from sqlalchemy.orm import Session
 from fastapi import HTTPException, status
-from app import models, schemas
+from app import models
 from app.modules.pages.repositories import business_profile_repo
-from app.modules.pages.services.business_types import BUSINESS_TYPES
-from app.modules.pages.services import address_fields
 
 
 def _is_profile_complete(profile: models.BusinessProfile) -> bool:
@@ -30,80 +28,6 @@ def _get_missing_fields(profile: models.BusinessProfile) -> list[str]:
     if not profile.business_types:
         missing.append("business_types")
     return missing
-
-
-def _profile_dict(profile: models.BusinessProfile) -> dict:
-    return {
-        "business_address": profile.business_address,
-        "contact_phone": profile.contact_phone,
-        "delivery_charge_default": float(profile.delivery_charge_default) if profile.delivery_charge_default else None,
-        "delivery_area_overrides": profile.delivery_area_overrides or [],
-        "max_delivery_days": profile.max_delivery_days,
-        "backorder_enabled": profile.backorder_enabled or False,
-        "backorder_extra_days": profile.backorder_extra_days if profile.backorder_extra_days is not None else 7,
-        "cod_enabled": profile.cod_enabled or False,
-        "accepted_payment_methods": profile.accepted_payment_methods or [],
-        "business_types": profile.business_types or [],
-        "address_field_config": address_fields.normalize_config(profile.address_field_config),
-        "created_at": profile.created_at,
-        "updated_at": profile.updated_at,
-    }
-
-
-def get_business_profile(db: Session, page: models.Page) -> dict:
-    profile = business_profile_repo.get_by_page_id(db, page.id)
-    if not profile:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Business profile not found")
-    return {
-        "profile": _profile_dict(profile),
-        "is_complete": _is_profile_complete(profile),
-        "missing_fields": _get_missing_fields(profile),
-    }
-
-
-def update_business_profile(db: Session, page: models.Page, data) -> dict:
-    profile = business_profile_repo.get_by_page_id(db, page.id)
-    if not profile:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Business profile not found")
-
-    if data.business_address is not None:
-        profile.business_address = data.business_address
-    if data.contact_phone is not None:
-        profile.contact_phone = data.contact_phone
-    if data.delivery_charge_default is not None:
-        profile.delivery_charge_default = data.delivery_charge_default
-    if data.max_delivery_days is not None:
-        profile.max_delivery_days = data.max_delivery_days
-    if data.cod_enabled is not None:
-        profile.cod_enabled = data.cod_enabled
-    if data.accepted_payment_methods is not None:
-        profile.accepted_payment_methods = data.accepted_payment_methods
-    if data.delivery_area_overrides is not None:
-        profile.delivery_area_overrides = data.delivery_area_overrides
-    if data.backorder_enabled is not None:
-        profile.backorder_enabled = bool(data.backorder_enabled)
-    if data.backorder_extra_days is not None:
-        if int(data.backorder_extra_days) < 0:
-            raise HTTPException(status_code=400, detail="backorder_extra_days must be >= 0")
-        profile.backorder_extra_days = int(data.backorder_extra_days)
-    if data.business_types is not None:
-        # Validate keys
-        valid_keys = {t["key"] for t in BUSINESS_TYPES}
-        profile.business_types = [k for k in data.business_types if k in valid_keys]
-    if data.address_field_config is not None:
-        try:
-            profile.address_field_config = address_fields.validate_config(data.address_field_config)
-        except ValueError as e:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
-
-    db.commit()
-    db.refresh(profile)
-
-    return {
-        "message": "Business profile updated successfully.",
-        "is_complete": _is_profile_complete(profile),
-        "profile": _profile_dict(profile),
-    }
 
 
 def check_profile_completion_status(db: Session, page: models.Page) -> dict:
