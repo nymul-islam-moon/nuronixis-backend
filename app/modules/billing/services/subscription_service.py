@@ -81,6 +81,14 @@ def assign_to_page(
         db, page_id, pack.code, pack.worker_weight
     )
 
+    # Global sell-side gate — the per-tier check above only looks at THIS
+    # plan in isolation; this catches the case where several different
+    # tiers' combined worst-case worker demand exceeds the server's total,
+    # even though each tier alone looked fine.
+    server_capacity_service.assert_total_worker_demand(
+        db, page_id, pack.worker_weight
+    )
+
     acc = page_account_repo.get_or_create(db, page_id)
 
     now = datetime.utcnow()

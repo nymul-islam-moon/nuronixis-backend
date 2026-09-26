@@ -252,6 +252,78 @@ def assert_worker_slot_for_assignment(db: Session, page_id: uuid.UUID,
         raise HTTPException(status_code=http_status.HTTP_409_CONFLICT, detail=status_["message"])
 
 
+def _total_assigned_worker_weight(db: Session, exclude_page_id: Optional[uuid.UUID] = None) -> int:
+    """Sum of worker_weight across every currently-occupying page, joined
+    through each page's own bundle_pack_code snapshot to that plan's
+    CURRENT worker_weight (not a snapshot — if the admin edits a plan's
+    weight later, already-assigned pages re-price against the new value,
+    same as every other live capacity check in this module)."""
+    q = (
+        db.query(models.PageAccount.bundle_pack_code)
+        .filter(models.PageAccount.subscription_state.in_(_OCCUPYING_STATES))
+        .filter(models.PageAccount.catalog_status != "deleted")
+        .filter(models.PageAccount.bundle_pack_code.isnot(None))
+    )
+    if exclude_page_id is not None:
+        q = q.filter(models.PageAccount.page_id != exclude_page_id)
+    codes = [r[0] for r in q.all()]
+    if not codes:
+        return 0
+    weights = dict(
+        db.query(models.BundlePack.code, models.BundlePack.worker_weight)
+        .filter(models.BundlePack.code.in_(set(codes)))
+        .all()
+    )
+    # A page whose plan was since deleted still occupies a slot but its
+    # weight is unknowable — fall back to 1 (the same "worst case is plain
+    # FIFO" default used everywhere else weight is unresolvable).
+    return sum(weights.get(code, 1) for code in codes)
+
+
+def total_worker_demand_status(db: Session, worker_weight: int,
+                               exclude_page_id: Optional[uuid.UUID] = None) -> dict:
+    """Global sell-side status, sibling to slots_for_plan.
+
+    That check only asks "does THIS tier alone still fit if maxed out" —
+    it never looks at what other tiers are already selling. Two tiers can
+    each individually look fine (5 // 1 = 5 slots, 5 // 2 = 2 slots) while
+    their combined worst-case demand (5*1 + 2*2 = 9) far exceeds
+    total_workers (5). This computes the real combined total across every
+    plan a page could be on, not one tier in isolation."""
+    if not settings.server_configured:
+        return {
+            "configured": False, "total_workers": None,
+            "committed": 0, "projected": None, "blocked": True,
+            "message": "No worker room configured yet — set SERVER_CORES in .env first.",
+        }
+    total = settings.total_workers
+    committed = _total_assigned_worker_weight(db, exclude_page_id=exclude_page_id)
+    projected = committed + worker_weight
+    blocked = projected > total
+    message = None
+    if blocked:
+        message = (
+            f"Combined worker demand across all plans would be {projected}, "
+            f"but the server only has {total} workers total ({committed} already "
+            f"committed to other pages). Free up capacity elsewhere, lower this "
+            f"plan's worker weight, or increase SERVER_CORES."
+        )
+    return {
+        "configured": True, "total_workers": total,
+        "committed": committed, "projected": projected,
+        "blocked": blocked, "message": message,
+    }
+
+
+def assert_total_worker_demand(db: Session, page_id: uuid.UUID, worker_weight: int) -> None:
+    """Hard gate for the assignment endpoint — sibling to
+    assert_worker_slot_for_assignment (per-tier), independent check."""
+    status_ = total_worker_demand_status(db, worker_weight, exclude_page_id=page_id)
+    if status_["blocked"]:
+        from fastapi import HTTPException, status as http_status
+        raise HTTPException(status_code=http_status.HTTP_409_CONFLICT, detail=status_["message"])
+
+
 def worker_weight_for_meta_page(db: Session, meta_page_id: str) -> int:
     """Resolve a page's current plan worker_weight from Meta's page id —
     used by the weighted-fair enqueue in webhook.py, which only ever has
