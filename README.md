@@ -274,11 +274,7 @@ docker compose -f /Projects/Python/nuronixis/nuronixis-backend/docker-compose.ym
 docker compose -f /Projects/Python/nuronixis/nuronixis-backend/docker-compose.yml up -d
 ```
 
-⚠️ The Postgres and Redis volumes (`backend_postgres_data`, `backend_redis_data`) are declared `external: true` in `docker-compose.yml`, so Compose will **not** delete them even with `-v` — this only tears down and recreates the containers/network. To actually wipe the data, remove those volumes explicitly and manually:
-
-```bash
-docker volume rm backend_postgres_data backend_redis_data
-```
+The `-v` flag also removes the `nuronixis_postgres_data` and `nuronixis_redis_data` volumes, so Postgres re-initializes empty and the schema auto-creates again on startup.
 
 ⚠️ This deletes ALL data (every subscription/order/product row). Use only for development/testing.
 
