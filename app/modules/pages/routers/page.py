@@ -5,6 +5,7 @@ scheme). All data access is scoped to the authenticated Page — Products, Order
 and ConversationSessions all belong to a single Page, so a merchant with two
 pages sees two independent catalogs and customer bases.
 """
+import asyncio
 import uuid
 import time
 import random
@@ -398,7 +399,10 @@ async def _notify_customer(db, page: models.Page, group: models.OrderGroup, mess
     if remaining is None or remaining <= 0:
         return False
     try:
-        send_text_from_page(
+        # Sync Meta Graph API call offloaded to a thread so it never blocks
+        # the event loop other concurrent requests share (up to 15s timeout).
+        await asyncio.to_thread(
+            send_text_from_page,
             page.meta_page_id, page.meta_page_access_token,
             group.psid, message,
         )
