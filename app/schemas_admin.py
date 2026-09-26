@@ -291,12 +291,22 @@ class ServerConfigOut(BaseModel):
     worker_room_configured: bool = False
     server_cores: Optional[int] = None
     total_workers: int = 0
+    # Live runtime activity — jobs actually running right now (ARQ
+    # in-progress keys). Changes second-to-second, independent of how many
+    # subscriptions are sold.
     busy_workers: int = 0
     free_workers: int = 0
     # Step 6 — jobs sitting in the queue right now (not yet picked up).
     # >= total_workers means the room is contended, which is exactly when
     # weighted-fair enqueue (webhook.py) starts applying its delay.
     queued_jobs: int = 0
+    # Sell-side commitment — sum of worker_weight across every currently
+    # active/halted/grace subscription, vs. how much of total_workers is
+    # still uncommitted for a NEW subscription. Independent of busy_workers
+    # above: a page can be "committed" without any job running for it right
+    # now (see server_capacity_service.total_worker_demand_status).
+    workers_committed: int = 0
+    workers_free_to_sell: int = 0
 
 
 class FailedProductOut(BaseModel):
