@@ -387,7 +387,7 @@ def toggle_llm(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
     status_text = "enabled" if p.llm_enabled else "disabled"
     return ok(
         {"page_id": str(p.id), "llm_enabled": p.llm_enabled},
-        f"CueBee {status_text} for this page.",
+        f"Nuronixis {status_text} for this page.",
     )
 
 

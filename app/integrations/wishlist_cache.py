@@ -21,7 +21,7 @@ from app.core.settings import settings
 logger = logging.getLogger(__name__)
 
 _TTL_SECONDS = 30 * 60  # matches intent.SESSION_TIMEOUT
-_KEY_PREFIX = "cuebee:wishlist:v1:"
+_KEY_PREFIX = "nuronixis:wishlist:v1:"
 
 _client: redis.Redis | None = None
 

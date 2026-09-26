@@ -1,4 +1,4 @@
-# CueBee — Problem Set (Session 2026-09-02)
+# Nuronixis — Problem Set (Session 2026-09-02)
 
 > Source: `logs/pageone/27289540357383236/conversations.jsonl`
 > Session date: 2026-09-02 | Analyst review: 2026-09-02

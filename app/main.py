@@ -56,7 +56,7 @@ schedulers.seed_static_phrases()
 
 # ── App + middleware ──────────────────────────────────────────────────────
 
-app = FastAPI(title="CueBeeTest API")
+app = FastAPI(title="Nuronixis API")
 
 _cors_origins = [o.strip() for o in os.getenv("CORS_ORIGINS", "http://localhost:3001").split(",") if o.strip()]
 app.add_middleware(

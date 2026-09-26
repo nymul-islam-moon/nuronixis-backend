@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CueBee architecture lint (S0.M4).
+"""Nuronixis architecture lint (S0.M4).
 
 Enforces the four module-boundary rules (see `docs/runbooks/arch-lint.md`):
 
@@ -213,7 +213,7 @@ CHECKS = [
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="CueBee architecture lint")
+    parser = argparse.ArgumentParser(description="Nuronixis architecture lint")
     parser.add_argument("--list", action="store_true",
                         help="Print all violations but exit 0 (for reporting).")
     args = parser.parse_args()
