@@ -115,6 +115,7 @@ def create_product(data: ProductCreate,
         "category": data.category,
         "description": data.description,
         "price": data.price,
+        "discount_price": data.discount_price,
         "stock": data.stock,
     })
     if not is_valid:
@@ -181,6 +182,7 @@ def edit_product(product_id: uuid.UUID, data: ProductCreate,
         "category": data.category,
         "description": data.description,
         "price": data.price,
+        "discount_price": data.discount_price,
         "stock": data.stock,
     })
     if not is_valid:

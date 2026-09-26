@@ -584,6 +584,12 @@ def update_product_price_stock(
             new_stock = update.stock if update.stock is not None else product.stock
             new_post_link = update.post_link if update.post_link is not None else product.post_link
 
+            if new_discount_price is not None and new_price is not None and float(new_discount_price) >= float(new_price):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="discount_price must be less than price",
+                )
+
             rows_updated = page_operator_repo.update_price_stock_optimistic(
                 db,
                 product_id=product_id,
