@@ -53,7 +53,7 @@ _ADMIN = auth.get_current_admin
 Register a Facebook page. Creates the Page and seeds its BusinessProfile.
 **No Meta credentials required here** — connect Meta separately via `POST /admin/pages/{page_id}/meta`.
 
-**Business profile is NOT set during registration.** Page owner fills business details (address, delivery charges, payment methods, return policy) after their first login via the page panel.
+**Business profile is NOT set during registration.** Page owner fills business details (address, delivery charges, payment methods) after their first login via the page panel.
 
 ### Field reference
 
@@ -298,7 +298,6 @@ async def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db
                 "business_types": bp.business_types or [],
                 "accepted_payment_methods": bp.accepted_payment_methods or [],
                 "max_delivery_days": bp.max_delivery_days,
-                "return_policy": bp.return_policy,
             }) if bp else None,
 
             "purchases": [

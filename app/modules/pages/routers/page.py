@@ -54,7 +54,6 @@ def _business_info_payload(bp: models.BusinessProfile) -> dict:
         "delivery_charge_default": float(bp.delivery_charge_default) if bp.delivery_charge_default is not None else None,
         "delivery_area_overrides": bp.delivery_area_overrides or [],
         "max_delivery_days": bp.max_delivery_days,
-        "return_policy": bp.return_policy,
         "cod_enabled": bp.cod_enabled,
         "accepted_payment_methods": bp.accepted_payment_methods or [],
         "business_types": bp.business_types or [],
@@ -108,7 +107,7 @@ def my_account(page: models.Page = Depends(auth.get_current_page),
 
 # ==================== BUSINESS INFO ====================
 # Single endpoint answers every business question an end customer might ask
-# (location, delivery, return policy, payment, business types).
+# (location, delivery, payment, business types).
 @router.get("/business-info", response_model=ApiResponse)
 def get_business_info(page: models.Page = Depends(auth.get_current_page), db: Session = Depends(get_db)):
     bp = _get_or_create_business_profile(db, page)
@@ -132,7 +131,6 @@ Update the page's business profile. Send **only the fields you want to change** 
 | `delivery_charge_default` | float | Default delivery fee (BDT) applied when no area override matches |
 | `delivery_area_overrides` | list | Per-area delivery charges — see format below |
 | `max_delivery_days` | int | Maximum delivery time in days |
-| `return_policy` | string | Free-text return/refund policy shown to customers |
 | `cod_enabled` | bool | Whether Cash on Delivery is accepted |
 | `accepted_payment_methods` | list | Mobile banking / card methods — see format below |
 
@@ -176,7 +174,6 @@ Update the page's business profile. Send **only the fields you want to change** 
     {"area": "Outside Dhaka", "charge": 150}
   ],
   "max_delivery_days": 4,
-  "return_policy": "Defective items can be returned within 3 days of delivery.",
   "cod_enabled": true,
   "accepted_payment_methods": [
     {"method": "bkash", "number": "01339315497"},
