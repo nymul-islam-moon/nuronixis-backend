@@ -1,3 +1,4 @@
+import asyncio
 import json
 from datetime import datetime, timedelta
 
@@ -131,7 +132,10 @@ Customer Question: {user_question}"""
     try:
         client = get_client()
 
-        response = client.chat.completions.create(
+        # Sync OpenAI call offloaded to a thread so it never blocks the
+        # event loop other concurrent ARQ jobs share.
+        response = await asyncio.to_thread(
+            client.chat.completions.create,
             model="gpt-4o-mini",
             messages=[
                 {"role": "system", "content": system_prompt},

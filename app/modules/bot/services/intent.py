@@ -23,6 +23,7 @@ Entry points used by main.py:
     seed_static_phrases(db)                          # called once at FastAPI startup
     generate_business_description(db, customer_id)   # called from the upload job
 """
+import asyncio
 import os
 import re
 import json
@@ -231,7 +232,7 @@ def _log(source: str, intent: str, text: str):
     print(f'[INTENT] source={source} intent={intent} query="{text}"', flush=True)
 
 
-def _lookup_intent_cache(
+async def _lookup_intent_cache(
     db, normalized: str, is_single_word: bool,
 ) -> tuple[dict | None, list[float] | None]:
     """B3 — collapsed cache lookup used by classify_intent Stage 1.
@@ -263,8 +264,9 @@ def _lookup_intent_cache(
             "source": "exact_cache",
         }, None
 
-    # (b) embedding cosine
-    query_vector = _embed(normalized)
+    # (b) embedding cosine — sync OpenAI call offloaded to a thread so it
+    # never blocks the event loop other concurrent ARQ jobs share.
+    query_vector = await asyncio.to_thread(_embed, normalized)
     candidate = intent_cache_repo.find_closest_non_product(db, query_vector)
     if candidate and candidate[0].intent not in VALID_INTENTS:
         db.delete(candidate[0])
@@ -330,7 +332,7 @@ async def classify_intent(db, text: str, recent_turns: list | None = None) -> di
     # only when the embedding path was taken (needed later to write the LLM's
     # answer back to IntentCache with the same vector).
     is_single_word = len(normalized.split()) == 1
-    cached_hit, query_vector = _lookup_intent_cache(db, normalized, is_single_word)
+    cached_hit, query_vector = await _lookup_intent_cache(db, normalized, is_single_word)
     if cached_hit is not None:
         _log(cached_hit["source"], cached_hit["intent"], text)
         return cached_hit
@@ -352,12 +354,18 @@ async def classify_intent(db, text: str, recent_turns: list | None = None) -> di
     messages.append({"role": "user", "content": llm_input_text})
 
     try:
-        response = call_openai(lambda: get_client_with_timeout().chat.completions.create(
-            model="gpt-4o",
-            messages=messages,
-            temperature=0.2,
-            max_tokens=250,  # Phase 2: classify output is a short JSON object; bound it explicitly
-        ), critical=True)
+        # Sync OpenAI call offloaded to a thread so it never blocks the
+        # event loop other concurrent ARQ jobs share.
+        response = await asyncio.to_thread(
+            call_openai,
+            lambda: get_client_with_timeout().chat.completions.create(
+                model="gpt-4o",
+                messages=messages,
+                temperature=0.2,
+                max_tokens=250,  # Phase 2: classify output is a short JSON object; bound it explicitly
+            ),
+            critical=True,
+        )
         from app.shared import llm_cost_tracker
         usage = getattr(response, "usage", None)
         if usage is not None:
