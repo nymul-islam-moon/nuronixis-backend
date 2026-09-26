@@ -267,12 +267,20 @@ uvicorn app.main:app --reload
 
 PostgreSQL schema is auto-created on first startup via SQLAlchemy `create_all()`.
 
-**To reset the database:**
-1. Stop all containers: `docker compose down`
-2. Delete the volume: `docker volume rm cuebetest_db_data`
-3. Start again: `docker compose up -d`
+**To fully reset the backend (containers + data):**
 
-⚠️ This deletes ALL data. Use only for development/testing.
+```bash
+docker compose -f /Projects/Python/nuronixis/nuronixis-backend/docker-compose.yml down -v
+docker compose -f /Projects/Python/nuronixis/nuronixis-backend/docker-compose.yml up -d
+```
+
+⚠️ The Postgres and Redis volumes (`backend_postgres_data`, `backend_redis_data`) are declared `external: true` in `docker-compose.yml`, so Compose will **not** delete them even with `-v` — this only tears down and recreates the containers/network. To actually wipe the data, remove those volumes explicitly and manually:
+
+```bash
+docker volume rm backend_postgres_data backend_redis_data
+```
+
+⚠️ This deletes ALL data (every subscription/order/product row). Use only for development/testing.
 
 ## Troubleshooting
 
