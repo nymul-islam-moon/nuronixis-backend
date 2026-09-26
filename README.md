@@ -14,7 +14,7 @@ FastAPI-based backend for the Nuronixis product management system. Handles produ
 ### 1. Start the Backend
 
 ```bash
-cd /Projects/Python/CueBeeTest
+cd /Projects/Python/nuronixis/nuronixis-backend
 docker compose up -d
 ```
 
@@ -287,7 +287,7 @@ docker compose logs nuronixis-postgres | tail -20
 
 ```bash
 # Verify OPEN_AI_API_KEY is set in .env
-grep OPEN_AI_API_KEY /Projects/Python/CueBeeTest/backend/.env
+grep OPEN_AI_API_KEY /Projects/Python/nuronixis/nuronixis-backend/.env
 
 # If missing, add your key to .env and restart
 docker compose restart nuronixis-backend
