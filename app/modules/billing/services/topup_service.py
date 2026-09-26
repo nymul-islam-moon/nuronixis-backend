@@ -132,6 +132,5 @@ def apply_topup(
         "page_account": acc,
         "period": period,
         "messages_added": messages,
-        "product_slots_added": product_slots,
         "revived": revived,
     }
