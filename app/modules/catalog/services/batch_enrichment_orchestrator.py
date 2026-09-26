@@ -2,8 +2,11 @@
 
 Each ARQ job calls enrich_batch() / enrich_multiple_batches().
 Products within a batch are enriched in parallel using asyncio.to_thread so
-the sync OpenAI calls don't block the event loop.  Every thread gets its own
-DB session — no shared state across threads.
+the sync OpenAI calls don't block the event loop. Every thread — enrichment
+itself and the job-tracker status writes around it — opens its own DB
+session; a Session is never shared across the concurrently-gathered
+coroutines, since concurrent access to one Session is unsafe even under
+cooperative scheduling.
 
 Rate limiting (LLM + embed) is enforced inside enrich_product() via the
 Redis sliding-window limiter, so it is always shared across all workers and
@@ -39,6 +42,60 @@ def _enrich_in_thread(product_id: uuid.UUID, job_id: uuid.UUID) -> Optional[mode
     db = SessionLocal()
     try:
         return enrich_product(db, product_id, job_id=job_id)
+    finally:
+        db.close()
+
+
+def _update_item_status_isolated(job_id: uuid.UUID, upload_id: str, status: str, message: str = "") -> None:
+    """Job-tracker writes for one product's progress, on their own session.
+
+    enrich_batch() runs up to JobQueueManager's concurrency limit (default
+    20) of _enrich_with_retry coroutines via asyncio.gather — a shared
+    SQLAlchemy Session is not safe for that (update_item_status does a
+    read-modify-write on job.items_progress, so two interleaved coroutines
+    on the same session can lose one another's update). Each call gets a
+    fresh session instead, same isolation as _enrich_in_thread above."""
+    db = SessionLocal()
+    try:
+        job_tracker_service.update_item_status(db, job_id, upload_id, status, message)
+    finally:
+        db.close()
+
+
+def _mark_failed_isolated(upload: models.Product, job_id: uuid.UUID, reason: str) -> None:
+    """All-retries-exhausted cleanup for one product, on its own session —
+    same concurrent-session hazard as _update_item_status_isolated above,
+    since this also runs from within a gathered coroutine."""
+    db = SessionLocal()
+    try:
+        try:
+            product = db.query(models.Product).filter(
+                models.Product.id == upload.id
+            ).first()
+            if product and product.review_status == ReviewStatus.PROCESSING:
+                product.review_status = ReviewStatus.FAILED
+                db.commit()
+        except Exception:
+            pass
+
+        try:
+            failed_product_repo.create(
+                db,
+                page_id=upload.page_id,
+                upload_id=upload.id,
+                product_name=upload.product_name,
+                category=upload.category,
+                stage="enrichment",
+                reason=reason,
+                error_type=FailedProductErrorType.TRANSIENT,
+            )
+        except Exception:
+            pass
+
+        job_tracker_service.update_item_status(
+            db, job_id, str(upload.id),
+            "failed", f"❌ {reason}",
+        )
     finally:
         db.close()
 
@@ -119,8 +176,8 @@ class BatchEnrichmentOrchestrator:
         for attempt in range(max_retries + 1):
             await self.queue_manager.acquire_enrichment_slot()
             try:
-                job_tracker_service.update_item_status(
-                    self.db, job_id, str(upload.id),
+                await asyncio.to_thread(
+                    _update_item_status_isolated, job_id, str(upload.id),
                     "processing", "⏳ Enriching…",
                 )
 
@@ -128,8 +185,8 @@ class BatchEnrichmentOrchestrator:
                 product = await asyncio.to_thread(_enrich_in_thread, upload.id, job_id)
 
                 if product:
-                    job_tracker_service.update_item_status(
-                        self.db, job_id, str(upload.id),
+                    await asyncio.to_thread(
+                        _update_item_status_isolated, job_id, str(upload.id),
                         "completed", "✅ Live & Published!",
                     )
                     logger.info("[ENRICH] ✅ %s — enriched", upload.product_name)
@@ -150,51 +207,15 @@ class BatchEnrichmentOrchestrator:
                     continue
 
                 # All retries exhausted
-                self._mark_failed(upload, job_id, f"Failed after {max_retries} retries")
+                await asyncio.to_thread(
+                    _mark_failed_isolated, upload, job_id, f"Failed after {max_retries} retries",
+                )
                 return False
 
             finally:
                 self.queue_manager.release_enrichment_slot()
 
         return False  # unreachable but satisfies type checker
-
-    # ── Helpers ────────────────────────────────────────────────────────────────
-
-    def _mark_failed(
-        self,
-        upload: models.Product,
-        job_id: uuid.UUID,
-        reason: str,
-    ) -> None:
-        try:
-            # Reload in our session to update status safely
-            product = self.db.query(models.Product).filter(
-                models.Product.id == upload.id
-            ).first()
-            if product and product.review_status == ReviewStatus.PROCESSING:
-                product.review_status = ReviewStatus.FAILED
-                self.db.commit()
-        except Exception:
-            pass
-
-        try:
-            failed_product_repo.create(
-                self.db,
-                page_id=upload.page_id,
-                upload_id=upload.id,
-                product_name=upload.product_name,
-                category=upload.category,
-                stage="enrichment",
-                reason=reason,
-                error_type=FailedProductErrorType.TRANSIENT,
-            )
-        except Exception:
-            pass
-
-        job_tracker_service.update_item_status(
-            self.db, job_id, str(upload.id),
-            "failed", f"❌ {reason}",
-        )
 
 
 def get_orchestrator(db: Session) -> BatchEnrichmentOrchestrator:
