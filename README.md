@@ -71,28 +71,44 @@ docker compose down
 
 ## File Structure
 
+This backend follows **Clean Architecture + Repository Pattern**, organized by feature module. Each module owns its `routers/` (API layer), `services/` (business logic), and `repositories/` (data access).
+
 ```
-backend/
+nuronixis-backend/
 ├── .env                          # Environment variables (DO NOT commit)
+├── alembic/                      # Database migrations
 ├── app/
-│   ├── main.py                  # FastAPI app initialization
-│   ├── database.py              # Database connection & session
-│   ├── models.py                # SQLAlchemy ORM models
-│   ├── schemas.py               # Pydantic request/response schemas
-│   ├── api_response.py          # ApiResponse wrapper for all endpoints
-│   ├── cost_logger.py           # Cost tracking for LLM & embedding calls
-│   ├── auth.py                  # JWT authentication
-│   ├── repositories/            # Data access layer
-│   ├── services/                # Business logic
-│   ├── services_admin/          # Admin-only services
-│   ├── routers/                 # API endpoints
-│   │   ├── page_product_upload.py       # Page owner: upload & submit products
-│   │   ├── admin_product_upload.py      # Admin: review & approve products
-│   │   ├── products.py                  # Search & retrieve live products
-│   │   ├── job_tracking.py              # SSE: real-time job progress
-│   │   └── ... other routers
-│   └── services_background/     # Background jobs
-└── requirements.txt             # Python dependencies
+│   ├── main.py                   # FastAPI app initialization
+│   ├── models.py                 # Shared SQLAlchemy ORM models
+│   ├── schemas.py                # Shared Pydantic schemas
+│   ├── schemas_admin.py          # Admin-specific schemas
+│   ├── constants.py
+│   ├── worker_settings.py        # ARQ background worker config
+│   │
+│   ├── bootstrap/                # Startup wiring: admin seed, jobs, postgres
+│   ├── core/                     # Cross-cutting: auth, cache, database, settings,
+│   │                             #   api_response wrapper, logger, rate limiting,
+│   │                             #   circuit breaker, exception handlers
+│   ├── integrations/             # External services: OpenAI, Meta Graph API,
+│   │                             #   ARQ queue, Redis-backed caches/rate limiter
+│   ├── shared/                   # Cross-module utilities: order codes, token
+│   │                             #   estimator, LLM cost tracker
+│   │
+│   └── modules/                  # Feature modules (routers + services + repositories)
+│       ├── admin/                # Admin auth, dashboard stats, TTFV
+│       ├── auth/                 # Login/token issuance
+│       ├── billing/              # Subscriptions, purchases, invoices, page accounts
+│       ├── bot/                  # Meta webhook, conversation logging, intent detection
+│       ├── catalog/              # Product upload, enrichment, adaptive search, job tracking
+│       ├── customers/            # Orders, inventory, customer checkout info
+│       └── pages/                # Page (tenant) & business profile management
+│
+├── config/                       # bot_messages.json, product_attribute_schemas.json
+├── docs/                         # Architecture notes, plans, reports, runbooks
+├── scripts/                      # arch_lint.py and other maintenance scripts
+├── sql/                          # One-off SQL migrations
+├── nginx/                        # Reverse proxy config
+└── requirements.txt              # Python dependencies
 ```
 
 ## Key Endpoints
