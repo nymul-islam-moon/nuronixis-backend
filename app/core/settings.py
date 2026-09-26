@@ -19,7 +19,7 @@ class Settings(BaseSettings):
     )
 
     # --- Database ---
-    DATABASE_URL: str = "postgresql://postgres:postgres123@postgres:5432/cuebedb"
+    DATABASE_URL: str = "postgresql://postgres:postgres123@postgres:5432/nuronixisdb"
 
     # --- Auth / JWT ---
     SECRET_KEY: str = "your-very-secret-random-key-minimum-32-characters-make-it-very-random-and-secure"

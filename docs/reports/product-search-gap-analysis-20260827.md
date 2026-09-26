@@ -1,7 +1,7 @@
 # Product Search — Gap Analysis & Implementation Plan
 
 **Date:** 2026-08-27
-**Scope:** Compare the reference advanced RAG pipeline (steps 1-12) against our current CueBeeTest search system, identify every missing piece that causes search failures, and produce a concrete implementation plan.
+**Scope:** Compare the reference advanced RAG pipeline (steps 1-12) against our current Nuronixis search system, identify every missing piece that causes search failures, and produce a concrete implementation plan.
 
 ---
 

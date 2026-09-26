@@ -1,4 +1,4 @@
-# CueBee Chatbot — Problems & Solution Proposals
+# Nuronixis Chatbot — Problems & Solution Proposals
 
 > Source: `logs/pageone/27289540357383236/conversations.jsonl`
 > Session date: 2026-08-31 | Analyst review: 2026-08-31

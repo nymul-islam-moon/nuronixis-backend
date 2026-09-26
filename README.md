@@ -1,6 +1,6 @@
-# CueBeeTest Backend
+# Nuronixis Backend
 
-FastAPI-based backend for the CueBee product management system. Handles product uploads, enrichment via LLM, embeddings, admin approvals, and intelligent search.
+FastAPI-based backend for the Nuronixis product management system. Handles product uploads, enrichment via LLM, embeddings, admin approvals, and intelligent search.
 
 ## Prerequisites
 
@@ -150,7 +150,7 @@ Required variables:
 OPEN_AI_API_KEY=sk-...your-key...
 
 # Database
-DATABASE_URL=postgresql://postgres:postgres123@cuebee-postgres:5432/cuebedb
+DATABASE_URL=postgresql://postgres:postgres123@nuronixis-postgres:5432/nuronixisdb
 
 # JWT
 SECRET_KEY=your-very-secret-random-key-minimum-32-characters...
@@ -270,17 +270,17 @@ docker ps
 docker compose logs backend | tail -50
 
 # Restart container
-docker compose restart cuebee-backend
+docker compose restart nuronixis-backend
 ```
 
 ### Database connection error?
 
 ```bash
 # Check if PostgreSQL container is running
-docker compose logs cuebee-postgres | tail -20
+docker compose logs nuronixis-postgres | tail -20
 
 # Verify DATABASE_URL in .env is correct
-# Default: postgresql://postgres:postgres123@cuebee-postgres:5432/cuebedb
+# Default: postgresql://postgres:postgres123@nuronixis-postgres:5432/nuronixisdb
 ```
 
 ### OpenAI API key error?
@@ -290,14 +290,14 @@ docker compose logs cuebee-postgres | tail -20
 grep OPEN_AI_API_KEY /Projects/Python/CueBeeTest/backend/.env
 
 # If missing, add your key to .env and restart
-docker compose restart cuebee-backend
+docker compose restart nuronixis-backend
 ```
 
 ### Module not found error?
 
 ```bash
 # Rebuild the Docker image
-docker compose build --no-cache cuebee-backend
+docker compose build --no-cache nuronixis-backend
 
 # Then restart
 docker compose up -d

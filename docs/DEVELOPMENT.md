@@ -1,4 +1,4 @@
-# DEVELOPMENT.md — CueBee Backend Conventions
+# DEVELOPMENT.md — Nuronixis Backend Conventions
 
 Read this before you add a new file, a new string, or a new service. It documents the rules the codebase already follows so future work stays consistent.
 

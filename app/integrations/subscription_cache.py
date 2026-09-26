@@ -27,7 +27,7 @@ from app.modules.billing.repositories import page_account_repo
 logger = logging.getLogger(__name__)
 
 _TTL_SECONDS = 300  # 5-minute safety net; explicit invalidate handles the common case
-_KEY_PREFIX = "cuebee:sub_gate:v1:"
+_KEY_PREFIX = "nuronixis:sub_gate:v1:"
 
 _client: redis.Redis | None = None
 

@@ -21,7 +21,7 @@ from app.core.settings import settings
 logger = logging.getLogger(__name__)
 
 _TTL_SECONDS = 3600
-_KEY_PREFIX = "cuebee:top_selling:v1:"
+_KEY_PREFIX = "nuronixis:top_selling:v1:"
 
 _client: redis.Redis | None = None
 

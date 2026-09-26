@@ -16,7 +16,7 @@ target_metadata = Base.metadata
 def get_url() -> str:
     return os.getenv(
         "DATABASE_URL",
-        "postgresql://postgres:postgres123@postgres:5432/cuebedb",
+        "postgresql://postgres:postgres123@postgres:5432/nuronixisdb",
     )
 
 

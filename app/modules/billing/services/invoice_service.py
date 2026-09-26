@@ -28,7 +28,7 @@ from app.modules.pages.services import page_service
 
 logger = logging.getLogger(__name__)
 
-_ISSUER_NAME = "CueBee"
+_ISSUER_NAME = "Nuronixis"
 _ISSUER_TAGLINE = "Facebook shop automation for merchants"
 
 

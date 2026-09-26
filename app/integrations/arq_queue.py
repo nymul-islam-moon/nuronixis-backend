@@ -95,7 +95,7 @@ async def count_busy_workers() -> int:
 # resolves which page it's working on, and decrements in a finally block —
 # a plain Redis INCR/DECR, always kept in sync with real task execution
 # because the task itself owns both sides of the counter's lifetime.
-_PAGE_BUSY_PREFIX = "cuebee:page-busy:"
+_PAGE_BUSY_PREFIX = "nuronixis:page-busy:"
 _PAGE_BUSY_TTL_SECONDS = 60 * 60 * 3  # safety net: self-heals if a decrement is ever missed (crash, etc.)
 
 

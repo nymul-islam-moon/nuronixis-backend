@@ -1,6 +1,6 @@
 # Meta platform-policy compliance audit — 2026-08-16
 
-**Scope:** CueBee's Facebook Messenger integration.
+**Scope:** Nuronixis's Facebook Messenger integration.
 **Auditor:** platform team.
 **Deliverable of:** S4.M5 (Meta App Review submission prep).
 

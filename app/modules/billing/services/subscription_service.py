@@ -101,7 +101,7 @@ def assign_to_page(
     # flip llm_enabled on. Meta not being connected yet is harmless: the
     # runtime gate blocks separately on is_meta_connected, and once Meta
     # comes online, the bot starts responding without any extra admin
-    # click. Exception: if the admin explicitly turned CueBee off via the
+    # click. Exception: if the admin explicitly turned Nuronixis off via the
     # manual toggle (llm_manually_disabled), that decision sticks — a plan
     # assignment/renewal is not an implicit "turn it back on" and must not
     # silently undo the admin's own choice.

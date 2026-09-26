@@ -1,4 +1,4 @@
-# CueBee — Message-to-Response Flow
+# Nuronixis — Message-to-Response Flow
 
 Every user message passes through a fixed sequence of gates before a reply is
 sent. Each section below covers exactly one step.

@@ -23,7 +23,7 @@ from app.core.settings import settings
 logger = logging.getLogger(__name__)
 
 _TTL_SECONDS = 300  # 5-minute safety net
-_KEY_PREFIX = "cuebee:order_lookup:v1:"
+_KEY_PREFIX = "nuronixis:order_lookup:v1:"
 
 _client: redis.Redis | None = None
 

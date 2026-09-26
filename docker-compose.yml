@@ -1,8 +1,8 @@
 services:
   backend:
     build: .
-    image: cuebee-backend:latest
-    container_name: cuebee-backend
+    image: nuronixis-backend:latest
+    container_name: nuronixis-backend
     restart: unless-stopped
     ports:
       - "8000:8000"
@@ -18,7 +18,7 @@ services:
       - postgres
       - redis
     networks:
-      - cuebee-network
+      - nuronixis-network
 
   # S7.M1 — ARQ worker consumes enrichment jobs from Redis. Same image as
   # backend; different command. Both connect to the same DB + Redis, so the
@@ -26,8 +26,8 @@ services:
   # `docker compose up -d --scale arq-worker=N`.
   arq-worker:
     build: .
-    image: cuebee-backend:latest
-    container_name: cuebee-arq-worker
+    image: nuronixis-backend:latest
+    container_name: nuronixis-arq-worker
     restart: unless-stopped
     command: arq app.worker_settings.WorkerSettings
     volumes:
@@ -42,21 +42,21 @@ services:
       - postgres
       - redis
     networks:
-      - cuebee-network
+      - nuronixis-network
 
   redis:
     image: redis:7-alpine
-    container_name: cuebee-redis
+    container_name: nuronixis-redis
     restart: unless-stopped
     volumes:
       - redis_data:/data
     command: ["redis-server", "--appendonly", "yes"]
     networks:
-      - cuebee-network
+      - nuronixis-network
 
   nginx:
     image: nginx:latest
-    container_name: cuebee-nginx
+    container_name: nuronixis-nginx
     restart: unless-stopped
     ports:
       - "80:80"
@@ -65,25 +65,25 @@ services:
     depends_on:
       - backend
     networks:
-      - cuebee-network
+      - nuronixis-network
 
   postgres:
     image: pgvector/pgvector:pg16
-    container_name: cuebee-postgres
+    container_name: nuronixis-postgres
     restart: unless-stopped
     ports:
       - "55432:5432"   # host:container — high port to avoid conflict with any local Postgres
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres123
-      POSTGRES_DB: cuebedb
+      POSTGRES_DB: nuronixisdb
     volumes:
       - postgres_data:/var/lib/postgresql/data
     networks:
-      - cuebee-network
+      - nuronixis-network
 
 networks:
-  cuebee-network:
+  nuronixis-network:
     driver: bridge
 
 volumes:
