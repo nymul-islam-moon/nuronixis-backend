@@ -1,3 +1,5 @@
+import asyncio
+
 import httpx
 
 from app.core.database import SessionLocal
@@ -6,6 +8,46 @@ from app.modules.bot.services import conversation_logger
 
 
 _MSG_CHAR_LIMIT = 1900  # Facebook Messenger hard limit is 2000; stay under it
+
+# S16 — one keep-alive client per event loop instead of a new client (and TLS
+# handshake) per chunk. httpx clients are bound to the loop they were created
+# on; the ARQ worker and the API each run one long-lived loop, so this is one
+# client per process in practice.
+_client: httpx.AsyncClient | None = None
+_client_loop = None
+
+# Transient failures worth retrying: network errors, rate limiting, 5xx.
+_RETRY_STATUSES = {429, 500, 502, 503, 504}
+_RETRY_DELAYS = (0.5, 1.5)  # seconds before attempt 2 and 3
+
+
+def _get_client() -> httpx.AsyncClient:
+    global _client, _client_loop
+    loop = asyncio.get_running_loop()
+    if _client is None or _client_loop is not loop or _client.is_closed:
+        _client = httpx.AsyncClient(timeout=15)
+        _client_loop = loop
+    return _client
+
+
+async def _post_with_retry(url: str, access_token: str, payload: dict):
+    """POST to the Send API, retrying transient failures. Returns the last
+    response; re-raises the last network error if every attempt failed."""
+    last_exc: Exception | None = None
+    for attempt in range(len(_RETRY_DELAYS) + 1):
+        if attempt:
+            await asyncio.sleep(_RETRY_DELAYS[attempt - 1])
+        try:
+            resp = await _get_client().post(url, params={"access_token": access_token}, json=payload)
+        except (httpx.TransportError, httpx.TimeoutException) as exc:
+            last_exc = exc
+            print(f"[SEND RETRY] attempt={attempt + 1} network error: {exc}", flush=True)
+            continue
+        if resp.status_code in _RETRY_STATUSES and attempt < len(_RETRY_DELAYS):
+            print(f"[SEND RETRY] attempt={attempt + 1} status={resp.status_code}", flush=True)
+            continue
+        return resp
+    raise last_exc  # every attempt was a network error
 
 
 def _split_message(text: str) -> list[str]:
@@ -47,8 +89,7 @@ async def send_text_message(recipient_psid: str, message_text: str, page_id: str
             "message": {"text": chunk},
         }
         try:
-            async with httpx.AsyncClient(timeout=15) as client:
-                resp = await client.post(url, params={"access_token": access_token}, json=payload)
+            resp = await _post_with_retry(url, access_token, payload)
         except Exception as e:
             print(f"[SEND ERROR] to={recipient_psid} exception={e}", flush=True)
             return {"error": str(e)}
