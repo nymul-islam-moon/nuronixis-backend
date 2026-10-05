@@ -20,6 +20,7 @@ from app.modules.catalog.services.enrichment_worker import (
 from app.modules.catalog.services.csv_import_worker import import_csv_rows_task
 from app.modules.bot.services.webhook_worker import process_webhook_event_task
 from app.modules.catalog.services.enrichment_reaper import reap_stale_processing_task
+from app.modules.bot.services.schedulers import lifecycle_sweep_task, order_cleanup_task
 
 logger = logging.getLogger(__name__)
 
@@ -70,6 +71,12 @@ class WorkerSettings:
     # enqueue or dead job) so they reach the admin's failed/retry list.
     cron_jobs = [
         cron(reap_stale_processing_task, minute={0, 15, 30, 45}, run_at_startup=False),
+        # S13b — moved here from asyncio loops in every API process, so each
+        # sweep runs once per tick across all containers (ARQ cron jobs get
+        # a unique id per scheduled time). No run_at_startup: that is NOT
+        # de-duplicated, so every worker container would run it.
+        cron(order_cleanup_task, minute={7, 37}, run_at_startup=False),
+        cron(lifecycle_sweep_task, hour=0, minute=17, run_at_startup=False),
     ]
 
     redis_settings = get_redis_settings()
