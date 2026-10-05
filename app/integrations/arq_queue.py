@@ -18,7 +18,7 @@ from __future__ import annotations
 import logging
 from typing import Optional
 
-from arq import create_pool, cron  # noqa: F401 — cron re-exported for worker_settings
+from arq import Retry, create_pool, cron, func  # noqa: F401 — re-exported for workers
 from arq.connections import ArqRedis, RedisSettings
 
 from app.core.settings import settings
@@ -196,3 +196,29 @@ async def enqueue_weighted(function: str, *args, worker_weight: int = 1, **kwarg
         from datetime import timedelta
         return await pool.enqueue_job(function, *args, _defer_by=timedelta(milliseconds=delay_ms), **kwargs)
     return await pool.enqueue_job(function, *args, **kwargs)
+
+
+# ── Per-conversation lock (S3) ──────────────────────────────────────────────
+# One customer's messages must be handled one at a time: cart, recent turns
+# and last search results are read and rewritten as a whole. A short-lived
+# Redis lock per (page, psid) serialises them across all worker slots and
+# containers. The token makes release safe: only the holder can delete it.
+_CONV_LOCK_PREFIX = "nuronixis:conv-lock:"
+_RELEASE_IF_OWNER = (
+    "if redis.call('get', KEYS[1]) == ARGV[1] then "
+    "return redis.call('del', KEYS[1]) else return 0 end"
+)
+
+
+async def acquire_conversation_lock(redis, page_id: str, psid: str, ttl_ms: int = 60_000) -> str | None:
+    """Return a token if the lock was taken, None if another job holds it.
+    The TTL frees the lock even if a worker dies mid-message."""
+    import uuid as _uuid
+    token = _uuid.uuid4().hex
+    ok = await redis.set(f"{_CONV_LOCK_PREFIX}{page_id}:{psid}", token, nx=True, px=ttl_ms)
+    return token if ok else None
+
+
+async def release_conversation_lock(redis, page_id: str, psid: str, token: str) -> None:
+    await redis.eval(_RELEASE_IF_OWNER, 1, f"{_CONV_LOCK_PREFIX}{page_id}:{psid}", token)
+
