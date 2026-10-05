@@ -52,7 +52,7 @@ def get_job_status(job_id: uuid.UUID, db: Session):
     return _build_job_data(job)
 
 
-@router.get("/page/jobs/{job_id}")
+@router.get("/page/jobs/{job_id:uuid}")
 def get_page_job_status(job_id: uuid.UUID, token: str = Query(None),
                        db: Session = Depends(get_db)):
     """Get status of page owner's job.
