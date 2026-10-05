@@ -43,15 +43,10 @@ async def process_webhook_event_task(ctx: dict, event: dict, page_id: str) -> di
 
 async def _resolve_internal_page_id(meta_page_id: str) -> str | None:
     """Meta page id -> our Page.id (UUID string), or None if unregistered.
-    Cheap, single-row lookup — same resolution process_messaging_event
-    does internally, done here too since it doesn't return the resolved
-    Page and this task shouldn't reach into its internals for one field."""
-    from app.core.database import SessionLocal
+    Uses the cached PageRef (S6a), the same snapshot send.py reads, so the
+    lookup is shared instead of repeated per message."""
+    import asyncio
     from app.modules.pages.services import page_service
 
-    db = SessionLocal()
-    try:
-        page = page_service.get_page_by_meta_id(db, meta_page_id)
-        return str(page.id) if page else None
-    finally:
-        db.close()
+    ref = await asyncio.to_thread(page_service.get_page_ref_by_meta_id, meta_page_id)
+    return str(ref.id) if ref else None

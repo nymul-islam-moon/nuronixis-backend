@@ -368,6 +368,7 @@ def toggle_conversation_log(page_id: uuid.UUID, admin: models.Admin = Depends(_A
     p.conversation_log_enabled = not p.conversation_log_enabled
     db.commit()
     db.refresh(p)
+    page_service.invalidate_page_ref(p.meta_page_id)
     status_text = "enabled" if p.conversation_log_enabled else "disabled"
     return ok(
         {"page_id": str(p.id), "conversation_log_enabled": p.conversation_log_enabled},

@@ -70,14 +70,11 @@ def _log_outbound_if_enabled(meta_page_id: str, psid: str, text: str) -> None:
     per-page conversation log when the admin toggle is on. Uses a short-lived
     session because send_text_message is called from async contexts that may
     or may not have a live DB session."""
-    db = SessionLocal()
     try:
-        page = page_service.get_page_by_meta_id(db, meta_page_id)
+        page = page_service.get_page_ref_by_meta_id(meta_page_id)
         conversation_logger.log_outbound(page, psid, text)
     except Exception as exc:
         print(f"[CONV LOG] outbound resolve failed page_id={meta_page_id}: {exc}", flush=True)
-    finally:
-        db.close()
 
 
 def _decrement_message_count(meta_page_id: str) -> None:
@@ -86,11 +83,12 @@ def _decrement_message_count(meta_page_id: str) -> None:
     when the balance hits 0. Uses its own short-lived session for the same
     reason as _log_outbound_if_enabled."""
     from app.modules.billing.repositories import page_account_repo
+    page = page_service.get_page_ref_by_meta_id(meta_page_id)
+    if page is None:
+        return
     db = SessionLocal()
     try:
-        page = page_service.get_page_by_meta_id(db, meta_page_id)
-        if page is not None:
-            page_account_repo.decrement_message(db, page.id)
+        page_account_repo.decrement_message(db, page.id)
     except Exception as exc:
         print(f"[MSG DECREMENT] failed page_id={meta_page_id}: {exc}", flush=True)
     finally:
