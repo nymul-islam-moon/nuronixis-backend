@@ -103,7 +103,7 @@ def list_pages(admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_
     return paginated(items, len(items), 0, len(items), "Pages retrieved.")
 
 
-@router.delete("/pages/{page_id}")
+@router.delete("/pages/{page_id:uuid}")
 def delete_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
                 db: Session = Depends(get_db)):
     result = page_service.delete_page(db, page_id, admin)
@@ -185,7 +185,7 @@ def page_token_info(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
     return ok(info, "Token info retrieved.")
 
 
-@router.get("/pages/{page_id}")
+@router.get("/pages/{page_id:uuid}")
 async def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
     """Full admin snapshot of a page — basics, subscription + bundle pack,
     catalog counts + enrichment cost, order counts, business profile, and
