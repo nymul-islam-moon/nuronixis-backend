@@ -17,10 +17,10 @@ ALGORITHM = os.getenv("ALGORITHM", "HS256")
 ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", 1440))
 REFRESH_TOKEN_EXPIRE_DAYS = int(os.getenv("REFRESH_TOKEN_EXPIRE_DAYS", 7))
 
-# In-memory blacklist of revoked refresh-token jtis. Single-worker only —
-# fine for dev; wire to Redis when scaling past one uvicorn worker. Values
-# are the jti's original expiry timestamp; we drop entries past that so the
-# dict can't grow unbounded.
+# Revoked refresh-token jtis live in Redis (app.integrations.token_revocation)
+# so every API process and restart sees the same set. This dict is only the
+# fallback while Redis is unreachable. Values are the jti's original expiry
+# timestamp; entries past that are dropped so the dict can't grow unbounded.
 _REVOKED_REFRESH_JTIS: dict[str, datetime] = {}
 
 
@@ -32,14 +32,32 @@ def _sweep_revoked_jtis() -> None:
         _REVOKED_REFRESH_JTIS.pop(jti, None)
 
 
-def revoke_refresh_jti(jti: str, expires_at: datetime) -> None:
-    _sweep_revoked_jtis()
-    _REVOKED_REFRESH_JTIS[jti] = expires_at
+def revoke_refresh_jti(jti: str, expires_at: datetime) -> bool:
+    """Revoke a refresh token id. Returns False if it was already revoked,
+    so a caller rotating tokens can refuse the second of two racing
+    requests instead of minting two token families."""
+    from app.integrations import token_revocation
+    try:
+        return token_revocation.claim(jti, expires_at)
+    except Exception as exc:  # noqa: BLE001 — Redis down: fall back to process memory
+        logger.warning(f"Refresh revocation store unavailable, using memory: {exc}")
+        _sweep_revoked_jtis()
+        if jti in _REVOKED_REFRESH_JTIS:
+            return False
+        _REVOKED_REFRESH_JTIS[jti] = expires_at
+        return True
 
 
 def is_refresh_jti_revoked(jti: str) -> bool:
+    from app.integrations import token_revocation
     _sweep_revoked_jtis()
-    return jti in _REVOKED_REFRESH_JTIS
+    if jti in _REVOKED_REFRESH_JTIS:
+        return True
+    try:
+        return token_revocation.is_revoked(jti)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(f"Refresh revocation store unavailable: {exc}")
+        return False
 
 # Two SEPARATE bearer schemes so the Swagger docs (/docs) show two independent
 # "Authorize" slots — one for the admin token, one for the page token.
