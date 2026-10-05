@@ -78,31 +78,64 @@ def get_by_name_for_page(
     )
 
 
+# Query parameters that identify the post itself (permalink.php,
+# photo.php, watch). Everything else (mibextid, rdid, __cft__, ...) is
+# tracking noise added by the share sheet and must not affect matching.
+_POST_ID_PARAMS = ("story_fbid", "fbid", "id", "v", "set")
+
+
+def normalize_post_url(url: str) -> str:
+    """Canonical form of a Facebook post URL for equality matching:
+    lowercase, no scheme, no www./m./web./mbasic. prefix, no fragment, only
+    post-identifying query params (sorted), no trailing slash."""
+    from urllib.parse import parse_qsl, urlsplit
+    raw = (url or "").strip().lower()
+    if not raw:
+        return ""
+    if "://" not in raw:
+        raw = "https://" + raw
+    parts = urlsplit(raw)
+    host = parts.netloc
+    for prefix in ("www.", "m.", "web.", "mbasic."):
+        if host.startswith(prefix):
+            host = host[len(prefix):]
+            break
+    path = parts.path.rstrip("/")
+    keep = sorted((k, v) for k, v in parse_qsl(parts.query) if k in _POST_ID_PARAMS)
+    query = "&".join(f"{k}={v}" for k, v in keep)
+    return f"{host}{path}" + (f"?{query}" if query else "")
+
+
 def find_by_post_link_for_page(
     db: Session, page_id: uuid.UUID, url: str
 ) -> models.Product | None:
     """Match a customer-supplied URL against stored product post_links on this
-    page. Case-insensitive, two-way substring match so a shortened or
-    query-string variant still resolves to the same product."""
+    page. Exact match first, then equality of the normalized forms (scheme,
+    host prefix, tracking params and trailing slash ignored).
+
+    Never a substring match: the page's own URL is contained in every post
+    link, so substring matching returned an arbitrary product for it."""
     from sqlalchemy import func
     needle = (url or "").strip()
     if not needle:
         return None
-    lowered = needle.lower()
     exact = (
         db.query(models.Product)
         .filter(
             models.Product.page_id == page_id,
             models.Product.review_status == ReviewStatus.LIVE,
             models.Product.post_link.isnot(None),
-            func.lower(models.Product.post_link) == lowered,
+            func.lower(models.Product.post_link) == needle.lower(),
         )
         .first()
     )
     if exact is not None:
         return exact
+    wanted = normalize_post_url(needle)
+    if not wanted:
+        return None
     candidates = (
-        db.query(models.Product)
+        db.query(models.Product.id, models.Product.post_link)
         .filter(
             models.Product.page_id == page_id,
             models.Product.review_status == ReviewStatus.LIVE,
@@ -110,10 +143,9 @@ def find_by_post_link_for_page(
         )
         .all()
     )
-    for product in candidates:
-        stored = (product.post_link or "").lower()
-        if stored and (stored in lowered or lowered in stored):
-            return product
+    for product_id, post_link in candidates:
+        if normalize_post_url(post_link) == wanted:
+            return db.query(models.Product).filter(models.Product.id == product_id).first()
     return None
 
 
