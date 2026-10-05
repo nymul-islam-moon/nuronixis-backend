@@ -18,7 +18,7 @@ from __future__ import annotations
 import logging
 from typing import Optional
 
-from arq import create_pool
+from arq import create_pool, cron  # noqa: F401 — cron re-exported for worker_settings
 from arq.connections import ArqRedis, RedisSettings
 
 from app.core.settings import settings

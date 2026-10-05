@@ -12,13 +12,14 @@ from __future__ import annotations
 import logging
 
 from app.core.settings import settings
-from app.integrations.arq_queue import get_redis_settings
+from app.integrations.arq_queue import cron, get_redis_settings
 from app.modules.catalog.services.enrichment_worker import (
     enrich_upload_task,
     enrich_bulk_task,
 )
 from app.modules.catalog.services.csv_import_worker import import_csv_rows_task
 from app.modules.bot.services.webhook_worker import process_webhook_event_task
+from app.modules.catalog.services.enrichment_reaper import reap_stale_processing_task
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +64,12 @@ class WorkerSettings:
         enrich_bulk_task,
         import_csv_rows_task,
         process_webhook_event_task,
+    ]
+
+    # S8b — every 15 minutes, fail products stuck in `processing` (lost
+    # enqueue or dead job) so they reach the admin's failed/retry list.
+    cron_jobs = [
+        cron(reap_stale_processing_task, minute={0, 15, 30, 45}, run_at_startup=False),
     ]
 
     redis_settings = get_redis_settings()
