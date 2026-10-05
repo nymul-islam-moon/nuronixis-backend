@@ -16,8 +16,8 @@ from app.modules.bot.services.messenger import process_messaging_event
 logger = logging.getLogger(__name__)
 
 # S3 — retry budget while waiting for the per-customer lock. With the
-# growing delay (0.25 s, 0.5 s, ... capped at 2 s) this waits ~70 s, longer
-# than any normal reply, before processing anyway rather than dropping it.
+# growing delay (0.25 s, 0.5 s, ... capped at 2 s) this waits ~70 s; after
+# that the message is re-queued as a new job, never processed unlocked.
 CONVERSATION_MAX_TRIES = 40
 
 
@@ -46,10 +46,16 @@ async def process_webhook_event_task(ctx: dict, event: dict, page_id: str,
         lock_token = await acquire_conversation_lock(redis, page_id, psid)
         if lock_token is None:
             job_try = ctx.get("job_try", 1)
-            if job_try >= CONVERSATION_MAX_TRIES:
-                logger.warning("[S3] gave up waiting for conversation lock page=%s sender=%s", page_id, psid)
-            else:
+            if job_try < CONVERSATION_MAX_TRIES:
                 raise Retry(defer=min(0.25 * job_try, 2.0))
+            # Retry budget used up: queue a fresh job (new try counter) rather
+            # than ever running without the lock. The lock's TTL guarantees it
+            # frees up eventually, so the message is neither dropped nor raced.
+            logger.warning("[S3] conversation still busy after %d tries, re-queueing page=%s sender=%s",
+                           job_try, page_id, psid)
+            await redis.enqueue_job("process_webhook_event_task", event, page_id, event_row_id,
+                                    _defer_by=2.0)
+            return {"ok": True, "page_id": page_id, "requeued": True}
 
     internal_page_id = await _resolve_internal_page_id(page_id)
 
