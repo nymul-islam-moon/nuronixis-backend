@@ -25,7 +25,10 @@ def rotate_tokens(refresh_token: str) -> dict:
     # Revoke the old refresh token so it can't be reused.
     old_jti = payload.get("jti")
     old_exp = datetime.utcfromtimestamp(payload.get("exp"))
-    auth.revoke_refresh_jti(old_jti, old_exp)
+    if not auth.revoke_refresh_jti(old_jti, old_exp):
+        # Another request already rotated this exact token.
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
+                            detail="Refresh token has been revoked")
 
     # Rebuild the identity claims — carry over the caller's own claims minus
     # anything that's per-token (exp/jti/token_use). session_epoch is
