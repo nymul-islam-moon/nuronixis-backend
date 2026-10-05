@@ -15,6 +15,11 @@ from app.modules.bot.services.messenger import process_messaging_event
 
 logger = logging.getLogger(__name__)
 
+# S3 — retry budget while waiting for the per-customer lock. With the
+# growing delay (0.25 s, 0.5 s, ... capped at 2 s) this waits ~70 s, longer
+# than any normal reply, before processing anyway rather than dropping it.
+CONVERSATION_MAX_TRIES = 40
+
 
 async def process_webhook_event_task(ctx: dict, event: dict, page_id: str,
                                      event_row_id: str | None = None) -> dict:
@@ -24,13 +29,30 @@ async def process_webhook_event_task(ctx: dict, event: dict, page_id: str,
     `page_id` here is Meta's page id, not our internal Page.id — resolve
     it once for the per-page worker-busy counter (Page Details worker
     panel), which is keyed by our own UUID everywhere else in the app."""
-    logger.info("[S9.M2] processing webhook event page=%s sender=%s",
-                page_id, (event.get("sender") or {}).get("id"))
+    psid = (event.get("sender") or {}).get("id")
+    logger.info("[S9.M2] processing webhook event page=%s sender=%s", page_id, psid)
+
+    from app.integrations.arq_queue import (
+        Retry, acquire_conversation_lock, mark_page_busy, mark_page_idle,
+        release_conversation_lock,
+    )
+    redis = ctx.get("redis")
+
+    # S3 — one message per customer at a time. If this customer's previous
+    # message is still being handled, put this job back on the queue with a
+    # short, growing delay instead of running both in parallel.
+    lock_token = None
+    if redis is not None and psid:
+        lock_token = await acquire_conversation_lock(redis, page_id, psid)
+        if lock_token is None:
+            job_try = ctx.get("job_try", 1)
+            if job_try >= CONVERSATION_MAX_TRIES:
+                logger.warning("[S3] gave up waiting for conversation lock page=%s sender=%s", page_id, psid)
+            else:
+                raise Retry(defer=min(0.25 * job_try, 2.0))
 
     internal_page_id = await _resolve_internal_page_id(page_id)
 
-    from app.integrations.arq_queue import mark_page_busy, mark_page_idle
-    redis = ctx.get("redis")
     if redis is not None and internal_page_id:
         await mark_page_busy(redis, internal_page_id)
     try:
@@ -43,6 +65,8 @@ async def process_webhook_event_task(ctx: dict, event: dict, page_id: str,
     finally:
         if redis is not None and internal_page_id:
             await mark_page_idle(redis, internal_page_id)
+        if lock_token is not None:
+            await release_conversation_lock(redis, page_id, psid, lock_token)
 
     return {"ok": True, "page_id": page_id}
 
