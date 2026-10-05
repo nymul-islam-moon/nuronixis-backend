@@ -10,6 +10,9 @@ from app.modules.pages.services.business_types import build_description
 _URL_RE = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
 
 
+_MEDIA_ATTACHMENT_TYPES = {"image", "video", "audio", "file"}
+
+
 def _collect_urls(message: dict) -> list[str]:
     """Pull every URL out of an incoming Messenger event — from the text body
     AND from any link-preview attachments (Facebook wraps a shared URL as an
@@ -27,6 +30,10 @@ def _collect_urls(message: dict) -> list[str]:
         _add(match)
     for att in message.get("attachments") or []:
         if not isinstance(att, dict):
+            continue
+        # Media attachments (photo, sticker, video, voice, file) carry a CDN
+        # URL to the file itself, not a shared post — never a product link.
+        if att.get("type") in _MEDIA_ATTACHMENT_TYPES:
             continue
         _add(att.get("url"))
         payload = att.get("payload") or {}

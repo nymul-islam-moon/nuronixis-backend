@@ -135,8 +135,12 @@ async def webhook_receive(
                     sender = (event.get("sender") or {}).get("id")
                     message = event.get("message") or {}
                     text = message.get("text")
+                    attachments = message.get("attachments")
 
-                    if not (sender and text is not None and not message.get("is_echo")):
+                    # Text OR attachment-only messages (photo, sticker, a
+                    # screenshot of a product). The orchestrator answers
+                    # attachments with a polite "please type it" reply.
+                    if not (sender and (text is not None or attachments) and not message.get("is_echo")):
                         continue
 
                     mid = message.get("mid")
@@ -159,7 +163,7 @@ async def webhook_receive(
                         recent_messages.add({
                             "page_id": page_id,
                             "from_psid": sender,
-                            "text": text,
+                            "text": text if text is not None else "[attachment]",
                             "mid": mid,
                             "received_at": datetime.utcnow().isoformat() + "Z",
                         })
