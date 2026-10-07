@@ -68,21 +68,22 @@ def resolve_and_notify(
     that window are skipped rather than sent a message Meta would reject
     (repeated policy violations can get the page restricted).
 
-    Returns {"notified": n, "skipped_outside_window": m}. Safe no-op when
-    there's no pending row for the product.
+    Returns the number of customers notified (skipped ones are logged). Safe
+    no-op when there's no pending row for the product.
     """
     from app.modules.bot.services import intent
 
-    result = {"notified": 0, "skipped_outside_window": 0}
     if new_state not in ("in_stock", "discontinued"):
-        return result
+        return 0
     row = stock_request_repo.get_by_page_product(db, page.id, product.id)
     if row is None or row.status != "pending":
-        return result
+        return 0
 
+    notified = 0
+    skipped = 0
     for psid in list(row.waiting_psids or []):
         if not intent.is_within_24h_window(db, psid, page.id):
-            result["skipped_outside_window"] += 1
+            skipped += 1
             continue
         if new_state == "discontinued":
             body = msg.get("stock.discontinued", product=product.product_name or "")
@@ -94,13 +95,13 @@ def resolve_and_notify(
             send_text_from_page(
                 page.meta_page_id, page.meta_page_access_token, psid, body,
             )
-            result["notified"] += 1
+            notified += 1
         except Exception as exc:  # noqa: BLE001
             print(f"[stock_service] notify failed psid={psid}: {exc}", flush=True)
 
-    if result["skipped_outside_window"]:
+    if skipped:
         print(f"[stock_service] product={product.id} skipped "
-              f"{result['skipped_outside_window']} customer(s) outside Meta's 24h window", flush=True)
+              f"{skipped} customer(s) outside Meta's 24h window", flush=True)
     stock_request_repo.mark_resolved(db, row)
     stock_request_repo.prune_resolved(db, page.id)
-    return result
+    return notified
