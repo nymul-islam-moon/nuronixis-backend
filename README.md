@@ -186,6 +186,13 @@ META_PAGE_ACCESS_TOKEN=...
 
 ⚠️ **WARNING:** Never edit `.env` via git. It contains secrets. Changes must be made locally only.
 
+Optional variables:
+
+```
+# Days to keep customer message text (webhook_events + conversation context). Default 7.
+MESSAGE_RETENTION_DAYS=7
+```
+
 ## Product Upload Workflow
 
 ### Phase 1: Draft (Page Owner)

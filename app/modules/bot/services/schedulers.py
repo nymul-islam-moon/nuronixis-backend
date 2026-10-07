@@ -10,6 +10,7 @@ from app.modules.bot.services import intent
 
 LIFECYCLE_SWEEP_INTERVAL_SECONDS = 24 * 60 * 60
 ORDER_CLEANUP_INTERVAL_SECONDS = 60 * 60  # hourly — respects 24h deadline within ~1h
+MESSAGE_RETENTION_INTERVAL_SECONDS = 6 * 60 * 60
 
 
 async def _subscription_lifecycle_loop():
@@ -61,6 +62,25 @@ async def _order_cleanup_loop():
         await asyncio.sleep(ORDER_CLEANUP_INTERVAL_SECONDS)
 
 
+async def _message_retention_loop():
+    """Every 6 h: delete stored customer message text older than
+    MESSAGE_RETENTION_DAYS (see services/retention.py)."""
+    from app.modules.bot.services import retention
+
+    while True:
+        db = SessionLocal()
+        try:
+            summary = retention.sweep_message_retention(db)
+            print(f"[SCHEDULER] message retention sweep complete: {summary}", flush=True)
+        except Exception as exc:  # noqa: BLE001
+            db.rollback()
+            print(f"[SCHEDULER] message retention sweep failed: {exc}", flush=True)
+        finally:
+            db.close()
+
+        await asyncio.sleep(MESSAGE_RETENTION_INTERVAL_SECONDS)
+
+
 # S8.C6 — _cart_cleanup_loop removed alongside the Cart table.
 
 
@@ -69,6 +89,7 @@ def start_all():
     Called from FastAPI's on_event('startup')."""
     asyncio.create_task(_subscription_lifecycle_loop())
     asyncio.create_task(_order_cleanup_loop())
+    asyncio.create_task(_message_retention_loop())
 
 
 def seed_static_phrases():
