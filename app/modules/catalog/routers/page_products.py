@@ -126,10 +126,12 @@ def update_availability(product_id: uuid.UUID,
     product.availability_state = data.availability_state
     db.commit()
     db.refresh(product)
-    notified = 0
+    notify = {"notified": 0, "skipped_outside_window": 0}
     if old_state != data.availability_state and data.availability_state in ("in_stock", "discontinued"):
-        notified = stock_service.resolve_and_notify(db, page, product, data.availability_state)
-    return ok({"product": _serialize(product), "notified_customers": notified},
+        notify = stock_service.resolve_and_notify(db, page, product, data.availability_state)
+    return ok({"product": _serialize(product),
+               "notified_customers": notify["notified"],
+               "skipped_customers": notify["skipped_outside_window"]},
               f"Availability set to '{data.availability_state}'.")
 
 
