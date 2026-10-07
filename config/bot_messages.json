@@ -160,5 +160,8 @@
     "weight_tier_line_capped": "• {max_kg} কেজি পর্যন্ত: ৳{charge}",
     "weight_tier_line_over": "• {max_kg} কেজির বেশি: ৳{charge}",
     "order_charge_breakdown": "এলাকা চার্জ: ৳{area} | ওজন চার্জ ({kg} কেজি): ৳{weight} | মোট ডেলিভারি: ৳{total}"
+  },
+  "privacy": {
+    "erased": "✅ আপনার সব তথ্য মুছে ফেলা হয়েছে — অর্ডার, ঠিকানা, ফোন নম্বর আর এই পেজের সাথে আপনার কথোপকথনের রেকর্ড।\n\nAll your data on this page has been deleted: orders, address, phone number and the conversation record. If you message again, a new conversation starts."
   }
 }

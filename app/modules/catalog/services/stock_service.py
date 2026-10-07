@@ -91,3 +91,8 @@ def resolve_and_notify(
     stock_request_repo.mark_resolved(db, row)
     stock_request_repo.prune_resolved(db, page.id)
     return notified
+
+
+def remove_waiting_customer(db: Session, page_id, psid: str) -> int:
+    """Take a customer off every back-in-stock waiting list. Caller commits."""
+    return stock_request_repo.remove_psid(db, page_id, psid)
