@@ -133,13 +133,19 @@ def verify_refresh_token(token: str) -> dict:
     return payload
 
 
-def _payload_from_credentials(credentials: HTTPAuthorizationCredentials, expected_type: str) -> dict:
-    if credentials is None:
+def _access_payload(token: str | None, expected_type: str) -> dict:
+    """Decode an ACCESS token of the expected type or raise 401. Refresh
+    tokens carry the same identity claims, so token_use must be checked here
+    or a 7-day refresh token would work as a bearer token everywhere."""
+    if not token:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
 
-    payload = verify_token(credentials.credentials)
+    payload = verify_token(token)
     if not payload:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
+
+    if payload.get("token_use") != "access":
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not an access token")
 
     if payload.get("type") != expected_type:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authorized")
@@ -147,26 +153,24 @@ def _payload_from_credentials(credentials: HTTPAuthorizationCredentials, expecte
     return payload
 
 
-def get_current_admin(
-    credentials: HTTPAuthorizationCredentials = Depends(admin_scheme),
-    db: Session = Depends(get_db),
-) -> models.Admin:
+def _payload_from_credentials(credentials: HTTPAuthorizationCredentials, expected_type: str) -> dict:
+    if credentials is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
+    return _access_payload(credentials.credentials, expected_type)
+
+
+def _admin_from_payload(db: Session, payload: dict) -> models.Admin:
     # Lazy import to avoid a boot-time cycle between core.auth and the modules
     # that themselves import core.auth for their route dependencies.
     from app.modules.admin.services import admin_service
-    payload = _payload_from_credentials(credentials, "admin")
     admin = admin_service.get_admin_by_email(db, payload.get("email"))
     if not admin:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Admin not found")
     return admin
 
 
-def get_current_page(
-    token: HTTPAuthorizationCredentials = Depends(page_scheme),
-    db: Session = Depends(get_db),
-) -> models.Page:
+def _page_from_payload(db: Session, payload: dict) -> models.Page:
     from app.modules.pages.services import page_service
-    payload = _payload_from_credentials(token, "page")
     raw_page_id = payload.get("page_id")
     if not raw_page_id:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
@@ -184,3 +188,29 @@ def get_current_page(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
                             detail="Session invalidated. Please log in again.")
     return page
+
+
+def admin_from_query_token(db: Session, token: str | None) -> models.Admin:
+    """Same checks as get_current_admin, for routes that take the token as a
+    query parameter (EventSource cannot send headers)."""
+    return _admin_from_payload(db, _access_payload(token, "admin"))
+
+
+def page_from_query_token(db: Session, token: str | None) -> models.Page:
+    """Same checks as get_current_page (incl. session_epoch), for routes that
+    take the token as a query parameter."""
+    return _page_from_payload(db, _access_payload(token, "page"))
+
+
+def get_current_admin(
+    credentials: HTTPAuthorizationCredentials = Depends(admin_scheme),
+    db: Session = Depends(get_db),
+) -> models.Admin:
+    return _admin_from_payload(db, _payload_from_credentials(credentials, "admin"))
+
+
+def get_current_page(
+    token: HTTPAuthorizationCredentials = Depends(page_scheme),
+    db: Session = Depends(get_db),
+) -> models.Page:
+    return _page_from_payload(db, _payload_from_credentials(token, "page"))
