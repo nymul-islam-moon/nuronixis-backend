@@ -14,9 +14,10 @@ from sqlalchemy.orm import Session
 from app import models
 from app.core.database import get_db, SessionLocal
 from app.core.api_response import ok
+from app.core.auth import get_current_admin
 from app.core.logger import webhook_logger, error_logger
 from app.integrations.meta_graph import valid_webhook_signature
-from app.integrations.redis_dedup import claim_mid, claim_frequency
+from app.integrations.redis_dedup import claim_mid, claim_frequency, release_mid
 from app.integrations.arq_queue import enqueue_weighted, queue_depth
 from app.core.settings import settings
 from app.modules.bot.services import recent_messages
@@ -100,71 +101,101 @@ async def webhook_receive(
         # S9.M2 — enqueue message processing to the ARQ worker instead of
         # running it in-process via BackgroundTasks. Keeps `POST /webhook`
         # under Meta's ~5s ack budget even when the intent cascade is slow.
+        #
+        # Each event is handled in its own try: a failure on one message must
+        # not skip the rest of Meta's batch. If any message could not be
+        # queued we release its dedup claim and answer 500, so Meta redelivers
+        # the batch; messages that were queued are dropped as duplicates on
+        # that redelivery.
         dropped_duplicates = 0
         enqueued = 0
+        enqueue_failures = 0
         try:
             data = json.loads(raw or b"{}")
-            if data.get("object") == "page":
-                # Worker-allocation redesign — weighted-fair enqueue,
-                # messages only. Checked once per webhook POST (Meta
-                # batches events; contention doesn't meaningfully change
-                # within one request) rather than per message. A page's
-                # plan weight is only looked up (one indexed DB query) when
-                # the room is actually contended — the common case (room
-                # not contended) costs one cheap Redis ZCARD and nothing
-                # else, so this never threatens the 5s ack budget.
-                room_contended = False
-                if settings.server_configured:
+        except ValueError:
+            data = {}
+        if data.get("object") == "page":
+            # Worker-allocation redesign — weighted-fair enqueue,
+            # messages only. Checked once per webhook POST (Meta
+            # batches events; contention doesn't meaningfully change
+            # within one request) rather than per message. A page's
+            # plan weight is only looked up (one indexed DB query) when
+            # the room is actually contended — the common case (room
+            # not contended) costs one cheap Redis ZCARD and nothing
+            # else, so this never threatens the 5s ack budget.
+            room_contended = False
+            if settings.server_configured:
+                try:
                     room_contended = await queue_depth() >= settings.total_workers
+                except Exception as e:
+                    error_logger.error(f"Queue depth check failed: {str(e)}")
 
-                for entry in data.get("entry", []):
-                    page_id = str(entry.get("id"))
-                    for event in entry.get("messaging", []):
-                        sender = (event.get("sender") or {}).get("id")
-                        message = event.get("message") or {}
-                        text = message.get("text")
+            for entry in data.get("entry", []):
+                page_id = str(entry.get("id"))
+                for event in entry.get("messaging", []):
+                    sender = (event.get("sender") or {}).get("id")
+                    message = event.get("message") or {}
+                    text = message.get("text")
 
-                        if sender and text is not None and not message.get("is_echo"):
-                            # S9.M1 — Meta retries redelivery when we're slow to
-                            # 200. Redis SET NX EX gives us exactly-once ingest
-                            # per mid inside a 24 h window.
-                            mid = message.get("mid")
-                            if not await claim_mid(mid):
-                                dropped_duplicates += 1
-                                continue
-                            # Phase 2 (subscription cost fix) — per-sender
-                            # flood cap. Checked here, before enqueue, so a
-                            # burst of distinct messages never becomes a
-                            # burst of ARQ jobs / LLM calls.
-                            if not await claim_frequency(sender, page_id):
-                                dropped_duplicates += 1
-                                continue
-                            recent_messages.add({
-                                "page_id": page_id,
-                                "from_psid": sender,
-                                "text": text,
-                                "mid": mid,
-                                "received_at": datetime.utcnow().isoformat() + "Z",
-                            })
-                            weight = 1
-                            if room_contended:
-                                from app.core.database import SessionLocal
-                                from app.modules.billing.services import server_capacity_service
-                                _db = SessionLocal()
-                                try:
-                                    weight = server_capacity_service.worker_weight_for_meta_page(_db, page_id)
-                                finally:
-                                    _db.close()
-                            await enqueue_weighted(
-                                "process_webhook_event_task", event, page_id,
-                                worker_weight=weight,
-                            )
-                            enqueued += 1
-                            webhook_logger.debug(
-                                f"Enqueued message processing: page={page_id} sender={sender}"
-                            )
-        except Exception as e:
-            error_logger.error(f"Error enqueueing message processing: {str(e)}", exc_info=True)
+                    if not (sender and text is not None and not message.get("is_echo")):
+                        continue
+
+                    mid = message.get("mid")
+                    claimed = False
+                    try:
+                        # S9.M1 — Meta retries redelivery when we're slow to
+                        # 200. Redis SET NX EX gives us exactly-once ingest
+                        # per mid inside a 24 h window.
+                        if not await claim_mid(mid):
+                            dropped_duplicates += 1
+                            continue
+                        claimed = True
+                        # Phase 2 (subscription cost fix) — per-sender
+                        # flood cap. Checked here, before enqueue, so a
+                        # burst of distinct messages never becomes a
+                        # burst of ARQ jobs / LLM calls.
+                        if not await claim_frequency(sender, page_id):
+                            dropped_duplicates += 1
+                            continue
+                        recent_messages.add({
+                            "page_id": page_id,
+                            "from_psid": sender,
+                            "text": text,
+                            "mid": mid,
+                            "received_at": datetime.utcnow().isoformat() + "Z",
+                        })
+                        weight = 1
+                        if room_contended:
+                            from app.core.database import SessionLocal
+                            from app.modules.billing.services import server_capacity_service
+                            _db = SessionLocal()
+                            try:
+                                weight = server_capacity_service.worker_weight_for_meta_page(_db, page_id)
+                            finally:
+                                _db.close()
+                        await enqueue_weighted(
+                            "process_webhook_event_task", event, page_id,
+                            worker_weight=weight,
+                        )
+                        enqueued += 1
+                        webhook_logger.debug(
+                            f"Enqueued message processing: page={page_id} sender={sender}"
+                        )
+                    except Exception as e:
+                        enqueue_failures += 1
+                        error_logger.error(
+                            f"Error enqueueing message processing: page={page_id} mid={mid}: {str(e)}",
+                            exc_info=True,
+                        )
+                        if claimed:
+                            await release_mid(mid)
+
+        if enqueue_failures:
+            # Non-2xx makes Meta redeliver the whole POST later.
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=f"{enqueue_failures} message(s) could not be queued",
+            )
 
         return {
             "status": "ok",
@@ -173,6 +204,8 @@ async def webhook_receive(
             "dropped_duplicates": dropped_duplicates,
         }
 
+    except HTTPException:
+        raise
     except SignatureValidationError as e:
         # S4.M3 — unsigned / bad-signature POST → 401. Distinct from other
         # webhook errors so security probes get a clear signal.
@@ -242,8 +275,15 @@ def webhook_test_message(
 # ── Recent-messages inspector ──────────────────────────────────────────────
 
 @router.get("/webhook/messages")
-def get_recent_messages(limit: int = Query(200)):
-    """View recent messages received via webhook."""
+def get_recent_messages(
+    limit: int = Query(200),
+    admin: models.Admin = Depends(get_current_admin),
+):
+    """View recent messages received via webhook. Admin-only, and only when
+    DEV_MODE is set — it exposes raw customer text (names, phones, payment
+    ids) and is a debugging aid, not a production view."""
+    if not os.getenv("DEV_MODE"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Dev endpoint not enabled")
     webhook_logger.debug(f"Fetching recent messages (limit={limit})")
     return ok(
         {
@@ -262,6 +302,7 @@ def get_webhook_events(
     status_filter: Optional[str] = Query(None),
     limit: int = Query(50),
     offset: int = Query(0),
+    admin: models.Admin = Depends(get_current_admin),
     db: Session = Depends(get_db),
 ):
     """Admin endpoint to view webhook event history."""
