@@ -20,7 +20,7 @@ docker compose up -d
 
 This starts:
 - **Backend API** on `http://localhost:8000`
-- **PostgreSQL Database** on `localhost:5432`
+- **PostgreSQL Database** on `127.0.0.1:55432` (host-only)
 - **pgAdmin** (optional) on `http://localhost:5050`
 
 ### 2. Verify Backend is Running
@@ -166,7 +166,8 @@ Required variables:
 OPEN_AI_API_KEY=sk-...your-key...
 
 # Database
-DATABASE_URL=postgresql://postgres:postgres123@nuronixis-postgres:5432/nuronixisdb
+DATABASE_URL=postgresql://postgres:<db-password>@nuronixis-postgres:5432/nuronixisdb
+POSTGRES_PASSWORD=<db-password>   # same value as in DATABASE_URL; read by docker-compose
 
 # JWT
 SECRET_KEY=your-very-secret-random-key-minimum-32-characters...
@@ -174,9 +175,9 @@ ALGORITHM=HS256
 ACCESS_TOKEN_EXPIRE_MINUTES=1440
 
 # Admin Account (seeded on startup)
-ADMIN_EMAIL=nymulislam.dev@gmail.com
-ADMIN_PASSWORD=Moon@12345
-ADMIN_NAME="Nymul Islam Moon"
+ADMIN_EMAIL=admin@example.com
+ADMIN_PASSWORD=<strong-admin-password>
+ADMIN_NAME="Admin Name"
 
 # Meta Webhook
 META_APP_ID=...
@@ -185,6 +186,13 @@ META_PAGE_ACCESS_TOKEN=...
 ```
 
 ⚠️ **WARNING:** Never edit `.env` via git. It contains secrets. Changes must be made locally only.
+
+Optional variables:
+
+```
+# Days to keep customer message text (webhook_events + conversation context). Default 7.
+MESSAGE_RETENTION_DAYS=7
+```
 
 ## Product Upload Workflow
 
@@ -300,7 +308,7 @@ docker compose restart nuronixis-backend
 docker compose logs nuronixis-postgres | tail -20
 
 # Verify DATABASE_URL in .env is correct
-# Default: postgresql://postgres:postgres123@nuronixis-postgres:5432/nuronixisdb
+# Format: postgresql://postgres:<db-password>@nuronixis-postgres:5432/nuronixisdb
 ```
 
 ### OpenAI API key error?

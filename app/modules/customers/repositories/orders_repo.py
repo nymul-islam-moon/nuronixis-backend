@@ -158,3 +158,18 @@ def get_section_by_status_for_group(
         )
         .first()
     )
+
+
+def list_expired_groups(db: Session, limit: int = 500) -> list[models.OrderGroup]:
+    """OrderGroups whose 24h cleanup_at has passed, oldest first."""
+    from sqlalchemy import func
+    return (
+        db.query(models.OrderGroup)
+        .filter(
+            models.OrderGroup.cleanup_at.isnot(None),
+            models.OrderGroup.cleanup_at <= func.now(),
+        )
+        .order_by(models.OrderGroup.cleanup_at.asc())
+        .limit(limit)
+        .all()
+    )

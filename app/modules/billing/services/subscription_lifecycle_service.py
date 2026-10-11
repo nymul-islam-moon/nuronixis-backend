@@ -17,6 +17,7 @@ Returns a summary dict, printed to stdout by the scheduler that calls this.
 """
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timedelta
 
 from sqlalchemy.orm import Session
@@ -27,6 +28,9 @@ from app.modules.billing.repositories import (
     hard_delete_repo,
     page_account_repo,
 )
+
+
+logger = logging.getLogger(__name__)
 
 
 def _bump(counts: dict[str, int], key: str) -> None:
@@ -76,7 +80,14 @@ def sweep_lifecycle(db: Session) -> dict:
         # GRACE → hard delete
         if state == SubscriptionState.GRACE and acc.grace_started_at and (now - acc.grace_started_at) >= grace_window:
             page_id = acc.page_id
+            grace_started = acc.grace_started_at
             wipe = hard_delete_repo.wipe_for_page(db, page_id)
+            # N9 — audit trail for an irreversible delete.
+            logger.warning(
+                "[AUDIT] hard-deleted page data page_id=%s grace_started_at=%s "
+                "grace_window_days=%s counts=%s",
+                page_id, grace_started.isoformat(), grace_window.days, wipe,
+            )
             _bump(transitions, "grace->deleted")
             deleted_pages.append(str(page_id))
             for k, v in wipe.items():
@@ -91,3 +102,25 @@ def sweep_lifecycle(db: Session) -> dict:
         "wipe_counts": total_wipe_counts,
         "grace_window_days": grace_window.days,
     }
+
+
+def list_pending_wipe(db: Session) -> list[dict]:
+    """N9 — pages in GRACE with the date their data will be deleted, soonest
+    first, so the admin can warn the owner before the sweep runs."""
+    now = datetime.utcnow()
+    grace_window = timedelta(days=global_config.grace_period_days(db))
+    rows = []
+    for acc in page_account_repo.list_all(db):
+        if acc.subscription_state != SubscriptionState.GRACE or not acc.grace_started_at:
+            continue
+        wipe_at = acc.grace_started_at + grace_window
+        rows.append({
+            "page_id": str(acc.page_id),
+            "grace_started_at": acc.grace_started_at.isoformat(),
+            "wipe_at": wipe_at.isoformat(),
+            "days_left": max(0, (wipe_at - now).days),
+            "overdue": wipe_at <= now,
+        })
+    rows.sort(key=lambda r: r["wipe_at"])
+    return rows
+
