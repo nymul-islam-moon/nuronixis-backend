@@ -23,6 +23,7 @@ from app.core.settings import settings
 from app.modules.bot.services import recent_messages
 from app.modules.bot.services.messenger import process_messaging_event
 from app.modules.bot.services.webhook_service import (
+    close_webhook_events,
     process_webhook_payload,
     WebhookProcessingError,
     SignatureValidationError,
@@ -110,6 +111,8 @@ async def webhook_receive(
         dropped_duplicates = 0
         enqueued = 0
         enqueue_failures = 0
+        event_ids = results.get("event_ids", {})
+        closes: list[tuple[str, str, Optional[str]]] = []
         try:
             data = json.loads(raw or b"{}")
         except ValueError:
@@ -152,6 +155,8 @@ async def webhook_receive(
                         # per mid inside a 24 h window.
                         if not await claim_mid(mid):
                             dropped_duplicates += 1
+                            if mid in event_ids:
+                                closes.append((event_ids[mid], "processed", "duplicate delivery — already handled"))
                             continue
                         claimed = True
                         # Phase 2 (subscription cost fix) — per-sender
@@ -160,6 +165,8 @@ async def webhook_receive(
                         # burst of ARQ jobs / LLM calls.
                         if not await claim_frequency(sender, page_id):
                             dropped_duplicates += 1
+                            if mid in event_ids:
+                                closes.append((event_ids[mid], "failed", "dropped: sender over per-minute message cap"))
                             continue
                         recent_messages.add({
                             "page_id": page_id,
@@ -179,6 +186,7 @@ async def webhook_receive(
                                 _db.close()
                         await enqueue_weighted(
                             "process_webhook_event_task", event, page_id,
+                            event_ids.get(mid),
                             worker_weight=weight,
                         )
                         enqueued += 1
@@ -193,6 +201,14 @@ async def webhook_receive(
                         )
                         if claimed:
                             await release_mid(mid)
+                        if mid in event_ids:
+                            closes.append((event_ids[mid], "failed", f"could not queue: {str(e)[:200]}"))
+
+        if closes:
+            try:
+                await asyncio.to_thread(close_webhook_events, closes)
+            except Exception as e:
+                error_logger.error(f"Failed to close webhook audit rows: {str(e)}")
 
         if enqueue_failures:
             # Non-2xx makes Meta redeliver the whole POST later.

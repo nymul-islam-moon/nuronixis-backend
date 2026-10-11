@@ -16,7 +16,8 @@ from app.modules.bot.services.messenger import process_messaging_event
 logger = logging.getLogger(__name__)
 
 
-async def process_webhook_event_task(ctx: dict, event: dict, page_id: str) -> dict:
+async def process_webhook_event_task(ctx: dict, event: dict, page_id: str,
+                                     event_row_id: str | None = None) -> dict:
     """Thin wrapper — messenger opens its own SessionLocal, so the task
     body is just the call plus a log line for the worker journal.
 
@@ -34,6 +35,11 @@ async def process_webhook_event_task(ctx: dict, event: dict, page_id: str) -> di
         await mark_page_busy(redis, internal_page_id)
     try:
         await process_messaging_event(event, page_id)
+    except Exception as exc:
+        await _close_audit_row(event_row_id, "failed", str(exc)[:500])
+        raise
+    else:
+        await _close_audit_row(event_row_id, "processed", None)
     finally:
         if redis is not None and internal_page_id:
             await mark_page_idle(redis, internal_page_id)
@@ -55,3 +61,16 @@ async def _resolve_internal_page_id(meta_page_id: str) -> str | None:
         return str(page.id) if page else None
     finally:
         db.close()
+
+
+async def _close_audit_row(event_row_id: str | None, status: str, error: str | None) -> None:
+    """S7 — mark the webhook_events row created at ingest as finished.
+    Jobs queued before this change carry no row id; nothing to do then."""
+    if not event_row_id:
+        return
+    import asyncio
+    from app.modules.bot.services.webhook_service import close_webhook_events
+    try:
+        await asyncio.to_thread(close_webhook_events, [(event_row_id, status, error)])
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[S7] could not close webhook event %s: %s", event_row_id, exc)
