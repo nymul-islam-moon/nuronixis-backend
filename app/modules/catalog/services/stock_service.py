@@ -15,7 +15,7 @@ import uuid
 from sqlalchemy.orm import Session
 
 from app import models
-from app.integrations.meta_graph import send_text_from_page
+from app.integrations.meta_graph import MetaTokenError, describe_token_error, send_text_from_page
 from app.modules.bot.messages import msg
 from app.modules.catalog.repositories import stock_request_repo
 
@@ -96,6 +96,10 @@ def resolve_and_notify(
                 page.meta_page_id, page.meta_page_access_token, psid, body,
             )
             notified += 1
+        except MetaTokenError as exc:
+            from app.modules.pages.services import page_service
+            page_service.mark_meta_disconnected(page.meta_page_id, describe_token_error(exc.code, exc.subcode))
+            return notified  # token is dead; keep the waiting list for after reconnect
         except Exception as exc:  # noqa: BLE001
             print(f"[stock_service] notify failed psid={psid}: {exc}", flush=True)
 

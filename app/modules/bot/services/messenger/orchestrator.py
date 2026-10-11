@@ -145,6 +145,8 @@ async def process_messaging_event(event: dict, page_id: str):
         if not gate_ok:
             print(f"[GATE BLOCKED] page={page_id} psid={mask_psid(sender_psid)} reason={gate_reason}", flush=True)
             llm_cost_tracker.set_path(f"gated:{gate_reason}")
+            if gate_reason == "meta_disconnected":
+                return  # no usable token — stay silent
             reply_text = _gated_reply_for(db, page, gate_reason)
             await send_text_message(sender_psid, reply_text, page_id, access_token)
             return

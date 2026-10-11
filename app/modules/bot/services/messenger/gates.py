@@ -53,6 +53,10 @@ def _llm_gate_check(db, page: models.Page) -> tuple[bool, str]:
     time expiry is detected — no scheduler dependence. Grace-window hard-
     delete is also inline: the first request to arrive after the window ends
     triggers the wipe."""
+    if not page.is_meta_connected:
+        # Token revoked/expired or the Page was disconnected — replying would
+        # fail anyway; the owner sees the reason and a Reconnect button.
+        return False, "meta_disconnected"
     if not llm_activation_service.is_llm_active(db, page.id):
         return False, "llm_disabled"
 
