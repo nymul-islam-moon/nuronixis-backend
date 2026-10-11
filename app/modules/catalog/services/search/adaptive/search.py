@@ -150,6 +150,7 @@ def multi_vector_search(
         FROM products p
         WHERE p.page_id = :page_id
           AND p.review_status = 'live'
+          AND COALESCE(p.availability_state, 'in_stock') <> 'discontinued'
           AND p.vec_semantic IS NOT NULL
           {"AND lower(p.category) = lower(:category)" if category else ""}{price_clause}
         ORDER BY p.vec_semantic <=> '{qvec_literal}'::vector
