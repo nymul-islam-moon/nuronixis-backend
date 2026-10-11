@@ -181,13 +181,18 @@ def get_subscribed_apps(page_id: str, access_token: str) -> dict:
 
 
 def subscribe_page_to_webhook(page_id: str, access_token: str):
-    """Best-effort: subscribe the page to the app's 'messages' webhook field.
+    """Best-effort: subscribe the page to the webhook fields the orchestrator
+    actually handles (messages, postbacks, delivery/read receipts, referrals).
 
     Returns (success: bool, message: str).
     """
     try:
         url = f"https://graph.facebook.com/v25.0/{page_id}/subscribed_apps"
-        params = {"subscribed_fields": "messages", "access_token": access_token}
+        subscribed_fields = (
+            "messages,messaging_postbacks,message_deliveries,"
+            "message_reads,messaging_referrals"
+        )
+        params = {"subscribed_fields": subscribed_fields, "access_token": access_token}
         with httpx.Client(timeout=15) as client:
             resp = client.post(url, params=params)
         if resp.status_code == 200 and resp.json().get("success"):
