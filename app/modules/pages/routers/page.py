@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from app import models, schemas
 from app.core import auth, cache, rate_limiting
 from app.modules.catalog.services.search import cascade as search
+from app.modules.catalog.services.search import search_cache
 from app.modules.customers.services import inventory, orders
 from app.core.database import get_db
 from app.modules.bot.services.messenger import send_text_message
@@ -606,6 +607,9 @@ def update_product_price_stock(
             db.commit()
 
             if rows_updated == 1:
+                # Search results carry price + stock — drop this page's cache
+                # so the bot doesn't quote the old values for 10 minutes.
+                search_cache.invalidate_page(str(page.id))
                 from app.modules.catalog.repositories import product_repo
                 updated_product = page_operator_repo.get_product_by_id(db, product_id)
                 promoted = 0
@@ -657,6 +661,7 @@ def delete_product(
     category = product.category
     db.delete(product)
     db.commit()
+    search_cache.invalidate_page(str(page.id))
     # The slot stays consumed. An upload spends a slot permanently; only a
     # product that FAILED on our side gets one back (system fault, not the
     # merchant's). Deleting to free a slot is exactly the loophole the cap
@@ -675,6 +680,7 @@ def delete_all_products(
 
     deleted = page_operator_repo.delete_all_products_for_page(db, page.id)
     db.commit()
+    search_cache.invalidate_page(str(page.id))
     # Slots stay consumed — see delete_product above.
     return ok({"deleted_count": deleted}, f"Deleted {deleted} product(s).")
 

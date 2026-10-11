@@ -59,23 +59,22 @@ def get_by_id_for_page(db: Session, product_id: uuid.UUID, page_id: uuid.UUID) -
 
 
 def get_by_name_for_page(
-    db: Session, page_id: uuid.UUID, product_name: str
+    db: Session, page_id: uuid.UUID, product_name: str, *, live_only: bool = True
 ) -> models.Product | None:
-    """S7.M2 — case-insensitive lookup of a live product by name on a page.
-    Used by the page-owner upload flow to detect duplicates before
-    creating a redundant draft."""
+    """S7.M2 — case-insensitive lookup of a product by name on a page.
+    Live products only by default — this feeds the customer-facing cart and
+    direct-name replies, which must never surface drafts or rejected rows."""
     from sqlalchemy import func
     needle = (product_name or "").strip()
     if not needle:
         return None
-    return (
-        db.query(models.Product)
-        .filter(
-            models.Product.page_id == page_id,
-            func.lower(models.Product.product_name) == needle.lower(),
-        )
-        .first()
+    q = db.query(models.Product).filter(
+        models.Product.page_id == page_id,
+        func.lower(models.Product.product_name) == needle.lower(),
     )
+    if live_only:
+        q = q.filter(models.Product.review_status == ReviewStatus.LIVE)
+    return q.first()
 
 
 # Query parameters that identify the post itself (permalink.php,

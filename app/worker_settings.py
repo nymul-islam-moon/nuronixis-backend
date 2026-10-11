@@ -12,13 +12,13 @@ from __future__ import annotations
 import logging
 
 from app.core.settings import settings
-from app.integrations.arq_queue import get_redis_settings
+from app.integrations.arq_queue import func, get_redis_settings
 from app.modules.catalog.services.enrichment_worker import (
     enrich_upload_task,
     enrich_bulk_task,
 )
 from app.modules.catalog.services.csv_import_worker import import_csv_rows_task
-from app.modules.bot.services.webhook_worker import process_webhook_event_task
+from app.modules.bot.services.webhook_worker import CONVERSATION_MAX_TRIES, process_webhook_event_task
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +62,8 @@ class WorkerSettings:
         enrich_upload_task,
         enrich_bulk_task,
         import_csv_rows_task,
-        process_webhook_event_task,
+        # S3 — own retry budget: waiting for the per-customer lock uses Retry.
+        func(process_webhook_event_task, max_tries=CONVERSATION_MAX_TRIES + 1),
     ]
 
     redis_settings = get_redis_settings()

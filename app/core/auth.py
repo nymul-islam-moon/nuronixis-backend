@@ -17,10 +17,10 @@ ALGORITHM = os.getenv("ALGORITHM", "HS256")
 ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", 1440))
 REFRESH_TOKEN_EXPIRE_DAYS = int(os.getenv("REFRESH_TOKEN_EXPIRE_DAYS", 7))
 
-# In-memory blacklist of revoked refresh-token jtis. Single-worker only —
-# fine for dev; wire to Redis when scaling past one uvicorn worker. Values
-# are the jti's original expiry timestamp; we drop entries past that so the
-# dict can't grow unbounded.
+# Revoked refresh-token jtis live in Redis (app.integrations.token_revocation)
+# so every API process and restart sees the same set. This dict is only the
+# fallback while Redis is unreachable. Values are the jti's original expiry
+# timestamp; entries past that are dropped so the dict can't grow unbounded.
 _REVOKED_REFRESH_JTIS: dict[str, datetime] = {}
 
 
@@ -32,14 +32,32 @@ def _sweep_revoked_jtis() -> None:
         _REVOKED_REFRESH_JTIS.pop(jti, None)
 
 
-def revoke_refresh_jti(jti: str, expires_at: datetime) -> None:
-    _sweep_revoked_jtis()
-    _REVOKED_REFRESH_JTIS[jti] = expires_at
+def revoke_refresh_jti(jti: str, expires_at: datetime) -> bool:
+    """Revoke a refresh token id. Returns False if it was already revoked,
+    so a caller rotating tokens can refuse the second of two racing
+    requests instead of minting two token families."""
+    from app.integrations import token_revocation
+    try:
+        return token_revocation.claim(jti, expires_at)
+    except Exception as exc:  # noqa: BLE001 — Redis down: fall back to process memory
+        logger.warning(f"Refresh revocation store unavailable, using memory: {exc}")
+        _sweep_revoked_jtis()
+        if jti in _REVOKED_REFRESH_JTIS:
+            return False
+        _REVOKED_REFRESH_JTIS[jti] = expires_at
+        return True
 
 
 def is_refresh_jti_revoked(jti: str) -> bool:
+    from app.integrations import token_revocation
     _sweep_revoked_jtis()
-    return jti in _REVOKED_REFRESH_JTIS
+    if jti in _REVOKED_REFRESH_JTIS:
+        return True
+    try:
+        return token_revocation.is_revoked(jti)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(f"Refresh revocation store unavailable: {exc}")
+        return False
 
 # Two SEPARATE bearer schemes so the Swagger docs (/docs) show two independent
 # "Authorize" slots — one for the admin token, one for the page token.
@@ -115,13 +133,19 @@ def verify_refresh_token(token: str) -> dict:
     return payload
 
 
-def _payload_from_credentials(credentials: HTTPAuthorizationCredentials, expected_type: str) -> dict:
-    if credentials is None:
+def _access_payload(token: str | None, expected_type: str) -> dict:
+    """Decode an ACCESS token of the expected type or raise 401. Refresh
+    tokens carry the same identity claims, so token_use must be checked here
+    or a 7-day refresh token would work as a bearer token everywhere."""
+    if not token:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
 
-    payload = verify_token(credentials.credentials)
+    payload = verify_token(token)
     if not payload:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
+
+    if payload.get("token_use") != "access":
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not an access token")
 
     if payload.get("type") != expected_type:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authorized")
@@ -129,26 +153,24 @@ def _payload_from_credentials(credentials: HTTPAuthorizationCredentials, expecte
     return payload
 
 
-def get_current_admin(
-    credentials: HTTPAuthorizationCredentials = Depends(admin_scheme),
-    db: Session = Depends(get_db),
-) -> models.Admin:
+def _payload_from_credentials(credentials: HTTPAuthorizationCredentials, expected_type: str) -> dict:
+    if credentials is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
+    return _access_payload(credentials.credentials, expected_type)
+
+
+def _admin_from_payload(db: Session, payload: dict) -> models.Admin:
     # Lazy import to avoid a boot-time cycle between core.auth and the modules
     # that themselves import core.auth for their route dependencies.
     from app.modules.admin.services import admin_service
-    payload = _payload_from_credentials(credentials, "admin")
     admin = admin_service.get_admin_by_email(db, payload.get("email"))
     if not admin:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Admin not found")
     return admin
 
 
-def get_current_page(
-    token: HTTPAuthorizationCredentials = Depends(page_scheme),
-    db: Session = Depends(get_db),
-) -> models.Page:
+def _page_from_payload(db: Session, payload: dict) -> models.Page:
     from app.modules.pages.services import page_service
-    payload = _payload_from_credentials(token, "page")
     raw_page_id = payload.get("page_id")
     if not raw_page_id:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
@@ -166,3 +188,29 @@ def get_current_page(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
                             detail="Session invalidated. Please log in again.")
     return page
+
+
+def admin_from_query_token(db: Session, token: str | None) -> models.Admin:
+    """Same checks as get_current_admin, for routes that take the token as a
+    query parameter (EventSource cannot send headers)."""
+    return _admin_from_payload(db, _access_payload(token, "admin"))
+
+
+def page_from_query_token(db: Session, token: str | None) -> models.Page:
+    """Same checks as get_current_page (incl. session_epoch), for routes that
+    take the token as a query parameter."""
+    return _page_from_payload(db, _access_payload(token, "page"))
+
+
+def get_current_admin(
+    credentials: HTTPAuthorizationCredentials = Depends(admin_scheme),
+    db: Session = Depends(get_db),
+) -> models.Admin:
+    return _admin_from_payload(db, _payload_from_credentials(credentials, "admin"))
+
+
+def get_current_page(
+    token: HTTPAuthorizationCredentials = Depends(page_scheme),
+    db: Session = Depends(get_db),
+) -> models.Page:
+    return _page_from_payload(db, _payload_from_credentials(token, "page"))
