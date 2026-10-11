@@ -29,6 +29,9 @@ def _base_query(db, page_id, category: str | None):
         .filter(
             models.Product.page_id == page_id,
             models.Product.review_status == ReviewStatus.LIVE,
+            # Discontinued products stay in the catalog for history but are
+            # never offered to customers.
+            func.coalesce(models.Product.availability_state, "in_stock") != "discontinued",
         )
     )
     if category:
