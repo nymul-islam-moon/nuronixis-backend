@@ -3,6 +3,7 @@ import httpx
 from app.core.database import SessionLocal
 from app.modules.pages.services import page_service
 from app.modules.bot.services import conversation_logger
+from app.shared.log_redact import mask_psid
 
 
 _MSG_CHAR_LIMIT = 1900  # Facebook Messenger hard limit is 2000; stay under it
@@ -51,18 +52,18 @@ async def send_text_message(recipient_psid: str, message_text: str, page_id: str
             async with httpx.AsyncClient(timeout=15) as client:
                 resp = await client.post(url, params={"access_token": access_token}, json=payload)
         except Exception as e:
-            print(f"[SEND ERROR] to={recipient_psid} exception={e}", flush=True)
+            print(f"[SEND ERROR] to={mask_psid(recipient_psid)} exception={e}", flush=True)
             return {"error": str(e)}
 
         if resp.status_code == 200:
             last_result = resp.json()
-            print(f"[SEND OK] to={recipient_psid} message_id={last_result.get('message_id')}", flush=True)
+            print(f"[SEND OK] to={mask_psid(recipient_psid)} message_id={last_result.get('message_id')}", flush=True)
             _log_outbound_if_enabled(page_id, recipient_psid, chunk)
             if not charged:
                 _decrement_message_count(page_id)
                 charged = True
         else:
-            print(f"[SEND ERROR] to={recipient_psid} status={resp.status_code} body={resp.text}", flush=True)
+            print(f"[SEND ERROR] to={mask_psid(recipient_psid)} status={resp.status_code} body={resp.text}", flush=True)
             return {"error": resp.text}
 
     return last_result
