@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from app import models, schemas
 from app.constants import SubscriptionState
 from app.core import auth
+from app.core.settings import settings
 from app.integrations.meta_graph import fetch_meta_page, subscribe_page_to_webhook, get_subscribed_apps, unsubscribe_page_from_webhook
 from app.modules.pages.repositories import page_repo, page_operator_repo, business_profile_repo
 
@@ -228,7 +229,11 @@ def connect_meta(db: Session, page_id: uuid.UUID, data: schemas.PageMetaConnect,
         "page_url": meta_page_url,
         "is_meta_connected": True,
         "meta_connection_verified_at": datetime.utcnow(),
+        "meta_connected_via": "manual",
+        "meta_disconnect_reason": None,
+        "meta_disconnected_at": None,
     })
+    invalidate_page_ref(meta_page_id)
 
     webhook_subscribed, webhook_note = subscribe_page_to_webhook(meta_page_id, data.meta_page_access_token)
 
@@ -245,15 +250,20 @@ def connect_meta(db: Session, page_id: uuid.UUID, data: schemas.PageMetaConnect,
 
 
 def disconnect_meta(db: Session, page_id: uuid.UUID, admin: models.Admin) -> dict:
+    """Admin route wrapper around disconnect_meta_for_page."""
+    page = page_repo.get_by_id(db, page_id)
+    if not page:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
+    return disconnect_meta_for_page(db, page)
+
+
+def disconnect_meta_for_page(db: Session, page: models.Page) -> dict:
     """Revoke the page's Meta connection: best-effort unsubscribe from the
     webhook at Meta, then forget every stored credential. meta_page_id is
     cleared too, so any message Meta still delivers is dropped as an
     unregistered page instead of being answered. Orders, products and the
-    page account are untouched; reconnecting uses connect_meta()."""
-    page = page_repo.get_by_id(db, page_id)
-    if not page:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
-    if not page.is_meta_connected and not page.meta_page_access_token:
+    page account are untouched. Used by the admin and by the page owner."""
+    if not page.is_meta_connected and not page.meta_page_access_token and not page.meta_page_id:
         return {"status": "success", "message": "Meta was not connected.", "page_id": page.id,
                 "is_meta_connected": False, "webhook_unsubscribed": False, "webhook_note": "not connected"}
 
@@ -261,15 +271,9 @@ def disconnect_meta(db: Session, page_id: uuid.UUID, admin: models.Admin) -> dic
     if page.meta_page_id and page.meta_page_access_token:
         unsubscribed, note = unsubscribe_page_from_webhook(page.meta_page_id, page.meta_page_access_token)
 
-    page_repo.update_meta(db, page, {
-        "meta_app_id": None,
-        "meta_app_secret": None,
-        "meta_page_id": None,
-        "meta_page_access_token": None,
-        "meta_webhook_verify_token": None,
-        "is_meta_connected": False,
-        "meta_connection_verified_at": None,
-    })
+    old_meta_page_id = page.meta_page_id
+    page_repo.update_meta(db, page, _CLEARED_META_FIELDS)
+    invalidate_page_ref(old_meta_page_id)
     return {
         "status": "success",
         "message": f"Meta disconnected for '{page.page_name or page.page_username}'.",
@@ -278,6 +282,90 @@ def disconnect_meta(db: Session, page_id: uuid.UUID, admin: models.Admin) -> dic
         "webhook_unsubscribed": unsubscribed,
         "webhook_note": note,
     }
+
+
+_CLEARED_META_FIELDS = {
+    "meta_app_id": None,
+    "meta_app_secret": None,
+    "meta_page_id": None,
+    "meta_page_access_token": None,
+    "meta_webhook_verify_token": None,
+    "is_meta_connected": False,
+    "meta_connection_verified_at": None,
+    "meta_connected_via": None,
+    "meta_connected_by_fb_user_id": None,
+    "meta_disconnect_reason": None,
+    "meta_disconnected_at": None,
+}
+
+
+def bind_meta_page_oauth(db: Session, page: models.Page, meta_page_id: str, name: str | None,
+                         link: str | None, page_token: str, fb_user_id: str) -> dict:
+    """Attach a Facebook Page chosen by its owner (Facebook Login for Business)
+    to their `pages` row. Returns {"status": "connected"|"error", "reason"?,
+    "warning"?, "page_name"}. App-level credentials come from settings, so the
+    per-page app id / secret / verify token stay NULL."""
+    meta_page_id = str(meta_page_id)
+    if page_repo.get_other_by_meta_page_id(db, meta_page_id, page.id):
+        return {"status": "error", "reason": "page_taken", "page_name": name}
+
+    previous = page.meta_page_id
+    if previous and previous != meta_page_id and page.meta_page_access_token:
+        unsubscribe_page_from_webhook(previous, page.meta_page_access_token)  # best effort
+
+    page_repo.update_meta(db, page, {
+        "meta_app_id": None,
+        "meta_app_secret": None,
+        "meta_webhook_verify_token": None,
+        "meta_page_id": meta_page_id,
+        "meta_page_access_token": page_token,
+        "page_name": name,
+        "page_url": link,
+        "is_meta_connected": True,
+        "meta_connection_verified_at": datetime.utcnow(),
+        "meta_connected_via": "oauth",
+        "meta_connected_by_fb_user_id": fb_user_id,
+        "meta_disconnect_reason": None,
+        "meta_disconnected_at": None,
+    })
+    invalidate_page_ref(previous)
+    invalidate_page_ref(meta_page_id)
+
+    subscribed, note = subscribe_page_to_webhook(meta_page_id, page_token)
+    result = {"status": "connected", "page_name": name}
+    if not subscribed:
+        print(f"[META OAUTH] page={page.id} webhook subscribe failed: {note}", flush=True)
+        result["warning"] = "subscribe_failed"
+    return result
+
+
+def mark_meta_disconnected(meta_page_id: str, reason: str, *, erase_token: bool = False,
+                           db: Session | None = None) -> int:
+    """Meta stopped accepting this Page's token (or the user removed the app).
+    The page stops answering and the owner sees `reason` with a Reconnect
+    button. meta_page_id is kept so the owner can reconnect the same Page.
+    Opens its own session when none is given. Returns rows changed."""
+    from app.core.database import SessionLocal
+    own = db is None
+    db = db or SessionLocal()
+    try:
+        page = page_repo.get_by_meta_page_id(db, str(meta_page_id))
+        if page is None:
+            return 0
+        changes = {
+            "is_meta_connected": False,
+            "meta_disconnect_reason": reason[:500],
+            "meta_disconnected_at": datetime.utcnow(),
+        }
+        if erase_token:
+            changes["meta_page_access_token"] = None
+        page_repo.update_meta(db, page, changes)
+        invalidate_page_ref(meta_page_id)
+        print(f"[META] page={page.id} marked disconnected: {reason}", flush=True)
+        return 1
+    finally:
+        if own:
+            db.close()
 
 
 def webhook_health(db: Session, page_id: uuid.UUID) -> dict:
@@ -299,7 +387,7 @@ def webhook_health(db: Session, page_id: uuid.UUID) -> dict:
             "message": "Meta is not connected yet.",
         }
     try:
-        info = meta_debug_token(page.meta_page_access_token, page.meta_app_id, page.meta_app_secret)
+        info = meta_debug_token(page.meta_page_access_token, settings.META_APP_ID, settings.META_APP_SECRET)
     except Exception as e:
         return {
             "page_id": str(page.id),

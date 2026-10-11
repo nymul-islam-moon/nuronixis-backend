@@ -16,6 +16,56 @@ def _graph_url(path: str) -> str:
     return f"https://graph.facebook.com/{settings.META_GRAPH_API_VERSION}/{path.lstrip('/')}"
 
 
+class MetaGraphError(Exception):
+    """A Graph API call failed. `str(exc)` never contains tokens or secrets."""
+
+    def __init__(self, message: str, code: int | None = None, subcode: int | None = None):
+        super().__init__(message)
+        self.code = code
+        self.subcode = subcode
+
+
+class MetaTokenError(HTTPException):
+    """The page token can no longer be used (expired/revoked or the app lost
+    permission). Still an HTTPException, so existing callers behave as before;
+    callers that care mark the page disconnected."""
+
+    def __init__(self, detail: str, code: int | None, subcode: int | None):
+        super().__init__(status_code=status.HTTP_400_BAD_REQUEST, detail=detail)
+        self.code = code
+        self.subcode = subcode
+
+
+def meta_error_info(resp) -> dict:
+    """{'code', 'subcode', 'message'} from a Graph error response (best effort)."""
+    try:
+        err = resp.json().get("error", {}) or {}
+    except Exception:
+        err = {}
+    return {
+        "code": err.get("code"),
+        "subcode": err.get("error_subcode"),
+        "message": err.get("message") or f"HTTP {resp.status_code}",
+    }
+
+
+def is_fatal_token_error(code) -> bool:
+    """190 = token expired/invalid/revoked; 10 and 200-299 = permission lost."""
+    try:
+        code = int(code)
+    except (TypeError, ValueError):
+        return False
+    return code == 190 or code == 10 or 200 <= code <= 299
+
+
+def describe_token_error(code, subcode) -> str:
+    """Short human reason stored on the page and shown to the owner."""
+    tag = f"code {code}" + (f"/{subcode}" if subcode else "")
+    if str(code) == "190":
+        return f"Facebook access expired or was revoked — reconnect the Page ({tag})"
+    return f"Nuronixis no longer has permission to message for this Page — reconnect it ({tag})"
+
+
 def _meta_error_message(resp) -> str:
     """Extract error message from Meta API response."""
     try:
@@ -67,8 +117,11 @@ def send_text_from_page(page_id: str, access_token: str, recipient_psid: str, te
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY,
                             detail=f"Could not reach Meta (Facebook). ({e})")
     if resp.status_code != 200:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
-                            detail=f"Could not send the message — {_meta_error_message(resp)}")
+        info = meta_error_info(resp)
+        detail = f"Could not send the message — {info['message']}"
+        if is_fatal_token_error(info["code"]):
+            raise MetaTokenError(detail, info["code"], info["subcode"])
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail)
     return resp.json()
 
 
@@ -221,4 +274,72 @@ def unsubscribe_page_from_webhook(page_id: str, access_token: str):
         return False, _meta_error_message(resp)
     except Exception as e:
         return False, str(e)
+
+
+# ── Facebook Login for Business (self-serve page connection) ──────────────
+# These raise MetaGraphError with Meta's own message only. Request URLs carry
+# the app secret / OAuth code / tokens as query params, so network exceptions
+# are reduced to their type name before they can reach a log.
+
+def _oauth_get(path_or_url: str, params: dict | None) -> dict:
+    url = path_or_url if path_or_url.startswith("https://") else _graph_url(path_or_url)
+    try:
+        with httpx.Client(timeout=15) as client:
+            resp = client.get(url, params=params)
+    except Exception as e:  # noqa: BLE001
+        raise MetaGraphError(f"network error ({type(e).__name__})")
+    if resp.status_code != 200:
+        info = meta_error_info(resp)
+        raise MetaGraphError(info["message"], info["code"], info["subcode"])
+    return resp.json()
+
+
+def oauth_dialog_url(state: str) -> str:
+    from urllib.parse import urlencode
+    query = urlencode({
+        "client_id": settings.META_APP_ID,
+        "redirect_uri": settings.META_OAUTH_REDIRECT_URI,
+        "config_id": settings.META_LOGIN_CONFIG_ID,
+        "state": state,
+        "response_type": "code",
+    })
+    return f"https://www.facebook.com/{settings.META_GRAPH_API_VERSION}/dialog/oauth?{query}"
+
+
+def exchange_code_for_user_token(code: str) -> str:
+    body = _oauth_get("oauth/access_token", {
+        "client_id": settings.META_APP_ID,
+        "client_secret": settings.META_APP_SECRET,
+        "redirect_uri": settings.META_OAUTH_REDIRECT_URI,  # must be the exact dialog value
+        "code": code,
+    })
+    return body["access_token"]
+
+
+def exchange_for_long_lived_user_token(user_token: str) -> str:
+    body = _oauth_get("oauth/access_token", {
+        "grant_type": "fb_exchange_token",
+        "client_id": settings.META_APP_ID,
+        "client_secret": settings.META_APP_SECRET,
+        "fb_exchange_token": user_token,
+    })
+    return body["access_token"]
+
+
+def get_user_id(user_token: str) -> str:
+    return str(_oauth_get("me", {"fields": "id", "access_token": user_token})["id"])
+
+
+def list_user_pages(user_token: str) -> list[dict]:
+    """Every Page the user manages: [{id, name, link, access_token, tasks}]."""
+    pages: list[dict] = []
+    body = _oauth_get("me/accounts", {
+        "fields": "id,name,link,access_token,tasks", "limit": 100, "access_token": user_token,
+    })
+    while True:
+        pages.extend(body.get("data") or [])
+        nxt = (body.get("paging") or {}).get("next")
+        if not nxt:
+            return pages
+        body = _oauth_get(nxt, None)  # `next` already carries every query param
 
