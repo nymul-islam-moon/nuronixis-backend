@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from app import models, schemas
 from app.constants import SubscriptionState
 from app.core import auth
-from app.integrations.meta_graph import fetch_meta_page, subscribe_page_to_webhook, get_subscribed_apps
+from app.integrations.meta_graph import fetch_meta_page, subscribe_page_to_webhook, get_subscribed_apps, unsubscribe_page_from_webhook
 from app.modules.pages.repositories import page_repo, page_operator_repo, business_profile_repo
 
 
@@ -241,6 +241,42 @@ def connect_meta(db: Session, page_id: uuid.UUID, data: schemas.PageMetaConnect,
         "is_meta_connected": True,
         "webhook_subscribed": webhook_subscribed,
         "webhook_note": webhook_note,
+    }
+
+
+def disconnect_meta(db: Session, page_id: uuid.UUID, admin: models.Admin) -> dict:
+    """Revoke the page's Meta connection: best-effort unsubscribe from the
+    webhook at Meta, then forget every stored credential. meta_page_id is
+    cleared too, so any message Meta still delivers is dropped as an
+    unregistered page instead of being answered. Orders, products and the
+    page account are untouched; reconnecting uses connect_meta()."""
+    page = page_repo.get_by_id(db, page_id)
+    if not page:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
+    if not page.is_meta_connected and not page.meta_page_access_token:
+        return {"status": "success", "message": "Meta was not connected.", "page_id": page.id,
+                "is_meta_connected": False, "webhook_unsubscribed": False, "webhook_note": "not connected"}
+
+    unsubscribed, note = False, "no stored token"
+    if page.meta_page_id and page.meta_page_access_token:
+        unsubscribed, note = unsubscribe_page_from_webhook(page.meta_page_id, page.meta_page_access_token)
+
+    page_repo.update_meta(db, page, {
+        "meta_app_id": None,
+        "meta_app_secret": None,
+        "meta_page_id": None,
+        "meta_page_access_token": None,
+        "meta_webhook_verify_token": None,
+        "is_meta_connected": False,
+        "meta_connection_verified_at": None,
+    })
+    return {
+        "status": "success",
+        "message": f"Meta disconnected for '{page.page_name or page.page_username}'.",
+        "page_id": page.id,
+        "is_meta_connected": False,
+        "webhook_unsubscribed": unsubscribed,
+        "webhook_note": note,
     }
 
 

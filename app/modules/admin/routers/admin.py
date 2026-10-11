@@ -80,6 +80,15 @@ def connect_page_meta(page_id: uuid.UUID, data: schemas.PageMetaConnect,
     return ok(result, result.get("message", "Meta connected."))
 
 
+@router.post("/pages/{page_id}/meta/disconnect", summary="Disconnect a page from Meta")
+def disconnect_page_meta(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
+                         db: Session = Depends(get_db)):
+    """Unsubscribe the page from the webhook (best effort) and erase its stored
+    Meta credentials. The bot stops answering the page immediately."""
+    result = page_service.disconnect_meta(db, page_id, admin)
+    return ok(result, result.get("message", "Meta disconnected."))
+
+
 @router.get("/pages")
 def list_pages(admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
     from app.modules.billing.services import page_account_service
