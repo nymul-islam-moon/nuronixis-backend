@@ -7,6 +7,7 @@ from app.core import auth
 from app.core.database import get_db
 from app.core.api_response import ok
 from app.modules.customers.services import inventory
+from app.modules.catalog.services.search import search_cache
 
 
 router = APIRouter(prefix="/api/inventory", tags=["admin-inventory"])
@@ -25,4 +26,7 @@ def adjust_stock_manual(
     if not success:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=message)
     promoted = inventory.promote_preorders(db, product_id)
+    # Admin adjustments are rare; dropping every page's cached results is
+    # simpler than resolving the product's page here.
+    search_cache.clear_all()
     return ok({"promoted_preorders": promoted}, message)

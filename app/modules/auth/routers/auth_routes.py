@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app import models, schemas
 from app.core import auth, cache
 from app.core.database import get_db
-from app.core.rate_limiting import limiter, LOGIN_RATE_LIMIT
+from app.core.rate_limiting import limiter, LOGIN_RATE_LIMIT, REFRESH_RATE_LIMIT
 from app.modules.auth.services import auth_service
 from app.modules.pages.services import page_service
 from app.core.api_response import ok
@@ -53,10 +53,23 @@ def page_login(request: Request, credentials: schemas.PageLogin, db: Session = D
 
 
 # ==================== TOKEN REFRESH (S2.M3) ====================
-# Rotates the refresh token. Old refresh jti is revoked in an in-memory
-# blacklist so a leaked refresh can't outlive a legitimate rotation.
+# Rotates the refresh token. The old refresh jti is revoked in Redis (shared
+# by every API process) so a leaked refresh can't outlive a legitimate
+# rotation, and two requests racing with the same token can't both rotate it.
 @router.post("/refresh")
-@limiter.limit(LOGIN_RATE_LIMIT)
+@limiter.limit(REFRESH_RATE_LIMIT)
 def refresh_tokens(request: Request, payload: schemas.TokenRefreshRequest):
     tokens = auth_service.rotate_tokens(payload.refresh_token)
     return ok(tokens, "Tokens refreshed.")
+
+
+# ==================== LOGOUT (N7) ====================
+# Revokes the caller's refresh token so it can't mint new access tokens after
+# the user signs out. Always answers 200 — logout must never fail visibly, and
+# an invalid or already-revoked token is already as logged out as it gets.
+@router.post("/logout")
+@limiter.limit(REFRESH_RATE_LIMIT)
+def logout(request: Request, payload: schemas.TokenRefreshRequest):
+    auth_service.revoke_refresh_token(payload.refresh_token)
+    return ok(None, "Logged out.")
+
