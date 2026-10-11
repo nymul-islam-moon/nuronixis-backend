@@ -61,3 +61,15 @@ def page_login(request: Request, credentials: schemas.PageLogin, db: Session = D
 def refresh_tokens(request: Request, payload: schemas.TokenRefreshRequest):
     tokens = auth_service.rotate_tokens(payload.refresh_token)
     return ok(tokens, "Tokens refreshed.")
+
+
+# ==================== LOGOUT (N7) ====================
+# Revokes the caller's refresh token so it can't mint new access tokens after
+# the user signs out. Always answers 200 — logout must never fail visibly, and
+# an invalid or already-revoked token is already as logged out as it gets.
+@router.post("/logout")
+@limiter.limit(REFRESH_RATE_LIMIT)
+def logout(request: Request, payload: schemas.TokenRefreshRequest):
+    auth_service.revoke_refresh_token(payload.refresh_token)
+    return ok(None, "Logged out.")
+
