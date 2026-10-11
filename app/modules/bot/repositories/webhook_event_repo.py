@@ -30,3 +30,13 @@ def list_paginated(
     total = q.count()
     events = q.order_by(models.WebhookEvent.created_at.desc()).offset(offset).limit(limit).all()
     return events, total
+
+
+def delete_created_before(db: Session, cutoff) -> int:
+    """Bulk-delete audit rows (and the message text they hold) older than
+    `cutoff`. Returns the number of rows removed; caller commits."""
+    return (
+        db.query(models.WebhookEvent)
+        .filter(models.WebhookEvent.created_at < cutoff)
+        .delete(synchronize_session=False)
+    )
