@@ -22,6 +22,8 @@ certifi==2026.7.22
     #   httpcore
     #   httpx
     #   requests
+cffi==2.1.1
+    # via cryptography
 charset-normalizer==3.5.2
     # via
     #   reportlab
@@ -30,6 +32,8 @@ click==8.5.0
     # via
     #   arq
     #   uvicorn
+cryptography==50.0.2
+    # via -r requirements.in
 deprecated==3.0.0
     # via limits
 ecdsa==0.19.2
@@ -91,6 +95,8 @@ pyasn1==0.6.4
     # via
     #   python-jose
     #   rsa
+pycparser==3.0
+    # via cffi
 pydantic==2.13.5
     # via
     #   fastapi

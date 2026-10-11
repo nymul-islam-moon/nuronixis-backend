@@ -5,6 +5,7 @@ from sqlalchemy.orm import relationship
 from datetime import datetime
 from pgvector.sqlalchemy import Vector
 from app.core.database import Base
+from app.core.secret_box import EncryptedText
 
 # text-embedding-3-small — used for every product vector and every query
 # vector in the adaptive multi-vector pipeline. 1536 dims, ~$0.02 per 1M
@@ -40,9 +41,9 @@ class Page(Base):
 
     # Meta API credentials (backend-only, never shown to LLM) — null until admin connects Meta
     meta_app_id = Column(String, nullable=True)
-    meta_app_secret = Column(String, nullable=True)
+    meta_app_secret = Column(EncryptedText, nullable=True)
     meta_page_id = Column(String, nullable=True, index=True)
-    meta_page_access_token = Column(Text, nullable=True)
+    meta_page_access_token = Column(EncryptedText, nullable=True)
     meta_webhook_verify_token = Column(String, nullable=True)
 
     # Meta connection status

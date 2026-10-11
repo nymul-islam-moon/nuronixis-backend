@@ -19,6 +19,7 @@ from sqlalchemy.engine import Engine
 from app.bootstrap.postgres import enable_extensions, create_indexes, add_missing_columns
 from app.bootstrap.admin import sync_admin_from_env
 from app.bootstrap.jobs import kill_orphaned_jobs
+from app.bootstrap.credentials import encrypt_plaintext_meta_credentials
 
 __all__ = ["enable_extensions", "run_startup"]
 
@@ -45,6 +46,7 @@ def run_startup(engine: Engine, session_factory) -> None:
     db = session_factory()
     try:
         sync_admin_from_env(db)
+        encrypt_plaintext_meta_credentials(db)
         kill_orphaned_jobs(db)
     finally:
         db.close()
