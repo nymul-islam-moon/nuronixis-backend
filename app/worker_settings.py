@@ -50,9 +50,13 @@ else:
     )
 
 
+def _task_name(f) -> str:
+    return getattr(f, "name", None) or getattr(f, "__name__", repr(f))
+
+
 async def on_startup(ctx: dict) -> None:
     logger.info("[ARQ:worker] startup — functions=%s max_jobs=%d",
-                [f.__name__ for f in WorkerSettings.functions], WorkerSettings.max_jobs)
+                [_task_name(f) for f in WorkerSettings.functions], WorkerSettings.max_jobs)
 
 
 async def on_shutdown(ctx: dict) -> None:
