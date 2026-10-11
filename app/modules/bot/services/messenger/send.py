@@ -39,6 +39,7 @@ async def send_text_message(recipient_psid: str, message_text: str, page_id: str
     url = f"https://graph.facebook.com/v25.0/{page_id}/messages"
     chunks = _split_message(message_text)
     last_result: dict = {}
+    charged = False  # one message credit per reply, however many chunks it needs
 
     for chunk in chunks:
         payload = {
@@ -57,7 +58,9 @@ async def send_text_message(recipient_psid: str, message_text: str, page_id: str
             last_result = resp.json()
             print(f"[SEND OK] to={recipient_psid} message_id={last_result.get('message_id')}", flush=True)
             _log_outbound_if_enabled(page_id, recipient_psid, chunk)
-            _decrement_message_count(page_id)
+            if not charged:
+                _decrement_message_count(page_id)
+                charged = True
         else:
             print(f"[SEND ERROR] to={recipient_psid} status={resp.status_code} body={resp.text}", flush=True)
             return {"error": resp.text}
@@ -81,8 +84,8 @@ def _log_outbound_if_enabled(meta_page_id: str, psid: str, text: str) -> None:
 
 
 def _decrement_message_count(meta_page_id: str) -> None:
-    """Decrement messages_remaining by 1 for the page after each successful
-    outbound send. Handles the active→halted transition and LLM auto-disable
+    """Decrement messages_remaining by 1 for the page after a reply's first
+    successful chunk (a reply costs one credit however many chunks it takes). Handles the active→halted transition and LLM auto-disable
     when the balance hits 0. Uses its own short-lived session for the same
     reason as _log_outbound_if_enabled."""
     from app.modules.billing.repositories import page_account_repo
