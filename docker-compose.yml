@@ -99,6 +99,10 @@ services:
 networks:
   nuronixis-network:
     driver: bridge
+    # Fixed name so Compose doesn't prefix it with the project/folder name —
+    # nuronixis-frontend's docker-compose.yml joins this network by this
+    # exact external name (see nuronixis-frontend#16/#17).
+    name: nuronixis-network
 
 volumes:
   postgres_data:
