@@ -13,6 +13,7 @@ from app.core.auth import get_current_page
 from app import models
 from app.core.api_response import ok
 from app.modules.catalog.services import product_service, stock_service
+from app.modules.catalog.services.search import search_cache
 from app.modules.catalog.repositories import product_repo
 from app.modules.billing.services import page_account_service
 from app import schemas
@@ -104,6 +105,7 @@ def merge_into_product(product_id: uuid.UUID, data: schemas.ProductUploadCreate,
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
 
     updated = product_service.merge_upload_data_into_product(db, product, data.model_dump())
+    search_cache.invalidate_page(str(page.id))
     logger.info(f"[MERGE PRODUCT] Page {page.id} merged new data into product {product_id}")
     return ok(_serialize(updated), f"✅ Merged into existing product '{updated.product_name}'.")
 
@@ -126,6 +128,7 @@ def update_availability(product_id: uuid.UUID,
     product.availability_state = data.availability_state
     db.commit()
     db.refresh(product)
+    search_cache.invalidate_page(str(page.id))
     notified = 0
     if old_state != data.availability_state and data.availability_state in ("in_stock", "discontinued"):
         notified = stock_service.resolve_and_notify(db, page, product, data.availability_state)
@@ -153,5 +156,6 @@ def delete_product(product_id: uuid.UUID,
     name = product.product_name
     db.delete(product)
     db.commit()
+    search_cache.invalidate_page(str(page.id))
     logger.info(f"[DELETE PRODUCT] Deleted '{name}' (product_id={product_id})")
     return ok(None, f"'{name}' deleted.")
