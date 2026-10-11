@@ -20,6 +20,7 @@ docker compose up -d
 
 This starts:
 - **Backend API** on `http://localhost:8000`
+- **ARQ Worker** (`arq-worker`) — background jobs: Meta webhook processing, product enrichment, the stale-processing reaper (every 15 min), order cleanup, and the nightly lifecycle sweep. No exposed port; check it with `docker ps` / `docker compose logs arq-worker`.
 - **PostgreSQL Database** on `127.0.0.1:55432` (host-only)
 - **pgAdmin** (optional) on `http://localhost:5050`
 
@@ -46,6 +47,11 @@ docker compose logs -f backend
 **View only database logs:**
 ```bash
 docker compose logs -f postgres
+```
+
+**View only ARQ worker logs (background jobs: webhook processing, enrichment, cleanup sweeps):**
+```bash
+docker compose logs -f arq-worker
 ```
 
 **View last 100 lines:**
@@ -183,6 +189,7 @@ ADMIN_NAME="Admin Name"
 META_APP_ID=...
 META_APP_SECRET=...
 META_PAGE_ACCESS_TOKEN=...
+META_WEBHOOK_VERIFY_TOKEN=...   # verifies Meta's webhook subscription handshake
 ```
 
 ⚠️ **WARNING:** Never edit `.env` via git. It contains secrets. Changes must be made locally only.
@@ -192,6 +199,11 @@ Optional variables:
 ```
 # Days to keep customer message text (webhook_events + conversation context). Default 7.
 MESSAGE_RETENTION_DAYS=7
+
+# Fernet key encrypting pages.meta_page_access_token / meta_app_secret at rest.
+# Without it, Meta credentials are stored as plain text (a warning is logged).
+# Generate with: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+META_CREDENTIALS_KEY=
 ```
 
 ## Product Upload Workflow
@@ -319,6 +331,19 @@ grep OPEN_AI_API_KEY /Projects/Python/nuronixis/nuronixis-backend/.env
 
 # If missing, add your key to .env and restart
 docker compose restart nuronixis-backend
+```
+
+### Background jobs not running? (webhook replies, enrichment, cleanup sweeps stuck)
+
+```bash
+# Check if the worker container is up (not restarting)
+docker ps
+
+# Check its logs for a startup crash
+docker compose logs arq-worker | tail -50
+
+# Restart it
+docker compose restart arq-worker
 ```
 
 ### Module not found error?
