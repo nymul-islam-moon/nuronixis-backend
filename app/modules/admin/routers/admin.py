@@ -103,7 +103,7 @@ def list_pages(admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_
     return paginated(items, len(items), 0, len(items), "Pages retrieved.")
 
 
-@router.delete("/pages/{page_id}")
+@router.delete("/pages/{page_id:uuid}")
 def delete_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
                 db: Session = Depends(get_db)):
     result = page_service.delete_page(db, page_id, admin)
@@ -140,6 +140,10 @@ def bulk_product_action(payload: schemas.BulkProductAction,
     across N product ids. Same per-id success/failure reporting shape as
     /pages/bulk."""
     result = product_service.bulk_action(db, payload.action, payload.product_ids)
+    # Bulk delete / activate / deactivate can span pages — drop all cached
+    # search results so none of them quote removed or restocked items.
+    from app.modules.catalog.services.search import search_cache
+    search_cache.clear_all()
     return ok(result, f"{result['succeeded_count']} succeeded, {result['failed_count']} failed.")
 
 
@@ -185,7 +189,7 @@ def page_token_info(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
     return ok(info, "Token info retrieved.")
 
 
-@router.get("/pages/{page_id}")
+@router.get("/pages/{page_id:uuid}")
 async def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
     """Full admin snapshot of a page — basics, subscription + bundle pack,
     catalog counts + enrichment cost, order counts, business profile, and
@@ -368,6 +372,7 @@ def toggle_conversation_log(page_id: uuid.UUID, admin: models.Admin = Depends(_A
     p.conversation_log_enabled = not p.conversation_log_enabled
     db.commit()
     db.refresh(p)
+    page_service.invalidate_page_ref(p.meta_page_id)
     status_text = "enabled" if p.conversation_log_enabled else "disabled"
     return ok(
         {"page_id": str(p.id), "conversation_log_enabled": p.conversation_log_enabled},

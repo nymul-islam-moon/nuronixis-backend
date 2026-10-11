@@ -39,6 +39,20 @@ async def claim_mid(mid: str | None) -> bool:
     return claimed
 
 
+async def release_mid(mid: str | None) -> None:
+    """Undo claim_mid for a message that could not be queued, so Meta's
+    redelivery of it is processed instead of dropped as a duplicate.
+    Best-effort: if Redis is the reason the enqueue failed, this fails too
+    and the claim simply expires with its TTL."""
+    if not mid:
+        return
+    try:
+        pool = await get_arq_pool()
+        await pool.delete(f"{_KEY_PREFIX}{mid}")
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[S9.M1] Could not release mid %s: %s", mid, exc)
+
+
 # Phase 2 (subscription cost fix) — per-sender frequency cap. A flood of
 # distinct (non-duplicate) messages from the same PSID would otherwise sail
 # straight past claim_mid and rack up ARQ jobs / LLM calls one by one. This
