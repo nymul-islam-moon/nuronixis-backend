@@ -385,6 +385,30 @@ async def process_messaging_event(event: dict, page_id: str):
                             print(f"[STOCK] Dropped unorderable cart lines psid={sender_psid} page={page.id} n={len(_dropped)}", flush=True)
                             await send_text_message(sender_psid, reply, page_id, access_token)
                             return
+
+                        # S4 — price every line at the CURRENT product price.
+                        # If the owner changed a price since the item was
+                        # added, update the cart, show the new total and ask
+                        # the customer to resend the form instead of silently
+                        # ordering at either price.
+                        _price_changes = _reprice_cart_lines(db, page.id, _order_cart)
+                        if _price_changes:
+                            _save_cart(db, _session_row_for_order, _order_cart, psid=sender_psid, page_id=page.id)
+                            _new_total = sum(
+                                Decimal(str(c.get("discount_price") or c.get("price") or 0)) * int(c.get("qty") or 1)
+                                for c in _order_cart
+                            )
+                            reply = msg.get(
+                                "cart.price_changed",
+                                lines="\n".join(
+                                    f"• {name}: ৳{format_currency(old)} → ৳{format_currency(new)}"
+                                    for name, old, new in _price_changes
+                                ),
+                                total=format_currency(_new_total),
+                            )
+                            print(f"[S4] Cart repriced before order psid={sender_psid} page={page.id} n={len(_price_changes)}", flush=True)
+                            await send_text_message(sender_psid, reply, page_id, access_token)
+                            return
                         _normal_lines = []
                         _preorder_lines = []
                         try:
@@ -1438,3 +1462,29 @@ def _unorderable_cart_lines(db, page_id, cart: list[dict], backorder_on: bool) -
         ):
             bad.append(line)
     return bad
+
+
+def _reprice_cart_lines(db, page_id, cart: list[dict]) -> list[tuple[str, Decimal, Decimal]]:
+    """S4 — bring each cart line's price/discount_price up to the product's
+    current values (mutates `cart`). Returns (name, old_effective,
+    new_effective) for every line whose effective price changed."""
+    changes = []
+    for line in cart:
+        raw_id = line.get("id")
+        if not raw_id:
+            continue
+        try:
+            prod = product_repo.get_by_id_for_page(db, uuid.UUID(str(raw_id)), page_id)
+        except ValueError:
+            prod = None
+        if prod is None:
+            continue
+        old_eff = Decimal(str(line.get("discount_price") or line.get("price") or 0))
+        new_price = float(prod.price) if prod.price is not None else None
+        new_disc = float(prod.discount_price) if prod.discount_price is not None else None
+        new_eff = Decimal(str(new_disc or new_price or 0))
+        line["price"] = new_price
+        line["discount_price"] = new_disc
+        if new_eff != old_eff:
+            changes.append((line.get("product_name") or "?", old_eff, new_eff))
+    return changes
