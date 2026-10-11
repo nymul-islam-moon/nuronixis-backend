@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from app import models
 from app.core.database import get_db, SessionLocal
 from app.core.api_response import ok
+from app.core.auth import get_current_admin
 from app.core.logger import webhook_logger, error_logger
 from app.integrations.meta_graph import valid_webhook_signature
 from app.integrations.redis_dedup import claim_mid, claim_frequency, release_mid
@@ -274,8 +275,15 @@ def webhook_test_message(
 # ── Recent-messages inspector ──────────────────────────────────────────────
 
 @router.get("/webhook/messages")
-def get_recent_messages(limit: int = Query(200)):
-    """View recent messages received via webhook."""
+def get_recent_messages(
+    limit: int = Query(200),
+    admin: models.Admin = Depends(get_current_admin),
+):
+    """View recent messages received via webhook. Admin-only, and only when
+    DEV_MODE is set — it exposes raw customer text (names, phones, payment
+    ids) and is a debugging aid, not a production view."""
+    if not os.getenv("DEV_MODE"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Dev endpoint not enabled")
     webhook_logger.debug(f"Fetching recent messages (limit={limit})")
     return ok(
         {
@@ -294,6 +302,7 @@ def get_webhook_events(
     status_filter: Optional[str] = Query(None),
     limit: int = Query(50),
     offset: int = Query(0),
+    admin: models.Admin = Depends(get_current_admin),
     db: Session = Depends(get_db),
 ):
     """Admin endpoint to view webhook event history."""

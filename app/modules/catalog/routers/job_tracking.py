@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, status, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from app.core.database import get_db
-from app.core.auth import get_current_page, get_current_admin, verify_token
+from app.core.auth import get_current_page, get_current_admin, admin_from_query_token, page_from_query_token
 from app import models
 from app.constants import JobTrackerStatus
 from app.modules.catalog.services import job_tracker_service
@@ -62,19 +62,8 @@ def get_page_job_status(job_id: uuid.UUID, token: str = Query(None),
     """
     logger.info(f"[PAGE JOB STATUS] Poll request for job {job_id}")
 
-    if token:
-        payload = verify_token(token)
-        if not payload or payload.get("type") != "page":
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
-        raw_page_id = payload.get("page_id")
-        if not raw_page_id:
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Page not found in token")
-        try:
-            page_id = uuid.UUID(raw_page_id)
-        except ValueError:
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid page ID in token")
-    else:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token required")
+    # Same checks as get_current_page: access token only, current session_epoch.
+    page_id = page_from_query_token(db, token).id
 
     # Check job exists and belongs to page
     temp_job = job_tracker_service.get_job(db, job_id)
@@ -142,17 +131,8 @@ def get_admin_job_status(job_id: uuid.UUID, token: str = Query(None),
     """
     logger.info(f"[JOB STATUS] Poll request for job {job_id}")
 
-    if token:
-        payload = verify_token(token)
-        if not payload or payload.get("type") != "admin":
-            logger.warning(f"[JOB STATUS] Invalid token")
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
-        admin_email = payload.get("email")
-        if not admin_email:
-            logger.warning(f"[JOB STATUS] Admin not in token")
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Admin not found in token")
-    else:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token required")
+    # Same checks as get_current_admin: access token only, admin must exist.
+    admin_from_query_token(db, token)
 
     status_data = get_job_status(job_id, db)
     if not status_data:
@@ -197,19 +177,8 @@ async def stream_page_job_progress(
     Client subscribes: new EventSource('/api/page/jobs/{job_id}/stream?token=...')
     """
     # Auth check
-    if token:
-        payload = verify_token(token)
-        if not payload or payload.get("type") != "page":
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
-        raw_page_id = payload.get("page_id")
-        if not raw_page_id:
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Page not found")
-        try:
-            page_id = uuid.UUID(raw_page_id)
-        except ValueError:
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid page ID")
-    else:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token required")
+    # Same checks as get_current_page: access token only, current session_epoch.
+    page_id = page_from_query_token(db, token).id
 
     # Verify job ownership
     job = job_tracker_service.get_job(db, job_id)
@@ -298,15 +267,8 @@ async def stream_admin_job_progress(
     Client subscribes: new EventSource('/api/admin/jobs/{job_id}/stream?token=...')
     """
     # Auth check
-    if token:
-        payload = verify_token(token)
-        if not payload or payload.get("type") != "admin":
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
-        admin_email = payload.get("email")
-        if not admin_email:
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Admin not found")
-    else:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token required")
+    # Same checks as get_current_admin: access token only, admin must exist.
+    admin_from_query_token(db, token)
 
     # Verify job exists
     job = job_tracker_service.get_job(db, job_id)
