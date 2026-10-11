@@ -18,7 +18,7 @@ from __future__ import annotations
 import logging
 from typing import Optional
 
-from arq import Retry, create_pool, func  # noqa: F401 — Retry/func re-exported for workers
+from arq import Retry, create_pool, cron, func  # noqa: F401 — re-exported for workers
 from arq.connections import ArqRedis, RedisSettings
 
 from app.core.settings import settings

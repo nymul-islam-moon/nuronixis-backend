@@ -387,3 +387,16 @@ def delete_with_upload_cleanup(db: Session, product_id: uuid.UUID, page_id: uuid
     db.delete(product)
     db.commit()
     return name
+
+
+def list_stale_processing(db: Session, older_than) -> list[models.Product]:
+    """Products still in `processing` whose row hasn't changed since
+    `older_than` — their enrichment job never ran or died."""
+    return (
+        db.query(models.Product)
+        .filter(
+            models.Product.review_status == ReviewStatus.PROCESSING,
+            models.Product.updated_at < older_than,
+        )
+        .all()
+    )
