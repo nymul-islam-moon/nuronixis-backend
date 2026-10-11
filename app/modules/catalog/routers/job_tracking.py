@@ -253,48 +253,73 @@ def _job_snapshot(job_id: uuid.UUID):
         db.close()
 
 
+# S9c — wait for a pub/sub "changed" signal instead of polling; re-check the
+# row anyway every _FALLBACK_RECHECK_S in case a notification was missed.
+_FALLBACK_RECHECK_S = 5.0
+_IDLE_TIMEOUT_S = 300.0
+
+
 async def _job_event_stream(job_id: uuid.UUID, tag: str):
     """Generate SSE events for job progress."""
+    import time
+    from app.integrations import job_progress_bus
+
+    pubsub = None
+    try:
+        pubsub = await job_progress_bus.subscribe(job_id)
+    except Exception as e:  # Redis down → plain polling at the fallback rate
+        logger.warning(f"[SSE {tag}] pub/sub unavailable for job {job_id}: {e}")
+
     last_update_time = None
-    retry_count = 0
+    last_change_at = time.monotonic()
+    first = True
+    try:
+        while True:
+            try:
+                if not first:
+                    if pubsub is not None:
+                        await pubsub.get_message(ignore_subscribe_messages=True, timeout=_FALLBACK_RECHECK_S)
+                    else:
+                        await asyncio.sleep(_FALLBACK_RECHECK_S)
+                first = False
 
-    while True:
-        try:
-            # Poll for updates (every 500ms = low latency feel)
-            await asyncio.sleep(0.5)
+                snap = await asyncio.to_thread(_job_snapshot, job_id)
+                if snap is None:
+                    yield f"data: {json.dumps({'status': 'error', 'message': 'Job not found'})}\n\n"
+                    break
+                updated_at, job_status, progress, final_payload = snap
 
-            snap = await asyncio.to_thread(_job_snapshot, job_id)
-            if snap is None:
-                yield f"data: {json.dumps({'status': 'error', 'message': 'Job not found'})}\n\n"
+                # Send update if job changed
+                if updated_at != last_update_time:
+                    yield f"data: {json.dumps(progress)}\n\n"
+                    last_update_time = updated_at
+                    last_change_at = time.monotonic()
+
+                # Stop streaming when job is done — send full data so frontend has processed_items
+                if job_status in (JobTrackerStatus.COMPLETED, JobTrackerStatus.FAILED):
+                    logger.info(
+                        f"[SSE {tag}] Job {job_id} done: status={job_status} "
+                        f"processed={final_payload['processed_items']}/{final_payload['total_items']}"
+                    )
+                    yield f"data: {json.dumps(final_payload)}\n\n"
+                    break
+
+                if time.monotonic() - last_change_at > _IDLE_TIMEOUT_S:
+                    logger.warning(f"[SSE {tag}] Job {job_id} timeout after 5 minutes")
+                    yield f"data: {json.dumps({'status': 'timeout'})}\n\n"
+                    break
+
+            except Exception as e:
+                logger.error(f"[SSE {tag}] Error streaming job {job_id}: {e}")
+                yield f"data: {json.dumps({'status': 'error', 'message': str(e)})}\n\n"
                 break
-            updated_at, job_status, progress, final_payload = snap
-
-            # Send update if job changed
-            if updated_at != last_update_time:
-                yield f"data: {json.dumps(progress)}\n\n"
-                last_update_time = updated_at
-                retry_count = 0
-            else:
-                retry_count += 1
-
-            # Stop streaming when job is done — send full data so frontend has processed_items
-            if job_status in (JobTrackerStatus.COMPLETED, JobTrackerStatus.FAILED):
-                logger.info(
-                    f"[SSE {tag}] Job {job_id} done: status={job_status} "
-                    f"processed={final_payload['processed_items']}/{final_payload['total_items']}"
-                )
-                yield f"data: {json.dumps(final_payload)}\n\n"
-                break
-
-            if retry_count > 600:
-                logger.warning(f"[SSE {tag}] Job {job_id} timeout after 5 minutes")
-                yield f"data: {json.dumps({'status': 'timeout'})}\n\n"
-                break
-
-        except Exception as e:
-            logger.error(f"[SSE {tag}] Error streaming job {job_id}: {e}")
-            yield f"data: {json.dumps({'status': 'error', 'message': str(e)})}\n\n"
-            break
+    finally:
+        if pubsub is not None:
+            try:
+                await pubsub.unsubscribe()
+                await pubsub.aclose()
+            except Exception:
+                pass
 
 
 @router.get("/page/jobs/{job_id}/stream")
