@@ -122,20 +122,35 @@ def health_check():
 
 _frontend_logger = logging.getLogger("frontend")
 
+# The relay is unauthenticated (the login screen logs too), so cap both the
+# request rate and the size of what one request can write into docker logs.
+_FRONTEND_LOG_RATE_LIMIT = os.getenv("FRONTEND_LOG_RATE_LIMIT", "120/minute")
+_FRONTEND_LOG_MAX_CHARS = 2000
+
+
+def _clip(value) -> str:
+    text = str(value)
+    if len(text) > _FRONTEND_LOG_MAX_CHARS:
+        return text[:_FRONTEND_LOG_MAX_CHARS] + f"... [truncated {len(text) - _FRONTEND_LOG_MAX_CHARS} chars]"
+    return text
+
 
 @app.post("/api/log/frontend")
+@rate_limiting.limiter.limit(_FRONTEND_LOG_RATE_LIMIT)
 async def log_frontend(request: Request):
     """Relay frontend log entries to Python logging so they appear in docker logs."""
     try:
         body = await request.json()
     except Exception:
         body = {}
+    if not isinstance(body, dict):
+        body = {}
 
     level = str(body.get("level", "info")).lower()
-    message = str(body.get("message", ""))
+    message = _clip(body.get("message", ""))
     context = body.get("context", {})
 
-    log_line = f"[FRONTEND] {message} {context}" if context else f"[FRONTEND] {message}"
+    log_line = f"[FRONTEND] {message} {_clip(context)}" if context else f"[FRONTEND] {message}"
 
     if level == "error":
         _frontend_logger.error(log_line)

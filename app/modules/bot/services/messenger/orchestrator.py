@@ -367,6 +367,23 @@ async def process_messaging_event(event: dict, page_id: str):
                         # Orders (one per backordered product).
                         from app.modules.customers.services import inventory as _inv  # noqa: PLC0415
                         _back_on = bool(_bp and _bp.backorder_enabled)
+
+                        # N2 — re-check every line right before ordering: the
+                        # product may have been rejected, deleted or marked
+                        # discontinued / out_of_stock since it was added.
+                        _dropped = _unorderable_cart_lines(db, page.id, _order_cart, _back_on)
+                        if _dropped:
+                            _kept = [c for c in _order_cart if c not in _dropped]
+                            _save_cart(db, _session_row_for_order, _kept, psid=sender_psid, page_id=page.id)
+                            reply = msg.get(
+                                "stock.cart_item_dropped",
+                                lines="\n".join(f"• {c.get('product_name') or '?'}" for c in _dropped),
+                            )
+                            if not _kept:
+                                reply += "\n\n" + msg.get("cart.empty_on_form")
+                            print(f"[STOCK] Dropped unorderable cart lines psid={sender_psid} page={page.id} n={len(_dropped)}", flush=True)
+                            await send_text_message(sender_psid, reply, page_id, access_token)
+                            return
                         _normal_lines = []
                         _preorder_lines = []
                         try:
@@ -881,6 +898,23 @@ async def process_messaging_event(event: dict, page_id: str):
                         print(f"[REPLY] to={sender_psid} query={text!r} intent=wishlist_update:not_found reply={reply!r}", flush=True)
                         await send_text_message(sender_psid, reply, page_id, access_token)
                         return
+                    # N2 — the owner's availability flag is authoritative:
+                    # discontinued never goes in the cart; out_of_stock only
+                    # when backorder (preorder) is on.
+                    _wq_state = getattr(_wq_found, "availability_state", None) or "in_stock"
+                    if _wq_state == "discontinued" or (
+                        _wq_state == "out_of_stock" and not _wq_backorder_on(db, page.id)
+                    ):
+                        from app.modules.catalog.services import stock_service as _stock  # noqa: PLC0415
+                        if _wq_state == "discontinued":
+                            reply = _stock.discontinued_reply(_wq_found.product_name)
+                        else:
+                            _stock.record_ask(db, page.id, _wq_found.id, sender_psid)
+                            reply = _stock.out_of_stock_reply()
+                        llm_cost_tracker.set_path(f"intent:wishlist_update:{_wq_state}")
+                        print(f"[REPLY] to={sender_psid} query={text!r} intent=wishlist_update:{_wq_state} reply={reply!r}", flush=True)
+                        await send_text_message(sender_psid, reply, page_id, access_token)
+                        return
                     _existing_in_cart = next(
                         (c for c in _wq_cart if c.get("id") == str(_wq_found.id)), None
                     )
@@ -1375,3 +1409,31 @@ async def process_messaging_event(event: dict, page_id: str):
                 pass
     finally:
         db.close()
+
+
+def _wq_backorder_on(db, page_id) -> bool:
+    _bp = business_profile_repo.get_by_page_id(db, page_id)
+    return bool(_bp and _bp.backorder_enabled)
+
+
+def _unorderable_cart_lines(db, page_id, cart: list[dict], backorder_on: bool) -> list[dict]:
+    """N2 — cart lines whose product is gone, not live, discontinued, or
+    flagged out_of_stock by the owner while backorder is off."""
+    bad = []
+    for line in cart:
+        raw_id = line.get("id")
+        if not raw_id:
+            continue
+        try:
+            prod = product_repo.get_by_id_for_page(db, uuid.UUID(str(raw_id)), page_id)
+        except ValueError:
+            prod = None
+        state = (getattr(prod, "availability_state", None) or "in_stock") if prod else None
+        if (
+            prod is None
+            or prod.review_status != "live"
+            or state == "discontinued"
+            or (state == "out_of_stock" and not backorder_on)
+        ):
+            bad.append(line)
+    return bad
