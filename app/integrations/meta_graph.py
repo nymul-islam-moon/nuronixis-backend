@@ -8,6 +8,13 @@ into this file over time.
 import httpx
 from fastapi import HTTPException, status
 
+from app.core.settings import settings
+
+
+def _graph_url(path: str) -> str:
+    """Versioned Graph API URL; the version comes from META_GRAPH_API_VERSION."""
+    return f"https://graph.facebook.com/{settings.META_GRAPH_API_VERSION}/{path.lstrip('/')}"
+
 
 def _meta_error_message(resp) -> str:
     """Extract error message from Meta API response."""
@@ -36,7 +43,7 @@ def send_text_from_page(page_id: str, access_token: str, recipient_psid: str, te
     an unrecognised tag raises 400 rather than letting Meta reject it later.
     Raises HTTPException on transport / API failure so routers can propagate.
     """
-    url = f"https://graph.facebook.com/v25.0/{page_id}/messages"
+    url = _graph_url(f"{page_id}/messages")
     if message_tag:
         if message_tag not in VALID_MESSAGE_TAGS:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
@@ -88,7 +95,7 @@ def fetch_meta_page(access_token: str, page_id: str = None) -> dict:
             detail="The Meta page access token is required to connect the page."
         )
     target = page_id if page_id else "me"
-    url = f"https://graph.facebook.com/v25.0/{target}"
+    url = _graph_url(target)
     params = {"fields": "id,name,link", "access_token": access_token}
     try:
         with httpx.Client(timeout=15) as client:
@@ -118,7 +125,7 @@ def debug_token(access_token: str, app_id: str, app_secret: str) -> dict:
         error       — present only on failure
     """
     app_token = f"{app_id}|{app_secret}"
-    url = "https://graph.facebook.com/debug_token"
+    url = _graph_url("debug_token")
     params = {"input_token": access_token, "access_token": app_token}
     try:
         with httpx.Client(timeout=15) as client:
@@ -153,7 +160,7 @@ def get_subscribed_apps(page_id: str, access_token: str) -> dict:
       apps              — raw list from Meta for admin inspection
       error             — present only on failure
     """
-    url = f"https://graph.facebook.com/v25.0/{page_id}/subscribed_apps"
+    url = _graph_url(f"{page_id}/subscribed_apps")
     params = {"access_token": access_token}
     try:
         with httpx.Client(timeout=15) as client:
@@ -187,7 +194,7 @@ def subscribe_page_to_webhook(page_id: str, access_token: str):
     Returns (success: bool, message: str).
     """
     try:
-        url = f"https://graph.facebook.com/v25.0/{page_id}/subscribed_apps"
+        url = _graph_url(f"{page_id}/subscribed_apps")
         subscribed_fields = (
             "messages,messaging_postbacks,message_deliveries,"
             "message_reads,messaging_referrals"
@@ -206,7 +213,7 @@ def unsubscribe_page_from_webhook(page_id: str, access_token: str):
     """Best-effort: remove this app from the page's webhook subscriptions
     (DELETE /{page-id}/subscribed_apps). Returns (success: bool, message: str)."""
     try:
-        url = f"https://graph.facebook.com/v25.0/{page_id}/subscribed_apps"
+        url = _graph_url(f"{page_id}/subscribed_apps")
         with httpx.Client(timeout=15) as client:
             resp = client.delete(url, params={"access_token": access_token})
         if resp.status_code == 200 and resp.json().get("success"):

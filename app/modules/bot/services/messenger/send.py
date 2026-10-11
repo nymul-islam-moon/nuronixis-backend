@@ -3,6 +3,7 @@ import asyncio
 import httpx
 
 from app.core.database import SessionLocal
+from app.integrations.meta_graph import _graph_url
 from app.modules.pages.services import page_service
 from app.modules.bot.services import conversation_logger
 from app.shared.log_redact import mask_psid
@@ -79,7 +80,7 @@ async def send_text_message(recipient_psid: str, message_text: str, page_id: str
     """Send a text message to a Messenger user via the Send API, using the
     page credentials resolved from the DB for the page that received the event.
     Messages longer than 1900 chars are automatically split into multiple sends."""
-    url = f"https://graph.facebook.com/v25.0/{page_id}/messages"
+    url = _graph_url(f"{page_id}/messages")
     chunks = _split_message(message_text)
     last_result: dict = {}
     charged = False  # one message credit per reply, however many chunks it needs
