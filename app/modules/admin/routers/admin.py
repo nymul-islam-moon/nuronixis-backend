@@ -140,6 +140,10 @@ def bulk_product_action(payload: schemas.BulkProductAction,
     across N product ids. Same per-id success/failure reporting shape as
     /pages/bulk."""
     result = product_service.bulk_action(db, payload.action, payload.product_ids)
+    # Bulk delete / activate / deactivate can span pages — drop all cached
+    # search results so none of them quote removed or restocked items.
+    from app.modules.catalog.services.search import search_cache
+    search_cache.clear_all()
     return ok(result, f"{result['succeeded_count']} succeeded, {result['failed_count']} failed.")
 
 
