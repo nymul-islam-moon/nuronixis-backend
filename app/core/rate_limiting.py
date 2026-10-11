@@ -36,8 +36,16 @@ LOGIN_RATE_LIMIT = os.getenv("LOGIN_RATE_LIMIT", "5/15minutes")
 # its own, much higher limit (S10).
 REFRESH_RATE_LIMIT = os.getenv("REFRESH_RATE_LIMIT", "30/minute")
 
-# Initialize limiter
-limiter = Limiter(key_func=get_remote_address)
+# Initialize limiter. Counters live in Redis so limits hold across uvicorn
+# workers and restarts (S13a); if Redis is unreachable slowapi falls back to
+# per-process memory instead of failing requests.
+from app.core.settings import settings as _settings
+
+limiter = Limiter(
+    key_func=get_remote_address,
+    storage_uri=_settings.REDIS_URL,
+    in_memory_fallback_enabled=True,
+)
 
 
 def custom_rate_limit_exceeded_handler(request: Request, exc: RateLimitExceeded) -> JSONResponse:
