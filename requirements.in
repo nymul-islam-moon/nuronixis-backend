@@ -1,0 +1,22 @@
+# Direct dependencies. Edit this file, then regenerate the pinned lock:
+#   uv pip compile requirements.in --python-version 3.12 -o requirements.txt
+fastapi
+uvicorn[standard]
+python-dotenv
+pydantic-settings
+httpx
+sqlalchemy
+psycopg2-binary
+psycopg[binary]
+bcrypt>=4.0.0,<5.0.0
+python-jose
+openai
+tiktoken
+pandas
+pgvector
+python-multipart
+slowapi
+reportlab
+arq
+redis
+alembic
