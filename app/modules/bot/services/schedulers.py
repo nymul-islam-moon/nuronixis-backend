@@ -1,9 +1,13 @@
-"""Background maintenance loops owned by the bot subsystem.
+"""Background maintenance sweeps owned by the bot subsystem.
 
-Runs from FastAPI's startup event (main.py calls start_all). No extra
-scheduler dependency — plain asyncio background tasks.
+S13b — the sweeps run as ARQ cron jobs in the worker (see
+app/worker_settings.py), so they run once per interval no matter how many
+API processes are started. The old in-API asyncio loops are kept behind
+RUN_SCHEDULERS_IN_API=1 for setups without a worker.
 """
 import asyncio
+import os
+
 from app.core.database import SessionLocal
 from app.modules.bot.services import intent
 
@@ -12,7 +16,7 @@ LIFECYCLE_SWEEP_INTERVAL_SECONDS = 24 * 60 * 60
 ORDER_CLEANUP_INTERVAL_SECONDS = 60 * 60  # hourly — respects 24h deadline within ~1h
 
 
-async def _subscription_lifecycle_loop():
+def run_lifecycle_sweep() -> None:
     """Nightly subscription sweep.
 
     Two jobs, both driven off the admin-configured retention window
@@ -25,39 +29,55 @@ async def _subscription_lifecycle_loop():
          all of its data is hard-deleted.
 
     The runtime gate does both inline for pages that are still receiving
-    messages; this loop is what catches pages that have gone completely quiet.
+    messages; this sweep is what catches pages that have gone completely quiet.
     """
     from app.modules.billing.services import subscription_lifecycle_service
 
-    while True:
-        db = SessionLocal()
-        try:
-            summary = subscription_lifecycle_service.sweep_lifecycle(db)
-            print(f"[SCHEDULER] lifecycle sweep complete: {summary}", flush=True)
-        except Exception as exc:  # noqa: BLE001 — a bad pass must not kill the loop
-            print(f"[SCHEDULER] lifecycle sweep failed: {exc}", flush=True)
-        finally:
-            db.close()
+    db = SessionLocal()
+    try:
+        summary = subscription_lifecycle_service.sweep_lifecycle(db)
+        print(f"[SCHEDULER] lifecycle sweep complete: {summary}", flush=True)
+    except Exception as exc:  # noqa: BLE001 — a bad pass must not kill the scheduler
+        print(f"[SCHEDULER] lifecycle sweep failed: {exc}", flush=True)
+    finally:
+        db.close()
 
+
+def run_order_cleanup_sweep() -> None:
+    """Hourly sweep: deletes every order group whose 24h window has elapsed."""
+    from app.modules.customers.services import order_cleanup
+
+    db = SessionLocal()
+    try:
+        summary = order_cleanup.sweep_cleanup_orders(db)
+        print(f"[SCHEDULER] order cleanup sweep complete: {summary}", flush=True)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[SCHEDULER] order cleanup sweep failed: {exc}", flush=True)
+    finally:
+        db.close()
+
+
+# ── ARQ cron entry points (registered in worker_settings.WorkerSettings) ───
+
+async def lifecycle_sweep_task(ctx: dict) -> None:
+    await asyncio.to_thread(run_lifecycle_sweep)
+
+
+async def order_cleanup_task(ctx: dict) -> None:
+    await asyncio.to_thread(run_order_cleanup_sweep)
+
+
+# ── Legacy in-API loops (only with RUN_SCHEDULERS_IN_API=1) ────────────────
+
+async def _subscription_lifecycle_loop():
+    while True:
+        await asyncio.to_thread(run_lifecycle_sweep)
         await asyncio.sleep(LIFECYCLE_SWEEP_INTERVAL_SECONDS)
 
 
 async def _order_cleanup_loop():
-    """Hourly sweep of `cleanup_orders`. Deletes every Order whose
-    24h window has elapsed. Runs on its own beat so a slow lifecycle
-    sweep can't delay it."""
-    from app.modules.customers.services import order_cleanup
-
     while True:
-        db = SessionLocal()
-        try:
-            summary = order_cleanup.sweep_cleanup_orders(db)
-            print(f"[SCHEDULER] order cleanup sweep complete: {summary}", flush=True)
-        except Exception as exc:  # noqa: BLE001
-            print(f"[SCHEDULER] order cleanup sweep failed: {exc}", flush=True)
-        finally:
-            db.close()
-
+        await asyncio.to_thread(run_order_cleanup_sweep)
         await asyncio.sleep(ORDER_CLEANUP_INTERVAL_SECONDS)
 
 
@@ -65,8 +85,11 @@ async def _order_cleanup_loop():
 
 
 def start_all():
-    """Register every background loop with the current asyncio event loop.
-    Called from FastAPI's on_event('startup')."""
+    """Called from FastAPI's on_event('startup'). The sweeps normally run in
+    the ARQ worker; only start them here when explicitly asked to."""
+    if os.getenv("RUN_SCHEDULERS_IN_API", "").lower() not in ("1", "true", "yes"):
+        print("[SCHEDULER] sweeps run in the ARQ worker (set RUN_SCHEDULERS_IN_API=1 to run them here)", flush=True)
+        return
     asyncio.create_task(_subscription_lifecycle_loop())
     asyncio.create_task(_order_cleanup_loop())
 
