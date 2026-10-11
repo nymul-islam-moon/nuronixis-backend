@@ -5,7 +5,10 @@ services:
     container_name: nuronixis-backend
     restart: unless-stopped
     ports:
-      - "8000:8000"
+      # BACKEND_BIND_ADDR (default 0.0.0.0, unchanged) — set it to 127.0.0.1
+      # once the panel reaches the API through nginx :80, so :8000 is not
+      # reachable from outside the host.
+      - "${BACKEND_BIND_ADDR:-0.0.0.0}:8000:8000"
     volumes:
       - .:/app
       - ./media:/app/media
@@ -72,10 +75,15 @@ services:
     container_name: nuronixis-postgres
     restart: unless-stopped
     ports:
-      - "55432:5432"   # host:container — high port to avoid conflict with any local Postgres
+      # host:container — high port to avoid conflict with any local Postgres.
+      # Bound to 127.0.0.1 so the database is reachable from this machine
+      # (pgAdmin, psql, check_db.py) but never from the network.
+      - "127.0.0.1:55432:5432"
     environment:
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres123
+      # Read from .env (compose substitution); falls back to the old value so
+      # nothing changes until POSTGRES_PASSWORD + DATABASE_URL are set there.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres123}
       POSTGRES_DB: nuronixisdb
     volumes:
       - postgres_data:/var/lib/postgresql/data
