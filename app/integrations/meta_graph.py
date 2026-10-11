@@ -195,3 +195,18 @@ def subscribe_page_to_webhook(page_id: str, access_token: str):
         return False, _meta_error_message(resp)
     except Exception as e:
         return False, str(e)
+
+
+def unsubscribe_page_from_webhook(page_id: str, access_token: str):
+    """Best-effort: remove this app from the page's webhook subscriptions
+    (DELETE /{page-id}/subscribed_apps). Returns (success: bool, message: str)."""
+    try:
+        url = f"https://graph.facebook.com/v25.0/{page_id}/subscribed_apps"
+        with httpx.Client(timeout=15) as client:
+            resp = client.delete(url, params={"access_token": access_token})
+        if resp.status_code == 200 and resp.json().get("success"):
+            return True, "unsubscribed from the page's webhook"
+        return False, _meta_error_message(resp)
+    except Exception as e:
+        return False, str(e)
+

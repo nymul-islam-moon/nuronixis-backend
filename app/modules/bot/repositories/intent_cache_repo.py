@@ -83,3 +83,30 @@ def get_unrecognized_by_query_text(
         .filter(models.UnrecognizedQuery.query_text == normalized)
         .first()
     )
+
+
+def _table_stats(db: Session, model, last_col) -> dict:
+    from sqlalchemy import func
+    entries, total_hits, last = db.query(
+        func.count(model.id),
+        func.coalesce(func.sum(model.hit_count), 0),
+        func.max(last_col),
+    ).one()
+    entries = int(entries or 0)
+    total_hits = int(total_hits or 0)
+    return {
+        "entries": entries,
+        "total_hits": total_hits,
+        "avg_hits_per_entry": round(total_hits / entries, 3) if entries else 0.0,
+        "last_used_at": last.isoformat() if last else None,
+    }
+
+
+def stats(db: Session) -> dict:
+    """Cache effectiveness for the admin LLM Stats screen (N12). Shape is
+    what src/pages/AdminPanel/AdminLlmStats.jsx reads."""
+    return {
+        "intent_cache": _table_stats(db, models.IntentCache, models.IntentCache.last_used_at),
+        "unrecognized_queries": _table_stats(db, models.UnrecognizedQuery, models.UnrecognizedQuery.last_seen_at),
+    }
+

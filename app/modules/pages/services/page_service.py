@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from app import models, schemas
 from app.constants import SubscriptionState
 from app.core import auth
-from app.integrations.meta_graph import fetch_meta_page, subscribe_page_to_webhook, get_subscribed_apps
+from app.integrations.meta_graph import fetch_meta_page, subscribe_page_to_webhook, get_subscribed_apps, unsubscribe_page_from_webhook
 from app.modules.pages.repositories import page_repo, page_operator_repo, business_profile_repo
 
 
@@ -37,6 +37,54 @@ def get_page_by_username(db: Session, page_username: str) -> Optional[models.Pag
 def get_page_by_meta_id(db: Session, meta_page_id: str) -> Optional[models.Page]:
     """Bot webhook uses this to resolve incoming events to a page."""
     return page_repo.get_by_meta_page_id(db, meta_page_id)
+
+
+# ── S6a: cached page reference for the bot's hot path ─────────────────────
+# Every reply used to look the page up by Meta id several times (task
+# wrapper, outbound log, quota decrement — the last two once per chunk).
+# Those callers only need a few stable fields, so they read a small
+# per-process snapshot cached for _PAGE_REF_TTL seconds. Toggling the
+# conversation log reaches other processes within that window.
+
+_PAGE_REF_TTL = 60.0
+_PAGE_REF_MISS_TTL = 10.0
+_page_refs: dict[str, tuple[float, Optional["PageRef"]]] = {}
+
+
+class PageRef:
+    """Read-only subset of a Page row; safe to share across sessions."""
+    __slots__ = ("id", "meta_page_id", "page_username", "page_name", "conversation_log_enabled")
+
+    def __init__(self, page: models.Page):
+        self.id = page.id
+        self.meta_page_id = page.meta_page_id
+        self.page_username = page.page_username
+        self.page_name = page.page_name
+        self.conversation_log_enabled = bool(page.conversation_log_enabled)
+
+
+def get_page_ref_by_meta_id(meta_page_id: str) -> Optional[PageRef]:
+    """Cached PageRef by Meta page id (opens its own session on a miss)."""
+    import time
+    from app.core.database import SessionLocal
+    key = str(meta_page_id)
+    hit = _page_refs.get(key)
+    now = time.monotonic()
+    if hit is not None and hit[0] > now:
+        return hit[1]
+    db = SessionLocal()
+    try:
+        page = page_repo.get_by_meta_page_id(db, key)
+        ref = PageRef(page) if page is not None else None
+    finally:
+        db.close()
+    _page_refs[key] = (now + (_PAGE_REF_TTL if ref else _PAGE_REF_MISS_TTL), ref)
+    return ref
+
+
+def invalidate_page_ref(meta_page_id: Optional[str]) -> None:
+    if meta_page_id:
+        _page_refs.pop(str(meta_page_id), None)
 
 
 def get_business_profile(db: Session, page_id: uuid.UUID) -> Optional[models.BusinessProfile]:
@@ -193,6 +241,42 @@ def connect_meta(db: Session, page_id: uuid.UUID, data: schemas.PageMetaConnect,
         "is_meta_connected": True,
         "webhook_subscribed": webhook_subscribed,
         "webhook_note": webhook_note,
+    }
+
+
+def disconnect_meta(db: Session, page_id: uuid.UUID, admin: models.Admin) -> dict:
+    """Revoke the page's Meta connection: best-effort unsubscribe from the
+    webhook at Meta, then forget every stored credential. meta_page_id is
+    cleared too, so any message Meta still delivers is dropped as an
+    unregistered page instead of being answered. Orders, products and the
+    page account are untouched; reconnecting uses connect_meta()."""
+    page = page_repo.get_by_id(db, page_id)
+    if not page:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
+    if not page.is_meta_connected and not page.meta_page_access_token:
+        return {"status": "success", "message": "Meta was not connected.", "page_id": page.id,
+                "is_meta_connected": False, "webhook_unsubscribed": False, "webhook_note": "not connected"}
+
+    unsubscribed, note = False, "no stored token"
+    if page.meta_page_id and page.meta_page_access_token:
+        unsubscribed, note = unsubscribe_page_from_webhook(page.meta_page_id, page.meta_page_access_token)
+
+    page_repo.update_meta(db, page, {
+        "meta_app_id": None,
+        "meta_app_secret": None,
+        "meta_page_id": None,
+        "meta_page_access_token": None,
+        "meta_webhook_verify_token": None,
+        "is_meta_connected": False,
+        "meta_connection_verified_at": None,
+    })
+    return {
+        "status": "success",
+        "message": f"Meta disconnected for '{page.page_name or page.page_username}'.",
+        "page_id": page.id,
+        "is_meta_connected": False,
+        "webhook_unsubscribed": unsubscribed,
+        "webhook_note": note,
     }
 
 

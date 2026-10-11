@@ -93,3 +93,12 @@ def delete_all_for_page(db: Session, page_id: uuid.UUID) -> int:
     return db.query(models.CustomerCheckoutInfo).filter(
         models.CustomerCheckoutInfo.page_id == page_id,
     ).delete(synchronize_session=False)
+
+
+def delete_for_psid(db: Session, page_id: uuid.UUID, psid: str) -> int:
+    return (
+        db.query(models.CustomerCheckoutInfo)
+        .filter(models.CustomerCheckoutInfo.page_id == page_id,
+                models.CustomerCheckoutInfo.psid == psid)
+        .delete(synchronize_session=False)
+    )

@@ -89,3 +89,20 @@ def prune_resolved(db: Session, page_id: uuid.UUID) -> int:
     if to_delete:
         db.commit()
     return len(to_delete)
+
+
+def remove_psid(db: Session, page_id: uuid.UUID, psid: str) -> int:
+    """Drop `psid` from every waiting list on the page. Returns rows changed."""
+    from sqlalchemy.orm.attributes import flag_modified
+    changed = 0
+    rows = (
+        db.query(models.StockRequest)
+        .filter(models.StockRequest.page_id == page_id,
+                models.StockRequest.waiting_psids.contains([psid]))
+        .all()
+    )
+    for row in rows:
+        row.waiting_psids = [p for p in (row.waiting_psids or []) if p != psid]
+        flag_modified(row, "waiting_psids")
+        changed += 1
+    return changed

@@ -63,9 +63,16 @@ def resolve_and_notify(
     Sends the right message to every PSID that was waiting, marks the row
     resolved, prunes old resolved rows to the retention cap.
 
-    Returns the number of customers notified. Safe no-op when there's no
-    pending row for the product.
+    Meta only allows a free-form message within 24 h of the customer's last
+    message, and no message tag covers a restock alert, so customers outside
+    that window are skipped rather than sent a message Meta would reject
+    (repeated policy violations can get the page restricted).
+
+    Returns the number of customers notified (skipped ones are logged). Safe
+    no-op when there's no pending row for the product.
     """
+    from app.modules.bot.services import intent
+
     if new_state not in ("in_stock", "discontinued"):
         return 0
     row = stock_request_repo.get_by_page_product(db, page.id, product.id)
@@ -73,7 +80,11 @@ def resolve_and_notify(
         return 0
 
     notified = 0
+    skipped = 0
     for psid in list(row.waiting_psids or []):
+        if not intent.is_within_24h_window(db, psid, page.id):
+            skipped += 1
+            continue
         if new_state == "discontinued":
             body = msg.get("stock.discontinued", product=product.product_name or "")
         else:
@@ -88,6 +99,14 @@ def resolve_and_notify(
         except Exception as exc:  # noqa: BLE001
             print(f"[stock_service] notify failed psid={psid}: {exc}", flush=True)
 
+    if skipped:
+        print(f"[stock_service] product={product.id} skipped "
+              f"{skipped} customer(s) outside Meta's 24h window", flush=True)
     stock_request_repo.mark_resolved(db, row)
     stock_request_repo.prune_resolved(db, page.id)
     return notified
+
+
+def remove_waiting_customer(db: Session, page_id, psid: str) -> int:
+    """Take a customer off every back-in-stock waiting list. Caller commits."""
+    return stock_request_repo.remove_psid(db, page_id, psid)

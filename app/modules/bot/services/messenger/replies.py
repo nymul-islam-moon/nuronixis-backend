@@ -12,6 +12,7 @@ from .form_builder import build_form_body
 from .formatting import format_currency
 from .send import send_text_message
 from app.modules.pages.repositories import business_profile_repo
+from app.shared.log_redact import mask_psid, summarize_text
 
 
 def _sort_choose_results(db, page_id, results: list[dict], limit: int = 5) -> tuple[list[dict], bool]:
@@ -109,7 +110,7 @@ async def _reply_with_direct_product(
         )
     else:
         reply = _build_product_reply(p, header) + _hint_add_single(p["product_name"])
-    print(f"[REPLY] to={sender_psid} intent=product_search:tier=found({log_tag}) reply={reply!r}", flush=True)
+    print(f"[REPLY] to={mask_psid(sender_psid)} intent=product_search:tier=found({log_tag}) reply={summarize_text(reply)}", flush=True)
     await send_text_message(sender_psid, reply, page_id, access_token)
 
 

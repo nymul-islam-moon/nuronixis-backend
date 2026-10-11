@@ -1,25 +1,27 @@
-"""In-process, per-page LRU cache for resolved product-search results.
+"""Per-page cache for resolved product-search results.
 
-Matches the existing `app.core.cache` pattern (in-process OrderedDict, single-
-server design). Kept separate from `core.cache` because that module already
-scopes its lifetime to per-page query-embedding vectors — a different eviction
-profile than search-result dicts.
+S2b — stored in Redis (app.integrations.search_cache_store) so the API
+process, where product edits invalidate it, and the ARQ worker, where the
+bot searches, share one cache. Invalidation bumps a per-page version.
 
-Nothing here is Redis-backed. If the platform moves to multi-worker in future,
-this module is the single point to migrate: swap the OrderedDict layer for
-Redis without changing callers.
+The in-process LRU below is only a fallback for when Redis is unreachable,
+so search keeps working (at worst with the old per-process staleness).
 
 TTL and cap sizes live in `app.core.settings` so ops can tune without a code
 change.
 """
 from __future__ import annotations
 
+import logging
 import time
 from collections import OrderedDict
 from threading import Lock
 from typing import Any
 
 from app.core.settings import settings
+from app.integrations import search_cache_store as _store
+
+logger = logging.getLogger(__name__)
 
 _lock = Lock()
 # _pages is an LRU over pages so a rarely-used shop can't hold a slot
@@ -67,7 +69,7 @@ def _page_cache(page_id: str) -> OrderedDict:
     return cache
 
 
-def get(page_id: str, key: str) -> Any | None:
+def _local_get(page_id: str, key: str) -> Any | None:
     with _lock:
         cache = _pages.get(page_id)
         if cache is None:
@@ -84,7 +86,7 @@ def get(page_id: str, key: str) -> Any | None:
         return value
 
 
-def set(page_id: str, key: str, value: Any) -> None:  # noqa: A001 — mirroring dict API
+def _local_set(page_id: str, key: str, value: Any) -> None:
     with _lock:
         cache = _page_cache(page_id)
         cache[key] = (time.monotonic() + settings.SEARCH_CACHE_TTL_SECONDS, value)
@@ -93,14 +95,38 @@ def set(page_id: str, key: str, value: Any) -> None:  # noqa: A001 — mirroring
             cache.popitem(last=False)
 
 
+def get(page_id: str, key: str) -> Any | None:
+    try:
+        return _store.get(page_id, key)
+    except Exception as exc:  # noqa: BLE001 — Redis down: degrade, don't fail search
+        logger.warning("[SEARCH CACHE] redis get failed, using local cache: %s", exc)
+        return _local_get(page_id, key)
+
+
+def set(page_id: str, key: str, value: Any) -> None:  # noqa: A001 — mirroring dict API
+    try:
+        _store.set(page_id, key, value)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[SEARCH CACHE] redis set failed, using local cache: %s", exc)
+        _local_set(page_id, key, value)
+
+
 def invalidate_page(page_id: str) -> None:
     """Drop the entire cache for a page. Call on product approve / reject /
     price update / stock update — anything that could shift a customer-facing
-    result."""
+    result. Takes effect in every process (Redis version bump)."""
     with _lock:
         _pages.pop(page_id, None)
+    try:
+        _store.invalidate_page(page_id)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[SEARCH CACHE] redis invalidate failed for %s: %s", page_id, exc)
 
 
 def clear_all() -> None:
     with _lock:
         _pages.clear()
+    try:
+        _store.clear_all()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[SEARCH CACHE] redis clear_all failed: %s", exc)
