@@ -39,6 +39,54 @@ def get_page_by_meta_id(db: Session, meta_page_id: str) -> Optional[models.Page]
     return page_repo.get_by_meta_page_id(db, meta_page_id)
 
 
+# ── S6a: cached page reference for the bot's hot path ─────────────────────
+# Every reply used to look the page up by Meta id several times (task
+# wrapper, outbound log, quota decrement — the last two once per chunk).
+# Those callers only need a few stable fields, so they read a small
+# per-process snapshot cached for _PAGE_REF_TTL seconds. Toggling the
+# conversation log reaches other processes within that window.
+
+_PAGE_REF_TTL = 60.0
+_PAGE_REF_MISS_TTL = 10.0
+_page_refs: dict[str, tuple[float, Optional["PageRef"]]] = {}
+
+
+class PageRef:
+    """Read-only subset of a Page row; safe to share across sessions."""
+    __slots__ = ("id", "meta_page_id", "page_username", "page_name", "conversation_log_enabled")
+
+    def __init__(self, page: models.Page):
+        self.id = page.id
+        self.meta_page_id = page.meta_page_id
+        self.page_username = page.page_username
+        self.page_name = page.page_name
+        self.conversation_log_enabled = bool(page.conversation_log_enabled)
+
+
+def get_page_ref_by_meta_id(meta_page_id: str) -> Optional[PageRef]:
+    """Cached PageRef by Meta page id (opens its own session on a miss)."""
+    import time
+    from app.core.database import SessionLocal
+    key = str(meta_page_id)
+    hit = _page_refs.get(key)
+    now = time.monotonic()
+    if hit is not None and hit[0] > now:
+        return hit[1]
+    db = SessionLocal()
+    try:
+        page = page_repo.get_by_meta_page_id(db, key)
+        ref = PageRef(page) if page is not None else None
+    finally:
+        db.close()
+    _page_refs[key] = (now + (_PAGE_REF_TTL if ref else _PAGE_REF_MISS_TTL), ref)
+    return ref
+
+
+def invalidate_page_ref(meta_page_id: Optional[str]) -> None:
+    if meta_page_id:
+        _page_refs.pop(str(meta_page_id), None)
+
+
 def get_business_profile(db: Session, page_id: uuid.UUID) -> Optional[models.BusinessProfile]:
     """S8.M11 cross-module: admin order-review reads max_delivery_days."""
     return page_operator_repo.get_business_profile(db, page_id)

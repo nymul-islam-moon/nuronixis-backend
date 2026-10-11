@@ -124,12 +124,14 @@ def enrich_product(db: Session, product_id, job_id: uuid.UUID = None) -> models.
             + json.dumps(enriched_metadata, ensure_ascii=False)
         )
 
-        vec_identity, emb1_usd, emb1_bdt, emb1_tok = _embed_text(db, product, identity_text)
-        vec_semantic, emb2_usd, emb2_bdt, emb2_tok = _embed_text(db, product, semantic_text)
-        vec_full,     emb3_usd, emb3_bdt, emb3_tok = _embed_text(db, product, full_text)
-        total_cost_usd += emb1_usd + emb2_usd + emb3_usd
-        total_cost_bdt += emb1_bdt + emb2_bdt + emb3_bdt
-        total_embedding_tokens += emb1_tok + emb2_tok + emb3_tok
+        # One embeddings request for all three vectors (S15): same tokens and
+        # cost, a third of the HTTP round trips and rate-limit slots.
+        (vec_identity, vec_semantic, vec_full), emb_usd, emb_bdt, emb_tok = _embed_texts(
+            db, product, [identity_text, semantic_text, full_text],
+        )
+        total_cost_usd += emb_usd
+        total_cost_bdt += emb_bdt
+        total_embedding_tokens += emb_tok
         logger.info(f"[ENRICH] Embeddings generated for {product_id}")
         _update_progress("Saving product...")
 
@@ -377,11 +379,12 @@ listed vocab for the chosen vertical. Making up new tokens breaks deterministic 
         }, cost_usd, cost_bdt, input_tokens, output_tokens
 
 
-def _embed_text(db: Session, product: models.Product, text: str) -> tuple[list, Decimal, Decimal, int]:
+def _embed_texts(db: Session, product: models.Product, texts: list[str]) -> tuple[list[list], Decimal, Decimal, int]:
+    """Embed several texts in one request. Returns vectors in input order."""
     acquire_embed_sync()
     response = client.embeddings.create(
         model="text-embedding-3-small",
-        input=text,
+        input=texts,
         dimensions=1536,
         timeout=30,
     )
@@ -389,4 +392,5 @@ def _embed_text(db: Session, product: models.Product, text: str) -> tuple[list, 
     tokens = response.usage.prompt_tokens
     cost_usd, cost_bdt = calculate_actual_costs(0, 0, tokens)
 
-    return response.data[0].embedding, cost_usd, cost_bdt, tokens
+    vectors = [d.embedding for d in sorted(response.data, key=lambda d: d.index)]
+    return vectors, cost_usd, cost_bdt, tokens
