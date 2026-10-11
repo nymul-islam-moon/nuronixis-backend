@@ -1,11 +1,54 @@
+import asyncio
+
 import httpx
 
 from app.core.database import SessionLocal
 from app.modules.pages.services import page_service
 from app.modules.bot.services import conversation_logger
+from app.shared.log_redact import mask_psid
 
 
 _MSG_CHAR_LIMIT = 1900  # Facebook Messenger hard limit is 2000; stay under it
+
+# S16 — one keep-alive client per event loop instead of a new client (and TLS
+# handshake) per chunk. httpx clients are bound to the loop they were created
+# on; the ARQ worker and the API each run one long-lived loop, so this is one
+# client per process in practice.
+_client: httpx.AsyncClient | None = None
+_client_loop = None
+
+# Transient failures worth retrying: network errors, rate limiting, 5xx.
+_RETRY_STATUSES = {429, 500, 502, 503, 504}
+_RETRY_DELAYS = (0.5, 1.5)  # seconds before attempt 2 and 3
+
+
+def _get_client() -> httpx.AsyncClient:
+    global _client, _client_loop
+    loop = asyncio.get_running_loop()
+    if _client is None or _client_loop is not loop or _client.is_closed:
+        _client = httpx.AsyncClient(timeout=15)
+        _client_loop = loop
+    return _client
+
+
+async def _post_with_retry(url: str, access_token: str, payload: dict):
+    """POST to the Send API, retrying transient failures. Returns the last
+    response; re-raises the last network error if every attempt failed."""
+    last_exc: Exception | None = None
+    for attempt in range(len(_RETRY_DELAYS) + 1):
+        if attempt:
+            await asyncio.sleep(_RETRY_DELAYS[attempt - 1])
+        try:
+            resp = await _get_client().post(url, params={"access_token": access_token}, json=payload)
+        except (httpx.TransportError, httpx.TimeoutException) as exc:
+            last_exc = exc
+            print(f"[SEND RETRY] attempt={attempt + 1} network error: {exc}", flush=True)
+            continue
+        if resp.status_code in _RETRY_STATUSES and attempt < len(_RETRY_DELAYS):
+            print(f"[SEND RETRY] attempt={attempt + 1} status={resp.status_code}", flush=True)
+            continue
+        return resp
+    raise last_exc  # every attempt was a network error
 
 
 def _split_message(text: str) -> list[str]:
@@ -39,6 +82,7 @@ async def send_text_message(recipient_psid: str, message_text: str, page_id: str
     url = f"https://graph.facebook.com/v25.0/{page_id}/messages"
     chunks = _split_message(message_text)
     last_result: dict = {}
+    charged = False  # one message credit per reply, however many chunks it needs
 
     for chunk in chunks:
         payload = {
@@ -47,19 +91,20 @@ async def send_text_message(recipient_psid: str, message_text: str, page_id: str
             "message": {"text": chunk},
         }
         try:
-            async with httpx.AsyncClient(timeout=15) as client:
-                resp = await client.post(url, params={"access_token": access_token}, json=payload)
+            resp = await _post_with_retry(url, access_token, payload)
         except Exception as e:
-            print(f"[SEND ERROR] to={recipient_psid} exception={e}", flush=True)
+            print(f"[SEND ERROR] to={mask_psid(recipient_psid)} exception={e}", flush=True)
             return {"error": str(e)}
 
         if resp.status_code == 200:
             last_result = resp.json()
-            print(f"[SEND OK] to={recipient_psid} message_id={last_result.get('message_id')}", flush=True)
+            print(f"[SEND OK] to={mask_psid(recipient_psid)} message_id={last_result.get('message_id')}", flush=True)
             _log_outbound_if_enabled(page_id, recipient_psid, chunk)
-            _decrement_message_count(page_id)
+            if not charged:
+                _decrement_message_count(page_id)
+                charged = True
         else:
-            print(f"[SEND ERROR] to={recipient_psid} status={resp.status_code} body={resp.text}", flush=True)
+            print(f"[SEND ERROR] to={mask_psid(recipient_psid)} status={resp.status_code} body={resp.text}", flush=True)
             return {"error": resp.text}
 
     return last_result
@@ -70,27 +115,25 @@ def _log_outbound_if_enabled(meta_page_id: str, psid: str, text: str) -> None:
     per-page conversation log when the admin toggle is on. Uses a short-lived
     session because send_text_message is called from async contexts that may
     or may not have a live DB session."""
-    db = SessionLocal()
     try:
-        page = page_service.get_page_by_meta_id(db, meta_page_id)
+        page = page_service.get_page_ref_by_meta_id(meta_page_id)
         conversation_logger.log_outbound(page, psid, text)
     except Exception as exc:
         print(f"[CONV LOG] outbound resolve failed page_id={meta_page_id}: {exc}", flush=True)
-    finally:
-        db.close()
 
 
 def _decrement_message_count(meta_page_id: str) -> None:
-    """Decrement messages_remaining by 1 for the page after each successful
-    outbound send. Handles the active→halted transition and LLM auto-disable
+    """Decrement messages_remaining by 1 for the page after a reply's first
+    successful chunk (a reply costs one credit however many chunks it takes). Handles the active→halted transition and LLM auto-disable
     when the balance hits 0. Uses its own short-lived session for the same
     reason as _log_outbound_if_enabled."""
     from app.modules.billing.repositories import page_account_repo
+    page = page_service.get_page_ref_by_meta_id(meta_page_id)
+    if page is None:
+        return
     db = SessionLocal()
     try:
-        page = page_service.get_page_by_meta_id(db, meta_page_id)
-        if page is not None:
-            page_account_repo.decrement_message(db, page.id)
+        page_account_repo.decrement_message(db, page.id)
     except Exception as exc:
         print(f"[MSG DECREMENT] failed page_id={meta_page_id}: {exc}", flush=True)
     finally:

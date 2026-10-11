@@ -49,3 +49,15 @@ def list_active(
 def delete(db: Session, job: models.JobTracker) -> None:
     db.delete(job)
     db.commit()
+
+
+def list_stale_active(db: Session, older_than) -> list[models.JobTracker]:
+    """Pending/processing jobs with no progress since `older_than`."""
+    return (
+        db.query(models.JobTracker)
+        .filter(
+            models.JobTracker.status.in_(["pending", "processing"]),
+            models.JobTracker.updated_at < older_than,
+        )
+        .all()
+    )
