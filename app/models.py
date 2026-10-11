@@ -49,6 +49,15 @@ class Page(Base):
     # Meta connection status
     is_meta_connected = Column(Boolean, default=False)
     meta_connection_verified_at = Column(DateTime, nullable=True)
+    # How the Page was connected ('oauth' = owner via Facebook Login for
+    # Business, 'manual' = admin pasted a token) and by which Facebook user
+    # (needed for Meta's deauthorize / data-deletion callbacks).
+    meta_connected_via = Column(Text, nullable=True)
+    meta_connected_by_fb_user_id = Column(Text, nullable=True, index=True)
+    # Set when Meta rejects the token or the user removes the app; the owner
+    # sees the reason and a Reconnect button. meta_page_id is kept.
+    meta_disconnect_reason = Column(Text, nullable=True)
+    meta_disconnected_at = Column(DateTime, nullable=True)
 
     # LLM status — toggled by admin only. Starts OFF so a freshly registered
     # page can't reply to customers before admin assigns a subscription and
@@ -925,3 +934,19 @@ class StockRequest(Base):
     first_asked_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     last_asked_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     resolved_at = Column(DateTime, nullable=True)
+
+
+class MetaDeletionRequest(Base):
+    """A data-deletion request Meta sent for a Facebook user (POST
+    /api/meta/data-deletion). Meta shows the user the confirmation code and
+    a status URL, so rows are kept (status pending -> completed)."""
+    __tablename__ = "meta_deletion_requests"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    confirmation_code = Column(String(64), unique=True, index=True, nullable=False)
+    fb_user_id = Column(Text, nullable=False, index=True)
+    status = Column(String(16), nullable=False, default="pending")
+    pages_affected = Column(Integer, nullable=False, default=0)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    completed_at = Column(DateTime, nullable=True)
+

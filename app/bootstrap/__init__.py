@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from sqlalchemy.engine import Engine
 
-from app.bootstrap.postgres import enable_extensions, create_indexes, add_missing_columns
+from app.bootstrap.postgres import enable_extensions, create_indexes, add_missing_columns, ensure_unique_meta_page_id
 from app.bootstrap.admin import sync_admin_from_env
 from app.bootstrap.jobs import kill_orphaned_jobs
 from app.bootstrap.credentials import encrypt_plaintext_meta_credentials
@@ -43,6 +43,7 @@ def run_startup(engine: Engine, session_factory) -> None:
     """
     add_missing_columns(engine)
     create_indexes(engine)
+    ensure_unique_meta_page_id(engine)
     db = session_factory()
     try:
         sync_admin_from_env(db)
