@@ -19,6 +19,32 @@ def get_order_by_id(db: Session, order_id: uuid.UUID) -> Optional[models.Order]:
     return db.query(models.Order).filter(models.Order.id == order_id).first()
 
 
+def list_order_ids_for_psid(db: Session, page_id: uuid.UUID, psid: str) -> list[uuid.UUID]:
+    """Every order section belonging to the customer's order groups."""
+    rows = (
+        db.query(models.Order.id)
+        .join(models.OrderGroup, models.Order.group_id == models.OrderGroup.id)
+        .filter(models.OrderGroup.page_id == page_id, models.OrderGroup.psid == psid)
+        .all()
+    )
+    return [r[0] for r in rows]
+
+
+def delete_empty_groups_for_psid(db: Session, page_id: uuid.UUID, psid: str) -> int:
+    """Remove order groups for the customer that have no sections left."""
+    groups = (
+        db.query(models.OrderGroup)
+        .filter(models.OrderGroup.page_id == page_id, models.OrderGroup.psid == psid)
+        .all()
+    )
+    removed = 0
+    for g in groups:
+        if not g.sections:
+            db.delete(g)
+            removed += 1
+    return removed
+
+
 def find_group_by_code_for_psid(
     db: Session, page_id: uuid.UUID, psid: str, code: str,
 ) -> Optional[models.OrderGroup]:

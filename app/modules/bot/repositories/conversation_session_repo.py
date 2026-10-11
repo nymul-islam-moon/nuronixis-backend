@@ -23,6 +23,16 @@ def get_for_psid(
     )
 
 
+def delete_for_psid(db: Session, psid: str, page_id) -> int:
+    """Delete the customer's session row (context, cart, preferences)."""
+    S = models.ConversationSession
+    return (
+        db.query(S)
+        .filter(S.psid == psid, S.page_id == page_id)
+        .delete(synchronize_session=False)
+    )
+
+
 def add(db: Session, session_row: models.ConversationSession) -> None:
     db.add(session_row)
 

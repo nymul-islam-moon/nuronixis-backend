@@ -14,6 +14,16 @@ def get_by_id(db: Session, event_id: uuid.UUID) -> Optional[models.WebhookEvent]
     )
 
 
+def delete_for_sender(db: Session, meta_page_id: str, psid: str) -> int:
+    """Delete every audit row a customer produced on one page."""
+    return (
+        db.query(models.WebhookEvent)
+        .filter(models.WebhookEvent.page_id == meta_page_id,
+                models.WebhookEvent.sender_psid == psid)
+        .delete(synchronize_session=False)
+    )
+
+
 def list_paginated(
     db: Session,
     page_id: Optional[str] = None,
