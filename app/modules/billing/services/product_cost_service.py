@@ -9,15 +9,15 @@ fixed, computable number — not a live average requiring reconciliation.
 This was the missing half of the subscription profit calculator: server_
 capacity_service.cost_per_product_bdt is STORAGE-only (real per-product disk
 footprint x real cost-per-GB from Server Settings). It never included the
-real LLM enrichment cost (1 normalize call + 3 embedding calls per product,
+real LLM enrichment cost (1 normalize call + 3 embedding inputs per product,
 tracked live per actual product in cost_calculator.py, but with no pre-
 computable ceiling anyone had built for pricing purposes before this).
 
-Call sites priced (see product_upload_enrichment.py::_normalize/_embed_text):
+Call sites priced (see product_upload_enrichment.py::_normalize/_embed_texts):
   1. _normalize — gpt-4o-mini, input = static instructions + worst-case
      product fields (name/category/description at their caps) + a vertical
      schema block, capped output (max_tokens=700).
-  2-4. _embed_text x3 (identity_text, semantic_text, full_text) —
+  2-4. _embed_texts, 3 inputs in one request (identity_text, semantic_text, full_text) —
      text-embedding-3-small. identity_text is tightly bounded (name +
      category + a few synonym words); semantic_text and full_text are
      LLM-output-derived, so each is bounded by the same 700-token ceiling
