@@ -63,8 +63,14 @@ services:
     restart: unless-stopped
     ports:
       - "80:80"
+      - "443:443"
     volumes:
       - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+      # Cloudflare Origin CA cert/key — host-only, never committed. Generated
+      # in the Cloudflare dashboard (SSL/TLS -> Origin Server) and placed at
+      # these exact paths on every server that runs this stack.
+      - /etc/ssl/cloudflare/nuronixis.com.pem:/etc/ssl/cloudflare/nuronixis.com.pem:ro
+      - /etc/ssl/cloudflare/nuronixis.com.key:/etc/ssl/cloudflare/nuronixis.com.key:ro
     depends_on:
       - backend
     networks:
