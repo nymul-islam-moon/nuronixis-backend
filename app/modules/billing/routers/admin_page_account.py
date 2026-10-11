@@ -247,6 +247,15 @@ def get_subscription_history(page_id: uuid.UUID,
 
 # ── Expiring soon ─────────────────────────────────────────────────────────
 
+@router.get("/subscriptions/pending-wipe", response_model=ApiResponse)
+def list_pending_wipe(admin: models.Admin = Depends(_ADMIN),
+                      db: Session = Depends(get_db)):
+    """N9 — pages in grace and when the nightly sweep will delete their data.
+    `overdue` rows are deleted on the next sweep run."""
+    return ok(subscription_lifecycle_service.list_pending_wipe(db),
+              "Pages pending data deletion retrieved.")
+
+
 @router.get("/subscriptions/expiring-soon", response_model=ApiResponse)
 def list_expiring_soon(days: int = Query(7, ge=1, le=90),
                        admin: models.Admin = Depends(_ADMIN),

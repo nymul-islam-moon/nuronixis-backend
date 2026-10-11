@@ -7,6 +7,7 @@ from sqlalchemy.orm.attributes import flag_modified
 from app import models
 from app.modules.catalog.repositories import job_tracker_repo
 from app.constants import JobTrackerStatus
+from app.integrations import job_progress_bus
 
 logger = logging.getLogger(__name__)
 
@@ -73,6 +74,7 @@ def update_item_status(db: Session, job_id: uuid.UUID, upload_id: str, status: s
     db.commit()
     print(f"[UPDATE_ITEM_STATUS] Refreshing job", flush=True)
     db.refresh(job)
+    job_progress_bus.publish_changed(job_id)
     print(f"[UPDATE_ITEM_STATUS] Done. Job state: processed={job.processed_items}, failed={job.failed_items}", flush=True)
 
 
@@ -83,6 +85,7 @@ def mark_job_processing(db: Session, job_id: uuid.UUID):
         job.status = JobTrackerStatus.PROCESSING
         db.commit()
         db.refresh(job)
+        job_progress_bus.publish_changed(job_id)
 
 
 def mark_job_completed(db: Session, job_id: uuid.UUID):
@@ -93,6 +96,7 @@ def mark_job_completed(db: Session, job_id: uuid.UUID):
         job.completed_at = datetime.utcnow()
         db.commit()
         db.refresh(job)
+        job_progress_bus.publish_changed(job_id)
 
 
 def mark_job_failed(db: Session, job_id: uuid.UUID, error_message: str):
@@ -104,6 +108,7 @@ def mark_job_failed(db: Session, job_id: uuid.UUID, error_message: str):
         job.completed_at = datetime.utcnow()
         db.commit()
         db.refresh(job)
+        job_progress_bus.publish_changed(job_id)
 
 
 def get_latest_job_for_page(db: Session, page_id: uuid.UUID, job_type: str) -> models.JobTracker:

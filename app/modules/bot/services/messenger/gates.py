@@ -31,26 +31,19 @@ def _gated_reply_for(db, page: models.Page, reason: str) -> str:
     return msg.get("gate.default")
 
 
-def _hard_delete_if_grace_expired(db, page: models.Page) -> bool:
-    """If the page's grace window has fully elapsed, wipe it inline. Returns
-    True when a delete happened so the caller replies "subscription_inactive"
-    instead of "subscription_grace". Same rule as
-    subscription_lifecycle_service.sweep_lifecycle's GRACE branch, driven off
-    the request that would otherwise be served."""
+def _grace_window_ended(db, page: models.Page) -> bool:
+    """True when the page's grace window has fully elapsed. Decides which
+    Bangla reply the customer gets; it never deletes anything (N9 — the
+    hard delete belongs to the scheduled lifecycle sweep, which logs it,
+    not to whichever customer message happens to arrive first)."""
     from app.core import global_config
     from app.modules.billing.services import page_account_service
-    from app.modules.billing.repositories import hard_delete_repo
-    from app.integrations import subscription_cache
 
     acc = page_account_service.get_for_page(db, page.id)
     if acc is None or acc.subscription_state != SubscriptionState.GRACE or not acc.grace_started_at:
         return False
     window = timedelta(days=global_config.grace_period_days(db))
-    if (datetime.utcnow() - acc.grace_started_at) < window:
-        return False
-    hard_delete_repo.wipe_for_page(db, page.id)
-    subscription_cache.invalidate(page.id)
-    return True
+    return (datetime.utcnow() - acc.grace_started_at) >= window
 
 
 def _llm_gate_check(db, page: models.Page) -> tuple[bool, str]:
@@ -75,7 +68,7 @@ def _llm_gate_check(db, page: models.Page) -> tuple[bool, str]:
     if state == "halted":
         return False, "subscription_halted"
     if state == "grace":
-        if _hard_delete_if_grace_expired(db, page):
+        if _grace_window_ended(db, page):
             return False, "subscription_inactive"
         return False, "subscription_grace"
     if state == "inactive":

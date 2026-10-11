@@ -44,6 +44,7 @@ from app.modules.bot.repositories import (
     seed_phrase_repo,
 )
 from app.modules.catalog.services.search import cascade as search
+from app.shared.log_redact import mask_psid, summarize_text
 
 EMBEDDING_MODEL = "text-embedding-3-small"
 EMBEDDING_DIM = 1536
@@ -229,7 +230,7 @@ def _embed(text: str) -> list[float]:
 
 
 def _log(source: str, intent: str, text: str):
-    print(f'[INTENT] source={source} intent={intent} query="{text}"', flush=True)
+    print(f'[INTENT] source={source} intent={intent} query={summarize_text(text)}', flush=True)
 
 
 async def _lookup_intent_cache(
@@ -562,7 +563,7 @@ async def try_resolve_followup(db, psid: str, page_id, text: str) -> dict | None
     if resolved is None:
         return None  # matched the pattern list but couldn't resolve a clear winner — don't guess
 
-    print(f'[FOLLOWUP] psid={psid} text="{text}" resolved_to={resolved["product_name"]} (from session memory, no LLM call)', flush=True)
+    print(f'[FOLLOWUP] psid={mask_psid(psid)} text={summarize_text(text)} resolved_to={resolved["product_name"]} (from session memory, no LLM call)', flush=True)
     return {"results": [resolved], "match_layer": "session_memory", "tier": "found"}
 
 

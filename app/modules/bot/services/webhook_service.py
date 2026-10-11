@@ -172,6 +172,9 @@ def process_webhook_payload(
         "processed_events": 0,
         "failed_events": 0,
         "errors": [],
+        # mid -> webhook_events.id, so the router can close each row once it
+        # knows whether the message was queued, deduplicated or dropped.
+        "event_ids": {},
     }
 
     if data.get("object") != "page":
@@ -205,6 +208,9 @@ def process_webhook_payload(
             try:
                 result = _process_message_event(db, page_id, event_data)
                 results["total_events"] += 1
+                _mid = (event_data.get("message") or {}).get("mid")
+                if _mid and result.get("event_id"):
+                    results["event_ids"][_mid] = result["event_id"]
 
                 if result["success"]:
                     results["processed_events"] += 1
@@ -246,7 +252,7 @@ def _process_message_event(db: Session, page_id: str, event_data: Dict) -> Dict:
             page_id=page_id,
             event_type="message",
             sender_psid=sender,
-            message_text=text,
+            message_text=text if text is not None else ("[attachment]" if message.get("attachments") else None),
             status=WebhookEventStatus.PROCESSING,
         )
     except Exception as e:
@@ -255,8 +261,9 @@ def _process_message_event(db: Session, page_id: str, event_data: Dict) -> Dict:
             "error": {"page_id": page_id, "error": f"Failed to create event record: {str(e)}"},
         }
 
-    # Validate event
-    if not sender or text is None:
+    # Validate event — text or attachment-only (photo/sticker) messages are
+    # both answered by the bot.
+    if not sender or (text is None and not message.get("attachments")):
         webhook_logger.debug(f"Skipping event: missing sender or text")
         try:
             update_webhook_event(
@@ -307,3 +314,27 @@ def _process_message_event(db: Session, page_id: str, event_data: Dict) -> Dict:
             "success": False,
             "error": {"page_id": page_id, "error": str(e)},
         }
+
+
+def close_webhook_events(updates: list[tuple[str, str, Optional[str]]]) -> None:
+    """Finalize webhook_events rows from outside a request session.
+
+    `updates` is a list of (event_id, status, error_message). Runs in a
+    worker thread (router) or the ARQ worker; opens its own session."""
+    if not updates:
+        return
+    from app.core.database import SessionLocal
+    db = SessionLocal()
+    try:
+        for event_id, status, error_message in updates:
+            try:
+                update_webhook_event(
+                    db,
+                    uuid.UUID(str(event_id)),
+                    status=status,
+                    error_message=error_message,
+                )
+            except Exception as exc:  # noqa: BLE001 — audit trail must never break ingest
+                database_logger.error(f"Failed to close webhook event {event_id}: {exc}")
+    finally:
+        db.close()
