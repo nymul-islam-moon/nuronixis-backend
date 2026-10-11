@@ -30,8 +30,10 @@ def _base_query(db, page_id, category: str | None):
             models.Product.page_id == page_id,
             models.Product.review_status == ReviewStatus.LIVE,
             # Discontinued products stay in the catalog for history but are
-            # never offered to customers.
-            func.coalesce(models.Product.availability_state, "in_stock") != "discontinued",
+            # never offered to customers. The column is NOT NULL with a
+            # server default, so no coalesce is needed — and a literal
+            # coalesced against this enum type raises DatatypeMismatch.
+            models.Product.availability_state != "discontinued",
         )
     )
     if category:
