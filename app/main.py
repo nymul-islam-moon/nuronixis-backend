@@ -29,6 +29,7 @@ from app.modules.catalog.routers import (
 )
 from app.modules.customers.routers import admin_inventory, admin_customers
 from app.modules.bot.routers import webhook as bot_webhook
+from app.modules.pages.routers import meta_public
 from app.modules.bot.services import schedulers
 
 
@@ -110,6 +111,7 @@ app.include_router(job_tracking.router)         # /api/page/jobs/*, /api/admin/j
 app.include_router(admin_inventory.router)      # /api/inventory/adjust/*
 app.include_router(admin_customers.router)      # /api/admin/customers, /api/admin/pages/{id}/customers
 app.include_router(bot_webhook.router)          # /webhook, /webhook/test-message, /webhook/messages, /admin/webhook/events
+app.include_router(meta_public.router)          # /api/meta/oauth/callback, /deauthorize, /data-deletion (public)
 
 
 # ── Health + frontend log relay ───────────────────────────────────────────
