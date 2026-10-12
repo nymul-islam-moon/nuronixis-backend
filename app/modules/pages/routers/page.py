@@ -460,8 +460,9 @@ async def approve_section(
     page: models.Page = Depends(auth.get_current_page),
     db: Session = Depends(get_db),
 ):
-    """Approve one section under an OrderGroup. The section is deleted
-    after approval; its sibling section (if any) stays."""
+    """Approve one section under an OrderGroup. The section stays as
+    `confirmed` (with its products and quantities) so the owner can still
+    view the order; the 24h cleanup sweep removes the whole group later."""
     from app.modules.customers.services import order_review
     order = order_review.approve_for_page(db, order_id, page.id)
     if order is None:
@@ -485,11 +486,8 @@ async def approve_section(
         page_name=page.page_name or "আমাদের পেজ",
     )
     notified = await _notify_customer(db, page, group, notify_text)
-    db.delete(order)
-    db.commit()
     return ok(
-        {"id": str(order_id), "group_id": str(group.id),
-         "notified": notified, "deleted": True},
+        {"id": str(order_id), "group_id": str(group.id), "notified": notified},
         "Order approved.",
     )
 
