@@ -14,6 +14,7 @@ from app.modules.catalog.services import product_service
 from app.core.api_response import ok
 from pydantic import BaseModel
 from typing import Optional
+from datetime import datetime
 from decimal import Decimal
 
 router = APIRouter(prefix="/api/admin/pages/{page_id}/products", tags=["admin-products"])
@@ -31,7 +32,7 @@ class ProductWithCostResponse(BaseModel):
     cost_usd: Optional[Decimal]  # LLM + embedding cost
     cost_bdt: Optional[Decimal]  # LLM + embedding cost
     normalization_status: Optional[str]
-    created_at: str
+    created_at: datetime
 
     model_config = {"from_attributes": True}
 
@@ -46,7 +47,7 @@ class ProductWithoutCostResponse(BaseModel):
     stock: Optional[int]
     description: Optional[str]
     normalization_status: Optional[str]
-    created_at: str
+    created_at: datetime
 
     model_config = {"from_attributes": True}
 
