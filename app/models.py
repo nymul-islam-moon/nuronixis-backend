@@ -104,8 +104,7 @@ class Page(Base):
 class BusinessProfile(Base):
     """Single source of truth for anything an end customer asks about the shop.
     Only fields customers actually ask about live here: location, delivery,
-    payment methods, and the auto-generated catalog summary.
-    stock_management_enabled is internal (order-confirm flow), not exposed."""
+    payment methods, and the auto-generated catalog summary."""
     __tablename__ = "business_profiles"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
@@ -134,8 +133,6 @@ class BusinessProfile(Base):
     # e.g. ["clothing_fashion", "electronics"]
     business_types = Column(JSONB, default=list)
 
-    # Internal flag consumed by order-confirmation stock-deduction path (not customer-facing)
-    stock_management_enabled = Column(Boolean, default=False)
 
     # Backorder — when true, an order that asks for more than available stock
     # is split into a normal line (available qty) plus a preorder line (excess).
@@ -419,7 +416,8 @@ class Product(Base):
     category = Column(Text, index=True)
     price = Column(Numeric)
     discount_price = Column(Numeric, nullable=True)
-    stock = Column(Integer)
+    # Every product holds a quantity (0 = stock out → backorder decides).
+    stock = Column(Integer, nullable=False, default=0, server_default="0")
     description = Column(Text)
     post_link = Column(Text)                             # social media post link (mandatory)
     # Structured LLM enrichment (synonyms/translations/keywords/etc.) —
@@ -478,13 +476,14 @@ class Product(Base):
     # cascade. Persistent (no rolling window).
     sold_count = Column(Integer, nullable=False, default=0, server_default="0", index=True)
 
-    # Customer-facing availability state. Distinct from raw `stock` because
-    # even with stock_management_enabled=false the owner may want to say
-    # "out of stock" or "discontinued". The bot uses this to decide reply.
-    availability_state = Column(
-        SAEnum("in_stock", "out_of_stock", "discontinued",
-               name="product_availability_state_enum"),
-        default="in_stock", nullable=False, server_default="in_stock", index=True,
+    # Owner's selling switch. "hold" hides the product from the bot entirely
+    # (search, name / post-link lookup, catalog, cart) whatever its stock or
+    # the backorder setting; it keeps its slot and enrichment so "continue"
+    # costs nothing. Out-of-stock is NOT a state: stock == 0 plus the page's
+    # backorder flag decides between "stock out" and preorder.
+    sale_status = Column(
+        SAEnum("continue", "hold", name="product_sale_status_enum"),
+        default="continue", nullable=False, server_default="continue", index=True,
     )
 
     # Review workflow — replaces the product_uploads staging table

@@ -56,7 +56,7 @@ VALIDATION_RULES = {
         "error_message": "❌ Discount price invalid. Must be less than regular price"
     },
     "stock": {
-        "required": False,
+        "required": True,  # every product holds a quantity (0 = stock out / preorder)
         "type": "integer",
         "min_value": 0,
         "max_value": 1000000,

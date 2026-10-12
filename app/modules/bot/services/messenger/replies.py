@@ -9,7 +9,7 @@ from app.modules.customers.repositories import customer_checkout_info_repo
 
 from .cart import _get_cart, _format_wishlist_summary
 from .form_builder import build_form_body
-from .formatting import format_currency
+from .formatting import backorder_context, format_currency
 from .send import send_text_message
 from app.modules.pages.repositories import business_profile_repo
 from app.shared.log_redact import mask_psid, summarize_text
@@ -62,7 +62,6 @@ def _serialize_product(row) -> dict:
         "discount_price": float(row.discount_price) if row.discount_price is not None else None,
         "stock": row.stock or 0,
         "post_link": row.post_link,
-        "availability_state": getattr(row, "availability_state", "in_stock") or "in_stock",
     }
 
 
@@ -77,19 +76,14 @@ async def _reply_with_direct_product(
     intent.get_or_update_session(db, sender_psid, page.id, "product_search")
     intent.set_last_search_results(db, sender_psid, page.id, [p])
 
-    # Availability check — refuse cart operations and log an unmet-demand
-    # entry if the product is out-of-stock / discontinued.
+    # Availability check — stock 0 with backorder off: tell the customer it's
+    # stock out and put them on the back-in-stock list. With backorder on the
+    # card below shows it as pre-order. (Held products never reach here: the
+    # direct resolvers only return sellable products.)
     from app.modules.catalog.services import stock_service  # noqa: PLC0415
-    from app.modules.pages.repositories import business_profile_repo as _bp_repo  # noqa: PLC0415
     _prod_row = db.query(models.Product).filter(models.Product.id == p["id"]).one_or_none()
     if _prod_row is not None:
-        _bp = _bp_repo.get_by_page_id(db, page.id)
-        _mgmt_on = bool(_bp and _bp.stock_management_enabled)
-        _avail = stock_service.classify_availability(_prod_row, _mgmt_on)
-        if _avail == "discontinued":
-            reply = stock_service.discontinued_reply(p["product_name"])
-            await send_text_message(sender_psid, reply, page_id, access_token)
-            return
+        _avail = stock_service.classify_availability(_prod_row, backorder_context())
         if _avail == "out_of_stock":
             stock_service.record_ask(db, page.id, _prod_row.id, sender_psid)
             reply = stock_service.out_of_stock_reply()
@@ -202,10 +196,10 @@ def _build_product_reply(p: dict, header: str) -> str:
     )
     if p.get("discount_price"):
         reply += msg.get("product.discount_line", price=format_currency(p['discount_price']))
-    stock_line = (
-        msg.get("product.stock_in", count=p['stock'])
-        if p['stock'] > 0 else msg.get("product.stock_out")
-    )
+    if p['stock'] > 0:
+        stock_line = msg.get("product.stock_in", count=p['stock'])
+    else:
+        stock_line = msg.get("product.stock_preorder" if backorder_context() else "product.stock_out")
     reply += f"\n\n{stock_line}"
     if p.get("post_link"):
         reply += "\n\n" + msg.get("product.post_link_line", link=p['post_link'])

@@ -11,7 +11,17 @@ from typing import Optional
 from sqlalchemy.orm import Session
 
 from app import models
-from app.constants import ReviewStatus
+from app.constants import ReviewStatus, SaleStatus
+
+
+def _sellable():
+    """Filter for products the bot may offer: live AND not on hold.
+    A held product keeps its slot and enrichment but is invisible to
+    customers (search, name / post-link lookup, catalog, cart)."""
+    return (
+        models.Product.review_status == ReviewStatus.LIVE,
+        models.Product.sale_status == SaleStatus.CONTINUE,
+    )
 
 
 def count_for_page(db: Session, page_id: uuid.UUID) -> int:
@@ -62,8 +72,8 @@ def get_by_name_for_page(
     db: Session, page_id: uuid.UUID, product_name: str, *, live_only: bool = True
 ) -> models.Product | None:
     """S7.M2 — case-insensitive lookup of a product by name on a page.
-    Live products only by default — this feeds the customer-facing cart and
-    direct-name replies, which must never surface drafts or rejected rows."""
+    Sellable products only by default (live, not on hold) — this feeds the
+    customer-facing cart and direct-name replies."""
     from sqlalchemy import func
     needle = (product_name or "").strip()
     if not needle:
@@ -73,7 +83,7 @@ def get_by_name_for_page(
         func.lower(models.Product.product_name) == needle.lower(),
     )
     if live_only:
-        q = q.filter(models.Product.review_status == ReviewStatus.LIVE)
+        q = q.filter(*_sellable())
     return q.first()
 
 
@@ -122,7 +132,7 @@ def find_by_post_link_for_page(
         db.query(models.Product)
         .filter(
             models.Product.page_id == page_id,
-            models.Product.review_status == ReviewStatus.LIVE,
+            *_sellable(),
             models.Product.post_link.isnot(None),
             func.lower(models.Product.post_link) == needle.lower(),
         )
@@ -137,7 +147,7 @@ def find_by_post_link_for_page(
         db.query(models.Product.id, models.Product.post_link)
         .filter(
             models.Product.page_id == page_id,
-            models.Product.review_status == ReviewStatus.LIVE,
+            *_sellable(),
             models.Product.post_link.isnot(None),
         )
         .all()
@@ -220,7 +230,7 @@ def find_cheapest_for_page(
         db.query(models.Product)
         .filter(
             models.Product.page_id == page_id,
-            models.Product.review_status == ReviewStatus.LIVE,
+            *_sellable(),
         )
     )
     if max_price is not None:
@@ -246,7 +256,7 @@ def top_selling_for_page(
         db.query(models.Product)
         .filter(
             models.Product.page_id == page_id,
-            models.Product.review_status == ReviewStatus.LIVE,
+            *_sellable(),
         )
     )
     if category:
@@ -309,7 +319,7 @@ def list_distinct_categories_for_page(
         db.query(models.Product.category)
         .filter(
             models.Product.page_id == page_id,
-            models.Product.review_status == ReviewStatus.LIVE,
+            *_sellable(),
         )
         .distinct()
         .all()
@@ -330,7 +340,7 @@ def list_by_category_for_page(
         .filter(
             models.Product.page_id == page_id,
             models.Product.category == category,
-            models.Product.review_status == ReviewStatus.LIVE,
+            *_sellable(),
         )
         .order_by(models.Product.stock.desc(), models.Product.id)
         .limit(limit)

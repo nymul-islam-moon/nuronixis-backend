@@ -17,14 +17,11 @@ from app.modules.catalog.services.search import search_cache
 from app.modules.catalog.repositories import product_repo
 from app.modules.billing.services import page_account_service
 from app import schemas
-from app.constants import ReviewStatus
+from app.constants import ReviewStatus, SaleStatus
 
 
-_VALID_AVAILABILITY = {"in_stock", "out_of_stock", "discontinued"}
-
-
-class ProductAvailabilityUpdate(BaseModel):
-    availability_state: str
+class ProductSellingUpdate(BaseModel):
+    sale_status: SaleStatus
 
 
 logger = logging.getLogger(__name__)
@@ -46,7 +43,8 @@ def _serialize(product: models.Product, *, pending_qty: int = 0, next_refill_qty
         "review_status": product.review_status,
         "rejection_reason": product.rejection_reason,
         "enriched_metadata": product.enriched_metadata,
-        "availability_state": getattr(product, "availability_state", "in_stock") or "in_stock",
+        "sale_status": product.sale_status,
+        "sold_count": product.sold_count or 0,
         "pending_order_qty": pending_qty,
         "next_refill_qty": next_refill_qty,
         "created_at": str(product.created_at),
@@ -110,30 +108,30 @@ def merge_into_product(product_id: uuid.UUID, data: schemas.ProductUploadCreate,
     return ok(_serialize(updated), f"✅ Merged into existing product '{updated.product_name}'.")
 
 
-@router.patch("/{product_id}/availability")
-def update_availability(product_id: uuid.UUID,
-                        data: ProductAvailabilityUpdate,
-                        page: models.Page = Depends(get_current_page),
-                        db: Session = Depends(get_db)):
-    """Set availability_state (in_stock / out_of_stock / discontinued).
-    Flipping to in_stock or discontinued notifies every customer in the
-    product's stock-request row and resolves the row."""
-    if data.availability_state not in _VALID_AVAILABILITY:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
-                            detail=f"availability_state must be one of {_VALID_AVAILABILITY}")
+@router.patch("/{product_id}/selling")
+def update_selling(product_id: uuid.UUID,
+                   data: ProductSellingUpdate,
+                   page: models.Page = Depends(get_current_page),
+                   db: Session = Depends(get_db)):
+    """Continue / hold a product. Hold hides it from the bot entirely
+    (search, name / post-link lookup, cart) whatever its stock or the backorder
+    setting; existing orders are untouched. Continuing a product that has
+    stock notifies customers waiting for it."""
     product = product_service.get_page_product(db, product_id, page.id)
     if not product:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
-    old_state = product.availability_state or "in_stock"
-    product.availability_state = data.availability_state
+    changed = product.sale_status != data.sale_status
+    product.sale_status = data.sale_status.value
     db.commit()
     db.refresh(product)
     search_cache.invalidate_page(str(page.id))
     notified = 0
-    if old_state != data.availability_state and data.availability_state in ("in_stock", "discontinued"):
-        notified = stock_service.resolve_and_notify(db, page, product, data.availability_state)
-    return ok({"product": _serialize(product), "notified_customers": notified},
-              f"Availability set to '{data.availability_state}'.")
+    if changed and data.sale_status == SaleStatus.CONTINUE:
+        notified = stock_service.notify_if_back_in_stock(db, page, product)
+    pending = int(product_repo.pending_quantity_map(db, page.id).get(product.id, 0))
+    label = "on hold" if data.sale_status == SaleStatus.HOLD else "selling"
+    return ok({"product": _serialize(product, pending_qty=pending), "notified_customers": notified},
+              f"'{product.product_name}' is now {label}.")
 
 
 @router.delete("/{product_id}")

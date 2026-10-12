@@ -1,4 +1,28 @@
+from contextvars import ContextVar
 from decimal import Decimal
+
+from app.modules.bot.messages import msg
+
+# Set once per inbound message (orchestrator) from the page's backorder flag,
+# so every product line / card can say "stock out" vs "pre-order" for a
+# stock-0 product without threading the flag through every reply builder.
+_backorder_on: ContextVar[bool] = ContextVar("backorder_on", default=False)
+
+
+def set_backorder_context(on: bool) -> None:
+    _backorder_on.set(bool(on))
+
+
+def backorder_context() -> bool:
+    return _backorder_on.get()
+
+
+def _stock_tag(p: dict) -> str:
+    """Suffix for a stock-0 product in a list: pre-order when backorder is
+    on, stock out otherwise. Empty when the product is in stock."""
+    if int(p.get("stock") or 0) > 0:
+        return ""
+    return msg.get("product.list_tag_preorder" if _backorder_on.get() else "product.list_tag_stock_out")
 
 
 def format_currency(value) -> str:
@@ -19,8 +43,8 @@ def _price_line(p: dict) -> str:
     """Return a single-line price display for a product in a list.
     Shows discounted price with strikethrough of original when a discount exists."""
     if p.get("discount_price"):
-        return f"৳{format_currency(p['discount_price'])} ~~৳{format_currency(p['price'])}~~ 🎉"
-    return f"৳{format_currency(p['price'])}"
+        return f"৳{format_currency(p['discount_price'])} ~~৳{format_currency(p['price'])}~~ 🎉{_stock_tag(p)}"
+    return f"৳{format_currency(p['price'])}{_stock_tag(p)}"
 
 
 def _product_link_line(product) -> str:

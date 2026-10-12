@@ -625,6 +625,7 @@ def update_product_price_stock(
                 )
 
             current_version = product.version
+            old_stock = int(product.stock or 0)
             new_price = update.price if update.price is not None else product.price
             new_discount_price = update.discount_price if update.discount_price is not None else product.discount_price
             new_stock = update.stock if update.stock is not None else product.stock
@@ -664,6 +665,12 @@ def update_product_price_stock(
                     nxt = product_repo.next_preorder_line(db, product_id)
                     payload["next_refill_qty"] = int(nxt.quantity) if nxt else None
                 payload["promoted_preorders"] = promoted
+                # Restocked from 0 → tell customers waiting for it (after
+                # preorders took their share, and only if some stock is left).
+                payload["notified_customers"] = 0
+                if old_stock <= 0 and int(updated_product.stock or 0) > 0:
+                    from app.modules.catalog.services import stock_service
+                    payload["notified_customers"] = stock_service.notify_if_back_in_stock(db, page, updated_product)
                 return ok(payload, "Product updated.")
 
             db.rollback()

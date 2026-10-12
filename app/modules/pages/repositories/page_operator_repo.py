@@ -123,6 +123,7 @@ def products_summary(db: Session, page_id: uuid.UUID) -> dict:
             func.count(func.distinct(P.category)).label("total_categories"),
             func.sum(case((P.stock > 0, 1), else_=0)).label("in_stock_count"),
             func.sum(case((P.stock == 0, 1), else_=0)).label("out_of_stock_count"),
+            func.sum(case((P.sale_status == "hold", 1), else_=0)).label("on_hold_count"),
             func.sum(
                 case(
                     (
@@ -149,6 +150,7 @@ def products_summary(db: Session, page_id: uuid.UUID) -> dict:
         "total_categories": int(row.total_categories or 0),
         "in_stock_count": int(row.in_stock_count or 0),
         "out_of_stock_count": int(row.out_of_stock_count or 0),
+        "on_hold_count": int(row.on_hold_count or 0),
         "on_discount_count": int(row.on_discount_count or 0),
         "last_upload_at": row.last_upload_at,
         "categories": [{"name": name, "count": int(cnt)} for name, cnt in cat_rows],

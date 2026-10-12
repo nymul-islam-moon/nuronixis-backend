@@ -32,6 +32,7 @@ class ProductWithCostResponse(BaseModel):
     cost_usd: Optional[Decimal]  # LLM + embedding cost
     cost_bdt: Optional[Decimal]  # LLM + embedding cost
     normalization_status: Optional[str]
+    sale_status: str
     created_at: datetime
 
     model_config = {"from_attributes": True}

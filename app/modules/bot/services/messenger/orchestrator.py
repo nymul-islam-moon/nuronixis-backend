@@ -38,7 +38,7 @@ from .cart import (
 )
 from .catalog import _collect_urls, _detect_target_category, _get_catalog_summary, _load_business_settings
 from .form_builder import build_form_body
-from .formatting import _price_line, _product_link_line, format_currency
+from .formatting import _price_line, _product_link_line, format_currency, set_backorder_context
 from .gates import _answer_business_info_query, _gated_reply_for, _llm_gate_check
 from .replies import (
     _build_product_reply,
@@ -119,6 +119,9 @@ async def process_messaging_event(event: dict, page_id: str):
             return
         access_token = page.meta_page_access_token
         _err_access_token = access_token
+        # Stock-0 products read as "pre-order" or "stock out" in every reply
+        # for this message, depending on the page's backorder setting.
+        set_backorder_context(_wq_backorder_on(db, page.id))
 
         # Customer-initiated data deletion ("DELETE MY DATA"). Runs before the
         # subscription gate (the right to delete doesn't depend on the page's
@@ -384,8 +387,8 @@ async def process_messaging_event(event: dict, page_id: str):
                         _back_on = bool(_bp and _bp.backorder_enabled)
 
                         # N2 — re-check every line right before ordering: the
-                        # product may have been rejected, deleted or marked
-                        # discontinued / out_of_stock since it was added.
+                        # product may have been rejected, deleted, put on hold
+                        # or sold out (backorder off) since it was added.
                         _dropped = _unorderable_cart_lines(db, page.id, _order_cart, _back_on)
                         if _dropped:
                             _kept = [c for c in _order_cart if c not in _dropped]
@@ -937,19 +940,14 @@ async def process_messaging_event(event: dict, page_id: str):
                         print(f"[REPLY] to={mask_psid(sender_psid)} query={summarize_text(text)} intent=wishlist_update:not_found reply={summarize_text(reply)}", flush=True)
                         await send_text_message(sender_psid, reply, page_id, access_token)
                         return
-                    # N2 — the owner's availability flag is authoritative:
-                    # discontinued never goes in the cart; out_of_stock only
-                    # when backorder (preorder) is on.
-                    _wq_state = getattr(_wq_found, "availability_state", None) or "in_stock"
-                    if _wq_state == "discontinued" or (
-                        _wq_state == "out_of_stock" and not _wq_backorder_on(db, page.id)
-                    ):
-                        from app.modules.catalog.services import stock_service as _stock  # noqa: PLC0415
-                        if _wq_state == "discontinued":
-                            reply = _stock.discontinued_reply(_wq_found.product_name)
-                        else:
-                            _stock.record_ask(db, page.id, _wq_found.id, sender_psid)
-                            reply = _stock.out_of_stock_reply()
+                    # N2 — stock 0 with backorder off never goes in the cart:
+                    # tell the customer it's stock out and add them to the
+                    # back-in-stock list. (Held products aren't found at all.)
+                    from app.modules.catalog.services import stock_service as _stock  # noqa: PLC0415
+                    _wq_state = _stock.classify_availability(_wq_found, _wq_backorder_on(db, page.id))
+                    if _wq_state == "out_of_stock":
+                        _stock.record_ask(db, page.id, _wq_found.id, sender_psid)
+                        reply = _stock.out_of_stock_reply()
                         llm_cost_tracker.set_path(f"intent:wishlist_update:{_wq_state}")
                         print(f"[REPLY] to={sender_psid} query={text!r} intent=wishlist_update:{_wq_state} reply={reply!r}", flush=True)
                         await send_text_message(sender_psid, reply, page_id, access_token)
@@ -992,7 +990,7 @@ async def process_messaging_event(event: dict, page_id: str):
                         if not _c_pid or _c_qty <= 0:
                             continue
                         _c_prod = _wq_inv_repo.get_product(db, _c_pid)
-                        if not _c_prod or _c_prod.stock is None:
+                        if not _c_prod:
                             continue
                         _c_stock = max(0, int(_c_prod.stock or 0))
                         if _c_qty <= _c_stock:
@@ -1456,8 +1454,9 @@ def _wq_backorder_on(db, page_id) -> bool:
 
 
 def _unorderable_cart_lines(db, page_id, cart: list[dict], backorder_on: bool) -> list[dict]:
-    """N2 — cart lines whose product is gone, not live, discontinued, or
-    flagged out_of_stock by the owner while backorder is off."""
+    """N2 — cart lines whose product is gone, not live, on hold, or at
+    stock 0 while backorder is off."""
+    from app.modules.catalog.services import stock_service  # noqa: PLC0415
     bad = []
     for line in cart:
         raw_id = line.get("id")
@@ -1467,12 +1466,10 @@ def _unorderable_cart_lines(db, page_id, cart: list[dict], backorder_on: bool) -
             prod = product_repo.get_by_id_for_page(db, uuid.UUID(str(raw_id)), page_id)
         except ValueError:
             prod = None
-        state = (getattr(prod, "availability_state", None) or "in_stock") if prod else None
         if (
             prod is None
             or prod.review_status != "live"
-            or state == "discontinued"
-            or (state == "out_of_stock" and not backorder_on)
+            or not stock_service.is_orderable(prod, backorder_on)
         ):
             bad.append(line)
     return bad

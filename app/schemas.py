@@ -121,6 +121,7 @@ class ProductResponse(BaseModel):
     post_link: str
     review_status: Optional[str] = None
     rejection_reason: Optional[str] = None
+    sale_status: str = "continue"
     sold_count: int = 0
     pending_order_qty: int = 0
     next_refill_qty: Optional[int] = None
