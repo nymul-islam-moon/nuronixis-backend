@@ -31,50 +31,22 @@ def get_for_page(db: Session, page_id: uuid.UUID) -> Optional[models.PageAccount
     return page_account_repo.get_by_page_id(db, page_id)
 
 
-def product_slots_available(db: Session, page_id: uuid.UUID, delta: int = 1) -> tuple[bool, int, int]:
-    """S6 product-slot cap check for the catalog upload/enrichment gates.
-
-    Returns (ok, remaining, purchased). `ok` is True if the page can consume
-    `delta` more slots without exceeding its BundlePack allocation. Reads the
-    stored counter, which is authoritative: a slot is spent at upload and
-    stays spent even if the product is later deleted.
-    """
-    acc = page_account_repo.get_by_page_id(db, page_id)
-    if acc is None:
-        return (False, 0, 0)
-    used = acc.product_slots_used
-    remaining = max(0, acc.product_slots_purchased - used)
-    return (remaining >= delta, remaining, acc.product_slots_purchased)
-
-
-def consume_product_slot(db: Session, page_id: uuid.UUID) -> Optional[models.PageAccount]:
-    """S6 product-slot cap enforcement — atomic slot consume on new-Product
-    creation. Re-checks the stored counter against the purchase cap inside
-    the same transaction so a concurrent enrichment can't slip past.
-    Returns the updated PageAccount on success, None if the cap was reached
-    (caller must abort the Product insert)."""
-    acc = page_account_repo.get_by_page_id(db, page_id)
-    if acc is None:
-        return None
-    if acc.product_slots_used >= acc.product_slots_purchased:
-        return None
-    acc.product_slots_used += 1
-    page_account_repo.save(db, acc)
-    return acc
+def product_slots_used(db: Session, page_id: uuid.UUID) -> int:
+    """Slots in use = products that occupy one (pending, submitted,
+    processing, live or failed). Derived from the products themselves so the
+    subscription page always matches the upload cap — deleting a product
+    frees its slot, a rejected one doesn't hold one."""
+    from app.modules.catalog.services import product_service  # local: avoids import cycle
+    return product_service.count_slot_occupying_products(db, page_id)
 
 
 def as_out_dict(acc: models.PageAccount, db: Optional[Session] = None) -> dict:
-    """Enrich the ORM row with computed product_slots_remaining and, when a
-    Session is passed, subscription-summary fields (BundlePack code / name
-    and remaining grace days).
-
-    `product_slots_used` is the stored counter, which is the authoritative
-    number: a slot is spent at upload and stays spent even if the product is
-    later deleted. Only a FAILED product returns one. Deriving it from the
-    live product count instead would hand the slot back on every delete —
-    exactly the loophole the cap exists to close."""
+    """Enrich the ORM row with product slot usage (counted from the page's
+    products, see product_slots_used) and, when a Session is passed,
+    subscription-summary fields (BundlePack code / name and remaining grace
+    days)."""
     from app.core import global_config           # local import → avoids cycle at module load
-    used = acc.product_slots_used
+    used = product_slots_used(db, acc.page_id) if db is not None else 0
     remaining = max(0, acc.product_slots_purchased - used)
     grace_days = None
     if db is not None and acc.subscription_state == SubscriptionState.GRACE and acc.grace_started_at:

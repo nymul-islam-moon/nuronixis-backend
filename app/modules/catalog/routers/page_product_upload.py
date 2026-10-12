@@ -84,15 +84,9 @@ def _serialize(product: models.Product) -> dict:
 
 
 def _count_occupied_slots(db: Session, page_id: uuid.UUID) -> int:
-    """Count products that occupy a plan slot: pending + submitted + live + failed."""
-    return (
-        db.query(models.Product)
-        .filter(
-            models.Product.page_id == page_id,
-            models.Product.review_status.in_([ReviewStatus.PENDING, ReviewStatus.SUBMITTED, ReviewStatus.LIVE, ReviewStatus.FAILED]),
-        )
-        .count()
-    )
+    """Products that occupy a plan slot (same rule as the subscription page)."""
+    from app.modules.catalog.services import product_service
+    return product_service.count_slot_occupying_products(db, page_id)
 
 
 @router.post("")
