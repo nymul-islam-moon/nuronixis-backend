@@ -1,12 +1,11 @@
 """Stock / availability logic for the messenger bot and admin panel.
 
 Two responsibilities:
-- classify a product's live availability (looking at both the explicit
-  `availability_state` column and the stock_management_enabled + stock
-  fallback) so callers don't repeat that logic.
-- fan-out notifications when the owner flips a product back to in_stock
-  or marks it discontinued: every PSID in the stock_requests row for that
-  product gets a message, then the row is resolved.
+- classify a product's availability from the owner's selling switch, its
+  quantity and the page's backorder flag, so callers don't repeat that logic.
+- fan-out the back-in-stock message when a product becomes orderable again
+  (restocked from 0, or continued from hold with stock): every PSID in the
+  stock_requests row for that product gets a message, then the row is resolved.
 """
 from __future__ import annotations
 
@@ -15,34 +14,32 @@ import uuid
 from sqlalchemy.orm import Session
 
 from app import models
+from app.constants import SaleStatus
 from app.integrations.meta_graph import MetaTokenError, describe_token_error, send_text_from_page
 from app.modules.bot.messages import msg
 from app.modules.catalog.repositories import stock_request_repo
 
 
-def classify_availability(product: models.Product, stock_mgmt_on: bool) -> str:
-    """Return one of 'in_stock' | 'out_of_stock' | 'discontinued'.
+def classify_availability(product: models.Product, backorder_on: bool) -> str:
+    """Return one of 'hold' | 'out_of_stock' | 'preorder' | 'in_stock'.
 
-    `availability_state` is authoritative when set. Stock=0 with
-    stock_management_enabled acts as a belt-and-braces fallback so an owner
-    who forgets to update the dropdown still gets safe behaviour.
+    Hold wins over everything (hidden whatever the stock or backorder).
+    Otherwise stock == 0 means preorder when the page takes backorders and
+    stock out when it doesn't.
     """
-    state = getattr(product, "availability_state", "in_stock") or "in_stock"
-    if state == "discontinued":
-        return "discontinued"
-    if state == "out_of_stock":
-        return "out_of_stock"
-    if stock_mgmt_on and (product.stock is None or int(product.stock) <= 0):
-        return "out_of_stock"
+    if getattr(product, "sale_status", SaleStatus.CONTINUE) == SaleStatus.HOLD:
+        return "hold"
+    if int(product.stock or 0) <= 0:
+        return "preorder" if backorder_on else "out_of_stock"
     return "in_stock"
+
+
+def is_orderable(product: models.Product, backorder_on: bool) -> bool:
+    return classify_availability(product, backorder_on) in ("in_stock", "preorder")
 
 
 def out_of_stock_reply() -> str:
     return msg.get("stock.out_of_stock_generic")
-
-
-def discontinued_reply(product_name: str) -> str:
-    return msg.get("stock.discontinued", product=product_name)
 
 
 def record_ask(
@@ -53,15 +50,15 @@ def record_ask(
     stock_request_repo.upsert_waiter(db, page_id, product_id, psid)
 
 
-def resolve_and_notify(
+def notify_if_back_in_stock(
     db: Session,
     page: models.Page,
     product: models.Product,
-    new_state: str,
 ) -> int:
-    """Called when the owner flips a product to 'in_stock' or 'discontinued'.
-    Sends the right message to every PSID that was waiting, marks the row
-    resolved, prunes old resolved rows to the retention cap.
+    """Called after the owner restocks a product or continues it from hold.
+    When it is now on sale with stock > 0, sends the back-in-stock message to
+    every PSID that was waiting, marks the row resolved, prunes old resolved
+    rows to the retention cap. Returns 0 (and keeps the list) otherwise.
 
     Meta only allows a free-form message within 24 h of the customer's last
     message, and no message tag covers a restock alert, so customers outside
@@ -73,7 +70,7 @@ def resolve_and_notify(
     """
     from app.modules.bot.services import intent
 
-    if new_state not in ("in_stock", "discontinued"):
+    if classify_availability(product, backorder_on=False) != "in_stock":
         return 0
     row = stock_request_repo.get_by_page_product(db, page.id, product.id)
     if row is None or row.status != "pending":
@@ -85,12 +82,7 @@ def resolve_and_notify(
         if not intent.is_within_24h_window(db, psid, page.id):
             skipped += 1
             continue
-        if new_state == "discontinued":
-            body = msg.get("stock.discontinued", product=product.product_name or "")
-        else:
-            body = msg.get(
-                "stock.restock_notify", product=product.product_name or ""
-            )
+        body = msg.get("stock.restock_notify", product=product.product_name or "")
         try:
             send_text_from_page(
                 page.meta_page_id, page.meta_page_access_token, psid, body,

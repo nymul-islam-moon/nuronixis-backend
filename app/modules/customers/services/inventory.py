@@ -65,10 +65,6 @@ def reserve_or_split(
     if not locked:
         raise ShortStockError(product_id, "Unknown product", 0, qty)
 
-    # Unmanaged product (stock never set) → unlimited: don't reserve or split.
-    if locked.stock is None:
-        return qty, 0
-
     available = max(0, int(locked.stock or 0))
     if qty <= available:
         locked.stock = available - qty
