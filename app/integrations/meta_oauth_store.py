@@ -47,9 +47,11 @@ def consume_state(state: str | None) -> dict | None:
     return json.loads(raw) if raw else None
 
 
-def save_selection(page_id: str, fb_user_id: str, pages: list[dict]) -> str:
+def save_selection(page_id: str, fb_user_id: str, pages: list[dict],
+                   businesses: list[dict] | None = None) -> str:
     selection_id = secrets.token_urlsafe(24)
-    payload = {"page_id": page_id, "fb_user_id": fb_user_id, "pages": pages}
+    payload = {"page_id": page_id, "fb_user_id": fb_user_id, "pages": pages,
+               "businesses": businesses or []}
     _redis().set(f"{_SELECT_PREFIX}{selection_id}", json.dumps(payload), ex=SELECTION_TTL_SECONDS)
     return selection_id
 

@@ -42,6 +42,15 @@ def _bind_result_redirect(result: dict) -> str:
     return _dashboard("connected")
 
 
+def _user_businesses(user_token: str, page_id) -> list[dict]:
+    """Best effort — a failure here must never block connecting the Page."""
+    try:
+        return meta_graph.list_user_businesses(user_token)
+    except meta_graph.MetaGraphError as exc:
+        print(f"[META OAUTH] page={page_id} businesses lookup failed: {exc} (code={exc.code})", flush=True)
+        return []
+
+
 def start_url(page: models.Page) -> str:
     if not (settings.META_APP_ID and settings.META_LOGIN_CONFIG_ID and settings.META_OAUTH_REDIRECT_URI):
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -69,6 +78,7 @@ def handle_callback(db: Session, code: str | None, state: str | None, error: str
     except meta_graph.MetaGraphError as exc:
         print(f"[META OAUTH] page={page.id} Graph error: {exc} (code={exc.code}/{exc.subcode})", flush=True)
         return _dashboard("error", "facebook_error")
+    businesses = _user_businesses(user_token, page.id)
 
     usable = [p for p in pages if _ALLOWED_TASKS & set(p.get("tasks") or []) and p.get("access_token")]
     if not usable:
@@ -76,14 +86,15 @@ def handle_callback(db: Session, code: str | None, state: str | None, error: str
     if len(usable) == 1:
         p = usable[0]
         result = page_service.bind_meta_page_oauth(
-            db, page, p["id"], p.get("name"), p.get("link"), p["access_token"], fb_user_id)
+            db, page, p["id"], p.get("name"), p.get("link"), p["access_token"], fb_user_id,
+            businesses=businesses)
         return _bind_result_redirect(result)
 
     candidates = [{
         "id": str(p["id"]), "name": p.get("name"), "link": p.get("link"),
         "token_encrypted": secret_box.encrypt(p["access_token"]),
     } for p in usable]
-    sid = meta_oauth_store.save_selection(str(page.id), fb_user_id, candidates)
+    sid = meta_oauth_store.save_selection(str(page.id), fb_user_id, candidates, businesses)
     return _frontend("/page/meta/select-page", sid=sid)
 
 
@@ -107,7 +118,8 @@ def select_page(db: Session, page: models.Page, sid: str, meta_page_id: str) -> 
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="That Page is not in this selection.")
     token = secret_box.decrypt(choice["token_encrypted"])
     result = page_service.bind_meta_page_oauth(
-        db, page, choice["id"], choice.get("name"), choice.get("link"), token, sel["fb_user_id"])
+        db, page, choice["id"], choice.get("name"), choice.get("link"), token, sel["fb_user_id"],
+        businesses=sel.get("businesses"))
     if result["status"] == "connected":
         meta_oauth_store.delete_selection(sid)
     return result

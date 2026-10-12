@@ -58,6 +58,13 @@ class Page(Base):
     # sees the reason and a Reconnect button. meta_page_id is kept.
     meta_disconnect_reason = Column(Text, nullable=True)
     meta_disconnected_at = Column(DateTime, nullable=True)
+    # Business Portfolio that owns the Page (its primary_page is this Page),
+    # read from /me/businesses at connect time. Shown to the admin so they can
+    # see which business runs a page and whether Meta has verified it.
+    meta_business_id = Column(Text, nullable=True)
+    meta_business_name = Column(Text, nullable=True)
+    meta_business_verification_status = Column(Text, nullable=True)
+    meta_business_primary_page_id = Column(Text, nullable=True)
 
     # LLM status — toggled by admin only. Starts OFF so a freshly registered
     # page can't reply to customers before admin assigns a subscription and

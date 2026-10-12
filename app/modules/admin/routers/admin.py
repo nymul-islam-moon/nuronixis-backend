@@ -257,6 +257,12 @@ async def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db
             "meta_page_id": p.meta_page_id,
             "page_url": p.page_url,
             "is_meta_connected": p.is_meta_connected,
+            "meta_business": {
+                "id": p.meta_business_id,
+                "name": p.meta_business_name,
+                "verification_status": p.meta_business_verification_status,
+                "primary_page_id": p.meta_business_primary_page_id,
+            } if p.meta_business_id else None,
             "llm_enabled": p.llm_enabled,
             "conversation_log_enabled": p.conversation_log_enabled,
             "delete_button_enabled": acc.delete_button_enabled if acc else False,
