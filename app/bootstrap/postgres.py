@@ -32,16 +32,6 @@ def add_missing_columns(engine: Engine) -> None:
     constraints) so re-running is a no-op.
     """
     statements = [
-        # Feature A — out-of-stock
-        "DO $$ BEGIN "
-        "IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname='product_availability_state_enum') THEN "
-        "CREATE TYPE product_availability_state_enum AS ENUM ('in_stock','out_of_stock','discontinued'); "
-        "END IF; END $$",
-        "ALTER TABLE products "
-        "ADD COLUMN IF NOT EXISTS availability_state product_availability_state_enum "
-        "NOT NULL DEFAULT 'in_stock'",
-        "CREATE INDEX IF NOT EXISTS ix_products_availability_state "
-        "ON products (availability_state)",
         "ALTER TABLE business_profiles DROP COLUMN IF EXISTS restock_eta_days",
         "ALTER TABLE business_profiles DROP COLUMN IF EXISTS return_policy",
         # Feature C — backorder + preorder line kind + order cancellation audit
@@ -219,6 +209,31 @@ def add_missing_columns(engine: Engine) -> None:
         "ALTER TABLE pages ADD COLUMN IF NOT EXISTS meta_business_name TEXT",
         "ALTER TABLE pages ADD COLUMN IF NOT EXISTS meta_business_verification_status TEXT",
         "ALTER TABLE pages ADD COLUMN IF NOT EXISTS meta_business_primary_page_id TEXT",
+        # Selling switch (continue / hold) replaces availability_state.
+        # Out of stock and discontinued both become "hold" (hidden, kept);
+        # stock == 0 + backorder now decides stock-out vs preorder.
+        "DO $$ BEGIN "
+        "IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname='product_sale_status_enum') THEN "
+        "CREATE TYPE product_sale_status_enum AS ENUM ('continue','hold'); "
+        "END IF; END $$",
+        "ALTER TABLE products "
+        "ADD COLUMN IF NOT EXISTS sale_status product_sale_status_enum "
+        "NOT NULL DEFAULT 'continue'",
+        "CREATE INDEX IF NOT EXISTS ix_products_sale_status ON products (sale_status)",
+        "DO $$ BEGIN "
+        "IF EXISTS (SELECT 1 FROM information_schema.columns "
+        "WHERE table_name='products' AND column_name='availability_state') THEN "
+        "UPDATE products SET sale_status = 'hold' "
+        "WHERE availability_state::text IN ('out_of_stock','discontinued'); "
+        "ALTER TABLE products DROP COLUMN availability_state; "
+        "END IF; END $$",
+        "DROP TYPE IF EXISTS product_availability_state_enum",
+        # Every product holds a quantity; legacy blanks (= unlimited) become 0.
+        "UPDATE products SET stock = 0 WHERE stock IS NULL",
+        "ALTER TABLE products ALTER COLUMN stock SET DEFAULT 0",
+        "ALTER TABLE products ALTER COLUMN stock SET NOT NULL",
+        # Internal flag never exposed in the UI; stock + backorder replace it.
+        "ALTER TABLE business_profiles DROP COLUMN IF EXISTS stock_management_enabled",
     ]
     # Each statement runs in its own transaction. `ALTER TYPE ... ADD VALUE`
     # commits before the newly-added enum value becomes usable in subsequent

@@ -1,6 +1,11 @@
 from enum import Enum
 
 
+class SaleStatus(str, Enum):
+    CONTINUE = "continue"  # sold normally (stock + backorder decide stock-out / preorder)
+    HOLD     = "hold"      # hidden from the bot entirely; kept for later
+
+
 class ReviewStatus(str, Enum):
     PENDING    = "pending"     # uploaded, not yet submitted for review
     SUBMITTED  = "submitted"   # page owner submitted for admin review
