@@ -32,6 +32,27 @@ def count_for_page(db: Session, page_id: uuid.UUID) -> int:
     )
 
 
+# Review states that hold a plan slot. Rejected products don't (the owner must
+# fix and resubmit them, and the upload cap ignores them).
+SLOT_OCCUPYING_STATUSES = (
+    ReviewStatus.PENDING, ReviewStatus.SUBMITTED, ReviewStatus.PROCESSING,
+    ReviewStatus.LIVE, ReviewStatus.FAILED,
+)
+
+
+def count_slot_occupying_for_page(db: Session, page_id: uuid.UUID) -> int:
+    """Products that occupy a plan slot — the single source for both the
+    upload cap and the "slots used" shown on the subscription page."""
+    return (
+        db.query(models.Product)
+        .filter(
+            models.Product.page_id == page_id,
+            models.Product.review_status.in_(SLOT_OCCUPYING_STATUSES),
+        )
+        .count()
+    )
+
+
 def count_live_for_page(db: Session, page_id: uuid.UUID) -> int:
     """Products the bot will actually serve — review_status = 'live'."""
     return (

@@ -274,7 +274,7 @@ async def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db
                 "server_paid_until": acc.server_paid_until if acc else None,
                 "server_days_left": server_days_left,
                 "product_slots_purchased": acc.product_slots_purchased if acc else 0,
-                "product_slots_used": acc.product_slots_used if acc else 0,
+                "product_slots_used": page_account_service.product_slots_used(db, p.id) if acc else 0,
                 "messages_remaining": acc.messages_remaining if acc else None,
                 "messages_depleted_at": acc.messages_depleted_at if acc else None,
                 "selected_products": acc.selected_products if acc else None,
