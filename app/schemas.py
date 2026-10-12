@@ -14,7 +14,7 @@ class AdminLogin(BaseModel):
 class PageCreate(BaseModel):
     """Page registration — admin-supplied credentials only.
     Business profile is set separately by page owner after login.
-    Meta is connected separately via POST /admin/pages/{id}/meta.
+    Meta is connected by the page owner via Facebook Login (dashboard).
     page_name is auto-populated from Meta on connection."""
     page_username: str
     page_password: str
@@ -73,21 +73,6 @@ class BusinessProfileUpdate(BaseModel):
         return v
 
     _v_contact_phone = field_validator("contact_phone")(_normalize_contact_phone)
-
-
-class PageMetaConnect(BaseModel):
-    """Payload for POST /admin/pages/{id}/meta — connects Meta credentials and verifies via Graph API."""
-    meta_app_id: str
-    meta_app_secret: str
-    meta_page_access_token: str
-    meta_webhook_verify_token: str
-
-    @field_validator("meta_app_id", "meta_app_secret", "meta_page_access_token", "meta_webhook_verify_token")
-    @classmethod
-    def _not_blank(cls, v):
-        if not v or not v.strip():
-            raise ValueError("field must not be empty")
-        return v.strip()
 
 
 class PageLogin(BaseModel):
