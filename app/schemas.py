@@ -329,3 +329,9 @@ class MetaPageSelect(BaseModel):
     selection_id: str
     meta_page_id: str
 
+
+
+class LegalPageUpdate(BaseModel):
+    """Admin edit of the Privacy Policy / Terms of Service (HTML from the editor;
+    sanitised server-side before it is stored)."""
+    html: str
