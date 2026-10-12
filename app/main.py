@@ -7,6 +7,7 @@ import logging
 import os
 
 from fastapi import FastAPI, Request
+from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from slowapi.errors import RateLimitExceeded
 from dotenv import load_dotenv
@@ -15,6 +16,7 @@ from app.core.database import engine, Base, SessionLocal
 from app.core import rate_limiting
 from app.core import exception_handlers
 from app.core.api_response import ok
+from app.core.settings import settings
 
 from app.modules.auth.routers import auth_routes
 from app.modules.admin.routers import admin
@@ -30,6 +32,7 @@ from app.modules.catalog.routers import (
 from app.modules.customers.routers import admin_inventory, admin_customers
 from app.modules.bot.routers import webhook as bot_webhook
 from app.modules.pages.routers import meta_public
+from app.modules.site.routers import site as site_routes
 from app.modules.bot.services import schedulers
 
 
@@ -112,6 +115,13 @@ app.include_router(admin_inventory.router)      # /api/inventory/adjust/*
 app.include_router(admin_customers.router)      # /api/admin/customers, /api/admin/pages/{id}/customers
 app.include_router(bot_webhook.router)          # /webhook, /webhook/test-message, /webhook/messages, /admin/webhook/events
 app.include_router(meta_public.router)          # /api/meta/oauth/callback, /deauthorize, /data-deletion (public)
+app.include_router(site_routes.router)          # /api/site/branding (public), /api/admin/site/branding/logo
+
+# Public website assets (logo) uploaded from Admin → Settings → Branding.
+# Only media/site/ is exposed; product uploads elsewhere in media/ stay private.
+_SITE_MEDIA = os.path.join(settings.MEDIA_ROOT, "site")
+os.makedirs(_SITE_MEDIA, exist_ok=True)
+app.mount("/media/site", StaticFiles(directory=_SITE_MEDIA), name="site-media")
 
 
 # ── Health + frontend log relay ───────────────────────────────────────────
