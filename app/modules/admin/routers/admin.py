@@ -51,7 +51,7 @@ _ADMIN = auth.get_current_admin
     summary="Register a new page",
     description="""
 Register a Facebook page. Creates the Page and seeds its BusinessProfile.
-**No Meta credentials required here** — connect Meta separately via `POST /admin/pages/{page_id}/meta`.
+**No Meta credentials here** — the page owner connects their Facebook Page from their dashboard (Facebook Login for Business).
 
 **Business profile is NOT set during registration.** Page owner fills business details (address, delivery charges, payment methods) after their first login via the page panel.
 
@@ -68,16 +68,6 @@ def register_page(data: schemas.PageCreate,
                   db: Session = Depends(get_db)):
     result = page_service.register_page(db, data, admin)
     return ok(result, result.get("message", "Page registered."))
-
-
-@router.post("/pages/{page_id}/meta", summary="Connect Meta credentials to a page")
-def connect_page_meta(page_id: uuid.UUID, data: schemas.PageMetaConnect,
-                      admin: models.Admin = Depends(_ADMIN),
-                      db: Session = Depends(get_db)):
-    """Verify Meta credentials via Graph API, fetch the real Facebook page name + ID,
-    subscribe the page to the messages webhook, and mark is_meta_connected=True."""
-    result = page_service.connect_meta(db, page_id, data, admin)
-    return ok(result, result.get("message", "Meta connected."))
 
 
 @router.post("/pages/{page_id}/meta/disconnect", summary="Disconnect a page from Meta")
@@ -167,7 +157,7 @@ def verify_page_meta(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
     if not p.is_meta_connected or not p.meta_page_access_token:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
-                            detail="Meta not connected yet. Use POST /admin/pages/{id}/meta first.")
+                            detail="Meta not connected yet. The page owner connects it from their dashboard.")
     try:
         page_info = fetch_meta_page(p.meta_page_access_token, p.meta_page_id)
         return ok(

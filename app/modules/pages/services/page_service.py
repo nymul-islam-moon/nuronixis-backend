@@ -7,7 +7,7 @@ from app import models, schemas
 from app.constants import SubscriptionState
 from app.core import auth
 from app.core.settings import settings
-from app.integrations.meta_graph import fetch_meta_page, subscribe_page_to_webhook, get_subscribed_apps, unsubscribe_page_from_webhook
+from app.integrations.meta_graph import subscribe_page_to_webhook, get_subscribed_apps, unsubscribe_page_from_webhook
 from app.modules.pages.repositories import page_repo, page_operator_repo, business_profile_repo
 
 
@@ -171,7 +171,7 @@ def admin_reset_page_password(db: Session, page_id: uuid.UUID) -> dict:
 
 def register_page(db: Session, data: schemas.PageCreate,
                   admin: models.Admin) -> dict:
-    """Register a page without Meta or business profile. Meta is connected separately via connect_meta().
+    """Register a page without Meta or business profile. Meta is connected by the page owner via Facebook Login (meta_oauth_service).
     Business profile is set by page owner after login. Page starts with empty BusinessProfile."""
     if page_repo.get_by_username(db, data.page_username):
         raise HTTPException(
@@ -202,50 +202,6 @@ def register_page(db: Session, data: schemas.PageCreate,
         "page_id": page.id,
         "page_username": page.page_username,
         "is_meta_connected": False,
-    }
-
-
-def connect_meta(db: Session, page_id: uuid.UUID, data: schemas.PageMetaConnect,
-                 admin: models.Admin) -> dict:
-    """Connect Meta credentials to an existing page. Calls Graph API to verify the
-    access token and fetch the real Facebook page name + page ID, then subscribes
-    the page to the messages webhook."""
-    page = page_repo.get_by_id(db, page_id)
-    if not page:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
-
-    page_info = fetch_meta_page(data.meta_page_access_token)
-    meta_page_name = page_info.get("name")
-    meta_page_id = page_info.get("id")
-    meta_page_url = page_info.get("link")
-
-    page_repo.update_meta(db, page, {
-        "meta_app_id": data.meta_app_id,
-        "meta_app_secret": data.meta_app_secret,
-        "meta_page_id": meta_page_id,
-        "meta_page_access_token": data.meta_page_access_token,
-        "meta_webhook_verify_token": data.meta_webhook_verify_token,
-        "page_name": meta_page_name,
-        "page_url": meta_page_url,
-        "is_meta_connected": True,
-        "meta_connection_verified_at": datetime.utcnow(),
-        "meta_connected_via": "manual",
-        "meta_disconnect_reason": None,
-        "meta_disconnected_at": None,
-    })
-    invalidate_page_ref(meta_page_id)
-
-    webhook_subscribed, webhook_note = subscribe_page_to_webhook(meta_page_id, data.meta_page_access_token)
-
-    return {
-        "status": "success",
-        "message": f"Meta connected for '{meta_page_name}'.",
-        "page_id": page.id,
-        "page_name": meta_page_name,
-        "meta_page_id": meta_page_id,
-        "is_meta_connected": True,
-        "webhook_subscribed": webhook_subscribed,
-        "webhook_note": webhook_note,
     }
 
 
