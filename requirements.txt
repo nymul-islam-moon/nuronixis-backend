@@ -71,6 +71,8 @@ mako==1.4.3
     # via alembic
 markupsafe==3.0.4
     # via mako
+nh3==0.3.7
+    # via -r requirements.in
 numpy==2.5.3
     # via pandas
 openai==3.24.0
