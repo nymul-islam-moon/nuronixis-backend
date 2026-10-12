@@ -83,7 +83,8 @@ def complete_deletion_request(db: Session, request_id: str) -> None:
     if req is None or req.status == "completed":
         return
     for page in page_repo.list_by_connected_fb_user(db, req.fb_user_id):
-        page_repo.update_meta(db, page, {"meta_connected_by_fb_user_id": None, "meta_page_access_token": None})
+        page_repo.update_meta(db, page, {"meta_connected_by_fb_user_id": None, "meta_page_access_token": None,
+                                         **page_service.CLEARED_BUSINESS_FIELDS})
     req.status = "completed"
     req.completed_at = datetime.utcnow()
     db.commit()

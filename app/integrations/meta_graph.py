@@ -330,6 +330,21 @@ def get_user_id(user_token: str) -> str:
     return str(_oauth_get("me", {"fields": "id", "access_token": user_token})["id"])
 
 
+def list_user_businesses(user_token: str) -> list[dict]:
+    """Business Portfolios the user belongs to (business_management):
+    [{id, name, verification_status, primary_page: {id, name}}]."""
+    businesses: list[dict] = []
+    body = _oauth_get("me/businesses", {
+        "fields": "id,name,verification_status,primary_page", "limit": 100, "access_token": user_token,
+    })
+    while True:
+        businesses.extend(body.get("data") or [])
+        nxt = (body.get("paging") or {}).get("next")
+        if not nxt:
+            return businesses
+        body = _oauth_get(nxt, None)
+
+
 def list_user_pages(user_token: str) -> list[dict]:
     """Every Page the user manages: [{id, name, link, access_token, tasks}]."""
     pages: list[dict] = []

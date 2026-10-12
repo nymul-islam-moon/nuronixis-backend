@@ -240,6 +240,30 @@ def disconnect_meta_for_page(db: Session, page: models.Page) -> dict:
     }
 
 
+CLEARED_BUSINESS_FIELDS = {
+    "meta_business_id": None,
+    "meta_business_name": None,
+    "meta_business_verification_status": None,
+    "meta_business_primary_page_id": None,
+}
+
+
+def _owning_business_fields(businesses: list[dict] | None, meta_page_id: str) -> dict:
+    """The Business Portfolio whose primary Page is this Page, else all None.
+    Only a primary_page match is trusted — a user in several portfolios
+    could otherwise get the wrong business attached to the page."""
+    for b in businesses or []:
+        primary = b.get("primary_page") or {}
+        if str(primary.get("id")) == meta_page_id:
+            return {
+                "meta_business_id": str(b.get("id")),
+                "meta_business_name": b.get("name"),
+                "meta_business_verification_status": b.get("verification_status"),
+                "meta_business_primary_page_id": meta_page_id,
+            }
+    return dict(CLEARED_BUSINESS_FIELDS)
+
+
 _CLEARED_META_FIELDS = {
     "meta_app_id": None,
     "meta_app_secret": None,
@@ -252,11 +276,13 @@ _CLEARED_META_FIELDS = {
     "meta_connected_by_fb_user_id": None,
     "meta_disconnect_reason": None,
     "meta_disconnected_at": None,
+    **CLEARED_BUSINESS_FIELDS,
 }
 
 
 def bind_meta_page_oauth(db: Session, page: models.Page, meta_page_id: str, name: str | None,
-                         link: str | None, page_token: str, fb_user_id: str) -> dict:
+                         link: str | None, page_token: str, fb_user_id: str,
+                         businesses: list[dict] | None = None) -> dict:
     """Attach a Facebook Page chosen by its owner (Facebook Login for Business)
     to their `pages` row. Returns {"status": "connected"|"error", "reason"?,
     "warning"?, "page_name"}. App-level credentials come from settings, so the
@@ -283,6 +309,7 @@ def bind_meta_page_oauth(db: Session, page: models.Page, meta_page_id: str, name
         "meta_connected_by_fb_user_id": fb_user_id,
         "meta_disconnect_reason": None,
         "meta_disconnected_at": None,
+        **_owning_business_fields(businesses, meta_page_id),
     })
     invalidate_page_ref(previous)
     invalidate_page_ref(meta_page_id)

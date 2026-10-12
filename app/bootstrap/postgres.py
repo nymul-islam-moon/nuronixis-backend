@@ -215,6 +215,10 @@ def add_missing_columns(engine: Engine) -> None:
         "ON pages (meta_connected_by_fb_user_id)",
         "ALTER TABLE pages ADD COLUMN IF NOT EXISTS meta_disconnect_reason TEXT",
         "ALTER TABLE pages ADD COLUMN IF NOT EXISTS meta_disconnected_at TIMESTAMP",
+        "ALTER TABLE pages ADD COLUMN IF NOT EXISTS meta_business_id TEXT",
+        "ALTER TABLE pages ADD COLUMN IF NOT EXISTS meta_business_name TEXT",
+        "ALTER TABLE pages ADD COLUMN IF NOT EXISTS meta_business_verification_status TEXT",
+        "ALTER TABLE pages ADD COLUMN IF NOT EXISTS meta_business_primary_page_id TEXT",
     ]
     # Each statement runs in its own transaction. `ALTER TYPE ... ADD VALUE`
     # commits before the newly-added enum value becomes usable in subsequent
