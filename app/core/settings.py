@@ -36,12 +36,15 @@ class Settings(BaseSettings):
     CUSTOMER_NAME: str | None = None
     CUSTOMER_PHONE: str | None = None
 
-    # --- Meta / Facebook (platform's OWN page; per-tenant creds live on `pages` row) ---
+    # --- Meta / Facebook (one "Nuronixis" app for every Page; per-page tokens live on `pages`) ---
     META_APP_ID: str | None = None
     META_APP_SECRET: str | None = None
-    META_PAGE_ID: str | None = None
-    META_PAGE_ACCESS_TOKEN: str | None = None
     META_WEBHOOK_VERIFY_TOKEN: str | None = None
+    META_GRAPH_API_VERSION: str = "v26.0"
+    # Facebook Login for Business (self-serve "Connect Facebook Page")
+    META_LOGIN_CONFIG_ID: str | None = None
+    META_OAUTH_REDIRECT_URI: str | None = None  # must match the dashboard entry exactly
+    FRONTEND_URL: str = "https://nuronixis.com"
     NGROK_URL: str | None = None
 
     # --- LLM ---

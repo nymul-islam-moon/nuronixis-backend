@@ -194,7 +194,9 @@ def page_token_info(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
     if not p.is_meta_connected or not p.meta_page_access_token:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
                             detail="Meta not connected yet.")
-    info = meta_debug_token(p.meta_page_access_token, p.meta_app_id, p.meta_app_secret)
+    from app.core.settings import settings
+    # One Nuronixis app for every page: app-level creds (OAuth pages have no per-page app id/secret).
+    info = meta_debug_token(p.meta_page_access_token, settings.META_APP_ID, settings.META_APP_SECRET)
     return ok(info, "Token info retrieved.")
 
 

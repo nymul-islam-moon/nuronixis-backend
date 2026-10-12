@@ -208,6 +208,13 @@ def add_missing_columns(engine: Engine) -> None:
         # Worker-allocation redesign — plan tier's worker fair-share weight.
         "ALTER TABLE bundle_packs "
         "ADD COLUMN IF NOT EXISTS worker_weight INTEGER NOT NULL DEFAULT 1",
+        # Self-serve Meta connection (Facebook Login for Business).
+        "ALTER TABLE pages ADD COLUMN IF NOT EXISTS meta_connected_via TEXT",
+        "ALTER TABLE pages ADD COLUMN IF NOT EXISTS meta_connected_by_fb_user_id TEXT",
+        "CREATE INDEX IF NOT EXISTS ix_pages_meta_connected_by_fb_user_id "
+        "ON pages (meta_connected_by_fb_user_id)",
+        "ALTER TABLE pages ADD COLUMN IF NOT EXISTS meta_disconnect_reason TEXT",
+        "ALTER TABLE pages ADD COLUMN IF NOT EXISTS meta_disconnected_at TIMESTAMP",
     ]
     # Each statement runs in its own transaction. `ALTER TYPE ... ADD VALUE`
     # commits before the newly-added enum value becomes usable in subsequent
@@ -267,3 +274,23 @@ def create_indexes(engine: Engine) -> None:
             except Exception as exc:  # noqa: BLE001
                 # HNSW needs pgvector >= 0.5. Log but don't crash startup.
                 print(f"[bootstrap.postgres] index skipped: {exc}")
+
+
+def ensure_unique_meta_page_id(engine: Engine) -> None:
+    """One Facebook Page can belong to only one `pages` row. Adds a partial
+    unique index on meta_page_id — but if duplicates already exist it reports
+    them and skips the index instead of failing startup."""
+    with engine.begin() as conn:
+        dupes = conn.execute(text(
+            "SELECT meta_page_id, count(*) FROM pages WHERE meta_page_id IS NOT NULL "
+            "GROUP BY meta_page_id HAVING count(*) > 1"
+        )).all()
+        if dupes:
+            listed = ", ".join(f"{d[0]} x{d[1]}" for d in dupes)
+            print(f"[bootstrap.postgres] NOT adding unique index on pages.meta_page_id — duplicates: {listed}")
+            return
+        conn.execute(text(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_pages_meta_page_id "
+            "ON pages (meta_page_id) WHERE meta_page_id IS NOT NULL"
+        ))
+

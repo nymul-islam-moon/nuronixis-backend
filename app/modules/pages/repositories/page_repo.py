@@ -27,6 +27,23 @@ def get_by_meta_page_id(db: Session, meta_page_id: str) -> Optional[models.Page]
     return db.query(models.Page).filter(models.Page.meta_page_id == meta_page_id).first()
 
 
+def get_other_by_meta_page_id(db: Session, meta_page_id: str, exclude_id: uuid.UUID) -> Optional[models.Page]:
+    """Another `pages` row already holding this Facebook Page, if any."""
+    return (
+        db.query(models.Page)
+        .filter(models.Page.meta_page_id == meta_page_id, models.Page.id != exclude_id)
+        .first()
+    )
+
+
+def list_by_connected_fb_user(db: Session, fb_user_id: str) -> List[models.Page]:
+    return db.query(models.Page).filter(models.Page.meta_connected_by_fb_user_id == fb_user_id).all()
+
+
+def list_meta_connected(db: Session) -> List[models.Page]:
+    return db.query(models.Page).filter(models.Page.is_meta_connected.is_(True)).all()
+
+
 def set_llm_enabled(db: Session, page: models.Page, enabled: bool) -> models.Page:
     page.llm_enabled = enabled
     db.commit()

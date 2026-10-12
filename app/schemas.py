@@ -337,3 +337,10 @@ class ProductUploadResponse(BaseModel):
 class ProductUploadRejectRequest(BaseModel):
     """Admin rejects a product with feedback."""
     rejection_reason: str
+
+
+class MetaPageSelect(BaseModel):
+    """Owner picks one Facebook Page after Facebook Login (POST /api/page/meta/oauth/select)."""
+    selection_id: str
+    meta_page_id: str
+

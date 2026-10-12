@@ -24,11 +24,12 @@ from app.modules.customers.services import inventory, orders
 from app.core.database import get_db
 from app.modules.bot.services.messenger import send_text_message
 from app.modules.bot.services import recent_messages
-from app.integrations.meta_graph import send_text_from_page
+from app.integrations.meta_graph import MetaTokenError, describe_token_error, send_text_from_page
 from app.constants import OrderStatus, ConversationPhase
 from app.core.api_response import ApiResponse, ok, paginated
 from app.modules.pages.repositories import page_operator_repo
 from app.modules.pages.services import address_fields as _addr_fields
+from app.modules.pages.services import page_service
 from app.modules.bot.messages import msg as bot_msg
 
 
@@ -85,10 +86,43 @@ def page_me(page: models.Page = Depends(auth.get_current_page)):
             # dashboard must show a clear warning whenever this is true —
             # never silently on.
             "conversation_log_enabled": page.conversation_log_enabled,
+            "meta_connected_via": page.meta_connected_via,
+            "meta_disconnect_reason": page.meta_disconnect_reason,
+            "meta_disconnected_at": page.meta_disconnected_at,
             "created_at": page.created_at,
         },
         "Page profile retrieved.",
     )
+
+
+# ==================== CONNECT FACEBOOK PAGE (Facebook Login for Business) ====================
+@router.get("/meta/oauth/start")
+def meta_oauth_start(page: models.Page = Depends(auth.get_current_page)):
+    """URL of Meta's login dialog; the frontend sends the browser there."""
+    from app.modules.pages.services import meta_oauth_service
+    return ok({"url": meta_oauth_service.start_url(page)}, "Facebook login URL created.")
+
+
+@router.get("/meta/oauth/selection")
+def meta_oauth_selection(sid: str = Query(...), page: models.Page = Depends(auth.get_current_page)):
+    """Pages the owner can choose from after logging in (no tokens)."""
+    from app.modules.pages.services import meta_oauth_service
+    return ok({"pages": meta_oauth_service.list_selection(sid, page)}, "Facebook Pages retrieved.")
+
+
+@router.post("/meta/oauth/select")
+def meta_oauth_select(data: schemas.MetaPageSelect, page: models.Page = Depends(auth.get_current_page),
+                      db: Session = Depends(get_db)):
+    from app.modules.pages.services import meta_oauth_service
+    result = meta_oauth_service.select_page(db, page, data.selection_id, data.meta_page_id)
+    return ok(result, "Facebook Page connected." if result["status"] == "connected" else "Facebook Page not connected.")
+
+
+@router.post("/meta/disconnect")
+def meta_disconnect(page: models.Page = Depends(auth.get_current_page), db: Session = Depends(get_db)):
+    """Owner disconnects their Facebook Page (unsubscribe + erase credentials)."""
+    result = page_service.disconnect_meta_for_page(db, page)
+    return ok(result, result.get("message", "Facebook Page disconnected."))
 
 
 # ==================== MY ACCOUNT ====================
@@ -103,6 +137,9 @@ def my_account(page: models.Page = Depends(auth.get_current_page),
         "page_description": page.page_description,
         "llm_enabled": page.llm_enabled,
         "is_meta_connected": page.is_meta_connected,
+        "meta_connected_via": page.meta_connected_via,
+        "meta_disconnect_reason": page.meta_disconnect_reason,
+        "meta_disconnected_at": page.meta_disconnected_at,
     }
     return ok(payload, "Account overview retrieved.")
 
@@ -257,8 +294,12 @@ def send_message(
     # Inside 24 h and tag supplied → still use RESPONSE (tag ignored to
     # save Meta from double-billing the tag against the merchant's quota).
     tag_to_use = data.message_tag if not within_window else None
-    result = send_text_from_page(page.meta_page_id, page.meta_page_access_token,
-                                 data.recipient_psid, data.text, message_tag=tag_to_use)
+    try:
+        result = send_text_from_page(page.meta_page_id, page.meta_page_access_token,
+                                     data.recipient_psid, data.text, message_tag=tag_to_use)
+    except MetaTokenError as exc:
+        page_service.mark_meta_disconnected(page.meta_page_id, describe_token_error(exc.code, exc.subcode), db=db)
+        raise
     return ok({
         "sent_to": data.recipient_psid,
         "text": data.text,
