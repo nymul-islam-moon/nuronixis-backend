@@ -45,6 +45,9 @@ class Settings(BaseSettings):
     META_LOGIN_CONFIG_ID: str | None = None
     META_OAUTH_REDIRECT_URI: str | None = None  # must match the dashboard entry exactly
     FRONTEND_URL: str = "https://nuronixis.com"
+    # Root of uploaded files (docker-compose mounts ./media here). Only the
+    # media/site/ subtree (website branding) is served publicly.
+    MEDIA_ROOT: str = "media"
     NGROK_URL: str | None = None
 
     # --- LLM ---
