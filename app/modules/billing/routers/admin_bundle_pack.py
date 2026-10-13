@@ -16,10 +16,10 @@ _ADMIN = auth.get_current_admin
 
 
 def _with_capacity(db: Session, pack: models.BundlePack, exclude_page_id: Optional[uuid.UUID] = None) -> dict:
-    """Attach live capacity status to one pack's payload — two independent
-    gates: storage (Phase 3) and worker-slot (worker-allocation redesign).
-    exclude_page_id — pass the page being (re-)assigned so its own current
-    allocation isn't counted against itself in either check."""
+    """Attach live storage-capacity status and worst-case cost to one pack's
+    payload. exclude_page_id — pass the page being (re-)assigned so its own
+    current allocation isn't counted against itself. Workers are one shared
+    pool (N49), so there's no per-plan worker gate."""
     out = BundlePackOut.model_validate(pack).model_dump()
     cap = server_capacity_service.capacity_for_plan(db, pack.max_products, exclude_page_id=exclude_page_id)
     out["capacity_configured"] = cap["configured"]
@@ -27,33 +27,13 @@ def _with_capacity(db: Session, pack: models.BundlePack, exclude_page_id: Option
     out["capacity_blocked"] = cap["blocked"]
     out["capacity_message"] = cap["message"]
 
-    slots = server_capacity_service.slots_for_plan(
-        db, pack.code, pack.worker_weight, exclude_page_id=exclude_page_id
-    )
-    out["worker_room_configured"] = slots["configured"]
-    out["worker_page_slots"] = slots["page_slots"]
-    out["worker_slots_used"] = slots["slots_used"]
-    out["worker_slots_blocked"] = slots["blocked"]
-    out["worker_slots_message"] = slots["message"]
-
-    demand = server_capacity_service.total_worker_demand_status(
-        db, pack.worker_weight, exclude_page_id=exclude_page_id
-    )
-    out["worker_demand_total"] = demand["total_workers"]
-    out["worker_demand_committed"] = demand["committed"]
-    out["worker_demand_projected"] = demand["projected"]
-    out["worker_demand_blocked"] = demand["blocked"]
-    out["worker_demand_message"] = demand["message"]
-
     cost = plan_cost_service.compute_plan_cost(
-        db, pack.price_bdt, pack.duration_days, pack.base_messages,
-        pack.max_products, pack.worker_weight,
+        db, pack.price_bdt, pack.duration_days, pack.base_messages, pack.max_products,
     )
     out["cost_configured"] = cost.configured
     out["cost_message_bdt"] = cost.message_cost_bdt if cost.configured else None
     out["cost_product_bdt"] = cost.product_cost_bdt if cost.configured else None
     out["cost_storage_bdt"] = cost.storage_cost_bdt if cost.configured else None
-    out["cost_worker_bdt"] = cost.worker_cost_bdt if cost.configured else None
     out["cost_total_bdt"] = cost.total_cost_bdt if cost.configured else None
     out["cost_profit_bdt"] = cost.profit_bdt if cost.configured else None
     out["cost_margin_pct"] = cost.margin_pct
@@ -84,7 +64,6 @@ def cost_preview(
     duration_days: int = Query(...),
     base_messages: int = Query(...),
     max_products: int = Query(...),
-    worker_weight: int = Query(1),
     admin: models.Admin = Depends(_ADMIN),
     db: Session = Depends(get_db),
 ):
@@ -92,14 +71,13 @@ def cost_preview(
     the create/edit form — same math _with_capacity attaches to a saved
     pack, exposed standalone so the form can preview before saving."""
     cost = plan_cost_service.compute_plan_cost(
-        db, price_bdt, duration_days, base_messages, max_products, worker_weight,
+        db, price_bdt, duration_days, base_messages, max_products,
     )
     return ok({
         "configured": cost.configured,
         "message_bdt": cost.message_cost_bdt if cost.configured else None,
         "product_bdt": cost.product_cost_bdt if cost.configured else None,
         "storage_bdt": cost.storage_cost_bdt if cost.configured else None,
-        "worker_bdt": cost.worker_cost_bdt if cost.configured else None,
         "total_bdt": cost.total_cost_bdt if cost.configured else None,
         "profit_bdt": cost.profit_bdt if cost.configured else None,
         "margin_pct": cost.margin_pct,

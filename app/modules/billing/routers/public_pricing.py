@@ -3,7 +3,7 @@
 Deliberately a separate router from admin_bundle_pack.py (which is entirely
 auth-gated): this exposes only the fields a prospective customer should see
 (name, price, duration, messages, products, description) for ACTIVE plans.
-Nothing here ever returns worker_weight, msg_per_skipped_product, cost/
+Nothing here ever returns msg_per_skipped_product, cost/
 profit internals, or inactive/draft plans — those stay admin-only.
 """
 from fastapi import APIRouter, Depends, Request

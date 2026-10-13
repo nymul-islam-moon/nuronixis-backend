@@ -220,20 +220,16 @@ async def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db
     # summary on the Page Details subscription section. Looked up by code
     # since PageAccount only stores a denormalized code/name snapshot.
     bundle_price_bdt = None
-    worker_weight = None
     if acc and acc.bundle_pack_code:
         current_pack = bundle_pack_repo.get_by_code(db, acc.bundle_pack_code)
         if current_pack:
             bundle_price_bdt = current_pack.price_bdt
-            worker_weight = current_pack.worker_weight
 
-    # Worker-allocation redesign — live per-page worker panel. "Allocated"
-    # is the plan's fair-share weight (a ceiling under contention, not a
-    # fixed reservation); "currently working" is a real, live count from
-    # the per-page busy counter each ARQ task maintains (see arq_queue.py).
+    # Live per-page worker panel: jobs running for this page right now, out
+    # of the one shared pool (N49 — no per-plan allocation).
     worker_panel = {
         "room_configured": settings.server_configured,
-        "allocated": worker_weight,
+        "total_workers": settings.total_workers,
         "currently_working": await count_busy_workers_for_page(str(p.id)),
     }
 

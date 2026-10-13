@@ -195,9 +195,8 @@ def add_missing_columns(engine: Engine) -> None:
         # Manual-LLM-off sticks through assign/top-up (page_service.toggle_llm).
         "ALTER TABLE pages "
         "ADD COLUMN IF NOT EXISTS llm_manually_disabled BOOLEAN NOT NULL DEFAULT false",
-        # Worker-allocation redesign — plan tier's worker fair-share weight.
-        "ALTER TABLE bundle_packs "
-        "ADD COLUMN IF NOT EXISTS worker_weight INTEGER NOT NULL DEFAULT 1",
+        # One shared worker pool (N49) — plans no longer carry a worker weight.
+        "ALTER TABLE bundle_packs DROP COLUMN IF EXISTS worker_weight",
         # Self-serve Meta connection (Facebook Login for Business).
         "ALTER TABLE pages ADD COLUMN IF NOT EXISTS meta_connected_via TEXT",
         "ALTER TABLE pages ADD COLUMN IF NOT EXISTS meta_connected_by_fb_user_id TEXT",

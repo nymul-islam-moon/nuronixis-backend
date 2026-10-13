@@ -8,7 +8,6 @@ from datetime import datetime
 from typing import Optional
 from pydantic import BaseModel, Field, field_validator
 from app.constants import PaymentMethod
-from app.core.settings import settings
 
 
 def _clean(v: str) -> str:
@@ -28,11 +27,6 @@ class BundlePackCreate(BaseModel):
     duration_days: int = Field(gt=0)
     base_messages: int = Field(ge=0)
     max_products: int = Field(ge=0)
-    # Worker-allocation redesign — how many workers a page on this plan is
-    # allocated when busy (fair-share ceiling, not a fixed reservation).
-    # Also derives the plan's sell-side page-slot ceiling
-    # (floor(total_workers / worker_weight)) — see server_capacity_service.
-    worker_weight: int = Field(default=1, ge=1)
     is_active: bool = True
     sort_order: int = 0
     description: Optional[str] = None
@@ -41,13 +35,6 @@ class BundlePackCreate(BaseModel):
     @classmethod
     def _v(cls, v): return _clean(v)
 
-    @field_validator("worker_weight")
-    @classmethod
-    def _v_worker_weight(cls, v):
-        if v > settings.total_workers:
-            raise ValueError(f"worker_weight cannot exceed total_workers ({settings.total_workers})")
-        return v
-
 
 class BundlePackUpdate(BaseModel):
     name: Optional[str] = None
@@ -55,17 +42,9 @@ class BundlePackUpdate(BaseModel):
     duration_days: Optional[int] = Field(default=None, gt=0)
     base_messages: Optional[int] = Field(default=None, ge=0)
     max_products: Optional[int] = Field(default=None, ge=0)
-    worker_weight: Optional[int] = Field(default=None, ge=1)
     is_active: Optional[bool] = None
     sort_order: Optional[int] = None
     description: Optional[str] = None
-
-    @field_validator("worker_weight")
-    @classmethod
-    def _v_worker_weight(cls, v):
-        if v is not None and v > settings.total_workers:
-            raise ValueError(f"worker_weight cannot exceed total_workers ({settings.total_workers})")
-        return v
 
 
 class BundlePackOut(BaseModel):
@@ -77,7 +56,6 @@ class BundlePackOut(BaseModel):
     base_messages: int
     max_products: int
     msg_per_skipped_product: int
-    worker_weight: int
     is_active: bool
     sort_order: int
     description: Optional[str] = None
@@ -93,25 +71,12 @@ class BundlePackOut(BaseModel):
     capacity_blocked: bool = False
     capacity_message: Optional[str] = None
 
-    # Worker-allocation redesign — sell-side page-slot ceiling for this
-    # plan tier: floor(total_workers / worker_weight), how many pages on
-    # this plan the room can ever hold at once in the worst case (everyone
-    # simultaneously maxed out). NOT a live reservation — see
-    # server_capacity_service.slots_for_plan.
-    worker_room_configured: bool = False
-    worker_page_slots: Optional[int] = None
-    worker_slots_used: int = 0
-    worker_slots_blocked: bool = False
-    worker_slots_message: Optional[str] = None
-
-    # Combined worst-case cost/profit (plan_cost_service) — the one number
-    # that was missing from plan creation: message + product enrichment +
-    # storage + worker-share cost, checked against price_bdt.
+    # Combined worst-case cost/profit (plan_cost_service): message + product
+    # enrichment + storage, checked against price_bdt.
     cost_configured: bool = False
     cost_message_bdt: Optional[float] = None
     cost_product_bdt: Optional[float] = None
     cost_storage_bdt: Optional[float] = None
-    cost_worker_bdt: Optional[float] = None
     cost_total_bdt: Optional[float] = None
     cost_profit_bdt: Optional[float] = None
     cost_margin_pct: Optional[float] = None
@@ -296,17 +261,9 @@ class ServerConfigOut(BaseModel):
     # subscriptions are sold.
     busy_workers: int = 0
     free_workers: int = 0
-    # Step 6 — jobs sitting in the queue right now (not yet picked up).
-    # >= total_workers means the room is contended, which is exactly when
-    # weighted-fair enqueue (webhook.py) starts applying its delay.
+    # Jobs sitting in the queue right now (not yet picked up). One shared
+    # pool, first come first served — no per-plan priority (N49).
     queued_jobs: int = 0
-    # Sell-side commitment — sum of worker_weight across every currently
-    # active/halted/grace subscription, vs. how much of total_workers is
-    # still uncommitted for a NEW subscription. Independent of busy_workers
-    # above: a page can be "committed" without any job running for it right
-    # now (see server_capacity_service.total_worker_demand_status).
-    workers_committed: int = 0
-    workers_free_to_sell: int = 0
 
 
 class FailedProductOut(BaseModel):
