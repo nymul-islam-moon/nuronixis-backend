@@ -18,7 +18,7 @@ from app.core import exception_handlers
 from app.core.api_response import ok
 from app.core.settings import settings
 
-from app.modules.auth.routers import auth_routes
+from app.modules.auth.routers import auth_routes, docs_routes
 from app.modules.admin.routers import admin
 from app.modules.pages.routers import page, page_business_profile
 from app.modules.billing.routers import (
@@ -60,7 +60,8 @@ schedulers.seed_static_phrases()
 
 # ── App + middleware ──────────────────────────────────────────────────────
 
-app = FastAPI(title="Nuronixis API")
+# Default docs disabled — served by docs_routes behind the admin login (N47).
+app = FastAPI(title="Nuronixis API", docs_url=None, redoc_url=None, openapi_url=None)
 
 _cors_origins = [o.strip() for o in os.getenv("CORS_ORIGINS", "http://localhost:3001").split(",") if o.strip()]
 app.add_middleware(
@@ -95,6 +96,7 @@ async def _close_integrations():
 # ── Routers ───────────────────────────────────────────────────────────────
 
 app.include_router(auth_routes.router)          # /api/auth/*
+app.include_router(docs_routes.router)            # /docs, /redoc, /openapi.json (admin login)
 app.include_router(admin.router)                # /api/admin/*
 app.include_router(admin_bundle_pack.router)    # /api/admin/bundle-packs/*
 app.include_router(public_pricing.router)       # /api/public/bundle-packs — unauthenticated, homepage pricing
