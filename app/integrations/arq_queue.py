@@ -16,6 +16,7 @@ this module, not `arq` directly.
 from __future__ import annotations
 
 import logging
+import time
 from typing import Optional
 
 from arq import Retry, create_pool, cron, func  # noqa: F401 — re-exported for workers
@@ -175,3 +176,34 @@ async def acquire_conversation_lock(redis, page_id: str, psid: str, ttl_ms: int 
 async def release_conversation_lock(redis, page_id: str, psid: str, token: str) -> None:
     await redis.eval(_RELEASE_IF_OWNER, 1, f"{_CONV_LOCK_PREFIX}{page_id}:{psid}", token)
 
+
+
+# ── Worker heartbeat + Redis stats (N50 System Monitor) ────────────────────
+# The worker writes a timestamp every 30 s from a background task (not a
+# cron job, so it keeps beating while every job slot is busy). A missing or
+# old heartbeat means the worker container is down or hung.
+WORKER_HEARTBEAT_KEY = "nuronixis:worker:heartbeat"
+WORKER_HEARTBEAT_INTERVAL_SECONDS = 30
+
+
+async def write_worker_heartbeat(redis) -> None:
+    await redis.set(WORKER_HEARTBEAT_KEY, str(time.time()), ex=600)
+
+
+async def worker_heartbeat_age() -> float | None:
+    """Seconds since the last heartbeat, None if there is none at all."""
+    pool = await get_arq_pool()
+    raw = await pool.get(WORKER_HEARTBEAT_KEY)
+    if raw is None:
+        return None
+    try:
+        return max(0.0, time.time() - float(raw))
+    except (TypeError, ValueError):
+        return None
+
+
+async def redis_stats() -> dict:
+    pool = await get_arq_pool()
+    await pool.ping()
+    mem = await pool.info("memory")
+    return {"used_memory_bytes": int(mem.get("used_memory", 0) or 0)}

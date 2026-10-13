@@ -950,3 +950,54 @@ class MetaDeletionRequest(Base):
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     completed_at = Column(DateTime, nullable=True)
 
+
+
+# ── Log Portal / System Monitor (N50) ─────────────────────────────────────
+
+class SystemErrorGroup(Base):
+    """One row per distinct error (fingerprint = source + type + code
+    location). Repeats only bump `count` / `last_seen`, so a crash loop is
+    one row, not thousands. Pruned after 7 days without a new occurrence."""
+    __tablename__ = "system_errors"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    fingerprint = Column(String(64), unique=True, index=True, nullable=False)
+    source = Column(String(16), nullable=False, index=True)       # backend | worker | frontend
+    error_type = Column(String(200), nullable=False)
+    message = Column(Text, nullable=False)
+    location = Column(Text, nullable=True)
+    traceback = Column(Text, nullable=True)
+    last_request_id = Column(String(64), nullable=True)
+    count = Column(Integer, nullable=False, default=1)
+    first_seen = Column(DateTime, default=datetime.utcnow, nullable=False)
+    last_seen = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+
+
+class OpsToken(Base):
+    """Read-only access token for the System Monitor API (/api/ops/*).
+    Only the SHA-256 of the token is stored; the token itself is shown once."""
+    __tablename__ = "ops_tokens"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    name = Column(String(100), nullable=False)
+    token_hash = Column(String(64), unique=True, index=True, nullable=False)
+    token_prefix = Column(String(16), nullable=False)
+    can_read_messages = Column(Boolean, nullable=False, default=False)
+    expires_at = Column(DateTime, nullable=False)
+    revoked_at = Column(DateTime, nullable=True)
+    last_used_at = Column(DateTime, nullable=True)
+    last_used_ip = Column(String(64), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class OpsAccessLog(Base):
+    """Audit trail: every /api/ops/* call made with an access token."""
+    __tablename__ = "ops_access_logs"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    token_id = Column(UUID(as_uuid=True), ForeignKey("ops_tokens.id", ondelete="CASCADE"),
+                      nullable=False, index=True)
+    path = Column(String(300), nullable=False)
+    ip = Column(String(64), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)

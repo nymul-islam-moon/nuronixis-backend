@@ -279,3 +279,35 @@ class FailedProductOut(BaseModel):
     created_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+# ── System Monitor (N50) ──────────────────────────────────────────────────
+
+class OpsTokenCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    expires_in_days: int = 30
+    can_read_messages: bool = False
+
+    _name = field_validator("name")(_clean)
+
+    @field_validator("expires_in_days")
+    @classmethod
+    def _expiry(cls, v: int) -> int:
+        if v not in (7, 30, 90):
+            raise ValueError("must be 7, 30 or 90 days")
+        return v
+
+
+class OpsTokenRegenerate(BaseModel):
+    expires_in_days: Optional[int] = None
+
+    @field_validator("expires_in_days")
+    @classmethod
+    def _expiry(cls, v: Optional[int]) -> Optional[int]:
+        if v is not None and v not in (7, 30, 90):
+            raise ValueError("must be 7, 30 or 90 days")
+        return v
+
+
+class OpsSettingsUpdate(BaseModel):
+    log_budget_percent: float = Field(ge=1, le=30)
