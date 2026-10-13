@@ -15,6 +15,10 @@ def count_slot_occupying_products(db: Session, page_id: uuid.UUID) -> int:
     return product_repo.count_slot_occupying_for_page(db, page_id)
 
 
+def existing_product_names(db: Session, page_id: uuid.UUID, names: list[str]) -> set[str]:
+    return product_repo.existing_names_for_page(db, page_id, names)
+
+
 def count_live_products_for_page(db: Session, page_id: uuid.UUID) -> int:
     return product_repo.count_live_for_page(db, page_id)
 

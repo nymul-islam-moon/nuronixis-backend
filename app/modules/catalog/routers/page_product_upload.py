@@ -40,8 +40,17 @@ def _clean_reason(message: str) -> str:
     return message.replace("❌", "").strip()
 
 
+def _log_kind(reason: str) -> str:
+    # Reasons that embed a product name / row number are grouped for the log.
+    if reason.startswith("A product named"):
+        return "Product name already exists on this page"
+    if reason.startswith("Duplicate of row"):
+        return "Duplicate product name inside the file"
+    return reason
+
+
 def _top_reasons(reasons: list[str], n: int = 3) -> str:
-    return "; ".join(f"{text} (x{count})" for text, count in Counter(reasons).most_common(n))
+    return "; ".join(f"{text} (x{count})" for text, count in Counter(_log_kind(r) for r in reasons).most_common(n))
 
 
 class ProductCreate(BaseModel):
@@ -462,6 +471,27 @@ async def upload_products_csv(
                 })
                 continue
             rows.append({**payload, "_row_num": row_num})
+
+        # Names are unique per page (uq_products_page_product_name). Catch a
+        # re-uploaded file, or a repeated name inside this file, here with a
+        # clear reason instead of as a row-level database error in the job.
+        from app.modules.catalog.services import product_service
+        taken = product_service.existing_product_names(db, page.id, [r["product_name"] for r in rows])
+        first_seen: dict[str, int] = {}
+        unique_rows: list[dict] = []
+        for r in rows:
+            name = r["product_name"]
+            if name in taken:
+                reason = f'A product named "{name}" already exists on this page'
+            elif name in first_seen:
+                reason = f'Duplicate of row {first_seen[name]} in this file (product names must be unique)'
+            else:
+                first_seen[name] = r["_row_num"]
+                unique_rows.append(r)
+                continue
+            rejected.append({"row": r["_row_num"], "product_name": name, "reasons": [reason]})
+        rows = unique_rows
+        rejected.sort(key=lambda item: item["row"])
 
         bad_reasons = [r for item in rejected for r in item["reasons"]] + [e["message"] for e in parse_errors]
         if bad_reasons:
