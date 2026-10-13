@@ -201,6 +201,8 @@ def add_missing_columns(engine: Engine) -> None:
         "ADD COLUMN IF NOT EXISTS llm_manually_disabled BOOLEAN NOT NULL DEFAULT false",
         # One shared worker pool (N49) — plans no longer carry a worker weight.
         "ALTER TABLE bundle_packs DROP COLUMN IF EXISTS worker_weight",
+        # Home-page visibility is separate from "active" (assignable) — N56.
+        "ALTER TABLE bundle_packs ADD COLUMN IF NOT EXISTS show_on_home BOOLEAN NOT NULL DEFAULT true",
         # Self-serve Meta connection (Facebook Login for Business).
         "ALTER TABLE pages ADD COLUMN IF NOT EXISTS meta_connected_via TEXT",
         "ALTER TABLE pages ADD COLUMN IF NOT EXISTS meta_connected_by_fb_user_id TEXT",

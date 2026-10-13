@@ -13,10 +13,12 @@ def get_by_code(db: Session, code: str) -> Optional[models.BundlePack]:
     return db.query(models.BundlePack).filter(models.BundlePack.code == code).first()
 
 
-def _query(db: Session, search: Optional[str], only_active: bool):
+def _query(db: Session, search: Optional[str], only_active: bool, only_public: bool = False):
     q = db.query(models.BundlePack)
-    if only_active:
+    if only_active or only_public:
         q = q.filter(models.BundlePack.is_active.is_(True))
+    if only_public:
+        q = q.filter(models.BundlePack.show_on_home.is_(True))
     if search:
         pattern = f"%{search.strip()}%"
         q = q.filter(models.BundlePack.name.ilike(pattern))
@@ -24,14 +26,16 @@ def _query(db: Session, search: Optional[str], only_active: bool):
 
 
 def list_paginated(db: Session, offset: int, limit: int,
-                   search: Optional[str] = None, only_active: bool = False):
-    return (_query(db, search, only_active)
+                   search: Optional[str] = None, only_active: bool = False,
+                   only_public: bool = False):
+    return (_query(db, search, only_active, only_public)
             .order_by(models.BundlePack.sort_order.asc(), models.BundlePack.price_bdt.asc())
             .offset(offset).limit(limit).all())
 
 
-def count_filtered(db: Session, search: Optional[str] = None, only_active: bool = False) -> int:
-    return _query(db, search, only_active).with_entities(func.count(models.BundlePack.id)).scalar()
+def count_filtered(db: Session, search: Optional[str] = None, only_active: bool = False,
+                   only_public: bool = False) -> int:
+    return _query(db, search, only_active, only_public).with_entities(func.count(models.BundlePack.id)).scalar()
 
 
 def create(db: Session, pack: models.BundlePack) -> models.BundlePack:
