@@ -3,7 +3,6 @@
 Every request handler lives in a module router under app/modules/.
 See docs/runbooks/arch-lint.md for the module-boundary rules.
 """
-import logging
 import os
 
 from fastapi import FastAPI, Request
@@ -15,6 +14,8 @@ from dotenv import load_dotenv
 from app.core.database import engine, Base, SessionLocal
 from app.core import rate_limiting
 from app.core import exception_handlers
+from app.core import log_portal
+from app.core.request_context import RequestContextMiddleware
 from app.core.api_response import ok
 from app.core.settings import settings
 
@@ -33,10 +34,14 @@ from app.modules.customers.routers import admin_inventory, admin_customers
 from app.modules.bot.routers import webhook as bot_webhook
 from app.modules.pages.routers import meta_public
 from app.modules.site.routers import site as site_routes
+from app.modules.ops.routers import ops as ops_routes, admin_ops
 from app.modules.bot.services import schedulers
 
 
 load_dotenv()
+
+# N50 — this process's logs also go to the Log Portal (logs/system/backend/).
+log_portal.setup("backend")
 
 # ── Startup: extensions → tables → seeds ──────────────────────────────────
 # Extensions must exist BEFORE create_all() because some columns declare
@@ -71,6 +76,9 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Outermost of our middlewares: request id + access line for every request.
+app.add_middleware(RequestContextMiddleware)
 
 app.state.limiter = rate_limiting.limiter
 app.add_exception_handler(RateLimitExceeded, rate_limiting.custom_rate_limit_exceeded_handler)
@@ -118,6 +126,8 @@ app.include_router(admin_customers.router)      # /api/admin/customers, /api/adm
 app.include_router(bot_webhook.router)          # /webhook, /webhook/test-message, /webhook/messages, /admin/webhook/events
 app.include_router(meta_public.router)          # /api/meta/oauth/callback, /deauthorize, /data-deletion (public)
 app.include_router(site_routes.router)          # /api/site/branding (public), /api/admin/site/branding/logo
+app.include_router(ops_routes.router)           # /api/ops/* — System Monitor (admin JWT or read-only token)
+app.include_router(admin_ops.router)            # /api/admin/ops/* — tokens, log budget, cleanup
 
 # Public website assets (logo) uploaded from Admin → Settings → Branding.
 # Only media/site/ is exposed; product uploads elsewhere in media/ stay private.
@@ -134,10 +144,8 @@ def health_check():
     return ok({}, "Service is healthy.")
 
 
-_frontend_logger = logging.getLogger("frontend")
-
 # The relay is unauthenticated (the login screen logs too), so cap both the
-# request rate and the size of what one request can write into docker logs.
+# request rate and the size of what one request can write.
 _FRONTEND_LOG_RATE_LIMIT = os.getenv("FRONTEND_LOG_RATE_LIMIT", "120/minute")
 _FRONTEND_LOG_MAX_CHARS = 2000
 
@@ -152,7 +160,8 @@ def _clip(value) -> str:
 @app.post("/api/log/frontend")
 @rate_limiting.limiter.limit(_FRONTEND_LOG_RATE_LIMIT)
 async def log_frontend(request: Request):
-    """Relay frontend log entries to Python logging so they appear in docker logs."""
+    """Browser warnings/errors → Log Portal (logs/system/frontend/); errors
+    also go to the grouped error tracker (N50)."""
     try:
         body = await request.json()
     except Exception:
@@ -161,16 +170,27 @@ async def log_frontend(request: Request):
         body = {}
 
     level = str(body.get("level", "info")).lower()
+    level = {"warn": "warning"}.get(level, level)
+    if level not in ("info", "warning", "error"):
+        level = "info"
     message = _clip(body.get("message", ""))
-    context = body.get("context", {})
+    context = body.get("context") if isinstance(body.get("context"), dict) else {}
 
-    log_line = f"[FRONTEND] {message} {_clip(context)}" if context else f"[FRONTEND] {message}"
-
+    log_portal.write_system("frontend", {
+        "level": level,
+        "msg": message,
+        "context": _clip(context) if context else None,
+        "page": _clip(request.headers.get("referer", ""))[:300],
+    })
     if level == "error":
-        _frontend_logger.error(log_line)
-    elif level in ("warn", "warning"):
-        _frontend_logger.warning(log_line)
-    else:
-        _frontend_logger.info(log_line)
+        detail = context.get("message") or context.get("status") or ""
+        log_portal.report_error({
+            "source": "frontend",
+            "error_type": "FrontendError",
+            "message": log_portal.redact(f"{message} {detail}".strip())[:1000],
+            "location": None,
+            "traceback": log_portal.redact(_clip(context.get("stack") or "")) or None,
+            "request_id": None,
+        })
 
     return {"ok": True}
