@@ -353,12 +353,15 @@ def picture_data(page_entry: dict) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
-def get_page_picture(page_id: str, page_token: str) -> dict | None:
-    """A Page's profile photo as {url, is_silhouette}, via its own page token."""
-    body = _oauth_get(str(page_id), {
-        "fields": "picture.type(large){url,is_silhouette}", "access_token": page_token,
-    })
-    return picture_data(body)
+def get_page_picture(page_id: str) -> dict | None:
+    """A Page's profile photo as {url, is_silhouette}, from the dedicated
+    GET /{page-id}/picture?redirect=false&type=large edge. That edge is public
+    and needs no token or permission; reading the same photo through the Page
+    node (`?fields=picture`) needs pages_read_engagement and fails with (#100)
+    for most apps."""
+    body = _oauth_get(f"{page_id}/picture", {"redirect": "false", "type": "large"})
+    data = body.get("data") if isinstance(body, dict) else None
+    return data if isinstance(data, dict) else None
 
 
 def list_user_pages(user_token: str) -> list[dict]:

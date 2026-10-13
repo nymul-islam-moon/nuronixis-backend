@@ -7,7 +7,7 @@ from app import models, schemas
 from app.constants import SubscriptionState
 from app.core import auth
 from app.core.settings import settings
-from app.integrations.meta_graph import subscribe_page_to_webhook, get_subscribed_apps, unsubscribe_page_from_webhook
+from app.integrations.meta_graph import subscribe_page_to_webhook, get_subscribed_apps, unsubscribe_page_from_webhook, get_page_picture
 from app.modules.pages.repositories import page_repo, page_operator_repo, business_profile_repo
 from app.modules.pages.services import profile_picture_service
 
@@ -321,7 +321,8 @@ def bind_meta_page_oauth(db: Session, page: models.Page, meta_page_id: str, name
     })
     invalidate_page_ref(previous)
     invalidate_page_ref(meta_page_id)
-    profile_picture_service.store_for_page(db, page, picture)   # never raises
+    profile_picture_service.store_for_page(                       # never raises
+        db, page, picture, lookup=lambda: get_page_picture(meta_page_id))
 
     subscribed, note = subscribe_page_to_webhook(meta_page_id, page_token)
     result = {"status": "connected", "page_name": name}
