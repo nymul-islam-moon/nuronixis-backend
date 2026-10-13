@@ -22,10 +22,8 @@ from app.core import auth, log_portal
 from app.core.api_response import ok
 from app.core.database import get_db
 from app.core.rate_limiting import LOGIN_RATE_LIMIT, limiter
-from app.modules.bot.services import conversation_log_service
 from app.modules.ops.repositories import ops_repo
-from app.modules.ops.services import error_tracker, health_service, log_reader, token_service
-from app.modules.pages.services import page_service
+from app.modules.ops.services import conversation_share, error_tracker, health_service, log_reader, token_service
 
 # Every ERROR log record of this process now also lands in the grouped
 # error tracker (the worker registers the same sink in worker_settings).
@@ -43,7 +41,7 @@ _NAMESPACE = "ops-auth-failed"
 class OpsCaller:
     kind: str                # "admin" | "token"
     name: str
-    can_read_messages: bool
+    can_open_conversations: bool
 
 
 def ops_reader(request: Request,
@@ -62,7 +60,7 @@ def ops_reader(request: Request,
             limiter.limiter.hit(_failed_limit, _NAMESPACE, ip)
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
                                 detail="Invalid, expired or revoked access token.")
-        return OpsCaller("token", token.name, token.can_read_messages)
+        return OpsCaller("token", token.name, token.can_open_conversations)
     try:
         admin = auth.admin_from_query_token(db, raw)
     except HTTPException:
@@ -78,7 +76,7 @@ _READER = Depends(ops_reader)
 def index(caller: OpsCaller = _READER):
     """What this API offers — a starting point for a token holder."""
     return ok({
-        "caller": {"kind": caller.kind, "name": caller.name, "can_read_messages": caller.can_read_messages},
+        "caller": {"kind": caller.kind, "name": caller.name, "can_open_conversations": caller.can_open_conversations},
         "endpoints": {
             "GET /api/ops/report": "everything in one call (health, metrics, storage, errors, recent problems)",
             "GET /api/ops/health": "green / yellow / red per component",
@@ -88,8 +86,7 @@ def index(caller: OpsCaller = _READER):
             "GET /api/ops/logs": "source=all|backend,worker,nginx,frontend level= q= rid= since_minutes= limit=",
             "GET /api/ops/errors": "grouped errors; source= hours= limit=",
             "GET /api/ops/errors/{id}": "one error with traceback",
-            "GET /api/ops/messages": "pages with message logging on (token needs page-message access)",
-            "GET /api/ops/messages/{page_id}/{psid}": "one customer's message log",
+            "GET /api/ops/conversations/{code}": "one conversation, opened with its code (token needs 'conversations by code'); phone numbers and payment ids are masked",
         },
     }, "System Monitor API.")
 
@@ -150,34 +147,23 @@ def get_error(error_id: uuid.UUID, caller: OpsCaller = _READER, db: Session = De
     return ok(error_tracker.to_dict(row, with_trace=True), "Error details.")
 
 
-def _require_messages(caller: OpsCaller) -> None:
-    if not caller.can_read_messages:
+def _count_failed_attempt(request: Request) -> None:
+    limiter.limiter.hit(_failed_limit, _NAMESPACE, get_remote_address(request))
+
+
+@router.get("/conversations/{code}")
+def get_conversation(code: str, request: Request, offset: int = Query(0, ge=0),
+                     limit: int = Query(500, ge=1, le=2000),
+                     caller: OpsCaller = _READER, db: Session = Depends(get_db)):
+    """One conversation by its code (copied from Admin -> Conversation Logs).
+    No listing exists: a token can only open what it has been given. A wrong
+    or expired code counts as a failed attempt (same IP lock as bad tokens)."""
+    if not caller.can_open_conversations:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
-                            detail="This access token cannot read page messages.")
-
-
-def _page_key(page) -> str:
-    return page.page_username or page.page_name or str(page.id)
-
-
-@router.get("/messages")
-def list_message_logs(caller: OpsCaller = _READER, db: Session = Depends(get_db)):
-    _require_messages(caller)
-    pages = []
-    for p in page_service.list_pages(db):
-        customers = conversation_log_service.list_psids(_page_key(p))
-        if not p.conversation_log_enabled and not customers:
-            continue
-        pages.append({"page_id": str(p.id), "page_name": p.page_name, "page_username": p.page_username,
-                      "logging_enabled": p.conversation_log_enabled, "customers": customers})
-    return ok({"items": pages, "count": len(pages)}, "Page message logs listed.")
-
-
-@router.get("/messages/{page_id}/{psid}")
-def get_message_log(page_id: uuid.UUID, psid: str, offset: int = Query(0, ge=0),
-                    limit: int = Query(500, ge=1, le=2000),
-                    caller: OpsCaller = _READER, db: Session = Depends(get_db)):
-    _require_messages(caller)
-    page = page_service.get_page_or_404(db, page_id)
-    return ok(conversation_log_service.get_entries(_page_key(page), psid, offset=offset, limit=limit),
-              "Message log.")
+                            detail="This access token cannot open conversations.")
+    result = conversation_share.read(db, code, offset=offset, limit=limit)
+    if result is None:
+        _count_failed_attempt(request)
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
+                            detail="Conversation not found or expired.")
+    return ok(result, "Conversation (phone numbers and payment ids masked).")

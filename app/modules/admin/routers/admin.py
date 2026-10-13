@@ -408,7 +408,7 @@ def list_conversation_logs(page_id: uuid.UUID, admin: models.Admin = Depends(_AD
     if not p:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
     page_username = p.page_username or p.page_name or str(p.id)
-    items = conversation_log_service.list_psids(page_username)
+    items = conversation_log_service.list_psids(page_username, p.id)
     return ok({"items": items, "total": len(items)}, "Conversation logs listed.")
 
 

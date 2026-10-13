@@ -12,6 +12,7 @@ import shutil
 from pathlib import Path
 
 from app.modules.bot.services.conversation_logger import _LOGS_ROOT, _sanitize
+from app.shared.conversation_code import conversation_code
 
 
 def _page_log_dir(page_username: str) -> Path:
@@ -45,7 +46,17 @@ def _read_entries(psid_dir: Path) -> list[dict]:
     return entries
 
 
-def list_psids(page_username: str) -> list[dict]:
+def psid_folders(page_username: str) -> list[str]:
+    """Customers (folder names) that have at least one day file for this page."""
+    page_dir = _page_log_dir(page_username)
+    if not page_dir.exists():
+        return []
+    return [d.name for d in sorted(page_dir.iterdir()) if d.is_dir() and _day_files(d)]
+
+
+def list_psids(page_username: str, page_id=None) -> list[dict]:
+    """One row per customer. With `page_id` each row also carries its
+    conversation `code` (N52) for sharing with a System Monitor token."""
     page_dir = _page_log_dir(page_username)
     if not page_dir.exists():
         return []
@@ -59,6 +70,7 @@ def list_psids(page_username: str) -> list[dict]:
         last_ts = entries[-1].get("ts") if entries else None
         results.append({
             "psid": psid_dir.name,
+            "code": conversation_code(page_id, psid_dir.name) if page_id is not None else None,
             "message_count": in_count,
             "reply_count": out_count,
             "last_activity": last_ts,
