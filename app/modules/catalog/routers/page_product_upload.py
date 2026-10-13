@@ -15,6 +15,7 @@ import csv
 import logging
 from collections import Counter
 from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, BackgroundTasks
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.core.database import get_db, SessionLocal
 from app.core.auth import get_current_page
@@ -34,6 +35,16 @@ router = APIRouter(prefix="/api/page/uploads", tags=["page-uploads"])
 # Columns a CSV must have; a file without one of them can't import a single row.
 _CSV_REQUIRED_COLUMNS = ("product_name", "post_link", "stock")
 _MAX_REJECTED_RETURNED = 100
+
+
+def _duplicate_name_error(existing: models.Product) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail=(
+            f'You already have a product named "{existing.product_name}" (status: {existing.review_status}). '
+            f"Edit that product, or use a different name."
+        ),
+    )
 
 
 def _clean_reason(message: str) -> str:
@@ -157,9 +168,15 @@ def create_product(data: ProductCreate,
             ),
         )
 
+    from app.modules.catalog.services import product_service
+    name = data.product_name.strip()
+    existing = product_service.find_product_by_name(db, page.id, name)
+    if existing is not None:
+        raise _duplicate_name_error(existing)
+
     product = models.Product(
         page_id=page.id,
-        product_name=data.product_name,
+        product_name=name,
         category=data.category,
         description=data.description,
         price=data.price,
@@ -169,7 +186,15 @@ def create_product(data: ProductCreate,
         review_status=ReviewStatus.PENDING,
     )
     db.add(product)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        # Lost a race with a concurrent request for the same name.
+        db.rollback()
+        existing = product_service.find_product_by_name(db, page.id, name)
+        if existing is None:
+            raise
+        raise _duplicate_name_error(existing)
     db.refresh(product)
     return ok(_serialize(product), "Product saved. Send for review when ready.")
 
@@ -207,7 +232,13 @@ def edit_product(product_id: uuid.UUID, data: ProductCreate,
             detail=f"Product has validation errors: {'; '.join(e.get('error','') for e in errors)}",
         )
 
-    product.product_name = data.product_name
+    from app.modules.catalog.services import product_service
+    name = data.product_name.strip()
+    existing = product_service.find_product_by_name(db, page.id, name, exclude_id=product.id)
+    if existing is not None:
+        raise _duplicate_name_error(existing)
+
+    product.product_name = name
     product.category = data.category
     product.description = data.description
     product.price = data.price
@@ -217,7 +248,14 @@ def edit_product(product_id: uuid.UUID, data: ProductCreate,
     if product.review_status in (ReviewStatus.REJECTED, ReviewStatus.FAILED):
         product.review_status = ReviewStatus.PENDING
         product.rejection_reason = None
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        existing = product_service.find_product_by_name(db, page.id, name, exclude_id=product.id)
+        if existing is None:
+            raise
+        raise _duplicate_name_error(existing)
     db.refresh(product)
     return ok(_serialize(product), "Product updated.")
 
@@ -481,12 +519,13 @@ async def upload_products_csv(
         unique_rows: list[dict] = []
         for r in rows:
             name = r["product_name"]
-            if name in taken:
+            key = product_service.name_key(name)
+            if key in taken:
                 reason = f'A product named "{name}" already exists on this page'
-            elif name in first_seen:
-                reason = f'Duplicate of row {first_seen[name]} in this file (product names must be unique)'
+            elif key in first_seen:
+                reason = f'Duplicate of row {first_seen[key]} in this file (product names must be unique)'
             else:
-                first_seen[name] = r["_row_num"]
+                first_seen[key] = r["_row_num"]
                 unique_rows.append(r)
                 continue
             rejected.append({"row": r["_row_num"], "product_name": name, "reasons": [reason]})
