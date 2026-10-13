@@ -127,26 +127,24 @@ def get_any_by_name_for_page(db: Session, page_id: uuid.UUID, name: str,
     return q.first()
 
 
-def is_held_name_for_page(db: Session, page_id: uuid.UUID, name: str) -> bool:
-    """True when `name` is exactly (case-insensitive) the name of a live
-    product of this page that the owner has put on Hold — a product the bot
-    deliberately hides, so a customer asking for it by name gets a similar-
-    products reply that should say so."""
-    from sqlalchemy import func
-    needle = (name or "").strip()
-    if not needle:
-        return False
-    return (
-        db.query(models.Product.id)
+def names_containing_any(db: Session, page_id: uuid.UUID, words: list[str], limit: int = 50) -> list[str]:
+    """Names of this page's live products (on Hold or not) that contain any of
+    `words`. Used only as a vocabulary of product-name words, never shown."""
+    from sqlalchemy import or_
+    clean = [w.replace("%", "").replace("_", "") for w in words[:8] if len(w) >= 2]
+    if not clean:
+        return []
+    rows = (
+        db.query(models.Product.product_name)
         .filter(
             models.Product.page_id == page_id,
-            func.lower(models.Product.product_name) == needle.lower(),
             models.Product.review_status == ReviewStatus.LIVE,
-            models.Product.sale_status == SaleStatus.HOLD,
+            or_(*[models.Product.product_name.ilike(f"%{w}%") for w in clean]),
         )
-        .first()
-        is not None
+        .limit(limit)
+        .all()
     )
+    return [r[0] for r in rows]
 
 
 def get_by_name_for_page(

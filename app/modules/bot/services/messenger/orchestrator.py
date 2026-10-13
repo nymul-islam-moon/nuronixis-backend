@@ -13,6 +13,7 @@ from app.shared import llm_cost_tracker
 from app.modules.catalog.services.search import cascade as search
 from app.modules.bot.services import intent
 from app.modules.bot.services import query_analyzer
+from app.modules.bot.services import query_match
 from app.modules.bot.repositories import conversation_session_repo
 from app.modules.customers.services import orders
 from app.modules.pages.services import page_service
@@ -1321,12 +1322,23 @@ async def process_messaging_event(event: dict, page_id: str):
                         for p in _display
                     )
                     _more_note = msg.get("product.more_available_note") if _has_more else ""
-                    if _used_top_selling:
+                    # A specific product (brand / size / variant) that no listed
+                    # product matches — never existed, or on Hold and so hidden:
+                    # say so instead of "yes, we have it". Budget and descriptor
+                    # searches are not name lookups and keep their openings.
+                    _asked = [] if (has_budget or has_attributes) else query_match.asked_terms(
+                        search_query, text,
+                        lambda ws: {w for n in product_service.product_names_containing_any(db, page.id, ws)
+                                    for w in query_match.tokens(n)},
+                    )
+                    if _asked and not query_match.list_covers(_asked, [p["product_name"] for p in _display]):
+                        _header = msg.get(
+                            "header.unavailable_similar_offer" if any(p.get("discount_price") for p in _display)
+                            else "header.unavailable_similar",
+                            name=query_match.display_name(text, search_query),
+                        )
+                    elif _used_top_selling:
                         _header = msg.get("header.top_selling_five")
-                    elif product_service.is_held_product_name(db, page.id, search_query):
-                        # The customer asked for one specific product that the
-                        # owner has put on Hold: don't say "yes, we have it".
-                        _header = msg.get("header.held_alternative")
                     elif has_budget:
                         bl = _budget_label()
                         _header = msg.get("header.budget_available_cheap", label=bl)
