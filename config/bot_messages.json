@@ -141,6 +141,7 @@
     "budget_available": "হ্যাঁ, {label} আমাদের কাছে আছে! 😊",
     "budget_available_cheap": "হ্যাঁ, {label} আমাদের কাছে আছে! 😊 সাশ্রয়ী দামে:",
     "available_cheap": "হ্যাঁ, আমাদের কাছে আছে! 😊 সাশ্রয়ী দামে:",
+    "held_alternative": "দুঃখিত, ঠিক এই পণ্যটি এই মুহূর্তে পাওয়া যাচ্ছে না। তবে আমাদের কাছে আছে:",
     "budget_found": "{label} পাওয়া গেছে ✅"
   },
   "business_info_llm": {
