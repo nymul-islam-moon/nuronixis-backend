@@ -65,6 +65,12 @@ VALIDATION_RULES = {
 }
 
 
+def _msg(rules: dict, value) -> str:
+    """The rule's error message with {length} filled in (some templates carry
+    it, e.g. the post-link one, and used to reach users unformatted)."""
+    return rules["error_message"].replace("{length}", str(len(str(value).strip())))
+
+
 def calculate_input_tokens(data: dict) -> tuple[int, Dict[str, int]]:
     """Calculate estimated input tokens for LLM enrichment.
 
@@ -124,7 +130,7 @@ def validate_product_upload(data: dict) -> tuple[bool, List[Dict]]:
             if not _is_valid_url(str(value)):
                 errors.append({
                     "field": field,
-                    "error": rules["error_message"]
+                    "error": "❌ Post link must be a full web address starting with https:// (e.g. the Facebook post URL)"
                 })
                 continue
 
@@ -134,7 +140,7 @@ def validate_product_upload(data: dict) -> tuple[bool, List[Dict]]:
             except (ValueError, TypeError):
                 errors.append({
                     "field": field,
-                    "error": rules["error_message"]
+                    "error": _msg(rules, value)
                 })
                 continue
 
@@ -144,7 +150,7 @@ def validate_product_upload(data: dict) -> tuple[bool, List[Dict]]:
             except (ValueError, TypeError):
                 errors.append({
                     "field": field,
-                    "error": rules["error_message"]
+                    "error": _msg(rules, value)
                 })
                 continue
 
@@ -175,13 +181,13 @@ def validate_product_upload(data: dict) -> tuple[bool, List[Dict]]:
                 if val < rules.get("min_value", float("-inf")):
                     errors.append({
                         "field": field,
-                        "error": rules["error_message"]
+                        "error": _msg(rules, value)
                     })
                     continue
                 if val > rules.get("max_value", float("inf")):
                     errors.append({
                         "field": field,
-                        "error": rules["error_message"]
+                        "error": _msg(rules, value)
                     })
                     continue
             except (ValueError, TypeError):
