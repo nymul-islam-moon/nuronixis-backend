@@ -89,17 +89,42 @@ def get_by_id_for_page(db: Session, product_id: uuid.UUID, page_id: uuid.UUID) -
     )
 
 
+def name_key(name: str) -> str:
+    """How product names are compared for uniqueness: ignoring case and
+    surrounding spaces (the bot's name lookup does the same)."""
+    return (name or "").strip().lower()
+
+
 def existing_names_for_page(db: Session, page_id: uuid.UUID, names: list[str]) -> set[str]:
-    """Which of `names` already exist as a product of this page. Exact match,
-    like the uq_products_page_product_name constraint these would violate."""
-    if not names:
+    """Which of `names` are already taken on this page, as `name_key`s."""
+    from sqlalchemy import func
+    keys = sorted({name_key(n) for n in names if name_key(n)})
+    if not keys:
         return set()
     rows = (
-        db.query(models.Product.product_name)
-        .filter(models.Product.page_id == page_id, models.Product.product_name.in_(names))
+        db.query(func.lower(func.trim(models.Product.product_name)))
+        .filter(models.Product.page_id == page_id,
+                func.lower(func.trim(models.Product.product_name)).in_(keys))
         .all()
     )
     return {r[0] for r in rows}
+
+
+def get_any_by_name_for_page(db: Session, page_id: uuid.UUID, name: str,
+                             exclude_id: uuid.UUID | None = None) -> models.Product | None:
+    """Another product of this page with the same name (any status, on Hold
+    or not), compared with `name_key`. `exclude_id` skips the product being edited."""
+    from sqlalchemy import func
+    key = name_key(name)
+    if not key:
+        return None
+    q = db.query(models.Product).filter(
+        models.Product.page_id == page_id,
+        func.lower(func.trim(models.Product.product_name)) == key,
+    )
+    if exclude_id is not None:
+        q = q.filter(models.Product.id != exclude_id)
+    return q.first()
 
 
 def is_held_name_for_page(db: Session, page_id: uuid.UUID, name: str) -> bool:

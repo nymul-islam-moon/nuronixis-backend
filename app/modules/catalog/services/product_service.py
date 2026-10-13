@@ -19,6 +19,15 @@ def existing_product_names(db: Session, page_id: uuid.UUID, names: list[str]) ->
     return product_repo.existing_names_for_page(db, page_id, names)
 
 
+def name_key(name: str) -> str:
+    return product_repo.name_key(name)
+
+
+def find_product_by_name(db: Session, page_id: uuid.UUID, name: str,
+                         exclude_id: uuid.UUID | None = None) -> models.Product | None:
+    return product_repo.get_any_by_name_for_page(db, page_id, name, exclude_id)
+
+
 def is_held_product_name(db: Session, page_id: uuid.UUID, name: str) -> bool:
     return product_repo.is_held_name_for_page(db, page_id, name)
 
