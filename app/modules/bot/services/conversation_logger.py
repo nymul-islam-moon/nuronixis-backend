@@ -1,9 +1,13 @@
 """Per-page structured conversation log (JSONL).
 
 When admin flips `page.conversation_log_enabled = true`, every inbound and
-outbound message is appended as a JSON line to:
+outbound message is appended as a JSON line to the Log Portal (N50):
 
-    backend/logs/{page_username}/{psid}/conversations.jsonl
+    backend/logs/pages/{page_username}/{psid}/{YYYY-MM-DD}.jsonl
+
+One file per local day; the log maintenance job keeps today + yesterday
+(the 12 AM reset). Each entry carries the message's trace id ("trace"), the
+same id the worker's system log lines carry.
 
 Each outbound entry carries LLM usage + cost pulled from the
 llm_cost_tracker contextvar at the moment of writing, so cost is always
@@ -19,10 +23,11 @@ from datetime import datetime
 from pathlib import Path
 
 from app import models
+from app.core import log_portal
 
 logger = logging.getLogger(__name__)
 
-_LOGS_ROOT = Path(__file__).resolve().parents[4] / "logs"
+_LOGS_ROOT = log_portal.PAGES_DIR
 _UNSAFE_CHARS = re.compile(r"[^A-Za-z0-9._-]+")
 
 USD_TO_BDT_RATE = float(os.getenv("USD_TO_BDT_RATE", "120"))
@@ -38,10 +43,13 @@ def _sanitize(segment: str, fallback: str) -> str:
 def _log_path(page: models.Page, psid: str) -> Path:
     page_dir = _sanitize(page.page_username or page.page_name or str(page.id), "unknown_page")
     psid_dir = _sanitize(psid, "unknown_psid")
-    return _LOGS_ROOT / page_dir / psid_dir / "conversations.jsonl"
+    return _LOGS_ROOT / page_dir / psid_dir / f"{log_portal.local_day()}.jsonl"
 
 
 def _append_json(path: Path, entry: dict) -> None:
+    trace = log_portal.request_id_var.get()
+    if trace:
+        entry["trace"] = trace
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a", encoding="utf-8") as fh:
