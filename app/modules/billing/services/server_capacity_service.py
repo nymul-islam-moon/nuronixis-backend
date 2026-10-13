@@ -133,7 +133,7 @@ def capacity_for_plan(db: Session, max_products: int, exclude_page_id: Optional[
     cap = get_capacity(db, exclude_page_id=exclude_page_id)
     if not cap.configured:
         return {"configured": False, "activatable_now": 0, "blocked": True,
-                "message": "No server configured yet — set up Server Settings first."}
+                "message": "No server configured yet — set the SERVER_* values in .env first (see System Monitor → Server & Capacity)."}
     if max_products <= 0:
         # messages-only plan — doesn't consume product capacity at all.
         return {"configured": True, "activatable_now": None, "blocked": False, "message": None}
@@ -167,7 +167,7 @@ def assert_capacity_for_assignment(db: Session, page_id: uuid.UUID, max_products
         from fastapi import HTTPException, status as http_status
         raise HTTPException(
             status_code=http_status.HTTP_409_CONFLICT,
-            detail="No server configured yet — set up Server Settings before assigning plans with product slots.",
+            detail="No server configured yet — set the SERVER_* values in .env before assigning plans with product slots (see System Monitor → Server & Capacity).",
         )
     if status_["blocked"]:
         from fastapi import HTTPException, status as http_status
