@@ -31,6 +31,10 @@ class Page(Base):
 
     # page_name is set from Meta on connect; null before that
     page_name = Column(String, nullable=True)
+    # N61 — the page's Facebook profile photo, copied to our storage on connect
+    # (file name under media/page-photos/); Meta's own link expires.
+    profile_picture = Column(String, nullable=True)
+    profile_picture_checked_at = Column(DateTime, nullable=True)
     page_url = Column(String, nullable=True)
     page_description = Column(Text, nullable=True)
 

@@ -89,6 +89,7 @@ def list_pages(admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_
         items.append({
             "id": p.id,
             "page_name": p.page_name,
+            "profile_picture_url": page_service.profile_picture_url(p),
             "page_username": p.page_username,
             "meta_page_id": p.meta_page_id,
             "page_url": p.page_url,
@@ -249,6 +250,7 @@ async def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db
         {
             "id": p.id,
             "page_name": p.page_name,
+            "profile_picture_url": page_service.profile_picture_url(p),
             "page_username": p.page_username,
             "meta_page_id": p.meta_page_id,
             "page_url": p.page_url,

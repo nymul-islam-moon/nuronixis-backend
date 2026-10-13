@@ -87,12 +87,13 @@ def handle_callback(db: Session, code: str | None, state: str | None, error: str
         p = usable[0]
         result = page_service.bind_meta_page_oauth(
             db, page, p["id"], p.get("name"), p.get("link"), p["access_token"], fb_user_id,
-            businesses=businesses)
+            businesses=businesses, picture=meta_graph.picture_data(p))
         return _bind_result_redirect(result)
 
     candidates = [{
         "id": str(p["id"]), "name": p.get("name"), "link": p.get("link"),
         "token_encrypted": secret_box.encrypt(p["access_token"]),
+        "picture": meta_graph.picture_data(p),
     } for p in usable]
     sid = meta_oauth_store.save_selection(str(page.id), fb_user_id, candidates, businesses)
     return _frontend("/page/meta/select-page", sid=sid)
@@ -119,7 +120,7 @@ def select_page(db: Session, page: models.Page, sid: str, meta_page_id: str) -> 
     token = secret_box.decrypt(choice["token_encrypted"])
     result = page_service.bind_meta_page_oauth(
         db, page, choice["id"], choice.get("name"), choice.get("link"), token, sel["fb_user_id"],
-        businesses=sel.get("businesses"))
+        businesses=sel.get("businesses"), picture=choice.get("picture"))
     if result["status"] == "connected":
         meta_oauth_store.delete_selection(sid)
     return result

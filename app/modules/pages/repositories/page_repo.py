@@ -59,6 +59,12 @@ def update_meta(db: Session, page: models.Page, changes: dict) -> models.Page:
     return page
 
 
+def profile_picture_in_use(db: Session, name: str) -> bool:
+    """True while some page still points at this stored photo file (identical
+    photos share one content-hash file)."""
+    return db.query(models.Page.id).filter(models.Page.profile_picture == name).first() is not None
+
+
 def get_llm_enabled(db: Session, page_id: uuid.UUID) -> bool:
     """Return True iff the page exists and has llm_enabled set."""
     page = db.query(models.Page).filter(models.Page.id == page_id).first()

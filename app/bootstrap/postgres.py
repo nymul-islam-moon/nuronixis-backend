@@ -204,6 +204,9 @@ def add_missing_columns(engine: Engine) -> None:
         # Home-page visibility is separate from "active" (assignable) — N56.
         "ALTER TABLE bundle_packs ADD COLUMN IF NOT EXISTS show_on_home BOOLEAN NOT NULL DEFAULT true",
         # Self-serve Meta connection (Facebook Login for Business).
+        # N61 — page profile photo (copied from Meta on connect).
+        "ALTER TABLE pages ADD COLUMN IF NOT EXISTS profile_picture TEXT",
+        "ALTER TABLE pages ADD COLUMN IF NOT EXISTS profile_picture_checked_at TIMESTAMP",
         "ALTER TABLE pages ADD COLUMN IF NOT EXISTS meta_connected_via TEXT",
         "ALTER TABLE pages ADD COLUMN IF NOT EXISTS meta_connected_by_fb_user_id TEXT",
         "CREATE INDEX IF NOT EXISTS ix_pages_meta_connected_by_fb_user_id "

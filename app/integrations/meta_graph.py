@@ -345,11 +345,28 @@ def list_user_businesses(user_token: str) -> list[dict]:
         body = _oauth_get(nxt, None)
 
 
+def picture_data(page_entry: dict) -> dict | None:
+    """The {url, is_silhouette} of a Graph page entry's `picture` field
+    (Meta nests it as picture.data), or None."""
+    pic = (page_entry or {}).get("picture") or {}
+    data = pic.get("data") if isinstance(pic, dict) else None
+    return data if isinstance(data, dict) else None
+
+
+def get_page_picture(page_id: str, page_token: str) -> dict | None:
+    """A Page's profile photo as {url, is_silhouette}, via its own page token."""
+    body = _oauth_get(str(page_id), {
+        "fields": "picture.type(large){url,is_silhouette}", "access_token": page_token,
+    })
+    return picture_data(body)
+
+
 def list_user_pages(user_token: str) -> list[dict]:
-    """Every Page the user manages: [{id, name, link, access_token, tasks}]."""
+    """Every Page the user manages: [{id, name, link, access_token, tasks, picture}]."""
     pages: list[dict] = []
     body = _oauth_get("me/accounts", {
-        "fields": "id,name,link,access_token,tasks", "limit": 100, "access_token": user_token,
+        "fields": "id,name,link,access_token,tasks,picture.type(large){url,is_silhouette}",
+        "limit": 100, "access_token": user_token,
     })
     while True:
         pages.extend(body.get("data") or [])
