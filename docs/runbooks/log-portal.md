@@ -69,6 +69,21 @@ customers.
 5. Codes die with the conversation log: files are kept for today + yesterday,
    and deleting a conversation log kills its code at once.
 
+## Live worker monitor
+
+`GET /api/ops/workers` (also inside `/api/ops/report`; Admin → System Monitor →
+Workers, refreshed every 3 s): worker state (running / stale / down from the
+heartbeat), slots (`total` = the worker's real `max_jobs`, `busy`, `free`),
+the queue (jobs waiting and how long the oldest has waited) and **what is
+running now** (job type, page, running time, attempt — no customer details).
+
+The worker records each job in a Redis hash on start and removes it on end
+(ARQ `on_job_start` / `on_job_end` hooks; they swallow every error, so they can
+never fail a job). The API only trusts an entry while ARQ's own
+`arq:in-progress:*` key exists, so a crashed job disappears by itself; a dead
+worker shows busy 0. Note: ARQ keeps a job in its queue until it finishes, so
+"waiting" is the queue size minus the running jobs.
+
 ## Host helper (Docker usage + Clean up button)
 
 The app has no Docker access. `scripts/ops/host_agent.py` runs from the

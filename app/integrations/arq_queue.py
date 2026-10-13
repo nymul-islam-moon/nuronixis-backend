@@ -146,10 +146,12 @@ DEFAULT_QUEUE_NAME = "arq:queue"
 
 
 async def queue_depth() -> int:
-    """How many jobs are sitting in the default queue right now (waiting,
-    not yet picked up) — shown on the admin worker pool panel."""
+    """How many jobs are waiting in the default queue right now (not yet
+    picked up). ARQ keeps a job in this sorted set until it FINISHES, so the
+    raw size also counts the jobs that are running — those are subtracted."""
     pool = await get_arq_pool()
-    return int(await pool.zcard(DEFAULT_QUEUE_NAME))
+    total = int(await pool.zcard(DEFAULT_QUEUE_NAME))
+    return max(0, total - await count_busy_workers())
 
 
 # ── Per-conversation lock (S3) ──────────────────────────────────────────────
@@ -186,8 +188,66 @@ WORKER_HEARTBEAT_KEY = "nuronixis:worker:heartbeat"
 WORKER_HEARTBEAT_INTERVAL_SECONDS = 30
 
 
-async def write_worker_heartbeat(redis) -> None:
+MAX_JOBS_KEY = "nuronixis:worker:max_jobs"
+
+
+async def write_worker_heartbeat(redis, max_jobs: int | None = None) -> None:
     await redis.set(WORKER_HEARTBEAT_KEY, str(time.time()), ex=600)
+    if max_jobs is not None:
+        # The worker's real size (incl. the no-.env fallback), for the live monitor.
+        await redis.set(MAX_JOBS_KEY, str(int(max_jobs)), ex=600)
+
+
+# ── Running-job registry (live worker monitor) ──────────────────────────────
+# ARQ tells us HOW MANY jobs run (arq:in-progress:* keys) but not WHICH. The
+# worker's job hooks record each job here on start and remove it on end. The
+# API only trusts an entry while ARQ's own in-progress key still exists, so a
+# job lost to a crash disappears by itself.
+RUNNING_KEY = "nuronixis:worker:running"
+_RUNNING_TTL_SECONDS = 6 * 60 * 60
+
+JOB_LABELS = {
+    "process_webhook_event_task": "Customer message reply",
+    "enrich_upload_task": "Product enrichment",
+    "enrich_bulk_task": "Bulk product enrichment",
+    "import_csv_rows_task": "CSV product import",
+    "meta_data_deletion_task": "Meta data deletion",
+    "reap_stale_processing_task": "Stale job reaper",
+    "order_cleanup_task": "Order cleanup",
+    "lifecycle_sweep_task": "Subscription sweep",
+    "log_maintenance_task": "Log maintenance",
+}
+# Which positional argument names the page, and what kind of id it is.
+_JOB_PAGE_ARG = {"process_webhook_event_task": ("meta", 1), "import_csv_rows_task": ("page", 1)}
+
+
+async def job_started(ctx: dict) -> None:
+    """ARQ on_job_start hook. Must never fail a job, so everything is swallowed."""
+    try:
+        import json
+        from arq.jobs import Job
+        redis = ctx["redis"]
+        job_id = ctx["job_id"]
+        info = await Job(job_id, redis).info()
+        function = getattr(info, "function", None) or "unknown"
+        ref = None
+        arg_pos = _JOB_PAGE_ARG.get(function)
+        args = getattr(info, "args", None) or ()
+        if arg_pos and len(args) > arg_pos[1] and args[arg_pos[1]]:
+            ref = [arg_pos[0], str(args[arg_pos[1]])]
+        await redis.hset(RUNNING_KEY, job_id, json.dumps({
+            "function": function, "started": time.time(), "attempt": ctx.get("job_try"), "ref": ref,
+        }))
+        await redis.expire(RUNNING_KEY, _RUNNING_TTL_SECONDS)
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("[ARQ] job_started hook skipped: %s", exc)
+
+
+async def job_ended(ctx: dict) -> None:
+    try:
+        await ctx["redis"].hdel(RUNNING_KEY, ctx["job_id"])
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("[ARQ] job_ended hook skipped: %s", exc)
 
 
 async def worker_heartbeat_age() -> float | None:
