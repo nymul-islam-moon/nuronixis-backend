@@ -1,8 +1,18 @@
+# N50 — Docker keeps every container's console output forever by default.
+# Cap it: 10 MB x 3 files per container (the Log Portal under logs/ is the
+# real log store).
+x-logging: &capped-logs
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   backend:
     build: .
     image: nuronixis-backend:latest
     container_name: nuronixis-backend
+    logging: *capped-logs
     restart: unless-stopped
     ports:
       # BACKEND_BIND_ADDR (default 0.0.0.0, unchanged) — set it to 127.0.0.1
@@ -31,6 +41,7 @@ services:
     build: .
     image: nuronixis-backend:latest
     container_name: nuronixis-arq-worker
+    logging: *capped-logs
     restart: unless-stopped
     command: arq app.worker_settings.WorkerSettings
     volumes:
@@ -50,6 +61,7 @@ services:
   redis:
     image: redis:7-alpine
     container_name: nuronixis-redis
+    logging: *capped-logs
     restart: unless-stopped
     volumes:
       - redis_data:/data
@@ -60,12 +72,15 @@ services:
   nginx:
     image: nginx:latest
     container_name: nuronixis-nginx
+    logging: *capped-logs
     restart: unless-stopped
     ports:
       - "80:80"
       - "443:443"
     volumes:
       - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+      # N50 — nginx access/error logs land in the Log Portal.
+      - ./logs/system/nginx:/var/log/nginx/portal
       # Cloudflare Origin CA cert/key — host-only, never committed. Generated
       # in the Cloudflare dashboard (SSL/TLS -> Origin Server) and placed at
       # these exact paths on every server that runs this stack.
@@ -79,6 +94,7 @@ services:
   postgres:
     image: pgvector/pgvector:pg16
     container_name: nuronixis-postgres
+    logging: *capped-logs
     restart: unless-stopped
     ports:
       # host:container — high port to avoid conflict with any local Postgres.

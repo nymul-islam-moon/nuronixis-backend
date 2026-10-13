@@ -10,7 +10,10 @@ Registered in `app/worker_settings.py::WorkerSettings.functions`.
 from __future__ import annotations
 
 import logging
+import time
+import uuid
 
+from app.core import log_portal
 from app.modules.bot.services.messenger import process_messaging_event
 
 logger = logging.getLogger(__name__)
@@ -59,16 +62,32 @@ async def process_webhook_event_task(ctx: dict, event: dict, page_id: str,
 
     internal_page_id = await _resolve_internal_page_id(page_id)
 
+    # N50 — one trace id per message: stamped on every log line written while
+    # it runs and on the page's message log entries, so a wrong reply can be
+    # followed step by step in the System Monitor. The step summary below is
+    # always logged, even when the page's message logging is off (no text).
+    message = event.get("message") or event.get("postback") or {}
+    mid = str(message.get("mid") or "")
+    trace = "m-" + (mid[-10:] if mid else uuid.uuid4().hex[:10])
+    trace_token = log_portal.request_id_var.set(trace)
+    kind = "postback" if event.get("postback") else "message"
+    started = time.perf_counter()
+    logger.info("[TRACE] received %s page=%s psid=%s", kind, internal_page_id or page_id, psid)
+
     if redis is not None and internal_page_id:
         await mark_page_busy(redis, internal_page_id)
     try:
         await process_messaging_event(event, page_id)
     except Exception as exc:
+        logger.warning("[TRACE] failed after %d ms: %s", (time.perf_counter() - started) * 1000,
+                     type(exc).__name__)
         await _close_audit_row(event_row_id, "failed", str(exc)[:500])
         raise
     else:
+        logger.info("[TRACE] done in %d ms", (time.perf_counter() - started) * 1000)
         await _close_audit_row(event_row_id, "processed", None)
     finally:
+        log_portal.request_id_var.reset(trace_token)
         if redis is not None and internal_page_id:
             await mark_page_idle(redis, internal_page_id)
         if lock_token is not None:

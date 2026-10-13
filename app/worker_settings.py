@@ -9,10 +9,14 @@ must be enqueued by name from the API side via `arq_queue.get_arq_pool()`.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 
+from app.core import log_portal
 from app.core.settings import settings
-from app.integrations.arq_queue import cron, func, get_redis_settings
+from app.integrations.arq_queue import (
+    WORKER_HEARTBEAT_INTERVAL_SECONDS, cron, func, get_redis_settings, write_worker_heartbeat,
+)
 from app.modules.catalog.services.enrichment_worker import (
     enrich_upload_task,
     enrich_bulk_task,
@@ -22,6 +26,13 @@ from app.modules.bot.services.webhook_worker import CONVERSATION_MAX_TRIES, proc
 from app.modules.catalog.services.enrichment_reaper import reap_stale_processing_task
 from app.modules.bot.services.schedulers import lifecycle_sweep_task, order_cleanup_task
 from app.modules.pages.services.meta_compliance_service import meta_data_deletion_task
+from app.modules.ops.services import error_tracker
+from app.modules.ops.services.maintenance_task import log_maintenance_task
+
+# N50 — this process's logs go to logs/system/worker/, its errors (including
+# failed jobs, which ARQ logs with logger.exception) to the error tracker.
+log_portal.setup("worker")
+log_portal.set_error_sink(error_tracker.record)
 
 logger = logging.getLogger(__name__)
 
@@ -55,12 +66,27 @@ def _task_name(f) -> str:
     return getattr(f, "name", None) or getattr(f, "__name__", repr(f))
 
 
+async def _heartbeat_loop(redis) -> None:
+    """N50 — liveness for the System Monitor. A plain background task, not a
+    cron job, so it keeps beating while every job slot is busy."""
+    while True:
+        try:
+            await write_worker_heartbeat(redis)
+        except Exception as exc:  # noqa: BLE001 — Redis blip: try again next tick
+            logger.warning("[ARQ:worker] heartbeat failed: %s", exc)
+        await asyncio.sleep(WORKER_HEARTBEAT_INTERVAL_SECONDS)
+
+
 async def on_startup(ctx: dict) -> None:
     logger.info("[ARQ:worker] startup — functions=%s max_jobs=%d",
                 [_task_name(f) for f in WorkerSettings.functions], WorkerSettings.max_jobs)
+    ctx["heartbeat_task"] = asyncio.create_task(_heartbeat_loop(ctx["redis"]))
 
 
 async def on_shutdown(ctx: dict) -> None:
+    task = ctx.get("heartbeat_task")
+    if task:
+        task.cancel()
     logger.info("[ARQ:worker] shutdown")
 
 
@@ -84,6 +110,9 @@ class WorkerSettings:
         # de-duplicated, so every worker container would run it.
         cron(order_cleanup_task, minute={7, 37}, run_at_startup=False),
         cron(lifecycle_sweep_task, hour=0, minute=17, run_at_startup=False),
+        # N50 — log retention (12 h system window, today + yesterday page
+        # messages = the 12 AM reset), log budget and free-disk guard.
+        cron(log_maintenance_task, minute={1, 11, 21, 31, 41, 51}, run_at_startup=False),
     ]
 
     redis_settings = get_redis_settings()
