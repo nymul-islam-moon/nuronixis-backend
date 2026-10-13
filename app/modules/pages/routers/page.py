@@ -12,7 +12,7 @@ import random
 from datetime import datetime, timedelta
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Query, status
 from sqlalchemy import func, case
 from sqlalchemy.orm import Session
 
@@ -30,6 +30,7 @@ from app.core.api_response import ApiResponse, ok, paginated
 from app.modules.pages.repositories import page_operator_repo
 from app.modules.pages.services import address_fields as _addr_fields
 from app.modules.pages.services import page_service
+from app.modules.pages.services import profile_picture_service
 from app.modules.bot.messages import msg as bot_msg
 
 
@@ -70,11 +71,16 @@ def _business_info_payload(bp: models.BusinessProfile) -> dict:
 
 # ==================== AUTH ====================
 @router.get("/me")
-def page_me(page: models.Page = Depends(auth.get_current_page)):
+def page_me(background_tasks: BackgroundTasks, page: models.Page = Depends(auth.get_current_page)):
+    # Pages connected before N61 have no stored photo yet: fetch it in the
+    # background (throttled by profile_picture_checked_at) so this call stays fast.
+    if profile_picture_service.needs_refresh(page):
+        background_tasks.add_task(profile_picture_service.refresh_in_background, page.id)
     return ok(
         {
             "id": page.id,
             "page_name": page.page_name,
+            "profile_picture_url": page_service.profile_picture_url(page),
             "page_username": page.page_username,
             "meta_page_id": page.meta_page_id,
             "is_meta_connected": page.is_meta_connected,
@@ -133,6 +139,7 @@ def my_account(page: models.Page = Depends(auth.get_current_page),
     payload = {
         "page_id": str(page.id),
         "page_name": page.page_name,
+        "profile_picture_url": page_service.profile_picture_url(page),
         "page_username": page.page_username,
         "page_description": page.page_description,
         "llm_enabled": page.llm_enabled,

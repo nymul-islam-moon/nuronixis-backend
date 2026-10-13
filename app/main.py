@@ -134,6 +134,10 @@ app.include_router(admin_ops.router)            # /api/admin/ops/* — tokens, l
 _SITE_MEDIA = os.path.join(settings.MEDIA_ROOT, "site")
 os.makedirs(_SITE_MEDIA, exist_ok=True)
 app.mount("/media/site", StaticFiles(directory=_SITE_MEDIA), name="site-media")
+# N61 — page profile photos (small square JPEGs copied from Meta on connect).
+_PAGE_PHOTOS = os.path.join(settings.MEDIA_ROOT, "page-photos")
+os.makedirs(_PAGE_PHOTOS, exist_ok=True)
+app.mount("/media/page-photos", StaticFiles(directory=_PAGE_PHOTOS), name="page-photos")
 
 
 # ── Health + frontend log relay ───────────────────────────────────────────

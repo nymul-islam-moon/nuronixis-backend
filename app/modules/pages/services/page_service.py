@@ -9,6 +9,7 @@ from app.core import auth
 from app.core.settings import settings
 from app.integrations.meta_graph import subscribe_page_to_webhook, get_subscribed_apps, unsubscribe_page_from_webhook
 from app.modules.pages.repositories import page_repo, page_operator_repo, business_profile_repo
+from app.modules.pages.services import profile_picture_service
 
 
 # ── Cross-module read helpers (module-boundary rule 2) ─────────────────────
@@ -229,6 +230,7 @@ def disconnect_meta_for_page(db: Session, page: models.Page) -> dict:
 
     old_meta_page_id = page.meta_page_id
     page_repo.update_meta(db, page, _CLEARED_META_FIELDS)
+    profile_picture_service.remove_for_page(db, page)
     invalidate_page_ref(old_meta_page_id)
     return {
         "status": "success",
@@ -280,9 +282,15 @@ _CLEARED_META_FIELDS = {
 }
 
 
+def profile_picture_url(page: models.Page) -> str | None:
+    """Relative URL of the page's stored Facebook photo, or None."""
+    return profile_picture_service.public_url(page)
+
+
 def bind_meta_page_oauth(db: Session, page: models.Page, meta_page_id: str, name: str | None,
                          link: str | None, page_token: str, fb_user_id: str,
-                         businesses: list[dict] | None = None) -> dict:
+                         businesses: list[dict] | None = None,
+                         picture: dict | None = None) -> dict:
     """Attach a Facebook Page chosen by its owner (Facebook Login for Business)
     to their `pages` row. Returns {"status": "connected"|"error", "reason"?,
     "warning"?, "page_name"}. App-level credentials come from settings, so the
@@ -313,6 +321,7 @@ def bind_meta_page_oauth(db: Session, page: models.Page, meta_page_id: str, name
     })
     invalidate_page_ref(previous)
     invalidate_page_ref(meta_page_id)
+    profile_picture_service.store_for_page(db, page, picture)   # never raises
 
     subscribed, note = subscribe_page_to_webhook(meta_page_id, page_token)
     result = {"status": "connected", "page_name": name}
@@ -405,8 +414,10 @@ def delete_page(db: Session, page_id: uuid.UUID, admin: models.Admin) -> dict:
     db.commit()
 
     page_name = page.page_name
+    photo = page.profile_picture
     db.delete(page)
     db.commit()
+    profile_picture_service._delete_file(photo, db)
 
     return {
         "status": "success",
