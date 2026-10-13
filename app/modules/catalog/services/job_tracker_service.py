@@ -42,32 +42,49 @@ def get_job(db: Session, job_id: uuid.UUID) -> models.JobTracker:
     return job_tracker_repo.get_by_id(db, job_id)
 
 
+def _recount(job: models.JobTracker) -> None:
+    """processed/failed are derived from the per-item rows, so they can never
+    drift from them (a lost or repeated update is corrected by the next one)."""
+    items = job.items_progress or []
+    job.processed_items = sum(1 for i in items if i.get("status") == "completed")
+    job.failed_items = sum(1 for i in items if i.get("status") == "failed")
+
+
 def update_item_status(db: Session, job_id: uuid.UUID, upload_id: str, status: str, message: str = ""):
-    """Update status of a single item in the job."""
+    """Update status of a single item in the job.
+
+    The job row is locked for the whole read-modify-write: many products of one
+    job finish at the same moment (each on its own session), and without the
+    lock the later write silently discards the earlier one's counter and item
+    status — the progress bar then stuck below 100% although every product was
+    live."""
     print(f"[UPDATE_ITEM_STATUS] Updating {upload_id} to {status}", flush=True)
     logger.info(f"[UPDATE_ITEM_STATUS] Updating {upload_id} to {status}")
 
-    job = job_tracker_repo.get_by_id(db, job_id)
+    job = job_tracker_repo.get_by_id_for_update(db, job_id)
     if not job:
+        db.rollback()
         print(f"[UPDATE_ITEM_STATUS] Job {job_id} not found", flush=True)
         logger.warning(f"[UPDATE_ITEM_STATUS] Job {job_id} not found")
         return
 
     print(f"[UPDATE_ITEM_STATUS] Found job, updating items_progress", flush=True)
+    matched = False
     for item in job.items_progress:
         if item["upload_id"] == upload_id:
             item["status"] = status
             if message:
                 item["message"] = message
+            matched = True
             print(f"[UPDATE_ITEM_STATUS] Updated item: {item}", flush=True)
             break
 
-    if status == "completed":
+    if matched:
+        _recount(job)
+    elif status == "completed":   # id not in the list: keep the plain counter
         job.processed_items += 1
-        print(f"[UPDATE_ITEM_STATUS] Incremented processed_items to {job.processed_items}", flush=True)
     elif status == "failed":
         job.failed_items += 1
-        print(f"[UPDATE_ITEM_STATUS] Incremented failed_items to {job.failed_items}", flush=True)
 
     flag_modified(job, "items_progress")
     print(f"[UPDATE_ITEM_STATUS] Committing to DB", flush=True)
@@ -90,8 +107,9 @@ def mark_job_processing(db: Session, job_id: uuid.UUID):
 
 def mark_job_completed(db: Session, job_id: uuid.UUID):
     """Mark job as completed."""
-    job = get_job(db, job_id)
+    job = job_tracker_repo.get_by_id_for_update(db, job_id)
     if job:
+        _recount(job)   # final numbers come from the item rows, whatever happened before
         job.status = JobTrackerStatus.COMPLETED
         job.completed_at = datetime.utcnow()
         db.commit()
@@ -101,8 +119,9 @@ def mark_job_completed(db: Session, job_id: uuid.UUID):
 
 def mark_job_failed(db: Session, job_id: uuid.UUID, error_message: str):
     """Mark job as failed with error message."""
-    job = get_job(db, job_id)
+    job = job_tracker_repo.get_by_id_for_update(db, job_id)
     if job:
+        _recount(job)
         job.status = JobTrackerStatus.FAILED
         job.error_message = error_message
         job.completed_at = datetime.utcnow()

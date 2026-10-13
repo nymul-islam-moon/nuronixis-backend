@@ -20,6 +20,20 @@ def get_by_id(db: Session, job_id: uuid.UUID) -> Optional[models.JobTracker]:
     )
 
 
+def get_by_id_for_update(db: Session, job_id: uuid.UUID) -> Optional[models.JobTracker]:
+    """Same row, locked until this transaction ends and read fresh from the DB.
+    Concurrent progress updates for one job (up to 20 products finishing at the
+    same time, each on its own session) queue up on this lock instead of
+    overwriting each other's counters."""
+    return (
+        db.query(models.JobTracker)
+        .filter(models.JobTracker.id == job_id)
+        .populate_existing()
+        .with_for_update()
+        .first()
+    )
+
+
 def get_latest_for_page(
     db: Session, page_id: uuid.UUID, job_type: str
 ) -> Optional[models.JobTracker]:
