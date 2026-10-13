@@ -15,10 +15,11 @@ services:
     logging: *capped-logs
     restart: unless-stopped
     ports:
-      # BACKEND_BIND_ADDR (default 0.0.0.0, unchanged) — set it to 127.0.0.1
-      # once the panel reaches the API through nginx :80, so :8000 is not
-      # reachable from outside the host.
-      - "${BACKEND_BIND_ADDR:-0.0.0.0}:8000:8000"
+      # Bound to 127.0.0.1 by default: uvicorn trusts X-Forwarded-For from any
+      # sender (--forwarded-allow-ips=*, see Dockerfile) so that rate limits see
+      # the real visitor IP, which is only safe while nginx is the only way in.
+      # Do NOT set BACKEND_BIND_ADDR=0.0.0.0 on a public server.
+      - "${BACKEND_BIND_ADDR:-127.0.0.1}:8000:8000"
     volumes:
       - .:/app
       - ./media:/app/media

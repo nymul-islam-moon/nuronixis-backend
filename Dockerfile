@@ -16,4 +16,7 @@ COPY . .
 
 EXPOSE 8000
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# N48 — nginx sets X-Forwarded-For to the real visitor IP (from Cloudflare's
+# CF-Connecting-IP). "*" is safe ONLY because docker-compose publishes :8000 on
+# 127.0.0.1 (BACKEND_BIND_ADDR), so nginx is the only thing that can reach it.
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips=*"]
