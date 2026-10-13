@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections import Counter
 from typing import Any
 
 from app.core.database import SessionLocal
@@ -41,6 +42,7 @@ async def import_csv_rows_task(ctx: dict, job_id: str, page_id: str,
     db = SessionLocal()
     created = 0
     failed = 0
+    fail_reasons: Counter = Counter()
     try:
         job_tracker_service.mark_job_processing(db, job_uuid)
 
@@ -62,6 +64,7 @@ async def import_csv_rows_task(ctx: dict, job_id: str, page_id: str,
                     # would otherwise reach the LLM enrichment prompt uncapped.
                     failed += 1
                     reason = "; ".join(e.get("error", "") for e in errors)
+                    fail_reasons[reason] += 1
                     job_tracker_service.update_item_status(
                         db, job_uuid, slot_id, "failed",
                         f"❌ Row {row_num}: rejected — {reason}",
@@ -90,6 +93,7 @@ async def import_csv_rows_task(ctx: dict, job_id: str, page_id: str,
                 failed += 1
                 db.rollback()
                 error_msg = f"{type(exc).__name__}: {exc}"
+                fail_reasons[error_msg] += 1
                 logger.warning(f"[ARQ:csv_import] row {row_num} failed: {error_msg}")
                 job_tracker_service.update_item_status(
                     db, job_uuid, slot_id, "failed",
@@ -98,6 +102,12 @@ async def import_csv_rows_task(ctx: dict, job_id: str, page_id: str,
 
         job_tracker_service.mark_job_completed(db, job_uuid)
         logger.info(f"[ARQ:csv_import] done job={job_uuid} created={created} failed={failed}")
+        if failed:
+            # Per-row reasons live on the job items; this puts the summary in
+            # the logs so a failed import is visible in System Monitor.
+            top = "; ".join(f"{r} (x{n})" for r, n in fail_reasons.most_common(3))
+            logger.warning(f"[ARQ:csv_import] job={job_uuid} page={page_uuid} {failed} of {created + failed} "
+                           f"row(s) failed — top reasons: {top}")
         return {"status": "done", "created": created, "failed": failed}
 
     except Exception as e:

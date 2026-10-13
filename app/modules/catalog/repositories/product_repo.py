@@ -89,6 +89,19 @@ def get_by_id_for_page(db: Session, product_id: uuid.UUID, page_id: uuid.UUID) -
     )
 
 
+def existing_names_for_page(db: Session, page_id: uuid.UUID, names: list[str]) -> set[str]:
+    """Which of `names` already exist as a product of this page. Exact match,
+    like the uq_products_page_product_name constraint these would violate."""
+    if not names:
+        return set()
+    rows = (
+        db.query(models.Product.product_name)
+        .filter(models.Product.page_id == page_id, models.Product.product_name.in_(names))
+        .all()
+    )
+    return {r[0] for r in rows}
+
+
 def get_by_name_for_page(
     db: Session, page_id: uuid.UUID, product_name: str, *, live_only: bool = True
 ) -> models.Product | None:

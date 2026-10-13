@@ -13,6 +13,7 @@ import uuid
 import io
 import csv
 import logging
+from collections import Counter
 from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, BackgroundTasks
 from sqlalchemy.orm import Session
 from app.core.database import get_db, SessionLocal
@@ -29,6 +30,27 @@ from app.constants import ReviewStatus
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/page/uploads", tags=["page-uploads"])
+
+# Columns a CSV must have; a file without one of them can't import a single row.
+_CSV_REQUIRED_COLUMNS = ("product_name", "post_link", "stock")
+_MAX_REJECTED_RETURNED = 100
+
+
+def _clean_reason(message: str) -> str:
+    return message.replace("❌", "").strip()
+
+
+def _log_kind(reason: str) -> str:
+    # Reasons that embed a product name / row number are grouped for the log.
+    if reason.startswith("A product named"):
+        return "Product name already exists on this page"
+    if reason.startswith("Duplicate of row"):
+        return "Duplicate product name inside the file"
+    return reason
+
+
+def _top_reasons(reasons: list[str], n: int = 3) -> str:
+    return "; ".join(f"{text} (x{count})" for text, count in Counter(_log_kind(r) for r in reasons).most_common(n))
 
 
 class ProductCreate(BaseModel):
@@ -397,15 +419,36 @@ async def upload_products_csv(
 
     try:
         content = await file.read()
-        csv_reader = csv.DictReader(io.StringIO(content.decode("utf-8")))
+        # utf-8-sig: Excel writes a byte-order mark that would otherwise glue
+        # itself to the first header ("\ufeffproduct_name") and fail every row.
+        csv_reader = csv.DictReader(io.StringIO(content.decode("utf-8-sig")))
         if not csv_reader.fieldnames:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="CSV file is empty")
+        csv_reader.fieldnames = [(name or "").strip().lower() for name in csv_reader.fieldnames]
 
+        missing = [c for c in _CSV_REQUIRED_COLUMNS if c not in csv_reader.fieldnames]
+        if missing:
+            logger.warning(
+                "[CSV IMPORT] page=%s rejected the whole file: missing required column(s) %s (found: %s)",
+                page.id, ", ".join(missing), ", ".join(csv_reader.fieldnames),
+            )
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    f"CSV is missing required column(s): {', '.join(missing)}. "
+                    f"Columns found: {', '.join(n for n in csv_reader.fieldnames if n) or 'none'}. "
+                    f"Required: {', '.join(_CSV_REQUIRED_COLUMNS)}."
+                ),
+            )
+
+        total_rows = 0
         rows: list[dict] = []
         parse_errors: list[dict] = []
+        rejected: list[dict] = []
         for row_num, row in enumerate(csv_reader, start=2):
+            total_rows += 1
             try:
-                rows.append({
+                payload = {
                     "product_name": (row.get("product_name") or "").strip(),
                     "post_link": (row.get("post_link") or "").strip(),
                     "category": (row.get("category") or "").strip() or None,
@@ -413,15 +456,62 @@ async def upload_products_csv(
                     "price": float(row.get("price", 0)) if (row.get("price") or "").strip() else None,
                     "discount_price": float(row.get("discount_price", 0)) if (row.get("discount_price") or "").strip() else None,
                     "stock": int(row.get("stock", 0)) if (row.get("stock") or "").strip() else None,
-                    "_row_num": row_num,
-                })
+                }
             except ValueError as e:
                 parse_errors.append({"row": row_num, "message": f"Invalid data format: {e}"})
+                continue
+            # Same rules the worker applies — checked here so the owner hears
+            # about bad rows now, with reasons, instead of "N failed" later.
+            is_valid, errors = validate_product_upload(payload)
+            if not is_valid:
+                rejected.append({
+                    "row": row_num,
+                    "product_name": payload["product_name"] or None,
+                    "reasons": [_clean_reason(e.get("error", "")) for e in errors],
+                })
+                continue
+            rows.append({**payload, "_row_num": row_num})
+
+        # Names are unique per page (uq_products_page_product_name). Catch a
+        # re-uploaded file, or a repeated name inside this file, here with a
+        # clear reason instead of as a row-level database error in the job.
+        from app.modules.catalog.services import product_service
+        taken = product_service.existing_product_names(db, page.id, [r["product_name"] for r in rows])
+        first_seen: dict[str, int] = {}
+        unique_rows: list[dict] = []
+        for r in rows:
+            name = r["product_name"]
+            if name in taken:
+                reason = f'A product named "{name}" already exists on this page'
+            elif name in first_seen:
+                reason = f'Duplicate of row {first_seen[name]} in this file (product names must be unique)'
+            else:
+                first_seen[name] = r["_row_num"]
+                unique_rows.append(r)
+                continue
+            rejected.append({"row": r["_row_num"], "product_name": name, "reasons": [reason]})
+        rows = unique_rows
+        rejected.sort(key=lambda item: item["row"])
+
+        bad_reasons = [r for item in rejected for r in item["reasons"]] + [e["message"] for e in parse_errors]
+        if bad_reasons:
+            logger.warning(
+                "[CSV IMPORT] page=%s %d of %d row(s) rejected before queueing — top reasons: %s",
+                page.id, len(rejected) + len(parse_errors), total_rows, _top_reasons(bad_reasons),
+            )
+
+        if total_rows == 0:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="The CSV has a header but no data rows.")
 
         if not rows:
+            first = [f"Row {item['row']}: {'; '.join(item['reasons'])}" for item in rejected[:3]]
+            first += [f"Row {e['row']}: {e['message']}" for e in parse_errors[:max(0, 3 - len(first))]]
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"CSV had no importable rows. {len(parse_errors)} parse error(s).",
+                detail=(
+                    f"No row could be imported — {len(rejected) + len(parse_errors)} of {total_rows} rejected. "
+                    + " | ".join(first)
+                ),
             )
 
         # Reject the whole file if it would exceed the slot cap.
@@ -431,7 +521,7 @@ async def upload_products_csv(
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=(
-                    f"CSV has {len(rows)} row(s) but only {available} slot(s) remaining "
+                    f"CSV has {len(rows)} valid row(s) but only {available} slot(s) remaining "
                     f"({acc.product_slots_purchased} purchased, {occupied} in use). "
                     f"Remove some existing products first, or ask admin to upgrade your plan."
                 ),
@@ -454,8 +544,11 @@ async def upload_products_csv(
                 "job_id": str(job.id),
                 "total_rows": len(rows),
                 "parse_errors": parse_errors,
+                "rejected_count": len(rejected),
+                "rejected_rows": rejected[:_MAX_REJECTED_RETURNED],
             },
-            f"📥 CSV queued — {len(rows)} row(s) importing in the background.",
+            f"📥 CSV queued — {len(rows)} row(s) importing in the background."
+            + (f" {len(rejected)} row(s) were rejected." if rejected else ""),
         )
 
     except HTTPException:
