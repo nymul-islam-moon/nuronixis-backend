@@ -26,6 +26,9 @@ async def _http_exception_handler(request: Request, exc: StarletteHTTPException)
     return JSONResponse(
         status_code=exc.status_code,
         content=ApiErrorResponse(success=False, message=message, errors=errors).model_dump(),
+        # Keep headers the exception carries (WWW-Authenticate for the
+        # docs' Basic-auth prompt, Retry-After, ...).
+        headers=getattr(exc, "headers", None),
     )
 
 
