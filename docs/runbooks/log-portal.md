@@ -34,9 +34,8 @@ older system hours → today's oldest messages). Maintenance runs every
 
 ## Access tokens
 
-Admin → System Monitor → Access Tokens: create (7/30/90 days, optional
-"can read page messages"), regenerate (old one stops at once), revoke. Only
-a SHA-256 is stored. Use:
+Admin → System Monitor → Access Tokens: create (7/30/90 days), regenerate
+(old one stops at once), revoke. Only a SHA-256 is stored. Use:
 
 ```bash
 curl -H "Authorization: Bearer nxops_…" https://api.nuronixis.com/api/ops/report
@@ -45,6 +44,30 @@ curl -H "Authorization: Bearer nxops_…" "https://api.nuronixis.com/api/ops/log
 
 Tokens are read-only: they cannot manage tokens, change settings or clean up.
 5 failed attempts per 15 min lock the IP (`LOGIN_RATE_LIMIT`).
+
+### Customer conversations: by code, never in bulk
+
+A token sees **no** customer messages by default. The option **"Conversations
+by code"** lets it open one conversation when it is given that
+conversation's code — there is no listing, so it cannot browse pages or
+customers.
+
+1. Admin → Pages → *page* → Conversation Logs: every customer row has a
+   **Copy ID** action. The code (`cv-XXXXXXXXXXXX`) is an HMAC of page +
+   customer with `SECRET_KEY`: stable, stored nowhere, not the customer's
+   Facebook id, not guessable.
+2. Give the code to the token holder, who calls
+   `GET /api/ops/conversations/{code}`.
+3. What the token receives is **masked on the server**: phone-like numbers
+   (7+ digits, Latin or Bangla digits) and the values of `Contact Phone`,
+   `Payment Phone` and `Transaction ID` keep only their last 3 characters,
+   emails become `j•••@gmail.com`. Names, addresses, messages, bot replies,
+   reply path, AI cost and trace id stay readable. The admin panel is unchanged.
+4. A wrong or expired code is a `404` and counts as a failed attempt (same IP
+   lock as bad tokens). Every open is in the token's audit log; codes are
+   redacted from the system logs and the logs API.
+5. Codes die with the conversation log: files are kept for today + yesterday,
+   and deleting a conversation log kills its code at once.
 
 ## Host helper (Docker usage + Clean up button)
 
