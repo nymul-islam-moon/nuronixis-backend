@@ -2,7 +2,7 @@
 
 Deliberately a separate router from admin_bundle_pack.py (which is entirely
 auth-gated): this exposes only the fields a prospective customer should see
-(name, price, duration, messages, products, description) for ACTIVE plans.
+(name, price, duration, messages, products, description) for ACTIVE plans that are flagged show_on_home.
 Nothing here ever returns msg_per_skipped_product, cost/
 profit internals, or inactive/draft plans — those stay admin-only.
 """
@@ -32,7 +32,8 @@ def _to_public(pack) -> dict:
 @router.get("", response_model=ApiResponse)
 @limiter.limit("60/minute")
 def list_public_plans(request: Request, db: Session = Depends(get_db)):
-    """Every active plan, cheapest first — the exact set shown on the
-    homepage pricing section. Rate-limited since it's unauthenticated."""
-    packs = bundle_pack_repo.list_paginated(db, offset=0, limit=50, only_active=True)
+    """Every active plan flagged show_on_home — the exact set shown on the
+    homepage pricing section. Active-but-hidden plans stay assignable by
+    admin but never appear here. Rate-limited since it's unauthenticated."""
+    packs = bundle_pack_repo.list_paginated(db, offset=0, limit=50, only_public=True)
     return ok([_to_public(p) for p in packs], "Plans retrieved.")

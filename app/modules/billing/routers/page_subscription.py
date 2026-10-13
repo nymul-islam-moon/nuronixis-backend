@@ -5,7 +5,7 @@ Two endpoints:
                                      BundlePack code+name, messages
                                      remaining, server_paid_until, grace
                                      days remaining)
-  GET /api/page/bundle-packs       → all active BundlePacks (public plan
+  GET /api/page/bundle-packs       → all public BundlePacks (active + show_on_home; public plan
                                      info) so the merchant can see what
                                      admin might attach next
 """
@@ -40,7 +40,7 @@ def get_my_subscription(page: models.Page = Depends(_PAGE),
 def list_available_packs(page: models.Page = Depends(_PAGE),
                          db: Session = Depends(get_db)):
     packs, _ = bundle_pack_service.list_packs_paginated(
-        db, offset=0, limit=100, only_active=True,
+        db, offset=0, limit=100, only_public=True,
     )
     items = [BundlePackOut.model_validate(p).model_dump() for p in packs]
     return ok(items, "Available packs retrieved.")
