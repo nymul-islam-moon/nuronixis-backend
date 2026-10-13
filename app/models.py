@@ -175,12 +175,6 @@ class BundlePack(Base):
     base_messages = Column(Integer, nullable=False)         # messages when slider at max_products
     max_products = Column(Integer, nullable=False)          # slider upper bound (upload slots)
     msg_per_skipped_product = Column(Integer, nullable=False, default=0)  # bonus msg per unused slot
-    # Worker-allocation redesign — how many workers a page on this plan is
-    # allocated when busy (fair-share ceiling under contention, not a fixed
-    # reservation — see server_capacity_service's page-slot math). Also
-    # used to derive the plan's sell-side page-slot ceiling:
-    # floor(total_workers / worker_weight).
-    worker_weight = Column(Integer, nullable=False, default=1)
     is_active = Column(Boolean, default=True, nullable=False)   # show on purchase page
     sort_order = Column(Integer, default=0, nullable=False)     # display order
     description = Column(Text, nullable=True)

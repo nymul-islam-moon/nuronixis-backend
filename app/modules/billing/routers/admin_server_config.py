@@ -39,11 +39,6 @@ async def _to_out(db: Session) -> ServerConfigOut:
     busy_workers = min(busy_workers, total_workers)
     queued = await queue_depth() if settings.server_configured else 0
 
-    # Sell-side commitment (independent of the live busy/free numbers above).
-    demand = server_capacity_service.total_worker_demand_status(db, worker_weight=0)
-    workers_committed = demand["committed"]
-    workers_free_to_sell = max(0, total_workers - workers_committed) if demand["configured"] else 0
-
     return ServerConfigOut(
         configured=cap.configured,
         server_name=cap.server.name if cap.server else None,
@@ -64,8 +59,6 @@ async def _to_out(db: Session) -> ServerConfigOut:
         busy_workers=busy_workers,
         free_workers=max(0, total_workers - busy_workers),
         queued_jobs=queued,
-        workers_committed=workers_committed,
-        workers_free_to_sell=workers_free_to_sell,
     )
 
 

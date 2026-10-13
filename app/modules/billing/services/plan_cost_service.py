@@ -4,16 +4,10 @@ Every piece this file combines already existed separately:
   - message_cost_service.worst_case_message_cost()   — LLM cost ceiling per customer message
   - product_cost_service.worst_case_product_llm_cost() — LLM cost ceiling per product upload
   - server_capacity_service.get_capacity()            — real per-product storage cost
-  - settings.total_workers / SERVER_PRICE_BDT         — real worker-share cost
 
-None of them were ever combined into one number checked against a plan's
-price_bdt, so a plan could be created with no signal at all about whether it
-can lose money — see the 2026-09-23 conversation that found this gap: the
-Trial plan (৳1000 / 10 days / 1000 messages / 10 products / worker_weight=3)
-looks profitable on messages alone (worst case ~৳966 of 1000) but the
-worker-share cost alone is ~৳600 for that plan's 10-day window, because
-worker_weight=3 out of a 5-worker room claims 60% of the whole server's
-capacity — a cost no existing check surfaced.
+Workers are one shared pool for every page (N49), so there is no per-plan
+worker share: the server's monthly price is a fixed cost covered by total
+revenue, not apportioned to a plan by a guessed weight.
 
 This is a worst-case ceiling, same principle as the two cost services it
 combines: deterministic, computable with zero live traffic, and the number
@@ -25,7 +19,6 @@ from typing import Optional
 
 from sqlalchemy.orm import Session
 
-from app.core.settings import settings
 from app.modules.billing.services import message_cost_service, product_cost_service, server_capacity_service
 
 
@@ -35,7 +28,6 @@ class PlanCostBreakdown:
     message_cost_bdt: float
     product_cost_bdt: float
     storage_cost_bdt: float
-    worker_cost_bdt: float
     total_cost_bdt: float
     price_bdt: int
     profit_bdt: float
@@ -58,7 +50,6 @@ def compute_plan_cost(
     duration_days: int,
     base_messages: int,
     max_products: int,
-    worker_weight: int,
 ) -> PlanCostBreakdown:
     """Worst-case total cost of running ONE subscription on this plan for its
     full duration, and whether price_bdt actually covers it."""
@@ -79,7 +70,7 @@ def compute_plan_cost(
     if not cap.configured:
         return PlanCostBreakdown(
             configured=False, message_cost_bdt=0, product_cost_bdt=0,
-            storage_cost_bdt=0, worker_cost_bdt=0, total_cost_bdt=0,
+            storage_cost_bdt=0, total_cost_bdt=0,
             price_bdt=price_bdt, profit_bdt=0, margin_pct=None,
             verdict="unconfigured",
             message="Server not configured yet — set SERVER_SIZE_GB/SERVER_PRICE_BDT/SERVER_DURATION_DAYS in .env first.",
@@ -87,26 +78,7 @@ def compute_plan_cost(
     storage_cost_per_day_per_product = cap.cost_per_product_bdt / cap.server.duration_days
     storage_cost_bdt = storage_cost_per_day_per_product * max_products * duration_days
 
-    # 4. Worker share — this plan's weight as a fraction of the whole
-    #    worker room, apportioned across its own duration. This is the piece
-    #    that was previously missing from every profitability discussion —
-    #    slots_for_plan only ever checked WHETHER room exists, never what a
-    #    plan's share of the room actually costs in BDT.
-    if not settings.server_configured or not settings.server_fully_configured:
-        return PlanCostBreakdown(
-            configured=False, message_cost_bdt=message_cost_bdt, product_cost_bdt=product_cost_bdt,
-            storage_cost_bdt=storage_cost_bdt, worker_cost_bdt=0, total_cost_bdt=0,
-            price_bdt=price_bdt, profit_bdt=0, margin_pct=None,
-            verdict="unconfigured",
-            message="Server not fully configured yet — set SERVER_CORES in .env first.",
-        )
-    total_workers = settings.total_workers
-    worker_cost_per_day = (settings.SERVER_PRICE_BDT / settings.SERVER_DURATION_DAYS) * (
-        worker_weight / total_workers if total_workers > 0 else 0
-    )
-    worker_cost_bdt = worker_cost_per_day * duration_days
-
-    total_cost_bdt = message_cost_bdt + product_cost_bdt + storage_cost_bdt + worker_cost_bdt
+    total_cost_bdt = message_cost_bdt + product_cost_bdt + storage_cost_bdt
     profit_bdt = price_bdt - total_cost_bdt
     margin_pct = (profit_bdt / price_bdt * 100) if price_bdt > 0 else None
 
@@ -115,7 +87,7 @@ def compute_plan_cost(
         message = (
             f"This plan's worst-case cost (৳{total_cost_bdt:.2f}) exceeds its price (৳{price_bdt}) — "
             f"it can lose money even without any abuse, just from normal worst-case usage. "
-            f"Raise the price, lower base_messages/max_products/worker_weight, or extend duration less."
+            f"Raise the price, lower base_messages/max_products, or shorten the duration."
         )
     elif margin_pct is not None and margin_pct < _THIN_MARGIN_PCT:
         verdict = "thin"
@@ -133,7 +105,6 @@ def compute_plan_cost(
         message_cost_bdt=round(message_cost_bdt, 4),
         product_cost_bdt=round(product_cost_bdt, 4),
         storage_cost_bdt=round(storage_cost_bdt, 4),
-        worker_cost_bdt=round(worker_cost_bdt, 4),
         total_cost_bdt=round(total_cost_bdt, 4),
         price_bdt=price_bdt,
         profit_bdt=round(profit_bdt, 4),
