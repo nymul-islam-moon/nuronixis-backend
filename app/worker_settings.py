@@ -15,7 +15,8 @@ import logging
 from app.core import log_portal
 from app.core.settings import settings
 from app.integrations.arq_queue import (
-    WORKER_HEARTBEAT_INTERVAL_SECONDS, cron, func, get_redis_settings, write_worker_heartbeat,
+    WORKER_HEARTBEAT_INTERVAL_SECONDS, cron, func, get_redis_settings, job_ended, job_started,
+    write_worker_heartbeat,
 )
 from app.modules.catalog.services.enrichment_worker import (
     enrich_upload_task,
@@ -71,7 +72,7 @@ async def _heartbeat_loop(redis) -> None:
     cron job, so it keeps beating while every job slot is busy."""
     while True:
         try:
-            await write_worker_heartbeat(redis)
+            await write_worker_heartbeat(redis, _computed_max_jobs)
         except Exception as exc:  # noqa: BLE001 — Redis blip: try again next tick
             logger.warning("[ARQ:worker] heartbeat failed: %s", exc)
         await asyncio.sleep(WORKER_HEARTBEAT_INTERVAL_SECONDS)
@@ -128,3 +129,6 @@ class WorkerSettings:
 
     on_startup = on_startup
     on_shutdown = on_shutdown
+    # N55 — record running jobs for the live worker monitor.
+    on_job_start = job_started
+    on_job_end = job_ended
