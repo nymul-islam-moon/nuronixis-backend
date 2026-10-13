@@ -102,6 +102,28 @@ def existing_names_for_page(db: Session, page_id: uuid.UUID, names: list[str]) -
     return {r[0] for r in rows}
 
 
+def is_held_name_for_page(db: Session, page_id: uuid.UUID, name: str) -> bool:
+    """True when `name` is exactly (case-insensitive) the name of a live
+    product of this page that the owner has put on Hold — a product the bot
+    deliberately hides, so a customer asking for it by name gets a similar-
+    products reply that should say so."""
+    from sqlalchemy import func
+    needle = (name or "").strip()
+    if not needle:
+        return False
+    return (
+        db.query(models.Product.id)
+        .filter(
+            models.Product.page_id == page_id,
+            func.lower(models.Product.product_name) == needle.lower(),
+            models.Product.review_status == ReviewStatus.LIVE,
+            models.Product.sale_status == SaleStatus.HOLD,
+        )
+        .first()
+        is not None
+    )
+
+
 def get_by_name_for_page(
     db: Session, page_id: uuid.UUID, product_name: str, *, live_only: bool = True
 ) -> models.Product | None:

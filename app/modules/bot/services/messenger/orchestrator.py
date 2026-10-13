@@ -1323,6 +1323,10 @@ async def process_messaging_event(event: dict, page_id: str):
                     _more_note = msg.get("product.more_available_note") if _has_more else ""
                     if _used_top_selling:
                         _header = msg.get("header.top_selling_five")
+                    elif product_service.is_held_product_name(db, page.id, search_query):
+                        # The customer asked for one specific product that the
+                        # owner has put on Hold: don't say "yes, we have it".
+                        _header = msg.get("header.held_alternative")
                     elif has_budget:
                         bl = _budget_label()
                         _header = msg.get("header.budget_available_cheap", label=bl)

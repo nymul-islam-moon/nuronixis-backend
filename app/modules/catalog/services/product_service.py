@@ -19,6 +19,10 @@ def existing_product_names(db: Session, page_id: uuid.UUID, names: list[str]) ->
     return product_repo.existing_names_for_page(db, page_id, names)
 
 
+def is_held_product_name(db: Session, page_id: uuid.UUID, name: str) -> bool:
+    return product_repo.is_held_name_for_page(db, page_id, name)
+
+
 def count_live_products_for_page(db: Session, page_id: uuid.UUID) -> int:
     return product_repo.count_live_for_page(db, page_id)
 
