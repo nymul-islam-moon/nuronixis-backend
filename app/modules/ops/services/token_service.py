@@ -48,7 +48,7 @@ def to_dict(t: models.OpsToken) -> dict:
         "id": str(t.id),
         "name": t.name,
         "token_prefix": t.token_prefix,
-        "can_read_messages": t.can_read_messages,
+        "can_open_conversations": t.can_open_conversations,
         "status": token_status(t),
         "expires_at": t.expires_at.isoformat() + "Z",
         "revoked_at": t.revoked_at.isoformat() + "Z" if t.revoked_at else None,
@@ -58,13 +58,13 @@ def to_dict(t: models.OpsToken) -> dict:
     }
 
 
-def create(db: Session, name: str, expires_in_days: int, can_read_messages: bool) -> tuple[models.OpsToken, str]:
+def create(db: Session, name: str, expires_in_days: int, can_open_conversations: bool) -> tuple[models.OpsToken, str]:
     raw = _new_secret()
     token = ops_repo.add_token(db, models.OpsToken(
         name=name.strip(),
         token_hash=_hash(raw),
         token_prefix=raw[:len(TOKEN_PREFIX) + 6],
-        can_read_messages=can_read_messages,
+        can_open_conversations=can_open_conversations,
         expires_at=datetime.utcnow() + timedelta(days=expires_in_days),
     ))
     return token, raw

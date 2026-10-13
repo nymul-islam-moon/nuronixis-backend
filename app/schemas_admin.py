@@ -286,7 +286,7 @@ class FailedProductOut(BaseModel):
 class OpsTokenCreate(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     expires_in_days: int = 30
-    can_read_messages: bool = False
+    can_open_conversations: bool = False
 
     _name = field_validator("name")(_clean)
 
