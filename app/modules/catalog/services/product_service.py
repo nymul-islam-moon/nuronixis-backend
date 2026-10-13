@@ -28,8 +28,8 @@ def find_product_by_name(db: Session, page_id: uuid.UUID, name: str,
     return product_repo.get_any_by_name_for_page(db, page_id, name, exclude_id)
 
 
-def is_held_product_name(db: Session, page_id: uuid.UUID, name: str) -> bool:
-    return product_repo.is_held_name_for_page(db, page_id, name)
+def product_names_containing_any(db: Session, page_id: uuid.UUID, words: list[str]) -> list[str]:
+    return product_repo.names_containing_any(db, page_id, words)
 
 
 def count_live_products_for_page(db: Session, page_id: uuid.UUID) -> int:
