@@ -23,7 +23,9 @@ from app.core.api_response import ok
 from app.core.database import get_db
 from app.core.rate_limiting import LOGIN_RATE_LIMIT, limiter
 from app.modules.ops.repositories import ops_repo
-from app.modules.ops.services import conversation_share, error_tracker, health_service, log_reader, token_service
+from app.modules.ops.services import (
+    conversation_share, error_tracker, health_service, log_reader, token_service, worker_monitor,
+)
 
 # Every ERROR log record of this process now also lands in the grouped
 # error tracker (the worker registers the same sink in worker_settings).
@@ -81,6 +83,7 @@ def index(caller: OpsCaller = _READER):
             "GET /api/ops/report": "everything in one call (health, metrics, storage, errors, recent problems)",
             "GET /api/ops/health": "green / yellow / red per component",
             "GET /api/ops/metrics": "cpu, memory, disk, API request + 5xx rate",
+            "GET /api/ops/workers": "live worker monitor: busy / free slots, running jobs, queue wait",
             "GET /api/ops/version": "running commits",
             "GET /api/ops/storage": "disk breakdown, log budget, cleanup state",
             "GET /api/ops/logs": "source=all|backend,worker,nginx,frontend level= q= rid= since_minutes= limit=",
@@ -99,6 +102,11 @@ async def get_health(caller: OpsCaller = _READER, db: Session = Depends(get_db))
 @router.get("/metrics")
 def get_metrics(caller: OpsCaller = _READER):
     return ok(health_service.metrics(), "Metrics collected.")
+
+
+@router.get("/workers")
+async def get_workers(caller: OpsCaller = _READER, db: Session = Depends(get_db)):
+    return ok(await worker_monitor.snapshot(db), "Worker monitor.")
 
 
 @router.get("/version")

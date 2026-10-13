@@ -20,7 +20,7 @@ from app.core import log_portal
 from app.core.settings import settings
 from app.integrations import arq_queue
 from app.modules.ops.repositories import ops_repo
-from app.modules.ops.services import error_tracker, host_bridge, log_maintenance, log_reader
+from app.modules.ops.services import error_tracker, host_bridge, log_maintenance, log_reader, worker_monitor
 
 _APP_ROOT = Path(__file__).resolve().parents[4]
 _PROCESS_STARTED = time.time()
@@ -252,6 +252,7 @@ async def report(db: Session) -> dict:
         "health": await health(db),
         "metrics": metrics(),
         "version": version(),
+        "workers": await worker_monitor.snapshot(db),
         "storage": storage(db),
         "errors_24h": [error_tracker.to_dict(e) for e in recent],
         "recent_problems": log_reader.read_logs(
