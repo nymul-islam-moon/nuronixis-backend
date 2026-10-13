@@ -66,6 +66,10 @@ def _parse_ts(value) -> datetime | None:
 def _normalize(source: str, raw: dict) -> dict:
     entry = dict(raw)
     entry["source"] = source
+    # nginx writes request paths as they are; hide conversation codes on read.
+    for key in ("path", "msg"):
+        if isinstance(entry.get(key), str):
+            entry[key] = log_portal.redact(entry[key])
     if "status" in entry and "msg" not in entry:
         # access lines (backend middleware / nginx)
         status = int(entry.get("status") or 0)

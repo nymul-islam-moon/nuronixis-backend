@@ -982,7 +982,9 @@ class OpsToken(Base):
     name = Column(String(100), nullable=False)
     token_hash = Column(String(64), unique=True, index=True, nullable=False)
     token_prefix = Column(String(16), nullable=False)
-    can_read_messages = Column(Boolean, nullable=False, default=False)
+    # Can open a single conversation when given its code (N52). Tokens never
+    # get blanket access to page messages.
+    can_open_conversations = Column(Boolean, nullable=False, default=False)
     expires_at = Column(DateTime, nullable=False)
     revoked_at = Column(DateTime, nullable=True)
     last_used_at = Column(DateTime, nullable=True)

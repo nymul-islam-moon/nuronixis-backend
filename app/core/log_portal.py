@@ -65,6 +65,7 @@ def hour_key(ts: datetime | None = None) -> str:
 _REDACTIONS: tuple[tuple[re.Pattern, str], ...] = (
     (re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._~+/=-]{8,}"), r"\1[redacted]"),
     (re.compile(r"nxops_[A-Za-z0-9_-]{8,}"), "nxops_[redacted]"),
+    (re.compile(r"\bcv-[A-Z2-7]{12}\b"), "cv-[redacted]"),
     (re.compile(r"\bsk-[A-Za-z0-9_-]{10,}"), "sk-[redacted]"),
     (re.compile(r"\bEAA[A-Za-z0-9]{20,}"), "EAA[redacted]"),
     (re.compile(

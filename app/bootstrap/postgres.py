@@ -32,6 +32,10 @@ def add_missing_columns(engine: Engine) -> None:
     constraints) so re-running is a no-op.
     """
     statements = [
+        # N52 — System Monitor tokens: "read all page messages" is replaced by
+        # opening single conversations by code. Old tokens fall back to System only.
+        "ALTER TABLE ops_tokens ADD COLUMN IF NOT EXISTS can_open_conversations BOOLEAN NOT NULL DEFAULT false",
+        "ALTER TABLE ops_tokens DROP COLUMN IF EXISTS can_read_messages",
         "ALTER TABLE business_profiles DROP COLUMN IF EXISTS restock_eta_days",
         "ALTER TABLE business_profiles DROP COLUMN IF EXISTS return_policy",
         # Feature C — backorder + preorder line kind + order cancellation audit
