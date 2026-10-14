@@ -32,10 +32,17 @@ def add_missing_columns(engine: Engine) -> None:
     constraints) so re-running is a no-op.
     """
     statements = [
-        # N52 — System Monitor tokens: "read all page messages" is replaced by
-        # opening single conversations by code. Old tokens fall back to System only.
-        "ALTER TABLE ops_tokens ADD COLUMN IF NOT EXISTS can_open_conversations BOOLEAN NOT NULL DEFAULT false",
+        # N64 — access tokens carry a scope (system | messages) instead of the
+        # N52 "can open conversations" flag; conversations are granted with a
+        # second token. Old tokens keep working as their closest scope.
+        "ALTER TABLE ops_tokens ADD COLUMN IF NOT EXISTS scope TEXT NOT NULL DEFAULT 'system'",
+        "ALTER TABLE ops_tokens ADD COLUMN IF NOT EXISTS ttl_hours INTEGER NOT NULL DEFAULT 24",
+        "DO $$ BEGIN IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='ops_tokens' "
+        "AND column_name='can_open_conversations') THEN "
+        "UPDATE ops_tokens SET scope='messages' WHERE can_open_conversations; END IF; END $$",
+        "ALTER TABLE ops_tokens DROP COLUMN IF EXISTS can_open_conversations",
         "ALTER TABLE ops_tokens DROP COLUMN IF EXISTS can_read_messages",
+        "ALTER TABLE ops_access_logs ADD COLUMN IF NOT EXISTS grant_id UUID",
         "ALTER TABLE business_profiles DROP COLUMN IF EXISTS restock_eta_days",
         "ALTER TABLE business_profiles DROP COLUMN IF EXISTS return_policy",
         # Feature C — backorder + preorder line kind + order cancellation audit

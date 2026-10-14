@@ -21,8 +21,8 @@ router = APIRouter(prefix="/api/page/business-info", tags=["page-business-info"]
 
 
 @router.get("/types")
-def list_business_types():
-    """Predefined business type catalogue for the multi-select UI (no auth needed)."""
+def list_business_types(page: models.Page = Depends(get_current_page)):
+    """Predefined business type catalogue for the multi-select UI (page owner only)."""
     return ok(BUSINESS_TYPES, "Business types retrieved.")
 
 

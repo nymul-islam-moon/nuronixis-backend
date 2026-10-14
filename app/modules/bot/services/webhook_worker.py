@@ -70,6 +70,7 @@ async def process_webhook_event_task(ctx: dict, event: dict, page_id: str,
     mid = str(message.get("mid") or "")
     trace = "m-" + (mid[-10:] if mid else uuid.uuid4().hex[:10])
     trace_token = log_portal.request_id_var.set(trace)
+    mid_token = log_portal.message_id_var.set(mid or None)
     kind = "postback" if event.get("postback") else "message"
     started = time.perf_counter()
     logger.info("[TRACE] received %s page=%s psid=%s", kind, internal_page_id or page_id, psid)
@@ -88,6 +89,7 @@ async def process_webhook_event_task(ctx: dict, event: dict, page_id: str,
         await _close_audit_row(event_row_id, "processed", None)
     finally:
         log_portal.request_id_var.reset(trace_token)
+        log_portal.message_id_var.reset(mid_token)
         if redis is not None and internal_page_id:
             await mark_page_idle(redis, internal_page_id)
         if lock_token is not None:

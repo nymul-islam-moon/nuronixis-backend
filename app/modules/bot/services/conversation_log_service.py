@@ -12,7 +12,6 @@ import shutil
 from pathlib import Path
 
 from app.modules.bot.services.conversation_logger import _LOGS_ROOT, _sanitize
-from app.shared.conversation_code import conversation_code
 
 
 def _page_log_dir(page_username: str) -> Path:
@@ -54,9 +53,8 @@ def psid_folders(page_username: str) -> list[str]:
     return [d.name for d in sorted(page_dir.iterdir()) if d.is_dir() and _day_files(d)]
 
 
-def list_psids(page_username: str, page_id=None) -> list[dict]:
-    """One row per customer. With `page_id` each row also carries its
-    conversation `code` (N52) for sharing with a System Monitor token."""
+def list_psids(page_username: str) -> list[dict]:
+    """One row per customer (a session: the customer's whole thread)."""
     page_dir = _page_log_dir(page_username)
     if not page_dir.exists():
         return []
@@ -70,7 +68,6 @@ def list_psids(page_username: str, page_id=None) -> list[dict]:
         last_ts = entries[-1].get("ts") if entries else None
         results.append({
             "psid": psid_dir.name,
-            "code": conversation_code(page_id, psid_dir.name) if page_id is not None else None,
             "message_count": in_count,
             "reply_count": out_count,
             "last_activity": last_ts,
@@ -78,12 +75,40 @@ def list_psids(page_username: str, page_id=None) -> list[dict]:
     return results
 
 
+def group_conversations(entries: list[dict]) -> list[dict]:
+    """Group a customer's log entries into conversations: one customer message
+    plus the bot's reply(ies), joined by the Meta message id (`mid`) every entry
+    of that exchange carries. Entries without a `mid` (written before N64, or
+    postbacks) stay one group each with `mid: None` — they cannot be granted."""
+    groups: list[dict] = []
+    by_mid: dict[str, dict] = {}
+    for entry in entries:
+        mid = entry.get("mid")
+        if mid and mid in by_mid:
+            by_mid[mid]["items"].append(entry)
+            continue
+        group = {"mid": mid or None, "ts": entry.get("ts"), "items": [entry]}
+        groups.append(group)
+        if mid:
+            by_mid[mid] = group
+    return groups
+
+
+def get_conversation(page_username: str, psid: str, mid: str) -> list[dict]:
+    """The log entries of one conversation (both day files), oldest first."""
+    psid_dir = _page_log_dir(page_username) / _sanitize(psid, "unknown_psid")
+    if not psid_dir.is_dir() or not mid:
+        return []
+    return [e for e in _read_entries(psid_dir) if e.get("mid") == mid]
+
+
 def get_entries(page_username: str, psid: str, offset: int = 0, limit: int = 200) -> dict:
     psid_dir = _page_log_dir(page_username) / _sanitize(psid, "unknown_psid")
     if not psid_dir.is_dir():
-        return {"psid": psid, "total": 0, "items": []}
+        return {"psid": psid, "total": 0, "items": [], "conversations": []}
     entries = _read_entries(psid_dir)
-    return {"psid": psid, "total": len(entries), "items": entries[offset: offset + limit]}
+    page = entries[offset: offset + limit]
+    return {"psid": psid, "total": len(entries), "items": page, "conversations": group_conversations(page)}
 
 
 def delete_psid_log(page_username: str, psid: str) -> bool:

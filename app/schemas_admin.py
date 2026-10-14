@@ -286,30 +286,52 @@ class FailedProductOut(BaseModel):
 
 # ── System Monitor (N50) ──────────────────────────────────────────────────
 
+_OPS_HOURS = (1, 3, 6, 12, 24)
+
+
+def _check_hours(v):
+    if v is not None and v not in _OPS_HOURS:
+        raise ValueError("must be one of " + ", ".join(map(str, _OPS_HOURS)) + " hours")
+    return v
+
+
 class OpsTokenCreate(BaseModel):
+    """First token: what it is for (scope) and how long it lives (hours)."""
     name: str = Field(min_length=1, max_length=100)
-    expires_in_days: int = 30
-    can_open_conversations: bool = False
+    scope: str = "system"
+    expires_in_hours: int = 6
 
     _name = field_validator("name")(_clean)
 
-    @field_validator("expires_in_days")
+    @field_validator("scope")
     @classmethod
-    def _expiry(cls, v: int) -> int:
-        if v not in (7, 30, 90):
-            raise ValueError("must be 7, 30 or 90 days")
+    def _scope(cls, v: str) -> str:
+        if v not in ("system", "messages"):
+            raise ValueError("must be 'system' or 'messages'")
         return v
+
+    _hours = field_validator("expires_in_hours")(lambda cls, v: _check_hours(v))
 
 
 class OpsTokenRegenerate(BaseModel):
-    expires_in_days: Optional[int] = None
+    expires_in_hours: Optional[int] = None
 
-    @field_validator("expires_in_days")
-    @classmethod
-    def _expiry(cls, v: Optional[int]) -> Optional[int]:
-        if v is not None and v not in (7, 30, 90):
-            raise ValueError("must be 7, 30 or 90 days")
-        return v
+    _hours = field_validator("expires_in_hours")(lambda cls, v: _check_hours(v))
+
+
+class OpsGrantConversation(BaseModel):
+    page_id: uuid.UUID
+    psid: str = Field(min_length=1, max_length=200)
+    mid: str = Field(min_length=1, max_length=400)
+
+
+class OpsGrantCreate(BaseModel):
+    """Second token: the conversations a Messages token may read, for a while."""
+    label: Optional[str] = Field(default=None, max_length=100)
+    expires_in_hours: int = 6
+    conversations: list[OpsGrantConversation] = Field(min_length=1, max_length=50)
+
+    _hours = field_validator("expires_in_hours")(lambda cls, v: _check_hours(v))
 
 
 class OpsSettingsUpdate(BaseModel):

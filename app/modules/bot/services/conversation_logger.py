@@ -50,6 +50,9 @@ def _append_json(path: Path, entry: dict) -> None:
     trace = log_portal.request_id_var.get()
     if trace:
         entry["trace"] = trace
+    mid = log_portal.message_id_var.get()
+    if mid:
+        entry["mid"] = mid
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a", encoding="utf-8") as fh:

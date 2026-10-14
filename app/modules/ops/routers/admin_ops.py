@@ -15,8 +15,8 @@ from app.core import auth
 from app.core.api_response import ok
 from app.core.database import get_db
 from app.modules.ops.repositories import ops_repo
-from app.modules.ops.services import host_bridge, log_maintenance, token_service
-from app.schemas_admin import OpsSettingsUpdate, OpsTokenCreate, OpsTokenRegenerate
+from app.modules.ops.services import grant_service, host_bridge, log_maintenance, token_service
+from app.schemas_admin import OpsGrantCreate, OpsSettingsUpdate, OpsTokenCreate, OpsTokenRegenerate
 
 router = APIRouter(prefix="/api/admin/ops", tags=["admin:ops"])
 _ADMIN = auth.get_current_admin
@@ -32,7 +32,7 @@ def list_tokens(admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get
 
 @router.post("/tokens")
 def create_token(body: OpsTokenCreate, admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
-    token, raw = token_service.create(db, body.name, body.expires_in_days, body.can_open_conversations)
+    token, raw = token_service.create(db, body.name, body.scope, body.expires_in_hours)
     return ok({**token_service.to_dict(token), "token": raw},
               "Access token created. Copy it now — it will not be shown again.")
 
@@ -40,7 +40,7 @@ def create_token(body: OpsTokenCreate, admin: models.Admin = Depends(_ADMIN), db
 @router.post("/tokens/{token_id}/regenerate")
 def regenerate_token(token_id: uuid.UUID, body: OpsTokenRegenerate | None = None,
                      admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
-    token, raw = token_service.regenerate(db, token_id, body.expires_in_days if body else None)
+    token, raw = token_service.regenerate(db, token_id, body.expires_in_hours if body else None)
     return ok({**token_service.to_dict(token), "token": raw},
               "Token regenerated. The old token no longer works. Copy the new one now.")
 
@@ -60,6 +60,33 @@ def delete_token(token_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db:
 def token_access_log(token_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
     items = token_service.access_log(db, token_id)
     return ok({"items": items, "count": len(items)}, "Token access log.")
+
+
+# ── Conversation grants (the second token) ─────────────────────────────────
+
+@router.get("/grants")
+def list_grants(admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
+    items = [grant_service.to_dict(g) for g in grant_service.list_all(db)]
+    return ok({"items": items, "count": len(items)}, "Conversation grants listed.")
+
+
+@router.post("/grants")
+def create_grant(body: OpsGrantCreate, admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
+    grant, raw = grant_service.create(db, body.label, body.expires_in_hours,
+                                      [c.model_dump() for c in body.conversations])
+    return ok({**grant_service.to_dict(grant), "token": raw},
+              "Conversation grant created. Copy it now — it will not be shown again.")
+
+
+@router.post("/grants/{grant_id}/revoke")
+def revoke_grant(grant_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
+    return ok(grant_service.to_dict(grant_service.revoke(db, grant_id)), "Grant revoked.")
+
+
+@router.delete("/grants/{grant_id}")
+def delete_grant(grant_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
+    grant_service.delete(db, grant_id)
+    return ok({"id": str(grant_id)}, "Grant deleted.")
 
 
 # ── Settings + cleanup ─────────────────────────────────────────────────────

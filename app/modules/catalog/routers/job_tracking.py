@@ -4,7 +4,7 @@ import json
 import logging
 import asyncio
 import time
-from fastapi import APIRouter, Depends, HTTPException, status, Query
+from fastapi import APIRouter, Depends, HTTPException, Request, status, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from app.core.database import get_db, SessionLocal
@@ -16,6 +16,16 @@ from app.modules.catalog.services import job_tracker_service
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api", tags=["job-tracking"])
+
+
+def _bearer_or_query(request: Request, token: str | None) -> str | None:
+    """The login token for a job poll: the Authorization header (preferred — a
+    token in the URL ends up in access logs and browser history), or the
+    deprecated ?token= form while browser tabs opened before this change refresh."""
+    header = request.headers.get("authorization", "")
+    if header.lower().startswith("bearer "):
+        return header[7:].strip() or None
+    return token
 
 
 def _build_job_data(job, final: bool = False) -> dict:
@@ -53,17 +63,17 @@ def get_job_status(job_id: uuid.UUID, db: Session):
 
 
 @router.get("/page/jobs/{job_id:uuid}")
-def get_page_job_status(job_id: uuid.UUID, token: str = Query(None),
+def get_page_job_status(job_id: uuid.UUID, request: Request, token: str = Query(None),
                        db: Session = Depends(get_db)):
     """Get status of page owner's job.
 
-    Accepts auth via query param (token) for client compatibility.
-    Frontend should poll this every 2 seconds.
+    Auth: `Authorization: Bearer <page token>` (the `?token=` query form is a
+    deprecated fallback). Frontend should poll this every 2 seconds.
     """
     logger.info(f"[PAGE JOB STATUS] Poll request for job {job_id}")
 
     # Same checks as get_current_page: access token only, current session_epoch.
-    page_id = page_from_query_token(db, token).id
+    page_id = page_from_query_token(db, _bearer_or_query(request, token)).id
 
     # Check job exists and belongs to page
     temp_job = job_tracker_service.get_job(db, job_id)
@@ -123,16 +133,17 @@ def delete_admin_job(
 
 
 @router.get("/admin/jobs/{job_id}")
-def get_admin_job_status(job_id: uuid.UUID, token: str = Query(None),
+def get_admin_job_status(job_id: uuid.UUID, request: Request, token: str = Query(None),
                         db: Session = Depends(get_db)):
     """Get status of admin's job. Admin can view any job.
+    Auth: `Authorization: Bearer <admin token>` (`?token=` is a deprecated fallback).
 
     Frontend should poll this every 2 seconds.
     """
     logger.info(f"[JOB STATUS] Poll request for job {job_id}")
 
     # Same checks as get_current_admin: access token only, admin must exist.
-    admin_from_query_token(db, token)
+    admin_from_query_token(db, _bearer_or_query(request, token))
 
     status_data = get_job_status(job_id, db)
     if not status_data:

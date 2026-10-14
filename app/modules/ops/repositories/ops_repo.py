@@ -93,8 +93,9 @@ def delete_token(db: Session, token: models.OpsToken) -> None:
     db.commit()
 
 
-def add_access_log(db: Session, token_id: uuid.UUID, path: str, ip: str | None) -> None:
-    db.add(models.OpsAccessLog(token_id=token_id, path=path[:300], ip=ip))
+def add_access_log(db: Session, token_id: uuid.UUID, path: str, ip: str | None,
+                   grant_id: uuid.UUID | None = None) -> None:
+    db.add(models.OpsAccessLog(token_id=token_id, path=path[:300], ip=ip, grant_id=grant_id))
     db.commit()
 
 
@@ -106,6 +107,40 @@ def list_access_logs(db: Session, token_id: uuid.UUID, limit: int = 50) -> list[
 
 def prune_access_logs(db: Session, before: datetime) -> int:
     n = db.query(models.OpsAccessLog).filter(models.OpsAccessLog.created_at < before).delete()
+    db.commit()
+    return n
+
+
+# ── Conversation grants (N64) ──────────────────────────────────────────────
+
+def add_grant(db: Session, grant: models.OpsConversationGrant) -> models.OpsConversationGrant:
+    db.add(grant)
+    db.commit()
+    db.refresh(grant)
+    return grant
+
+
+def get_grant(db: Session, grant_id: uuid.UUID) -> Optional[models.OpsConversationGrant]:
+    return db.query(models.OpsConversationGrant).filter(models.OpsConversationGrant.id == grant_id).first()
+
+
+def get_grant_by_hash(db: Session, token_hash: str) -> Optional[models.OpsConversationGrant]:
+    return (db.query(models.OpsConversationGrant)
+            .filter(models.OpsConversationGrant.token_hash == token_hash).first())
+
+
+def list_grants(db: Session) -> list[models.OpsConversationGrant]:
+    return db.query(models.OpsConversationGrant).order_by(models.OpsConversationGrant.created_at.desc()).all()
+
+
+def delete_grant(db: Session, grant: models.OpsConversationGrant) -> None:
+    db.delete(grant)
+    db.commit()
+
+
+def prune_grants(db: Session, before: datetime) -> int:
+    """Grants that expired (or were revoked) before `before` are of no use any more."""
+    n = db.query(models.OpsConversationGrant).filter(models.OpsConversationGrant.expires_at < before).delete()
     db.commit()
     return n
 
