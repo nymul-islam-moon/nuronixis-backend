@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 
 from app.modules.catalog.services import ingest
 
-from app import models, schemas
+from app import models, schemas, schemas_admin
 from app.constants import UploadJobStatus
 from app.core import auth
 from app.core.database import get_db
@@ -441,6 +441,23 @@ def delete_conversation_log(page_id: uuid.UUID, psid: str,
     page_username = p.page_username or p.page_name or str(p.id)
     deleted = conversation_log_service.delete_psid_log(page_username, psid)
     return ok({"deleted": deleted, "psid": psid}, "Log deleted." if deleted else "No log found.")
+
+
+@router.post("/pages/{page_id}/conversations/{psid}/delete")
+def trim_conversation_log(page_id: uuid.UUID, psid: str, body: schemas_admin.ConversationTrim,
+                          admin: models.Admin = Depends(_ADMIN),
+                          db: Session = Depends(get_db)):
+    """Delete chosen conversations of one customer session, or keep only the newest N."""
+    from app.modules.bot.services import conversation_log_service
+    p = page_service.get_page(db, page_id)
+    if not p:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
+    page_username = p.page_username or p.page_name or str(p.id)
+    try:
+        result = conversation_log_service.trim_session(page_username, psid, body.mids, body.keep_last)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+    return ok(result, f"Removed {result['removed_conversations']} conversation(s).")
 
 
 @router.delete("/pages/{page_id}/conversations")
