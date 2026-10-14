@@ -3,8 +3,9 @@
 A grant names the exact conversations a messages token may read. A
 conversation is one customer message plus the bot's reply, identified by the
 message id Meta gave us (`mid`). Message endpoints need BOTH tokens: the access
-token (scope "messages", proves who and until when) and a grant (which
-conversations). Effective access therefore ends with the shorter of the two.
+token (scope "messages": who, and until when) and a grant (which conversations).
+The grant has no timer of its own (N65): it belongs to one messages token and is
+valid exactly while that token is active; it only works together with that token.
 
 Format: `nxcg_<43 url-safe chars>`; only the SHA-256 is stored, the token is
 shown once at creation.
@@ -22,7 +23,7 @@ from sqlalchemy.orm import Session
 from app import models
 from app.modules.bot.services import conversation_log_service
 from app.modules.ops.repositories import ops_repo
-from app.modules.ops.services.token_service import ALLOWED_EXPIRY_HOURS
+from app.modules.ops.services import token_service
 from app.modules.pages.services import page_service
 
 GRANT_PREFIX = "nxcg_"
@@ -38,22 +39,32 @@ def looks_like_grant(raw: str | None) -> bool:
     return bool(raw) and raw.startswith(GRANT_PREFIX)
 
 
-def grant_status(g: models.OpsConversationGrant) -> str:
+def _token_of(db: Session, g: models.OpsConversationGrant) -> models.OpsToken | None:
+    return ops_repo.get_token(db, g.token_id) if g.token_id else None
+
+
+def grant_status(db: Session, g: models.OpsConversationGrant) -> str:
+    """revoked (the grant itself) | expired / revoked / missing follow the token | active."""
     if g.revoked_at:
         return "revoked"
-    if g.expires_at <= datetime.utcnow():
+    token = _token_of(db, g)
+    if token is None:
         return "expired"
-    return "active"
+    state = token_service.token_status(token)
+    return state
 
 
-def to_dict(g: models.OpsConversationGrant) -> dict:
+def to_dict(db: Session, g: models.OpsConversationGrant) -> dict:
+    token = _token_of(db, g)
     return {
         "id": str(g.id),
         "label": g.label,
         "token_prefix": g.token_prefix,
-        "status": grant_status(g),
+        "status": grant_status(db, g),
         "conversation_count": len(g.conversations or []),
-        "expires_at": g.expires_at.isoformat() + "Z",
+        "token_id": str(g.token_id) if g.token_id else None,
+        "token_name": token.name if token else None,
+        "expires_at": token.expires_at.isoformat() + "Z" if token else None,   # the token's
         "revoked_at": g.revoked_at.isoformat() + "Z" if g.revoked_at else None,
         "last_used_at": g.last_used_at.isoformat() + "Z" if g.last_used_at else None,
         "last_used_ip": g.last_used_ip,
@@ -76,13 +87,16 @@ def _unprocessable(detail: str) -> HTTPException:
     return HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=detail)
 
 
-def create(db: Session, label: str | None, expires_in_hours: int,
+def create(db: Session, label: str | None, token_id: uuid.UUID,
            conversations: list[dict]) -> tuple[models.OpsConversationGrant, str]:
-    """Validate that every conversation exists in the message log right now
-    (a conversation older than yesterday, or from a page with logging off,
-    cannot be granted), then store the grant."""
-    if expires_in_hours not in ALLOWED_EXPIRY_HOURS:
-        raise _unprocessable("expires_in_hours must be one of " + ", ".join(map(str, ALLOWED_EXPIRY_HOURS)))
+    """The grant belongs to an active Messages access token. Validate that every
+    conversation exists in the message log right now (a conversation older than
+    yesterday, or from a page with logging off, cannot be granted), then store it."""
+    token = ops_repo.get_token(db, token_id)
+    if token is None or token.scope != "messages":
+        raise _unprocessable("Pick a Messages access token.")
+    if token_service.token_status(token) != "active":
+        raise _unprocessable("That access token is expired or revoked. Pick an active Messages token.")
     if not conversations:
         raise _unprocessable("Select at least one conversation.")
     if len(conversations) > MAX_CONVERSATIONS:
@@ -111,17 +125,19 @@ def create(db: Session, label: str | None, expires_in_hours: int,
         token_hash=_hash(raw),
         token_prefix=raw[:len(GRANT_PREFIX) + 6],
         conversations=stored,
-        expires_at=datetime.utcnow() + timedelta(hours=expires_in_hours),
+        token_id=token.id,
     ))
     return grant, raw
 
 
-def authenticate(db: Session, raw: str, ip: str | None) -> models.OpsConversationGrant | None:
-    """Active (unexpired, unrevoked) grant for this token, last use recorded; else None."""
+def authenticate(db: Session, raw: str, ip: str | None,
+                 token: models.OpsToken) -> models.OpsConversationGrant | None:
+    """The grant, if it is active and belongs to THIS access token (so an old grant
+    can never be reused through another token); last use recorded; else None."""
     if not looks_like_grant(raw):
         return None
     grant = ops_repo.get_grant_by_hash(db, _hash(raw))
-    if grant is None or grant_status(grant) != "active":
+    if grant is None or grant.token_id != token.id or grant_status(db, grant) != "active":
         return None
     grant.last_used_at = datetime.utcnow()
     grant.last_used_ip = ip

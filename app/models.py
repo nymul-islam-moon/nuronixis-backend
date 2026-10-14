@@ -1023,7 +1023,9 @@ class OpsConversationGrant(Base):
     token_hash = Column(String(64), unique=True, index=True, nullable=False)
     token_prefix = Column(String(16), nullable=False)
     conversations = Column(JSONB, nullable=False, default=list)   # [{page_id, psid, mid}]
-    expires_at = Column(DateTime, nullable=False)
+    # N65: the grant belongs to ONE messages token and lives exactly as long as it does
+    token_id = Column(UUID(as_uuid=True), index=True, nullable=True)
+    expires_at = Column(DateTime, nullable=True)    # unused since N65 — the token holds the time
     revoked_at = Column(DateTime, nullable=True)
     last_used_at = Column(DateTime, nullable=True)
     last_used_ip = Column(String(64), nullable=True)

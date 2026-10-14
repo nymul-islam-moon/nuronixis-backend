@@ -43,6 +43,12 @@ def add_missing_columns(engine: Engine) -> None:
         "ALTER TABLE ops_tokens DROP COLUMN IF EXISTS can_open_conversations",
         "ALTER TABLE ops_tokens DROP COLUMN IF EXISTS can_read_messages",
         "ALTER TABLE ops_access_logs ADD COLUMN IF NOT EXISTS grant_id UUID",
+        # N65 — a grant follows its messages token (no timer of its own). Grants
+        # made by the previous release have no token and cannot be tied to one.
+        "ALTER TABLE ops_conversation_grants ADD COLUMN IF NOT EXISTS token_id UUID",
+        "CREATE INDEX IF NOT EXISTS ix_ops_conversation_grants_token_id ON ops_conversation_grants (token_id)",
+        "ALTER TABLE ops_conversation_grants ALTER COLUMN expires_at DROP NOT NULL",
+        "DELETE FROM ops_conversation_grants WHERE token_id IS NULL",
         "ALTER TABLE business_profiles DROP COLUMN IF EXISTS restock_eta_days",
         "ALTER TABLE business_profiles DROP COLUMN IF EXISTS return_policy",
         # Feature C — backorder + preorder line kind + order cancellation audit

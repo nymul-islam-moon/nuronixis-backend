@@ -77,7 +77,7 @@ def ops_reader(request: Request,
                                 detail="Invalid, expired or revoked access token.")
         grant = None
         if grant_token:
-            grant = grant_service.authenticate(db, grant_token, ip)
+            grant = grant_service.authenticate(db, grant_token, ip, token)
             if grant is None:
                 _count_failed_attempt_ip(ip)
                 raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
@@ -215,7 +215,7 @@ def list_messages(caller: OpsCaller = _MESSAGES, db: Session = Depends(get_db)):
     """The conversations this grant allows — ids and times only; open one to read it."""
     items = message_share.list_for_grant(db, caller.grant)
     return ok({"items": items, "count": len(items),
-               "grant_expires_at": caller.grant.expires_at.isoformat() + "Z"},
+               "expires_at": grant_service.to_dict(db, caller.grant)["expires_at"]},
               "Granted conversations.")
 
 

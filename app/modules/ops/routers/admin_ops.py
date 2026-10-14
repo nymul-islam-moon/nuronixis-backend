@@ -66,21 +66,21 @@ def token_access_log(token_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
 
 @router.get("/grants")
 def list_grants(admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
-    items = [grant_service.to_dict(g) for g in grant_service.list_all(db)]
+    items = [grant_service.to_dict(db, g) for g in grant_service.list_all(db)]
     return ok({"items": items, "count": len(items)}, "Conversation grants listed.")
 
 
 @router.post("/grants")
 def create_grant(body: OpsGrantCreate, admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
-    grant, raw = grant_service.create(db, body.label, body.expires_in_hours,
+    grant, raw = grant_service.create(db, body.label, body.token_id,
                                       [c.model_dump() for c in body.conversations])
-    return ok({**grant_service.to_dict(grant), "token": raw},
+    return ok({**grant_service.to_dict(db, grant), "token": raw},
               "Conversation grant created. Copy it now — it will not be shown again.")
 
 
 @router.post("/grants/{grant_id}/revoke")
 def revoke_grant(grant_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
-    return ok(grant_service.to_dict(grant_service.revoke(db, grant_id)), "Grant revoked.")
+    return ok(grant_service.to_dict(db, grant_service.revoke(db, grant_id)), "Grant revoked.")
 
 
 @router.delete("/grants/{grant_id}")
