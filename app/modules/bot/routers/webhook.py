@@ -225,12 +225,14 @@ async def webhook_receive(
 @router.post("/webhook/test-message")
 def webhook_test_message(
     background_tasks: BackgroundTasks,
+    admin: models.Admin = Depends(get_current_admin),
     db: Session = Depends(get_db),
     page_id: str = Query(...),
     psid: str = Query(...),
     text: str = Query(...),
 ):
     """Development endpoint to simulate webhook messages without Meta.
+    Admin-only (and only with DEV_MODE set): it injects a fake customer message.
 
     Usage: POST /webhook/test-message?page_id=12345&psid=67890&text=hello
     """

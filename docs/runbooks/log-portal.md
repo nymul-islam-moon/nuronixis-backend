@@ -15,7 +15,7 @@ logs/
 | System logs | 12 h | JSON lines; secrets, tokens, PSIDs redacted; query strings never logged |
 | Page messages | today + yesterday | only for pages with message logging on; reset at 12 AM |
 | Grouped errors (`system_errors`) | 7 days | one row per distinct error, with count |
-| Token audit (`ops_access_logs`) | 30 days | every token call |
+| Token audit (`ops_access_logs`) | 30 days | every token call (and the grant used) |
 | Docker console logs | 10 MB x 3 per container | `x-logging` in docker-compose.yml |
 
 **Log budget** = `log_budget_percent` (default 5 %, Admin → System Monitor →
@@ -32,42 +32,61 @@ older system hours → today's oldest messages). Maintenance runs every
   worker's lines (`[TRACE] received / done / failed`) and on the page's
   message log entries.
 
-## Access tokens
+## Access tokens (two kinds of token)
 
-Admin → System Monitor → Access Tokens: create (7/30/90 days), regenerate
-(old one stops at once), revoke. Only a SHA-256 is stored. Use:
+Nothing here is public: every call needs a token, and tokens expire in **hours**.
+
+**1. Access token** (Admin → System Monitor → Access Tokens → New token): pick a
+**scope** and a **lifetime** (1, 3, 6, 12 or 24 hours). Regenerate (old one stops
+at once, same lifetime unless changed), revoke, delete. Only a SHA-256 is stored.
+
+- **System** scope: the System Monitor API on its own (health, metrics, workers,
+  logs, errors, storage, report).
+- **Messages** scope: nothing by itself. It opens page messages only together
+  with a conversation grant (below). Want both? Create two tokens.
 
 ```bash
 curl -H "Authorization: Bearer nxops_…" https://api.nuronixis.com/api/ops/report
 curl -H "Authorization: Bearer nxops_…" "https://api.nuronixis.com/api/ops/logs?source=all&level=warning&since_minutes=120"
 ```
 
-Tokens are read-only: they cannot manage tokens, change settings or clean up.
-5 failed attempts per 15 min lock the IP (`LOGIN_RATE_LIMIT`).
+A System token cannot read messages and a Messages token cannot read the system
+(`403`). Tokens cannot manage tokens, change settings or clean up. 5 failed
+attempts per 15 min lock the IP (`LOGIN_RATE_LIMIT`).
 
-### Customer conversations: by code, never in bulk
+### Customer messages: only the conversations you tick
 
-A token sees **no** customer messages by default. The option **"Conversations
-by code"** lets it open one conversation when it is given that
-conversation's code — there is no listing, so it cannot browse pages or
-customers.
+Terms: a **session** is a customer's whole thread with a page; a **conversation**
+is one exchange inside it: the customer's message and the bot's reply. Every
+conversation carries the unique message id Meta gave us (`mid`), stamped on the
+page-message log entries by the webhook worker (older entries have none and
+cannot be granted).
 
-1. Admin → Pages → *page* → Conversation Logs: every customer row has a
-   **Copy ID** action. The code (`cv-XXXXXXXXXXXX`) is an HMAC of page +
-   customer with `SECRET_KEY`: stable, stored nowhere, not the customer's
-   Facebook id, not guessable.
-2. Give the code to the token holder, who calls
-   `GET /api/ops/conversations/{code}`.
-3. What the token receives is **masked on the server**: phone-like numbers
-   (7+ digits, Latin or Bangla digits) and the values of `Contact Phone`,
-   `Payment Phone` and `Transaction ID` keep only their last 3 characters,
-   emails become `j•••@gmail.com`. Names, addresses, messages, bot replies,
-   reply path, AI cost and trace id stay readable. The admin panel is unchanged.
-4. A wrong or expired code is a `404` and counts as a failed attempt (same IP
-   lock as bad tokens). Every open is in the token's audit log; codes are
-   redacted from the system logs and the logs API.
-5. Codes die with the conversation log: files are kept for today + yesterday,
-   and deleting a conversation log kills its code at once.
+1. Admin → Pages → *page* → Conversation Logs → a customer: each conversation has
+   a checkbox. Tick the ones to share, then **Create access for Claude**: choose a
+   lifetime (1–24 h, at most 50 conversations) and an optional label. You get the
+   second token, the **conversation grant** (`nxcg_…`), once.
+2. Give the holder a **Messages** access token plus that grant. Both are needed:
+   ```bash
+   curl -H "Authorization: Bearer nxops_…" -H "X-Conversation-Grant: nxcg_…" \
+        https://api.nuronixis.com/api/ops/messages                 # the granted conversations
+   curl -H "Authorization: Bearer nxops_…" -H "X-Conversation-Grant: nxcg_…" \
+        "https://api.nuronixis.com/api/ops/messages/{mid}?logs=1"  # one conversation (+ its system log lines)
+   ```
+   Access ends with the **shorter** of the two lifetimes, or when either is revoked
+   (Access Tokens → Message grants → Revoke).
+3. What the holder receives is **masked on the server**: phone-like numbers (7+
+   digits, Latin or Bangla digits) and the values of `Contact Phone`, `Payment
+   Phone` and `Transaction ID` keep only their last 3 characters, emails become
+   `j•••@gmail.com`. The customer's Facebook id never leaves the server. Messages,
+   bot replies, reply path, AI cost and trace id stay readable. The admin panel is
+   unchanged.
+4. A conversation outside the grant is a `404` and counts as a failed attempt
+   (same IP lock as bad tokens). Every call is in the token's audit log together
+   with the grant used; grant tokens are redacted from the system logs.
+5. Conversations die with the message log: files are kept for today + yesterday,
+   so a grant for an older one answers `404` ("no longer in the message log").
+   Expired grants are removed a week after they expire.
 
 ## Live worker monitor
 

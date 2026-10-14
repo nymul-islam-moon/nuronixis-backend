@@ -38,6 +38,11 @@ SOURCES = ("backend", "worker", "nginx", "frontend")
 # worker. Every log line written while it is set carries it as "rid".
 request_id_var: contextvars.ContextVar[str | None] = contextvars.ContextVar("request_id", default=None)
 
+# Meta's message id (`mid`) of the customer message being handled. The page
+# message log stamps it on every entry written meanwhile, so one conversation
+# (the customer's message + the bot's reply) has a stable, Meta-given id.
+message_id_var: contextvars.ContextVar[str | None] = contextvars.ContextVar("message_id", default=None)
+
 _MAX_MESSAGE_CHARS = 4000
 _MAX_TRACE_CHARS = 12000
 
@@ -65,7 +70,7 @@ def hour_key(ts: datetime | None = None) -> str:
 _REDACTIONS: tuple[tuple[re.Pattern, str], ...] = (
     (re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._~+/=-]{8,}"), r"\1[redacted]"),
     (re.compile(r"nxops_[A-Za-z0-9_-]{8,}"), "nxops_[redacted]"),
-    (re.compile(r"\bcv-[A-Z2-7]{12}\b"), "cv-[redacted]"),
+    (re.compile(r"nxcg_[A-Za-z0-9_-]{8,}"), "nxcg_[redacted]"),
     (re.compile(r"\bsk-[A-Za-z0-9_-]{10,}"), "sk-[redacted]"),
     (re.compile(r"\bEAA[A-Za-z0-9]{20,}"), "EAA[redacted]"),
     (re.compile(
