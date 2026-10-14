@@ -75,23 +75,38 @@ def list_psids(page_username: str) -> list[dict]:
     return results
 
 
-def group_conversations(entries: list[dict]) -> list[dict]:
-    """Group a customer's log entries into conversations: one customer message
-    plus the bot's reply(ies), joined by the Meta message id (`mid`) every entry
-    of that exchange carries. Entries without a `mid` (written before N64, or
-    postbacks) stay one group each with `mid: None` — they cannot be granted."""
-    groups: list[dict] = []
-    by_mid: dict[str, dict] = {}
-    for entry in entries:
+def _group_indexes(entries: list[dict]) -> list[list[int]]:
+    """Indexes of `entries` grouped into conversations: one customer message plus the
+    bot's reply(ies), joined by the Meta message id (`mid`). Entries without a `mid`
+    (written before N64, or postbacks) cannot be granted: an inbound one is paired
+    with the outbound that directly follows it, anything else stands alone."""
+    groups: list[list[int]] = []
+    by_mid: dict[str, list[int]] = {}
+    open_midless: list[int] | None = None       # an inbound mid-less entry still waiting for its reply
+    for i, entry in enumerate(entries):
         mid = entry.get("mid")
         if mid and mid in by_mid:
-            by_mid[mid]["items"].append(entry)
+            by_mid[mid].append(i)
             continue
-        group = {"mid": mid or None, "ts": entry.get("ts"), "items": [entry]}
+        if not mid and entry.get("dir") == "out" and open_midless is not None:
+            open_midless.append(i)
+            open_midless = None
+            continue
+        group = [i]
         groups.append(group)
         if mid:
             by_mid[mid] = group
+            open_midless = None
+        else:
+            open_midless = group if entry.get("dir") == "in" else None
     return groups
+
+
+def group_conversations(entries: list[dict]) -> list[dict]:
+    """Group a customer's log entries into conversations (see _group_indexes);
+    `mid` is None for the ones that cannot be granted."""
+    return [{"mid": entries[g[0]].get("mid") or None, "ts": entries[g[0]].get("ts"),
+             "items": [entries[i] for i in g]} for g in _group_indexes(entries)]
 
 
 def get_conversation(page_username: str, psid: str, mid: str) -> list[dict]:
@@ -109,6 +124,72 @@ def get_entries(page_username: str, psid: str, offset: int = 0, limit: int = 200
     entries = _read_entries(psid_dir)
     page = entries[offset: offset + limit]
     return {"psid": psid, "total": len(entries), "items": page, "conversations": group_conversations(page)}
+
+
+def _rewrite_without(path: Path, drop: set[int]) -> bool:
+    """Rewrite one day file without the given line numbers. Returns False when the
+    file changed while we worked (the webhook appended) — the caller retries."""
+    try:
+        before = path.stat().st_size
+        lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    except OSError:
+        return True
+    kept = [ln for i, ln in enumerate(lines) if i not in drop]
+    tmp = path.with_suffix(".tmp")
+    if kept:
+        tmp.write_text("".join(kept), encoding="utf-8")
+    try:
+        if path.stat().st_size != before:
+            tmp.unlink(missing_ok=True)
+            return False
+        if kept:
+            tmp.replace(path)
+        else:
+            path.unlink(missing_ok=True)
+    except OSError:
+        tmp.unlink(missing_ok=True)
+    return True
+
+
+def trim_session(page_username: str, psid: str, mids: list[str] | None = None,
+                 keep_last: int | None = None) -> dict:
+    """Delete part of one customer's log (a session).
+
+    `mids`: remove those conversations (a conversation = the customer message and
+    the bot's reply, joined by Meta's message id). `keep_last`: keep only the newest
+    N conversations; entries without a mid count as one conversation each.
+    Returns how many conversations / entries were removed and how many remain."""
+    psid_dir = _page_log_dir(page_username) / _sanitize(psid, "unknown_psid")
+    for _attempt in range(4):
+        files = _day_files(psid_dir) if psid_dir.is_dir() else []
+        located: list[tuple[Path, int, dict]] = []      # (file, line number, entry), oldest first
+        for path in files:
+            try:
+                raw = path.read_text(encoding="utf-8").splitlines()
+            except OSError:
+                continue
+            for n, line in enumerate(raw):
+                try:
+                    located.append((path, n, json.loads(line)))
+                except json.JSONDecodeError:
+                    continue
+        groups = _group_indexes([e for _p, _n, e in located])
+        if mids is not None:
+            wanted = set(mids)
+            doomed = [g for g in groups if located[g[0]][2].get("mid") in wanted]
+        else:
+            doomed = groups[:max(len(groups) - int(keep_last), 0)]
+        drop: dict[Path, set[int]] = {}
+        for g in doomed:
+            for i in g:
+                drop.setdefault(located[i][0], set()).add(located[i][1])
+        if all(_rewrite_without(path, lines) for path, lines in drop.items()):
+            if psid_dir.is_dir() and not _day_files(psid_dir):
+                shutil.rmtree(psid_dir, ignore_errors=True)
+            return {"removed_conversations": len(doomed),
+                    "removed_entries": sum(len(g) for g in doomed),
+                    "remaining_conversations": len(groups) - len(doomed)}
+    raise RuntimeError("The log kept changing while it was being trimmed; try again.")
 
 
 def delete_psid_log(page_username: str, psid: str) -> bool:
