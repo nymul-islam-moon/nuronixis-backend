@@ -6,7 +6,7 @@ See blueprint section 6 (SKU Catalog) for pricing spec.
 import uuid
 from datetime import datetime
 from typing import Optional
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.constants import PaymentMethod
 
 
@@ -326,12 +326,12 @@ class OpsGrantConversation(BaseModel):
 
 
 class OpsGrantCreate(BaseModel):
-    """Second token: the conversations a Messages token may read, for a while."""
+    """Second token: the conversations one Messages access token may read. It has
+    no time of its own — it lasts as long as that token."""
+    model_config = ConfigDict(extra="forbid")
     label: Optional[str] = Field(default=None, max_length=100)
-    expires_in_hours: int = 6
+    token_id: uuid.UUID
     conversations: list[OpsGrantConversation] = Field(min_length=1, max_length=50)
-
-    _hours = field_validator("expires_in_hours")(lambda cls, v: _check_hours(v))
 
 
 class OpsSettingsUpdate(BaseModel):

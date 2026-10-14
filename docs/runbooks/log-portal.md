@@ -63,9 +63,10 @@ page-message log entries by the webhook worker (older entries have none and
 cannot be granted).
 
 1. Admin → Pages → *page* → Conversation Logs → a customer: each conversation has
-   a checkbox. Tick the ones to share, then **Create access for Claude**: choose a
-   lifetime (1–24 h, at most 50 conversations) and an optional label. You get the
-   second token, the **conversation grant** (`nxcg_…`), once.
+   a checkbox. Tick the ones to share (at most 50), then **Create access for
+   Claude**: pick the **Messages access token** it belongs to and an optional
+   label. You get the second token, the **conversation grant** (`nxcg_…`), once.
+   The grant has no time of its own: the access token holds the time.
 2. Give the holder a **Messages** access token plus that grant. Both are needed:
    ```bash
    curl -H "Authorization: Bearer nxops_…" -H "X-Conversation-Grant: nxcg_…" \
@@ -73,8 +74,10 @@ cannot be granted).
    curl -H "Authorization: Bearer nxops_…" -H "X-Conversation-Grant: nxcg_…" \
         "https://api.nuronixis.com/api/ops/messages/{mid}?logs=1"  # one conversation (+ its system log lines)
    ```
-   Access ends with the **shorter** of the two lifetimes, or when either is revoked
-   (Access Tokens → Message grants → Revoke).
+   A grant works only with the access token it was made for, and only while that
+   token is active: when the token expires, is revoked or deleted, the grant ends
+   with it (regenerating the token keeps its grants). A grant can also be revoked
+   on its own (Access Tokens → Message grants → Revoke).
 3. What the holder receives is **masked on the server**: phone-like numbers (7+
    digits, Latin or Bangla digits) and the values of `Contact Phone`, `Payment
    Phone` and `Transaction ID` keep only their last 3 characters, emails become
@@ -86,7 +89,7 @@ cannot be granted).
    with the grant used; grant tokens are redacted from the system logs.
 5. Conversations die with the message log: files are kept for today + yesterday,
    so a grant for an older one answers `404` ("no longer in the message log").
-   Expired grants are removed a week after they expire.
+   Grants whose token is gone, expired or revoked are removed a week later.
 
 ## Live worker monitor
 

@@ -89,6 +89,7 @@ def list_tokens(db: Session) -> list[models.OpsToken]:
 
 
 def delete_token(db: Session, token: models.OpsToken) -> None:
+    delete_grants_of_token(db, token.id)     # a grant cannot outlive its token (N65)
     db.delete(token)
     db.commit()
 
@@ -139,10 +140,20 @@ def delete_grant(db: Session, grant: models.OpsConversationGrant) -> None:
 
 
 def prune_grants(db: Session, before: datetime) -> int:
-    """Grants that expired (or were revoked) before `before` are of no use any more."""
-    n = db.query(models.OpsConversationGrant).filter(models.OpsConversationGrant.expires_at < before).delete()
+    """Grants whose token is gone, expired or was revoked before `before` — or that
+    were revoked themselves before then — are of no use any more."""
+    G, T = models.OpsConversationGrant, models.OpsToken
+    dead_tokens = db.query(T.id).filter((T.expires_at < before) | (T.revoked_at < before))
+    n = (db.query(G).filter((G.token_id.is_(None)) | (G.revoked_at < before)
+                            | G.token_id.in_(dead_tokens)
+                            | ~G.token_id.in_(db.query(T.id)))
+         .delete(synchronize_session=False))
     db.commit()
     return n
+
+
+def delete_grants_of_token(db: Session, token_id: uuid.UUID) -> None:
+    db.query(models.OpsConversationGrant).filter(models.OpsConversationGrant.token_id == token_id).delete()
 
 
 # ── Settings (GlobalConfig keys) ───────────────────────────────────────────
