@@ -15,6 +15,7 @@ from app.core.rate_limiting import limiter, LOGIN_RATE_LIMIT, REFRESH_RATE_LIMIT
 from app.modules.auth.services import auth_service
 from app.modules.pages.services import page_service
 from app.core.api_response import ok
+from app.modules.security.services import security_service as guard
 
 
 def _issue_token_pair(payload: dict) -> dict:
@@ -31,7 +32,13 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 @router.post("/admin/login")
 @limiter.limit(LOGIN_RATE_LIMIT)
 def admin_login(request: Request, credentials: schemas.AdminLogin, db: Session = Depends(get_db)):
-    admin = auth_service.admin_login(db, credentials.email, credentials.password)
+    guard.before_login(db, request, "admin", credentials.email, credentials.turnstile_token)
+    try:
+        admin = auth_service.admin_login(db, credentials.email, credentials.password)
+    except HTTPException:
+        guard.login_failed(db, request, "admin", credentials.email)
+        raise
+    guard.login_succeeded(request, "admin", credentials.email)
     tokens = _issue_token_pair({"email": admin.email, "type": "admin"})
     return ok(tokens, "Login successful.")
 
@@ -40,9 +47,12 @@ def admin_login(request: Request, credentials: schemas.AdminLogin, db: Session =
 @router.post("/page/login")
 @limiter.limit(LOGIN_RATE_LIMIT)
 def page_login(request: Request, credentials: schemas.PageLogin, db: Session = Depends(get_db)):
+    guard.before_login(db, request, "page", credentials.page_username, credentials.turnstile_token)
     page = page_service.get_page_by_username(db, credentials.page_username)
     if not page or not auth.verify_password(credentials.page_password, page.page_password_hash):
+        guard.login_failed(db, request, "page", credentials.page_username)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid username or password.")
+    guard.login_succeeded(request, "page", credentials.page_username)
     cache.clear_page_cache(str(page.id))
     tokens = _issue_token_pair({
         "page_id": str(page.id),

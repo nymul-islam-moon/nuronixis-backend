@@ -1030,3 +1030,45 @@ class OpsConversationGrant(Base):
     last_used_at = Column(DateTime, nullable=True)
     last_used_ip = Column(String(64), nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+# ── N68 Security: brute-force protection ──────────────────────────────────
+
+class SecurityBlockedIp(Base):
+    """An IP that may not use the site or API at all. Auto-added after too many
+    failed logins (permanent until an admin unblocks it) or blocked by hand."""
+    __tablename__ = "security_blocked_ips"
+
+    ip = Column(String(64), primary_key=True)
+    reason = Column(String(200), nullable=False)
+    source = Column(String(16), nullable=False, default="auto")   # auto | admin
+    failed_attempts = Column(Integer, nullable=False, default=0)
+    country = Column(String(8), nullable=True)
+    last_path = Column(String(200), nullable=True)
+    user_agent = Column(String(300), nullable=True)
+    last_username = Column(String(200), nullable=True)
+    note = Column(String(300), nullable=True)
+    blocked_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
+class SecurityAllowedIp(Base):
+    """A trusted IP (e.g. the admin's office): never blocked, never account-locked."""
+    __tablename__ = "security_allowed_ips"
+
+    ip = Column(String(64), primary_key=True)
+    note = Column(String(300), nullable=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
+class SecurityEvent(Base):
+    """Security log: failed logins, blocks, unblocks, allowlist changes. Kept 30 days."""
+    __tablename__ = "security_events"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    at = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
+    kind = Column(String(32), nullable=False, index=True)
+    ip = Column(String(64), nullable=True, index=True)
+    country = Column(String(8), nullable=True)
+    username = Column(String(200), nullable=True)
+    path = Column(String(200), nullable=True)
+    detail = Column(String(300), nullable=True)
