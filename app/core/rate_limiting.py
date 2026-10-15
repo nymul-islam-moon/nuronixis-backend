@@ -53,8 +53,11 @@ def custom_rate_limit_exceeded_handler(request: Request, exc: RateLimitExceeded)
     return JSONResponse(
         status_code=429,
         content={
+            "success": False,
+            "message": "Too many attempts. Please wait a few minutes and try again.",
+            "errors": [],
             "detail": "Rate limit exceeded. Please wait before making another request.",
-            "rate_limit_info": str(exc.detail)
+            "rate_limit_info": str(exc.detail),
         }
     )
 
