@@ -22,6 +22,7 @@ from fastapi import HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from app import models
+from app.core import ip_guard
 from app.integrations import ip_guard_store as store
 from app.integrations import turnstile
 from app.modules.security.repositories import security_repo as repo
@@ -109,7 +110,8 @@ def before_login(db: Session, request: Request, kind: str, username: str, turnst
     trusted = is_allowed(db, facts["ip"])
     user = (username or "").strip().lower()
     if not trusted and user and store.account_locked(kind, user):
-        _event(db, "account_locked_refused", facts, user)
+        # still brute force: counts against the IP like any failed sign-in
+        login_failed(db, request, kind, username, reason="tried a locked account")
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                             detail="Too many failed attempts on this account. Try again in 30 minutes.")
     if trusted or not turnstile.enabled():
@@ -165,6 +167,7 @@ def block_ip(db: Session, ip: str, reason: str, source: str = "admin", attempts:
     row.note, row.blocked_at = (note or None) and note[:300], datetime.utcnow()
     repo.save(db, row)
     store.set_member(store.BLOCKED, ip, True)
+    ip_guard.invalidate()   # this process sees the change at once (others within 5 s)
     _event(db, "blocked", {"ip": ip, "country": country, "path": path}, username, f"{source}: {reason}")
     logger.warning("IP blocked ip=%s source=%s reason=%s", ip, source, reason)
     return row
@@ -173,6 +176,7 @@ def block_ip(db: Session, ip: str, reason: str, source: str = "admin", attempts:
 def unblock_ip(db: Session, ip: str, by: str = "admin") -> bool:
     row = repo.get_blocked(db, ip)
     store.set_member(store.BLOCKED, ip, False)
+    ip_guard.invalidate()   # this process sees the change at once (others within 5 s)
     store.clear_ip(ip)
     if row is None:
         return False
@@ -189,6 +193,7 @@ def allow_ip(db: Session, ip: str, note: str | None = None, by: str = "admin") -
     row.note = (note or None) and note[:300]
     repo.save(db, row)
     store.set_member(store.ALLOWED, ip, True)
+    ip_guard.invalidate()   # this process sees the change at once (others within 5 s)
     _event(db, "allowlisted", {"ip": ip}, None, f"by {by}" + (f": {note}" if note else ""))
     return row
 
@@ -196,6 +201,7 @@ def allow_ip(db: Session, ip: str, note: str | None = None, by: str = "admin") -
 def disallow_ip(db: Session, ip: str, by: str = "admin") -> bool:
     row = repo.get_allowed(db, ip)
     store.set_member(store.ALLOWED, ip, False)
+    ip_guard.invalidate()   # this process sees the change at once (others within 5 s)
     if row is None:
         return False
     repo.delete(db, row)
