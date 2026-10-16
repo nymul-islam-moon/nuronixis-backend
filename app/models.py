@@ -1030,30 +1030,3 @@ class OpsConversationGrant(Base):
     last_used_at = Column(DateTime, nullable=True)
     last_used_ip = Column(String(64), nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
-
-
-# ── N68 Security: brute-force protection ──────────────────────────────────
-
-class SecurityAllowedIp(Base):
-    """The admin IP list: IPs the admin area accepts while the lock is on. They are
-    also never throttled and skip the human check. `expires_at` NULL = permanent."""
-    __tablename__ = "security_allowed_ips"
-
-    ip = Column(String(64), primary_key=True)
-    note = Column(String(300), nullable=True)
-    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
-    expires_at = Column(DateTime, nullable=True)
-
-
-class SecurityEvent(Base):
-    """Security log: failed logins, cooldowns, IP list changes. Kept 30 days."""
-    __tablename__ = "security_events"
-
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    at = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
-    kind = Column(String(32), nullable=False, index=True)
-    ip = Column(String(64), nullable=True, index=True)
-    country = Column(String(8), nullable=True)
-    username = Column(String(200), nullable=True)
-    path = Column(String(200), nullable=True)
-    detail = Column(String(300), nullable=True)
