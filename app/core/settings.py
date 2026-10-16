@@ -39,8 +39,6 @@ class Settings(BaseSettings):
     # --- Meta / Facebook (one "Nuronixis" app for every Page; per-page tokens live on `pages`) ---
     META_APP_ID: str | None = None
     META_APP_SECRET: str | None = None
-    # --- N68 Cloudflare Turnstile ("I'm human" check on the login pages). Empty = check off (local dev). ---
-    TURNSTILE_SECRET_KEY: str | None = None
     META_WEBHOOK_VERIFY_TOKEN: str | None = None
     META_GRAPH_API_VERSION: str = "v26.0"
     # Facebook Login for Business (self-serve "Connect Facebook Page")

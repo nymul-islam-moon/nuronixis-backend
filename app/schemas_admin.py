@@ -349,28 +349,3 @@ class ConversationTrim(BaseModel):
         if (self.mids is None) == (self.keep_last is None):
             raise ValueError("Send either mids or keep_last, not both.")
         return self
-
-
-# ── N68 security ──
-import ipaddress as _ipaddress
-
-
-def _check_ip(v: str) -> str:
-    try:
-        return str(_ipaddress.ip_address(v.strip()))
-    except ValueError:
-        raise ValueError("Enter a valid IPv4 or IPv6 address.")
-
-
-class SecurityAllowCreate(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    ip: str
-    note: Optional[str] = Field(default=None, max_length=300)
-    hours: Optional[int] = Field(default=None, ge=1, le=720)   # None = permanent
-    _ip = field_validator("ip")(lambda cls, v: _check_ip(v))
-
-
-class SecuritySettingsUpdate(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    max_failed_logins: Optional[int] = Field(default=None, ge=3, le=20)
-    admin_ip_lock: Optional[bool] = None

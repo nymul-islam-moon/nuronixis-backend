@@ -9,7 +9,6 @@ from typing import Optional, Any, List
 class AdminLogin(BaseModel):
     email: str
     password: str
-    turnstile_token: str | None = None   # N68 Cloudflare Turnstile
 
 
 class PageCreate(BaseModel):
@@ -79,7 +78,6 @@ class BusinessProfileUpdate(BaseModel):
 class PageLogin(BaseModel):
     page_username: str
     page_password: str
-    turnstile_token: str | None = None   # N68 Cloudflare Turnstile
 
 
 class TokenRefreshRequest(BaseModel):

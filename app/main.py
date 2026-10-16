@@ -16,7 +16,6 @@ from app.core import rate_limiting
 from app.core import exception_handlers
 from app.core import log_portal
 from app.core.request_context import RequestContextMiddleware
-from app.core.ip_guard import AdminIpGateMiddleware
 from app.core.api_response import ok
 from app.core.settings import settings
 
@@ -36,7 +35,6 @@ from app.modules.bot.routers import webhook as bot_webhook
 from app.modules.pages.routers import meta_public
 from app.modules.site.routers import site as site_routes
 from app.modules.ops.routers import ops as ops_routes, admin_ops
-from app.modules.security.routers import admin_security
 from app.modules.bot.services import schedulers
 
 
@@ -69,10 +67,6 @@ schedulers.seed_static_phrases()
 
 # Default docs disabled — served by docs_routes behind the admin login (N47).
 app = FastAPI(title="Nuronixis API", docs_url=None, redoc_url=None, openapi_url=None)
-
-# N69: admin IP lock. Added before CORS so CORS wraps it and the browser can
-# read the 403 message.
-app.add_middleware(AdminIpGateMiddleware)
 
 _cors_origins = [o.strip() for o in os.getenv("CORS_ORIGINS", "http://localhost:3001").split(",") if o.strip()]
 app.add_middleware(
@@ -134,8 +128,6 @@ app.include_router(meta_public.router)          # /api/meta/oauth/callback, /dea
 app.include_router(site_routes.router)          # /api/site/branding (public), /api/admin/site/branding/logo
 app.include_router(ops_routes.router)           # /api/ops/* — System Monitor (admin JWT or read-only token)
 app.include_router(admin_ops.router)            # /api/admin/ops/* — tokens, log budget, cleanup
-app.include_router(admin_security.router)       # /api/admin/security/* — admin IP list + lock, security log (N69)
-app.include_router(admin_security.public_router)  # /api/security/admin-access (public)
 
 # Public website assets (logo) uploaded from Admin → Settings → Branding.
 # Only media/site/ is exposed; product uploads elsewhere in media/ stay private.
