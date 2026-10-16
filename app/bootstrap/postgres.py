@@ -49,6 +49,8 @@ def add_missing_columns(engine: Engine) -> None:
         "CREATE INDEX IF NOT EXISTS ix_ops_conversation_grants_token_id ON ops_conversation_grants (token_id)",
         "ALTER TABLE ops_conversation_grants ALTER COLUMN expires_at DROP NOT NULL",
         "DELETE FROM ops_conversation_grants WHERE token_id IS NULL",
+        "ALTER TABLE security_allowed_ips ADD COLUMN IF NOT EXISTS expires_at TIMESTAMP",
+        "DROP TABLE IF EXISTS security_blocked_ips",
         "ALTER TABLE business_profiles DROP COLUMN IF EXISTS restock_eta_days",
         "ALTER TABLE business_profiles DROP COLUMN IF EXISTS return_policy",
         # Feature C — backorder + preorder line kind + order cancellation audit

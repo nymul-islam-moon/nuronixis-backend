@@ -362,16 +362,15 @@ def _check_ip(v: str) -> str:
         raise ValueError("Enter a valid IPv4 or IPv6 address.")
 
 
-class SecurityBlockCreate(BaseModel):
+class SecurityAllowCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     ip: str
     note: Optional[str] = Field(default=None, max_length=300)
+    hours: Optional[int] = Field(default=None, ge=1, le=720)   # None = permanent
     _ip = field_validator("ip")(lambda cls, v: _check_ip(v))
 
 
-class SecurityAllowCreate(SecurityBlockCreate):
-    pass
-
-
 class SecuritySettingsUpdate(BaseModel):
-    max_failed_logins: int = Field(ge=3, le=20)
+    model_config = ConfigDict(extra="forbid")
+    max_failed_logins: Optional[int] = Field(default=None, ge=3, le=20)
+    admin_ip_lock: Optional[bool] = None

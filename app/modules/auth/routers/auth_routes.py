@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app import models, schemas
 from app.core import auth, cache
 from app.core.database import get_db
-from app.core.rate_limiting import limiter, LOGIN_RATE_LIMIT, REFRESH_RATE_LIMIT
+from app.core.rate_limiting import limiter, REFRESH_RATE_LIMIT
 from app.modules.auth.services import auth_service
 from app.modules.pages.services import page_service
 from app.core.api_response import ok
@@ -30,7 +30,6 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 # ==================== ADMIN LOGIN ====================
 @router.post("/admin/login")
-@limiter.limit(LOGIN_RATE_LIMIT)
 def admin_login(request: Request, credentials: schemas.AdminLogin, db: Session = Depends(get_db)):
     guard.before_login(db, request, "admin", credentials.email, credentials.turnstile_token)
     try:
@@ -45,7 +44,6 @@ def admin_login(request: Request, credentials: schemas.AdminLogin, db: Session =
 
 # ==================== PAGE OWNER LOGIN ====================
 @router.post("/page/login")
-@limiter.limit(LOGIN_RATE_LIMIT)
 def page_login(request: Request, credentials: schemas.PageLogin, db: Session = Depends(get_db)):
     guard.before_login(db, request, "page", credentials.page_username, credentials.turnstile_token)
     page = page_service.get_page_by_username(db, credentials.page_username)
