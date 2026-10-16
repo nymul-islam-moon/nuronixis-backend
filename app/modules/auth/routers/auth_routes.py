@@ -12,7 +12,7 @@ from app import models, schemas
 from app.core import auth, cache
 from app.core.database import get_db
 from app.core.rate_limiting import limiter, LOGIN_RATE_LIMIT, REFRESH_RATE_LIMIT
-from app.modules.auth.services import auth_service
+from app.modules.auth.services import auth_service, human_check
 from app.modules.pages.services import page_service
 from app.core.api_response import ok
 
@@ -31,6 +31,7 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 @router.post("/admin/login")
 @limiter.limit(LOGIN_RATE_LIMIT)
 def admin_login(request: Request, credentials: schemas.AdminLogin, db: Session = Depends(get_db)):
+    human_check.require_human(request, credentials.turnstile_token)
     admin = auth_service.admin_login(db, credentials.email, credentials.password)
     tokens = _issue_token_pair({"email": admin.email, "type": "admin"})
     return ok(tokens, "Login successful.")
@@ -40,6 +41,7 @@ def admin_login(request: Request, credentials: schemas.AdminLogin, db: Session =
 @router.post("/page/login")
 @limiter.limit(LOGIN_RATE_LIMIT)
 def page_login(request: Request, credentials: schemas.PageLogin, db: Session = Depends(get_db)):
+    human_check.require_human(request, credentials.turnstile_token)
     page = page_service.get_page_by_username(db, credentials.page_username)
     if not page or not auth.verify_password(credentials.page_password, page.page_password_hash):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid username or password.")
