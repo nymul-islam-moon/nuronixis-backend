@@ -1,24 +1,13 @@
-"""N68 — DB access for the IP block list, allowlist, security log and settings."""
+"""N69 — DB access for the admin IP list, security log and settings."""
 from __future__ import annotations
 
 from datetime import datetime
 from typing import Optional
 
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app import models
-
-
-def get_blocked(db: Session, ip: str) -> Optional[models.SecurityBlockedIp]:
-    return db.query(models.SecurityBlockedIp).filter(models.SecurityBlockedIp.ip == ip).first()
-
-
-def list_blocked(db: Session) -> list[models.SecurityBlockedIp]:
-    return db.query(models.SecurityBlockedIp).order_by(models.SecurityBlockedIp.blocked_at.desc()).all()
-
-
-def blocked_ips(db: Session) -> list[str]:
-    return [r[0] for r in db.query(models.SecurityBlockedIp.ip).all()]
 
 
 def save(db: Session, row) -> None:
@@ -31,16 +20,36 @@ def delete(db: Session, row) -> None:
     db.commit()
 
 
+def _live():
+    """Not expired (a missing expiry means permanent)."""
+    return or_(models.SecurityAllowedIp.expires_at.is_(None), models.SecurityAllowedIp.expires_at > datetime.utcnow())
+
+
 def get_allowed(db: Session, ip: str) -> Optional[models.SecurityAllowedIp]:
+    return (db.query(models.SecurityAllowedIp)
+            .filter(models.SecurityAllowedIp.ip == ip, _live()).first())
+
+
+def get_allowed_any(db: Session, ip: str) -> Optional[models.SecurityAllowedIp]:
+    """The row even when it has expired (to replace or remove it)."""
     return db.query(models.SecurityAllowedIp).filter(models.SecurityAllowedIp.ip == ip).first()
 
 
 def list_allowed(db: Session) -> list[models.SecurityAllowedIp]:
-    return db.query(models.SecurityAllowedIp).order_by(models.SecurityAllowedIp.created_at.desc()).all()
+    return (db.query(models.SecurityAllowedIp).filter(_live())
+            .order_by(models.SecurityAllowedIp.created_at.desc()).all())
 
 
-def allowed_ips(db: Session) -> list[str]:
-    return [r[0] for r in db.query(models.SecurityAllowedIp.ip).all()]
+def allowed_entries(db: Session) -> list[models.SecurityAllowedIp]:
+    return db.query(models.SecurityAllowedIp).filter(_live()).all()
+
+
+def prune_expired_allowed(db: Session) -> int:
+    n = (db.query(models.SecurityAllowedIp)
+         .filter(models.SecurityAllowedIp.expires_at.isnot(None),
+                 models.SecurityAllowedIp.expires_at <= datetime.utcnow()).delete())
+    db.commit()
+    return n
 
 
 def add_event(db: Session, **fields) -> None:

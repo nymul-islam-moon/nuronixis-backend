@@ -53,7 +53,7 @@ def require_docs_admin(
         auth_service.admin_login(db, credentials.username, credentials.password)
     except HTTPException:
         limiter.limiter.hit(_failed_limit, _NAMESPACE, ip)
-        from app.modules.security.services import security_service   # N68: counts toward the permanent block
+        from app.modules.security.services import security_service   # N69: counts toward the login wait
         security_service.login_failed(db, request, "docs", credentials.username)
         raise _challenge("Invalid email or password.")
 

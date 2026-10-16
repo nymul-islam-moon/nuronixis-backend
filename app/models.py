@@ -1034,34 +1034,19 @@ class OpsConversationGrant(Base):
 
 # ── N68 Security: brute-force protection ──────────────────────────────────
 
-class SecurityBlockedIp(Base):
-    """An IP that may not use the site or API at all. Auto-added after too many
-    failed logins (permanent until an admin unblocks it) or blocked by hand."""
-    __tablename__ = "security_blocked_ips"
-
-    ip = Column(String(64), primary_key=True)
-    reason = Column(String(200), nullable=False)
-    source = Column(String(16), nullable=False, default="auto")   # auto | admin
-    failed_attempts = Column(Integer, nullable=False, default=0)
-    country = Column(String(8), nullable=True)
-    last_path = Column(String(200), nullable=True)
-    user_agent = Column(String(300), nullable=True)
-    last_username = Column(String(200), nullable=True)
-    note = Column(String(300), nullable=True)
-    blocked_at = Column(DateTime, nullable=False, default=datetime.utcnow)
-
-
 class SecurityAllowedIp(Base):
-    """A trusted IP (e.g. the admin's office): never blocked, never account-locked."""
+    """The admin IP list: IPs the admin area accepts while the lock is on. They are
+    also never throttled and skip the human check. `expires_at` NULL = permanent."""
     __tablename__ = "security_allowed_ips"
 
     ip = Column(String(64), primary_key=True)
     note = Column(String(300), nullable=True)
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    expires_at = Column(DateTime, nullable=True)
 
 
 class SecurityEvent(Base):
-    """Security log: failed logins, blocks, unblocks, allowlist changes. Kept 30 days."""
+    """Security log: failed logins, cooldowns, IP list changes. Kept 30 days."""
     __tablename__ = "security_events"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)

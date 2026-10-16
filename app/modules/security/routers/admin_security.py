@@ -1,60 +1,46 @@
-"""N68 — /api/admin/security/* : blocked IPs, allowlist, security log, settings."""
-from fastapi import APIRouter, Depends, Query, Request
+"""N69 — /api/admin/security/* : admin IP list + lock, security log, settings.
+`public_router` holds the one public check the frontend uses."""
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 
 from app import models
 from app.core import auth
 from app.core.api_response import ok
 from app.core.database import get_db
-from app.schemas_admin import SecurityBlockCreate, SecurityAllowCreate, SecuritySettingsUpdate
+from app.schemas_admin import SecurityAllowCreate, SecuritySettingsUpdate
 from app.modules.security.services import security_service
 
 router = APIRouter(prefix="/api/admin/security", tags=["admin-security"])
+public_router = APIRouter(prefix="/api/security", tags=["security"])
 _ADMIN = auth.get_current_admin
+
+
+@public_router.get("/admin-access")
+def admin_access(request: Request, db: Session = Depends(get_db)):
+    return ok(security_service.access_status(db, request), "Admin access status.")
 
 
 @router.get("")
 def overview(request: Request, admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
-    return ok({**security_service.summary(db), "your_ip": security_service.client_ip(request)}, "Security overview.")
-
-
-@router.get("/blocked")
-def list_blocked(admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
-    items = security_service.list_blocked(db)
-    return ok({"items": items, "count": len(items)}, "Blocked IPs.")
-
-
-@router.post("/blocked")
-def block(body: SecurityBlockCreate, request: Request, admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
-    if body.ip == security_service.client_ip(request):
-        from fastapi import HTTPException
-        raise HTTPException(status_code=409, detail="That is your own IP — blocking it would lock you out.")
-    row = security_service.block_ip(db, body.ip, reason="Blocked by an admin", source="admin", note=body.note)
-    return ok(security_service.blocked_dict(row), "IP blocked.")
-
-
-@router.delete("/blocked/{ip}")
-def unblock(ip: str, admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
-    done = security_service.unblock_ip(db, ip, by=admin.email)
-    return ok({"ip": ip, "unblocked": done}, "IP unblocked." if done else "That IP was not blocked.")
+    return ok(security_service.summary(db, request), "Security overview.")
 
 
 @router.get("/allowlist")
 def list_allowed(admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
     items = security_service.list_allowed(db)
-    return ok({"items": items, "count": len(items)}, "Allowlisted IPs.")
+    return ok({"items": items, "count": len(items)}, "Admin IP list.")
 
 
 @router.post("/allowlist")
 def allow(body: SecurityAllowCreate, admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
-    row = security_service.allow_ip(db, body.ip, note=body.note, by=admin.email)
-    return ok(security_service.allowed_dict(row), "IP added to the allowlist.")
+    row = security_service.allow_ip(db, body.ip, note=body.note, hours=body.hours, by=admin.email)
+    return ok(security_service.allowed_dict(row), "IP added to the admin IP list.")
 
 
 @router.delete("/allowlist/{ip}")
-def disallow(ip: str, admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
-    done = security_service.disallow_ip(db, ip, by=admin.email)
-    return ok({"ip": ip, "removed": done}, "Removed from the allowlist." if done else "That IP was not on the allowlist.")
+def disallow(ip: str, request: Request, admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
+    done = security_service.disallow_ip(db, ip, by=admin.email, caller_ip=security_service.client_ip(request))
+    return ok({"ip": ip, "removed": done}, "Removed from the admin IP list." if done else "That IP was not on the list.")
 
 
 @router.get("/events")
@@ -65,6 +51,13 @@ def events(limit: int = Query(100, ge=1, le=500), kind: str | None = Query(None)
 
 
 @router.put("/settings")
-def update_settings(body: SecuritySettingsUpdate, admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
-    value = security_service.set_max_failed(db, body.max_failed_logins)
-    return ok({"max_failed_logins": value}, "Security settings saved.")
+def update_settings(body: SecuritySettingsUpdate, request: Request, admin: models.Admin = Depends(_ADMIN),
+                    db: Session = Depends(get_db)):
+    if body.max_failed_logins is None and body.admin_ip_lock is None:
+        raise HTTPException(status_code=422, detail="Nothing to change.")
+    if body.max_failed_logins is not None:
+        security_service.set_max_failed(db, body.max_failed_logins)
+    if body.admin_ip_lock is not None:
+        security_service.set_admin_lock(db, body.admin_ip_lock, security_service.client_ip(request), by=admin.email)
+    return ok({"max_failed_logins": security_service.max_failed(db),
+               "admin_ip_lock": security_service.admin_lock_on(db)}, "Security settings saved.")

@@ -1,21 +1,26 @@
-"""N68 — brute-force protection.
+"""N69 — login protection and the admin IP list.
 
 Rules (agreed with the owner):
-- Every failed login (admin, page owner, docs) and every missing or rejected
-  Turnstile check counts against the caller's IP. The Nth failure
-  (MAX_FAILED, default 5, admin-editable) blocks the IP **permanently** — it
-  stays blocked until an admin unblocks it. A successful login resets the count.
+- Nobody is blocked for good. Every failed login (admin, page owner, docs) and
+  every missing or rejected Turnstile check counts against the caller's IP and
+  the account they tried. N failures (default 5, admin-editable) within 15
+  minutes start a wait that grows with repeats: 15 min, 1 h, then 24 h (the
+  steps reset after 24 h without one). 4×N failures from one IP across any
+  accounts start an IP-wide wait. A successful login clears the count.
 - 10 failures on one account from any IPs within an hour lock that account for
   30 minutes (attacks spread over many IPs).
-- Allowlisted IPs are never blocked, never account-locked and skip Turnstile.
+- Admin IP list: while the lock is ON the admin area only answers IPs on the
+  list (see app.core.ip_guard). Entries may expire. Listed IPs are never
+  throttled, never account-locked and skip Turnstile.
 - Every decision is written to the security log (kept 30 days).
 
 The DB is the source of truth; Redis holds the fast copy the request
-middleware (app.core.ip_guard) reads.
+middleware reads.
 """
 from __future__ import annotations
 
 import logging
+import time
 from datetime import datetime, timedelta
 
 from fastapi import HTTPException, Request, status
@@ -30,13 +35,12 @@ from app.modules.security.repositories import security_repo as repo
 logger = logging.getLogger("app.security")
 
 MAX_FAILED_KEY = "security_max_failed_logins"
+ADMIN_LOCK_KEY = "security_admin_ip_lock"
 DEFAULT_MAX_FAILED = 5
 MAX_FAILED_RANGE = (3, 20)
+IP_FAILED_FACTOR = 4          # failures from one IP across accounts = this × the per-account limit
 ACCOUNT_MAX_FAILED = 10
 EVENT_RETENTION_DAYS = 30
-
-BLOCKED_MESSAGE = ("Access from your network has been blocked because of repeated failed sign-in "
-                   "attempts. Contact the administrator to unblock it.")
 
 
 # ── request facts ──────────────────────────────────────────────────────────
@@ -68,15 +72,35 @@ def max_failed(db: Session) -> int:
 def set_max_failed(db: Session, value: int) -> int:
     lo, hi = MAX_FAILED_RANGE
     if not lo <= value <= hi:
-        raise HTTPException(status_code=422, detail=f"Failed attempts before block must be {lo}-{hi}.")
-    repo.set_config(db, MAX_FAILED_KEY, str(value), "N68: failed logins from one IP before it is blocked")
+        raise HTTPException(status_code=422, detail=f"Failed attempts before a wait must be {lo}-{hi}.")
+    repo.set_config(db, MAX_FAILED_KEY, str(value), "N69: failed logins from one IP on one account before it must wait")
     return value
+
+
+def admin_lock_on(db: Session) -> bool:
+    return repo.get_config(db, ADMIN_LOCK_KEY) == "1"
+
+
+def set_admin_lock(db: Session, on: bool, caller_ip: str, by: str = "admin", check: bool = True) -> bool:
+    """Turning the lock on is refused unless the caller's own IP is on the list —
+    otherwise the person turning it on would lock themselves out."""
+    if check and on and not is_allowed(db, caller_ip):
+        raise HTTPException(status_code=409, detail="Add your own IP to the admin IP list first, or you would lock yourself out.")
+    repo.set_config(db, ADMIN_LOCK_KEY, "1" if on else "0", "N69: admin area only for IPs on the admin IP list")
+    store.set_lock(on)
+    ip_guard.invalidate()
+    _event(db, "lock_on" if on else "lock_off", {"ip": caller_ip}, None, f"by {by}")
+    return on
 
 
 # ── cache ──────────────────────────────────────────────────────────────────
 
+def _expiry_ts(row: models.SecurityAllowedIp) -> int:
+    return store.PERMANENT if row.expires_at is None else int((row.expires_at - datetime(1970, 1, 1)).total_seconds())
+
+
 def rebuild_cache(db: Session) -> None:
-    store.load(repo.blocked_ips(db), repo.allowed_ips(db))
+    store.load({r.ip: _expiry_ts(r) for r in repo.allowed_entries(db)}, admin_lock_on(db))
 
 
 def ensure_cache(db: Session) -> None:
@@ -85,9 +109,9 @@ def ensure_cache(db: Session) -> None:
 
 
 def is_allowed(db: Session, ip: str) -> bool:
-    cached = store.members()
-    if cached is not None and store.is_ready():
-        return ip in cached[1]
+    got = store.state()
+    if got is not None and store.is_ready():
+        return ip in got[1]
     return repo.get_allowed(db, ip) is not None
 
 
@@ -103,17 +127,35 @@ def _event(db: Session, kind: str, facts: dict, username: str | None = None, det
         logger.error("security event not stored (%s)", type(exc).__name__)
 
 
+def _wait_text(seconds: int) -> str:
+    if seconds >= 3600:
+        hours = -(-seconds // 3600)
+        return f"{hours} hour{'s' if hours != 1 else ''}"
+    minutes = max(1, -(-seconds // 60))
+    return f"{minutes} minute{'s' if minutes != 1 else ''}"
+
+
+def _wait_error(seconds: int) -> HTTPException:
+    return HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                         detail=f"Too many failed attempts. Try again in {_wait_text(seconds)}.",
+                         headers={"Retry-After": str(seconds)})
+
+
 def before_login(db: Session, request: Request, kind: str, username: str, turnstile_token: str | None) -> None:
-    """Refuse locked accounts and failed human checks before the password is looked at."""
+    """Refuse waiting IPs, locked accounts and failed human checks before the password is looked at."""
     facts = _facts(request)
     ensure_cache(db)
     trusted = is_allowed(db, facts["ip"])
     user = (username or "").strip().lower()
-    if not trusted and user and store.account_locked(kind, user):
-        # still brute force: counts against the IP like any failed sign-in
-        login_failed(db, request, kind, username, reason="tried a locked account")
-        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                            detail="Too many failed attempts on this account. Try again in 30 minutes.")
+    if not trusted:
+        wait = store.cooldown_left(facts["ip"], kind, user)
+        if wait:
+            _event(db, "wait_refused", facts, user, f"{kind}: still waiting ({_wait_text(wait)} left)")
+            raise _wait_error(wait)
+        if user and store.account_locked(kind, user):
+            raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                                detail="Too many failed attempts on this account. Try again in 30 minutes.",
+                                headers={"Retry-After": str(store.ACCOUNT_LOCK_S)})
     if trusted or not turnstile.enabled():
         return
     try:
@@ -129,103 +171,70 @@ def before_login(db: Session, request: Request, kind: str, username: str, turnst
 
 def login_failed(db: Session, request: Request, kind: str, username: str, reason: str = "wrong credentials") -> None:
     facts = _facts(request)
+    ip = facts["ip"]
     user = (username or "").strip().lower()
-    if is_allowed(db, facts["ip"]):
-        _event(db, "login_failed", facts, user, f"{kind}: {reason} (allowlisted IP, not counted)")
+    if is_allowed(db, ip):
+        _event(db, "login_failed", facts, user, f"{kind}: {reason} (listed IP, not counted)")
         return
-    count = store.ip_failure(facts["ip"])
-    if not count:   # Redis down — count from the log instead
-        count = len(repo.list_events(db, 50, kind="login_failed", ip=facts["ip"])) + 1
+    pair = store.pair_failure(ip, kind, user)
+    from_ip = store.ip_failure(ip)
     limit = max_failed(db)
-    _event(db, "login_failed", facts, user, f"{kind}: {reason} ({count}/{limit})")
+    _event(db, "login_failed", facts, user, f"{kind}: {reason} ({pair}/{limit})")
     if user and store.account_failure(kind, user) >= ACCOUNT_MAX_FAILED and not store.account_locked(kind, user):
         store.lock_account(kind, user)
         _event(db, "account_locked", facts, user, f"{kind}: {ACCOUNT_MAX_FAILED} failures within an hour — locked 30 min")
-    if count >= limit:
-        block_ip(db, facts["ip"], reason=f"{count} failed sign-in attempts ({kind})", source="auto",
-                 attempts=count, country=facts["country"], path=facts["path"],
-                 user_agent=request.headers.get("user-agent"), username=user)
+    if pair >= limit:
+        wait = store.start_cooldown(ip, kind, user)
+        _event(db, "cooldown", facts, user, f"{kind}: {pair} failed attempts — must wait {_wait_text(wait)}")
+    elif from_ip >= limit * IP_FAILED_FACTOR:
+        wait = store.start_cooldown(ip)
+        _event(db, "cooldown", facts, user, f"{kind}: {from_ip} failed attempts across accounts — this IP must wait {_wait_text(wait)}")
 
 
 def login_succeeded(request: Request, kind: str, username: str) -> None:
-    store.clear_ip(client_ip(request))
+    store.clear_pair(client_ip(request), kind, (username or "").strip().lower())
     store.clear_account(kind, (username or "").strip().lower())
 
 
-# ── block list / allowlist (admin + CLI) ───────────────────────────────────
+# ── admin IP list (admin + CLI) ────────────────────────────────────────────
 
-def block_ip(db: Session, ip: str, reason: str, source: str = "admin", attempts: int = 0,
-             country: str | None = None, path: str | None = None, user_agent: str | None = None,
-             username: str | None = None, note: str | None = None) -> models.SecurityBlockedIp:
+def allow_ip(db: Session, ip: str, note: str | None = None, hours: int | None = None,
+             by: str = "admin") -> models.SecurityAllowedIp:
     ip = ip.strip()
-    if repo.get_allowed(db, ip):
-        raise HTTPException(status_code=409, detail="That IP is on the allowlist. Remove it from the allowlist first.")
-    row = repo.get_blocked(db, ip) or models.SecurityBlockedIp(ip=ip)
-    row.reason, row.source, row.failed_attempts = reason[:200], source, attempts
-    row.country, row.last_path = country, (path or None) and path[:200]
-    row.user_agent, row.last_username = (user_agent or None) and user_agent[:300], (username or None) and username[:200]
-    row.note, row.blocked_at = (note or None) and note[:300], datetime.utcnow()
-    repo.save(db, row)
-    store.set_member(store.BLOCKED, ip, True)
-    ip_guard.invalidate()   # this process sees the change at once (others within 5 s)
-    _event(db, "blocked", {"ip": ip, "country": country, "path": path}, username, f"{source}: {reason}")
-    logger.warning("IP blocked ip=%s source=%s reason=%s", ip, source, reason)
-    return row
-
-
-def unblock_ip(db: Session, ip: str, by: str = "admin") -> bool:
-    row = repo.get_blocked(db, ip)
-    store.set_member(store.BLOCKED, ip, False)
-    ip_guard.invalidate()   # this process sees the change at once (others within 5 s)
-    store.clear_ip(ip)
-    if row is None:
-        return False
-    repo.delete(db, row)
-    _event(db, "unblocked", {"ip": ip}, None, f"by {by}")
-    logger.info("IP unblocked ip=%s by=%s", ip, by)
-    return True
-
-
-def allow_ip(db: Session, ip: str, note: str | None = None, by: str = "admin") -> models.SecurityAllowedIp:
-    ip = ip.strip()
-    unblock_ip(db, ip, by=by)
-    row = repo.get_allowed(db, ip) or models.SecurityAllowedIp(ip=ip)
+    row = repo.get_allowed_any(db, ip) or models.SecurityAllowedIp(ip=ip)
     row.note = (note or None) and note[:300]
+    row.created_at = datetime.utcnow()
+    row.expires_at = datetime.utcnow() + timedelta(hours=hours) if hours else None
     repo.save(db, row)
-    store.set_member(store.ALLOWED, ip, True)
+    store.add_allowed(ip, _expiry_ts(row))
+    store.clear_ip_waits(ip)
     ip_guard.invalidate()   # this process sees the change at once (others within 5 s)
-    _event(db, "allowlisted", {"ip": ip}, None, f"by {by}" + (f": {note}" if note else ""))
+    when = f"for {hours} h" if hours else "permanently"
+    _event(db, "ip_listed", {"ip": ip}, None, f"by {by} {when}" + (f": {note}" if note else ""))
     return row
 
 
-def disallow_ip(db: Session, ip: str, by: str = "admin") -> bool:
-    row = repo.get_allowed(db, ip)
-    store.set_member(store.ALLOWED, ip, False)
+def disallow_ip(db: Session, ip: str, by: str = "admin", caller_ip: str | None = None) -> bool:
+    row = repo.get_allowed_any(db, ip)
+    if caller_ip == ip and admin_lock_on(db):
+        raise HTTPException(status_code=409, detail="That is your own IP and the admin lock is on — turn the lock off first.")
+    store.remove_allowed(ip)
     ip_guard.invalidate()   # this process sees the change at once (others within 5 s)
     if row is None:
         return False
     repo.delete(db, row)
-    _event(db, "allowlist_removed", {"ip": ip}, None, f"by {by}")
+    _event(db, "ip_unlisted", {"ip": ip}, None, f"by {by}")
     return True
-
-
-def blocked_dict(r: models.SecurityBlockedIp) -> dict:
-    return {"ip": r.ip, "reason": r.reason, "source": r.source, "failed_attempts": r.failed_attempts,
-            "country": r.country, "last_path": r.last_path, "user_agent": r.user_agent,
-            "last_username": r.last_username, "note": r.note, "blocked_at": r.blocked_at.isoformat() + "Z"}
 
 
 def allowed_dict(r: models.SecurityAllowedIp) -> dict:
-    return {"ip": r.ip, "note": r.note, "created_at": r.created_at.isoformat() + "Z"}
+    return {"ip": r.ip, "note": r.note, "created_at": r.created_at.isoformat() + "Z",
+            "expires_at": (r.expires_at.isoformat() + "Z") if r.expires_at else None}
 
 
 def event_dict(e: models.SecurityEvent) -> dict:
     return {"at": e.at.isoformat() + "Z", "kind": e.kind, "ip": e.ip, "country": e.country,
             "username": e.username, "path": e.path, "detail": e.detail}
-
-
-def list_blocked(db: Session) -> list[dict]:
-    return [blocked_dict(r) for r in repo.list_blocked(db)]
 
 
 def list_allowed(db: Session) -> list[dict]:
@@ -236,13 +245,23 @@ def list_events(db: Session, limit: int = 100, kind: str | None = None, ip: str 
     return [event_dict(e) for e in repo.list_events(db, min(max(limit, 1), 500), kind, ip)]
 
 
-def summary(db: Session) -> dict:
+def access_status(db: Session, request: Request) -> dict:
+    """What the frontend needs to decide whether to show the admin pages."""
+    ensure_cache(db)
+    return {"locked": admin_lock_on(db), "allowed": is_allowed(db, client_ip(request))}
+
+
+def summary(db: Session, request: Request) -> dict:
     since = datetime.utcnow() - timedelta(hours=24)
-    return {"blocked": len(repo.blocked_ips(db)), "allowlisted": len(repo.allowed_ips(db)),
+    ip = client_ip(request)
+    return {"listed_ips": len(repo.list_allowed(db)),
             "failed_logins_24h": repo.count_events_since(db, "login_failed", since),
-            "blocks_24h": repo.count_events_since(db, "blocked", since),
-            "max_failed_logins": max_failed(db)}
+            "waits_24h": repo.count_events_since(db, "cooldown", since),
+            "max_failed_logins": max_failed(db),
+            "admin_ip_lock": admin_lock_on(db),
+            "your_ip": ip, "your_ip_listed": is_allowed(db, ip)}
 
 
 def prune(db: Session) -> int:
+    repo.prune_expired_allowed(db)
     return repo.prune_events(db, datetime.utcnow() - timedelta(days=EVENT_RETENTION_DAYS))
