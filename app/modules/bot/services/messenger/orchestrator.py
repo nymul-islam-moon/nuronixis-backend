@@ -21,7 +21,6 @@ from app.modules.catalog.services import product_service
 from app.modules.catalog.repositories import product_repo
 from app.modules.catalog.services.price_extractor import extract_price_constraints
 from app.modules.bot.services import conversation_logger
-from app.modules.bot.services import customer_data_service
 from app.constants import OrderStatus
 from app.modules.customers.repositories import orders_repo
 from app.modules.pages.repositories import business_profile_repo
@@ -123,17 +122,6 @@ async def process_messaging_event(event: dict, page_id: str):
         # Stock-0 products read as "pre-order" or "stock out" in every reply
         # for this message, depending on the page's backorder setting.
         set_backorder_context(_wq_backorder_on(db, page.id))
-
-        # Customer-initiated data deletion ("DELETE MY DATA"). Runs before the
-        # subscription gate (the right to delete doesn't depend on the page's
-        # plan) and before anything below records the message. The reply goes
-        # out first so the erase also removes the logged confirmation.
-        if customer_data_service.is_erase_command(message.get("text")):
-            await send_text_message(sender_psid, msg.get("privacy.erased"), page_id, access_token)
-            from app.modules.customers.services import customer_erasure
-            summary = customer_erasure.erase_customer(db, page, sender_psid)
-            print(f"[PRIVACY] customer data erased page={page_id} summary={summary}", flush=True)
-            return
 
         llm_cost_tracker.start_event(
             customer_id=None,

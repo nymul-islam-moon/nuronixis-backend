@@ -1,7 +1,6 @@
 """Erase everything stored about one customer (page + PSID).
 
-Used by the customer's own "DELETE MY DATA" Messenger command and by the
-admin erase endpoint. Orders go through order_review.delete_order so stock
+Used by the admin erase endpoint. Orders go through order_review.delete_order so stock
 reserved by unconfirmed sections is released, exactly like an owner delete.
 """
 from sqlalchemy.orm import Session
