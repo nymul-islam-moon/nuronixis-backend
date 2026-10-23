@@ -28,7 +28,7 @@ from app.modules.bot.services.messenger.replies import (
 )
 from app.modules.bot.services.messenger.send import send_text_message
 from app.modules.bot.services import tester_context
-from app.modules.catalog.services import stock_service
+from app.modules.catalog.services import product_service, stock_service
 from app.modules.customers.services import order_lookup
 from app.shared import llm_cost_tracker
 
@@ -57,7 +57,8 @@ async def execute(*, db, page, session_row, psid: str, page_id: str, access_toke
     chosen = [products[i] for i in decision.products if i in products]
 
     if action == "checkout_wish":
-        return Executed(bot_turn="(sent the order form)", rewrite_text=PLACE_ORDER_TEXT)
+        # Starting an order is a fixed key, never a guess about loose words: tell the customer the key.
+        return await send(msg.get("ai.place_order_hint"), "(asked to type Place Order)")
 
     if action in ("show_products", "product_detail"):
         if not chosen:
@@ -94,6 +95,11 @@ async def execute(*, db, page, session_row, psid: str, page_id: str, access_toke
                 return await send(stock_service.out_of_stock_reply(), "(out of stock)")
             return await send(say or msg.get("ai.clarify_default"), say)
         reply = (say or msg.get("ai.cart_copy_hint")) + "\n\n" + "\n".join(lines)
+        # "2ta dao / ar ekta" next means THIS product: it becomes the most recently talked-about one.
+        hinted = [products[h["product"]] for h in decision.hint if h["product"] in products
+                  and int(products[h["product"]].get("stock") or 0) > 0]
+        if hinted:
+            intent.set_last_search_results(db, psid, page.id, hinted)
         return await send(reply, f"{say} " + "; ".join(lines))
 
     if action == "show_cart":
@@ -109,8 +115,17 @@ async def execute(*, db, page, session_row, psid: str, page_id: str, access_toke
         return await send(reply, "(order status)")
 
     if action == "shop_info":
-        reply = await _answer_business_info_query(page, text)
+        total, discounted = product_service.discount_summary(db, page.id)
+        facts = {
+            "discounts": {"products_with_a_discount": discounted, "products_in_total": total,
+                          "note": "Every product shows its current discounted price when it has one."},
+            "not_set_up": "return and refund policy, exchange, warranty, authenticity guarantee, order cancellation",
+        }
+        reply = await _answer_business_info_query(page, text, facts)
         return await send(reply, "(shop information)")
+
+    if action == "cancel_order":
+        return await send(msg.get("order.cancel_info"), "(how to cancel an order)")
 
     if action == "greeting":
         if is_new_session:
