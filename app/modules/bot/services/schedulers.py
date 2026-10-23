@@ -86,6 +86,25 @@ async def tester_purge_task(ctx: dict) -> None:
     await asyncio.to_thread(run_tester_purge_sweep)
 
 
+def run_flag_purge_sweep() -> None:
+    """Hourly: erase the owner's fake-order flags whose days have ended."""
+    from app.modules.customers.services import flag_service
+
+    db = SessionLocal()
+    try:
+        n = flag_service.purge_expired(db)
+        if n:
+            print(f"[SCHEDULER] expired flags erased: {n}", flush=True)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[SCHEDULER] flag purge failed: {exc}", flush=True)
+    finally:
+        db.close()
+
+
+async def flag_purge_task(ctx: dict) -> None:
+    await asyncio.to_thread(run_flag_purge_sweep)
+
+
 # ── Legacy in-API loops (only with RUN_SCHEDULERS_IN_API=1) ────────────────
 
 async def _subscription_lifecycle_loop():
