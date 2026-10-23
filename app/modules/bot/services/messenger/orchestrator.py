@@ -653,6 +653,19 @@ async def process_messaging_event(event: dict, page_id: str):
                 await send_text_message(sender_psid, reply, page_id, access_token)
                 return
             text_for_search = _routing["query"]
+            # A bare brand word ("ACI") must list every product of that brand. With
+            # chat context the analyzer may rewrite it into the product the customer
+            # just looked at ("ACI Aroma Chinigura Rice") and the reply narrows to
+            # that one product — keep the word as typed.
+            if _routing["action"] == "search" and text_for_search != text:
+                _brand = query_match.brand_word(text)
+                if _brand and query_match.is_brand_query(
+                    _brand, product_service.product_names_containing_any(db, page.id, [_brand])
+                ):
+                    tester_context.trace("analyzer_override", reason="brand word kept as typed",
+                                         analyzer_query=text_for_search, kept=text)
+                    text_for_search = text
+                    _routing = {**_routing, "query": text, "attributes": {}}
             tester_context.trace(
                 "analyzer", raw=text, action=_routing.get("action"), query=text_for_search,
                 attributes=_routing.get("attributes") or {}, vertical_hint=_routing.get("vertical_hint"),
