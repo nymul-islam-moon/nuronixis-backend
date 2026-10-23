@@ -103,7 +103,7 @@ async def _reply_with_direct_product(
             hint=_hint_after_cart_update(_cart[0]["product_name"]),
         )
     else:
-        reply = _build_product_reply(p, header) + _hint_add_single(p["product_name"])
+        reply = _product_card(p, header)
     print(f"[REPLY] to={mask_psid(sender_psid)} intent=product_search:tier=found({log_tag}) reply={summarize_text(reply)}", flush=True)
     await send_text_message(sender_psid, reply, page_id, access_token)
 
@@ -145,7 +145,7 @@ def _empty_cart_reply_for(session_row) -> str:
     if not last:
         return msg.get("cart.empty_generic")
     p = last[0]
-    return _build_product_reply(p, msg.get("header.found_yes")) + _hint_add_single(p["product_name"])
+    return _product_card(p, msg.get("header.found_yes"))
 
 
 def _format_order_status_reply(order) -> str:
@@ -177,6 +177,15 @@ def _format_order_status_reply(order) -> str:
 
 # Product-name-driven hint helpers. The customer sees the actual product
 # name they can copy-paste; no magic phrases.
+
+def _product_card(p: dict, header: str) -> str:
+    """Single-product reply. The add-to-cart hint is shown only when the
+    product can be ordered (in stock, or pre-order is on)."""
+    reply = _build_product_reply(p, header)
+    if int(p.get("stock") or 0) > 0 or backorder_context():
+        reply += _hint_add_single(p["product_name"])
+    return reply
+
 
 def _hint_add_single(product_name: str) -> str:
     return msg.get("hint.add_single", product_name=product_name)
