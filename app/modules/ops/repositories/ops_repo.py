@@ -138,6 +138,27 @@ def database_size_bytes(db: Session) -> int:
 
 # ── Bot Tester ─────────────────────────────────────────────────────────────
 
+def list_sellable_products_for_tester(db: Session, page_id: uuid.UUID, limit: int = 200) -> list[dict]:
+    """The Page's products the bot can serve, for the Bot Tester: name, category, prices and an
+    availability word. Never the stock number."""
+    from app.constants import ReviewStatus, SaleStatus  # noqa: PLC0415
+    backorder = bool(
+        db.query(models.BusinessProfile.backorder_enabled).filter(models.BusinessProfile.page_id == page_id).scalar()
+    )
+    rows = (
+        db.query(models.Product)
+        .filter(models.Product.page_id == page_id, models.Product.review_status == ReviewStatus.LIVE,
+                models.Product.sale_status == SaleStatus.CONTINUE)
+        .order_by(models.Product.product_name).limit(limit).all()
+    )
+    return [{
+        "name": p.product_name, "category": p.category,
+        "price": float(p.price) if p.price is not None else None,
+        "discount_price": float(p.discount_price) if p.discount_price is not None else None,
+        "availability": "in_stock" if int(p.stock or 0) > 0 else ("preorder" if backorder else "out_of_stock"),
+    } for p in rows]
+
+
 def find_pages_with_live_counts(db: Session, term: str, limit: int) -> list[tuple[models.Page, int]]:
     """Pages whose name or username contains `term`, each with the number of
     products the bot can serve (review_status = live)."""

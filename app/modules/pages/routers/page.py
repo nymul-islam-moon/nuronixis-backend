@@ -28,6 +28,7 @@ from app.integrations.meta_graph import MetaTokenError, describe_token_error, se
 from app.constants import OrderStatus, ConversationPhase
 from app.core.api_response import ApiResponse, ok, paginated
 from app.modules.pages.repositories import page_operator_repo
+from app.modules.pages.services import order_notice
 from app.modules.pages.services import address_fields as _addr_fields
 from app.modules.pages.services import page_service
 from app.modules.pages.services import profile_picture_service
@@ -478,20 +479,7 @@ async def approve_section(
             detail="Order not found or not in awaiting_admin_review state.",
         )
     group = order.group
-    bp = page_operator_repo.get_business_profile(db, page.id)
-    max_days = bp.max_delivery_days if bp else None
-    days_str = str(max_days) if max_days else "কয়েক"
-    contact_line = (
-        bot_msg.get("order.approved_contact_line", contact_phone=bp.contact_phone)
-        if bp and bp.contact_phone else ""
-    )
-    notify_text = bot_msg.get(
-        "order.approved_confirmation",
-        days=days_str,
-        address=_group_address(group) or "—",
-        contact_line=contact_line,
-        page_name=page.page_name or "আমাদের পেজ",
-    )
+    notify_text = order_notice.approved_notice(db, page, group)
     notified = await _notify_customer(db, page, group, notify_text)
     return ok(
         {"id": str(order_id), "group_id": str(group.id), "notified": notified},

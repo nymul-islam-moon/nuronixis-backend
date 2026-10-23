@@ -23,6 +23,14 @@ def get_page(db: Session, page_id: uuid.UUID) -> Optional[models.Page]:
     return page_repo.get_by_id(db, page_id)
 
 
+def set_tester_orders_allowed(db: Session, page_id: uuid.UUID, allowed: bool) -> Optional[models.Page]:
+    """Admin switch: may Bot Tester customers create orders on this Page?"""
+    page = page_repo.get_by_id(db, page_id)
+    if page is None:
+        return None
+    return page_repo.update_meta(db, page, {"tester_orders_allowed": bool(allowed)})
+
+
 def get_page_or_404(db: Session, page_id: uuid.UUID) -> models.Page:
     p = page_repo.get_by_id(db, page_id)
     if not p:

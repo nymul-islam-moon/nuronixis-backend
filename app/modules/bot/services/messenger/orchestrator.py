@@ -237,6 +237,17 @@ async def process_messaging_event(event: dict, page_id: str):
                 await send_text_message(sender_psid, msg.get("input.message_too_long"), page_id, access_token)
                 return
 
+            if _has_form_signal and tester_context.active() and not page.tester_orders_allowed:
+                # Bot Tester on a Page where test orders are off: never touch a real Page's orders or stock.
+                tester_context.trace("order_form", blocked=True, reason="test orders are off for this page")
+                await send_text_message(
+                    sender_psid,
+                    "[Bot Tester] Test orders are switched off for this page, so this order form was not "
+                    "processed. An admin can switch them on in Admin → Bot Tester.",
+                    page_id, access_token,
+                )
+                return
+
             if _has_form_signal and flag_service.block_order_form(
                 db, page.id, sender_psid,
                 [_parsed_form.get("phone"), _parsed_form.get("payment_phone")], _parsed_form.get("customer_name"),
