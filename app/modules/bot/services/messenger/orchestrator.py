@@ -944,7 +944,7 @@ async def process_messaging_event(event: dict, page_id: str):
             # not a purchase signal. Prevent it from hitting order_intent and
             # silently adding the last-shown product to the wishlist.
             if re.match(r'^\s*\d+\s*$', text or ""):
-                reply = msg.get("order.digits_not_found")
+                reply = msg.get("order.digits_not_found") if len(re.sub(r"\D", "", text or "")) >= 11 else msg.get("order.digits_short")
                 llm_cost_tracker.set_path("digits_only_guard")
                 print(f"[REPLY] to={mask_psid(sender_psid)} query={summarize_text(text)} intent=digits_only_guard reply={summarize_text(reply)}", flush=True)
                 await send_text_message(sender_psid, reply, page_id, access_token)

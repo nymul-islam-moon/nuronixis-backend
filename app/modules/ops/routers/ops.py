@@ -107,7 +107,7 @@ _TESTER_ENDPOINTS = {
     "GET /api/ops/tester/pages": "your Page (a token is bound to one Page): id, live products, whether test orders are on",
     "GET /api/ops/tester/products": "what the Page sells: name, category, price, discount, availability (never stock)",
     "POST /api/ops/tester/ask": "{message, conversation_id?, reset?} one message as a test customer; reply + step trace + AI cost",
-    "POST /api/ops/tester/scenario": "{messages[<=20], conversation_id?} a whole conversation; transcript + saved run with report",
+    "POST /api/ops/tester/scenario": "{messages[<=20], conversation_id?, background?} a whole conversation; use background=true to get the run id at once and read the transcript from GET /runs/{id} (the proxy cuts long requests). Send a normal User-Agent: the default Python one is blocked by Cloudflare.",
     "POST /api/ops/tester/approve": "{order_code} confirm a TEST customer's order; returns the customer's confirmation message",
     "POST /api/ops/tester/load": "{customers<=200, concurrency, ramp_seconds, script?, max_cost_usd?, confirm} load test; "
                                  "confirm=false returns the plan and price, confirm=true starts it",

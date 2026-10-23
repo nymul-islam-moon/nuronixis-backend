@@ -146,6 +146,7 @@ class ScenarioBody(BaseModel):
     messages: list[str] = Field(min_length=1, max_length=20)
     conversation_id: str | None = Field(default=None, max_length=40)
     reset: bool = True
+    background: bool = False        # True: return the run at once, read the transcript from GET /runs/{id}
 
     @field_validator("messages")
     @classmethod
@@ -165,6 +166,12 @@ async def run_scenario(request: Request, body: ScenarioBody, caller: OpsCaller =
     daily AI budget; the run stops cleanly when either runs out."""
     page = resolve_page(db, caller, body.page_id)
     conversation = body.conversation_id or f"scn{uuid.uuid4().hex[:8]}"
+    if body.background:
+        run = test_lab.start_scenario(db, page, caller.token_id if caller.kind == "token" else None,
+                                      messages=body.messages, conversation_id=conversation, reset=body.reset,
+                                      spent_fn=_spent_today, add_fn=_add_cost)
+        return ok({"run_id": str(run.id), "status": "running", "requested": len(body.messages)},
+                  "Scenario started. Read the transcript from GET /api/ops/tester/runs/{run_id}.")
     turns, stopped, total = [], None, 0.0
     started = time.perf_counter()
     for i, text in enumerate(body.messages):

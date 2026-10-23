@@ -97,7 +97,7 @@ def _llm_gate_check(db, page: models.Page) -> tuple[bool, str]:
     return True, "ok"
 
 
-async def _answer_business_info_query(page: models.Page, user_question: str) -> str:
+async def _answer_business_info_query(page: models.Page, user_question: str, extra: dict | None = None) -> str:
     """Answer a business_info query by passing full business settings to LLM.
 
     Fetches all business info fields (address, delivery, payment, hours),
@@ -117,6 +117,7 @@ async def _answer_business_info_query(page: models.Page, user_question: str) -> 
         "accepted_payment_methods": bp.accepted_payment_methods or [],
         "business_types": bp.business_types or [],
         "business_description": build_description(bp.business_types or [], "bn"),
+        **(extra or {}),
     }
 
     system_prompt = msg.get("business_info_llm.system_prompt")
@@ -142,7 +143,7 @@ Customer Question: {user_question}"""
             max_tokens=200,
         )
         reply = response.choices[0].message.content.strip()
-        print(f"[BUSINESS_INFO] LLM answered page_id={page.id} question={user_question[:50]!r}", flush=True)
+        print(f"[BUSINESS_INFO] LLM answered page_id={page.id} question_len={len(user_question or '')}", flush=True)
         return reply
     except Exception as e:
         print(f"[BUSINESS_INFO] LLM call failed: {e}", flush=True)
