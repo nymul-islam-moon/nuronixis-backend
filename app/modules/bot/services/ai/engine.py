@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import logging
 from dataclasses import dataclass
 
@@ -55,9 +56,15 @@ async def _candidates(db, page_id, query: str, **filters) -> list[dict]:
     return list(result.get("results") or [])
 
 
+# The AI decision sends about 2,000 prompt tokens, so it needs more room than the 2 s used for the
+# small calls elsewhere (an expired call counts as a failure and can open the OpenAI breaker).
+AI_DECISION_TIMEOUT_S = float(os.getenv("AI_DECISION_TIMEOUT_S", "10"))
+AI_DECISION_RETRIES = 1
+
+
 def _call_llm(system_prompt: str, user_message: str, max_tokens: int = 500) -> tuple[str, int, int]:
     response = call_openai(
-        lambda: get_client_with_timeout().chat.completions.create(
+        lambda: get_client_with_timeout(AI_DECISION_TIMEOUT_S, AI_DECISION_RETRIES).chat.completions.create(
             model=MODEL,
             messages=[{"role": "system", "content": system_prompt}, {"role": "user", "content": user_message}],
             response_format={"type": "json_object"},
@@ -120,10 +127,14 @@ class _nullcontext:
     def __exit__(self, *a): return False
 
 
-async def _answer_degraded(db, page, session_row, psid, page_id, access_token, text, is_new_session) -> Outcome:
-    """Daily AI budget used: answer real shopping with the plain product search."""
+async def _answer_degraded(db, page, session_row, psid, page_id, access_token, text, is_new_session,
+                           *, only_if_found: bool = False) -> Outcome:
+    """The AI is not used (daily budget used up, or it failed): answer with the plain product search.
+    With only_if_found, say nothing when the search finds no product so the caller can send its own text."""
     cands = await _candidates(db, page.id, text)
     tester_context.trace("ai_degraded", candidates=[c.get("product_name") for c in cands])
+    if only_if_found and not cands:
+        return Outcome(replied=False)
     ids = [str(c["id"]) for c in cands[:5]]
     products = {str(r.id): _serialize_product(r) for r in product_service.sellable_by_ids(db, page.id, ids)}
     d = ai_decision.Decision(action="show_products", products=[i for i in ids if i in products], label="shopping")
@@ -192,17 +203,25 @@ async def handle(*, db, page, session_row, psid: str, page_id: str, access_token
             if decision is not None and decision.action == "search_again":
                 decision.action = "ask_clarify"
     except CircuitOpenError:
+        tester_context.trace("ai_fallback", reason="CircuitOpenError")
+        done = await _answer_degraded(db, page, session_row, psid, page_id, access_token, text,
+                                      session_info["is_new_session"], only_if_found=True)
+        if done.replied:
+            llm_cost_tracker.set_path("ai:backoff:search")
+            return done
         llm_cost_tracker.set_path("ai:backoff")
         await send_text_message(psid, msg.get("system.backoff"), page_id, access_token)
         return Outcome(replied=True)
     except Exception as exc:  # noqa: BLE001 — never lose the customer's message
         logger.warning("[AI] decision failed, using the fallback: %s", type(exc).__name__)
         tester_context.trace("ai_fallback", reason=type(exc).__name__)
-        return Outcome(replied=False)
+        return await _answer_degraded(db, page, session_row, psid, page_id, access_token, text,
+                                      session_info["is_new_session"], only_if_found=True)
 
     if decision is None:
         tester_context.trace("ai_fallback", reason="unusable answer")
-        return Outcome(replied=False)
+        return await _answer_degraded(db, page, session_row, psid, page_id, access_token, text,
+                                      session_info["is_new_session"], only_if_found=True)
 
     _apply_brand_guard(db, page, text, decision)
     new_level = await asyncio.to_thread(behavior.record, page.id, psid, decision.label)
