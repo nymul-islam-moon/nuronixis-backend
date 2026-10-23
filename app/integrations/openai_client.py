@@ -117,9 +117,11 @@ def get_client() -> OpenAI:
     return _client
 
 
-def get_client_with_timeout(timeout_s: float = OPENAI_CALL_TIMEOUT_S) -> OpenAI:
+def get_client_with_timeout(timeout_s: float = OPENAI_CALL_TIMEOUT_S, max_retries: int | None = None) -> OpenAI:
     """SDK helper — returns a per-call-timeout view of the shared client."""
-    return get_client().with_options(timeout=timeout_s)
+    if max_retries is None:
+        return get_client().with_options(timeout=timeout_s)
+    return get_client().with_options(timeout=timeout_s, max_retries=max_retries)
 
 
 def call_openai(fn: Callable[[], T], *,
