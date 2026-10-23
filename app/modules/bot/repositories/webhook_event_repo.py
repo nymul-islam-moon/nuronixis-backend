@@ -50,3 +50,14 @@ def delete_created_before(db: Session, cutoff) -> int:
         .filter(models.WebhookEvent.created_at < cutoff)
         .delete(synchronize_session=False)
     )
+
+
+def delete_for_page(db: Session, meta_page_id: str) -> int:
+    """Bulk-delete every audit row (and the message text it holds) of one page.
+    `webhook_events.page_id` is the Meta page id, with no foreign key, so a page
+    delete never reaches it by cascade. Caller commits."""
+    return (
+        db.query(models.WebhookEvent)
+        .filter(models.WebhookEvent.page_id == str(meta_page_id))
+        .delete(synchronize_session=False)
+    )
