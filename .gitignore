@@ -38,3 +38,6 @@ docker-compose.override.yml
 
 # Runtime conversation log — grows unbounded, contains PSIDs/message content
 logs/
+
+deploy.log
+.deploy_failed_commit
