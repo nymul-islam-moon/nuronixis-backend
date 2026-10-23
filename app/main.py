@@ -34,7 +34,7 @@ from app.modules.customers.routers import admin_inventory, admin_customers, page
 from app.modules.bot.routers import webhook as bot_webhook
 from app.modules.pages.routers import meta_public
 from app.modules.site.routers import site as site_routes
-from app.modules.ops.routers import ops as ops_routes, admin_ops, tester as tester_routes
+from app.modules.ops.routers import ops as ops_routes, admin_ops, tester as tester_routes, tester_lab as tester_lab_routes
 from app.modules.bot.services import schedulers
 
 
@@ -126,6 +126,7 @@ app.include_router(meta_public.router)          # /api/meta/oauth/callback, /dea
 app.include_router(site_routes.router)          # /api/site/branding (public), /api/admin/site/branding/logo
 app.include_router(ops_routes.router)           # /api/ops/* — System Monitor (admin JWT or read-only token)
 app.include_router(admin_ops.router)            # /api/admin/ops/* — tokens, log budget, cleanup
+app.include_router(tester_lab_routes.router)     # /api/ops/tester/load, /runs — Test Lab
 app.include_router(tester_routes.router)         # /api/ops/tester/* — Bot Tester (admin JWT or tester token)
 
 # Public website assets (logo) uploaded from Admin → Settings → Branding.

@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import FileResponse
+from starlette.background import BackgroundTask
 from sqlalchemy.orm import Session
 
 from app import models
@@ -15,7 +17,8 @@ from app.core import auth
 from app.core.api_response import ok
 from app.core.database import get_db
 from app.modules.ops.repositories import ops_repo
-from app.modules.ops.services import host_bridge, log_maintenance, token_service
+from app.modules.ops.services import host_bridge, log_maintenance, test_lab, token_service
+from app.modules.pages.services import page_service
 from app.schemas_admin import OpsSettingsUpdate, OpsTokenCreate, OpsTokenRegenerate
 
 router = APIRouter(prefix="/api/admin/ops", tags=["admin:ops"])
@@ -32,7 +35,9 @@ def list_tokens(admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get
 
 @router.post("/tokens")
 def create_token(body: OpsTokenCreate, admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
-    token, raw = token_service.create(db, body.name, body.scope, body.expires_in_hours, body.max_calls)
+    if page_service.get_page(db, body.page_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found.")
+    token, raw = token_service.create(db, body.name, body.scope, body.expires_in_hours, body.max_calls, body.page_id)
     return ok({**token_service.to_dict(token), "token": raw},
               "Access token created. Copy it now — it will not be shown again.")
 
@@ -89,3 +94,17 @@ def dismiss_error(error_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db
     if not ops_repo.delete_error(db, error_id):
         raise HTTPException(status_code=404, detail="Error not found.")
     return ok({"id": str(error_id)}, "Error dismissed.")
+
+
+# ── Test Lab run logs (one-time download) ──────────────────────────────────
+
+@router.get("/test-runs/{run_id}/log")
+def download_test_run_log(run_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
+    """The raw log of a test run. It can be downloaded ONCE: the file is deleted as soon as it has been sent
+    (and 1 hour after the run ends if nobody downloads it)."""
+    path = test_lab.claim_log(db, run_id)
+    if path is None:
+        raise HTTPException(status_code=status.HTTP_410_GONE,
+                            detail="This log was already downloaded or has expired (logs are kept 1 hour).")
+    return FileResponse(path, media_type="application/json", filename=f"test-run-{run_id}.json",
+                        background=BackgroundTask(lambda: path.unlink(missing_ok=True)))
