@@ -974,12 +974,34 @@ class OpsToken(Base):
     # Bot Tester tokens may carry a call limit (null = only the lifetime applies).
     max_calls = Column(Integer, nullable=True)
     calls_used = Column(Integer, nullable=False, default=0)
+    # The one Page this token may test. Deleting the Page deletes its tokens.
+    page_id = Column(UUID(as_uuid=True), ForeignKey("pages.id", ondelete="CASCADE"), nullable=True, index=True)
+    page = relationship("Page", lazy="joined")
     expires_at = Column(DateTime, nullable=False)
     revoked_at = Column(DateTime, nullable=True)
     last_used_at = Column(DateTime, nullable=True)
     last_used_ip = Column(String(64), nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class TesterRun(Base):
+    """One saved Test Lab run: a scenario or a load test on a test Page. The summary holds the
+    report (counts, latency, AI cost); the log file is a one-time download kept at most 1 hour."""
+    __tablename__ = "tester_runs"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    page_id = Column(UUID(as_uuid=True), ForeignKey("pages.id", ondelete="CASCADE"), nullable=False, index=True)
+    token_id = Column(UUID(as_uuid=True), ForeignKey("ops_tokens.id", ondelete="SET NULL"), nullable=True)
+    kind = Column(String(12), nullable=False)                     # "scenario" | "load"
+    title = Column(String(120), nullable=False)
+    status = Column(String(12), nullable=False, default="running")  # running | done | stopped | failed
+    params = Column(JSONB, nullable=False, default=dict)
+    summary = Column(JSONB, nullable=True)
+    log_file = Column(String(100), nullable=True)                 # file name inside logs/testlab, null once gone
+    log_expires_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    finished_at = Column(DateTime, nullable=True)
 
 
 class OpsAccessLog(Base):

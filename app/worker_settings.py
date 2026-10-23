@@ -33,7 +33,7 @@ from app.modules.bot.services.schedulers import (
 from app.modules.pages.services.meta_compliance_service import meta_data_deletion_task
 from app.modules.ops.services import error_tracker
 from app.modules.ops.services import log_maintenance
-from app.modules.ops.services.maintenance_task import log_maintenance_task
+from app.modules.ops.services.maintenance_task import log_maintenance_task, testlab_log_purge_task
 
 # N50 — this process's logs go to logs/system/worker/, its errors (including
 # failed jobs, which ARQ logs with logger.exception) to the error tracker.
@@ -124,6 +124,8 @@ class WorkerSettings:
         cron(lifecycle_sweep_task, hour=0, minute=17, run_at_startup=False),
         # Bot Tester — drop test customers' sessions older than 24 h.
         cron(tester_purge_task, minute={23}, run_at_startup=False),
+        # Test Lab run logs are kept 1 hour unless downloaded sooner.
+        cron(testlab_log_purge_task, minute={5, 15, 25, 35, 45, 55}, run_at_startup=False),
         # The owner's fake-order flags: erase the ones whose days have ended.
         cron(flag_purge_task, minute={43}, run_at_startup=False),
         # N50 — log retention (12 h system window, today + yesterday page
