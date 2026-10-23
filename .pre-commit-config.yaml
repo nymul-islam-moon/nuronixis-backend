@@ -1,0 +1,10 @@
+repos:
+  - repo: local
+    hooks:
+      - id: arch-lint
+        name: Nuronixis architecture lint
+        entry: python3 scripts/arch_lint.py
+        language: system
+        types: [python]
+        files: ^app/
+        pass_filenames: false

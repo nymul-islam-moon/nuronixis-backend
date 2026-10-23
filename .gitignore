@@ -1,0 +1,40 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+env/
+.venv/
+.env.local
+.env.*.local
+
+# Never commit .env — it holds admin creds, Meta app secret, and OpenAI keys.
+.env
+
+# Byte-compiled / optimized
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Editors
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+
+# Runtime
+media/**/*
+!media/.gitkeep
+*.log
+
+# Local overrides
+docker-compose.override.yml
+
+# Runtime conversation log — grows unbounded, contains PSIDs/message content
+logs/

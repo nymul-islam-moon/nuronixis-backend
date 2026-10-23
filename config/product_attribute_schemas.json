@@ -1,0 +1,133 @@
+{
+  "_meta": {
+    "description": "Per-business-type attribute schemas. One entry per BusinessProfile.business_types key (see app/modules/pages/services/business_types.py). Each attribute defines a type + vocab used by (1) product_upload_enrichment to prime the LLM, (2) query_analyzer to extract structured filters, and (3) product_search_repo.find_by_attributes to select the SQL operator. Type meanings: array_any = JSONB '?|' overlap; array_all = JSONB '?&' contains-all; exact = ->>= equality; range_int = int comparison on ->>; bool = ->> equality on 'true'/'false'. Empty vocab (used by general_mixed) means open-ended — LLM decides.",
+    "types": ["array_any", "array_all", "exact", "range_int", "bool"],
+    "sensitive_verticals": ["health_medicine", "adult_products"]
+  },
+
+  "grocery": {
+    "taste":            {"type": "array_any", "vocab": ["spicy","hot","sweet","sour","bitter","savory","tangy","umami","salty","smoky","creamy","fresh","rich","mild"]},
+    "dietary":          {"type": "array_all", "vocab": ["vegan","vegetarian","gluten-free","halal","kosher","organic","dairy-free","sugar-free","low-sodium","nut-free","keto","low-carb"]},
+    "cuisine":          {"type": "array_any", "vocab": ["asian","bengali","indian","thai","chinese","italian","mexican","japanese","mediterranean","american","continental","middle-eastern","fusion"]},
+    "meal":             {"type": "array_any", "vocab": ["breakfast","lunch","dinner","snack","dessert","tea-time","kids","party","ramadan","iftar","quick-meal"]},
+    "spice_level":      {"type": "range_int", "min": 0, "max": 5},
+    "sweetness_level":  {"type": "range_int", "min": 0, "max": 5}
+  },
+
+  "food_beverage": {
+    "taste":         {"type": "array_any", "vocab": ["spicy","hot","sweet","sour","bitter","savory","tangy","umami","salty","smoky","creamy","fresh","rich","mild"]},
+    "dietary":       {"type": "array_all", "vocab": ["vegan","vegetarian","gluten-free","halal","kosher","organic","dairy-free","sugar-free","low-sodium","nut-free"]},
+    "cuisine":       {"type": "array_any", "vocab": ["asian","bengali","indian","thai","chinese","italian","mexican","japanese","mediterranean","american","continental","middle-eastern","fusion","street-food"]},
+    "meal":          {"type": "array_any", "vocab": ["breakfast","lunch","dinner","snack","dessert","tea-time","kids","party","ramadan","iftar"]},
+    "beverage_type": {"type": "array_any", "vocab": ["tea","coffee","juice","soda","water","energy-drink","smoothie","milk-drink","lassi","sherbet"]},
+    "serving_temp":  {"type": "exact",     "vocab": ["hot","cold","room"]},
+    "spice_level":   {"type": "range_int", "min": 0, "max": 5}
+  },
+
+  "electronics": {
+    "device_type":  {"type": "array_any", "vocab": ["laptop","desktop","phone","tablet","smartwatch","monitor","printer","keyboard","mouse","headphone","earbuds","speaker","camera","router","modem","storage","memory-card","hard-drive","ssd","cable","charger","power-bank","accessory","projector","tv","gaming-console"]},
+    "brand":        {"type": "array_any", "vocab": ["apple","samsung","xiaomi","dell","hp","lenovo","asus","acer","sony","lg","huawei","oppo","vivo","realme","microsoft","google","canon","nikon","logitech","jbl","bose","anker","sandisk","seagate","toshiba","msi","razer"]},
+    "use_case":     {"type": "array_any", "vocab": ["gaming","office","student","professional","travel","content-creation","photography","business","home","streaming","programming","design"]},
+    "connectivity": {"type": "array_any", "vocab": ["wireless","bluetooth","wifi","wired","usb-c","hdmi","ethernet","4g","5g","nfc","aux","optical"]},
+    "form_factor":  {"type": "exact",     "vocab": ["portable","desktop","handheld","wearable","mountable"]},
+    "os":           {"type": "exact",     "vocab": ["windows","macos","ios","android","linux","chromeos","no-os"]}
+  },
+
+  "beauty_cosmetics": {
+    "product_type":    {"type": "array_any", "vocab": ["moisturizer","cleanser","serum","sunscreen","toner","face-mask","lipstick","foundation","concealer","eyeshadow","mascara","perfume","shampoo","conditioner","body-lotion","body-wash","hair-oil","hair-color","nail-polish","deodorant","facewash","exfoliator","primer","blush","brow-product"]},
+    "skin_type":       {"type": "array_any", "vocab": ["oily","dry","combination","sensitive","normal","acne-prone","mature"]},
+    "concern":         {"type": "array_any", "vocab": ["acne","aging","pigmentation","hydration","dullness","dark-circles","hair-fall","dandruff","frizz","sun-damage","redness","pores","fine-lines","stretch-marks"]},
+    "ingredient_free": {"type": "array_all", "vocab": ["paraben-free","sulfate-free","fragrance-free","alcohol-free","cruelty-free","vegan","silicone-free","gluten-free","mineral-oil-free"]},
+    "gender_target":   {"type": "exact",     "vocab": ["women","men","unisex"]},
+    "spf":             {"type": "range_int", "min": 0, "max": 100}
+  },
+
+  "home_living": {
+    "room":      {"type": "array_any", "vocab": ["kitchen","bedroom","living-room","bathroom","dining","office","outdoor","garden","kids-room","balcony","laundry"]},
+    "item_type": {"type": "array_any", "vocab": ["furniture","bedding","curtain","cookware","cutlery","appliance","storage","decor","lighting","cleaning","tools","carpet","rug","towel","mattress","pillow","mirror","clock"]},
+    "material":  {"type": "array_any", "vocab": ["wood","metal","plastic","glass","fabric","ceramic","stainless-steel","aluminum","bamboo","marble","leather","rattan"]},
+    "style":     {"type": "array_any", "vocab": ["modern","traditional","minimalist","industrial","rustic","contemporary","vintage","bohemian","scandinavian"]},
+    "color":     {"type": "array_any", "vocab": ["black","white","brown","grey","beige","blue","green","red","yellow","pink","multicolor"]}
+  },
+
+  "health_medicine": {
+    "symptom_category": {"type": "array_any", "vocab": ["fever","headache","cold","cough","flu","stomach","allergy","skin","pain","diabetes","hypertension","asthma","eye","dental","sleep","anxiety","vitamin-supplement","first-aid","women-health","men-health","child-health","weight-management","digestion","joint-pain"]},
+    "form":             {"type": "exact",     "vocab": ["tablet","capsule","syrup","liquid","cream","ointment","drops","injection","inhaler","patch","powder","spray","gel"]},
+    "prescription":     {"type": "bool"},
+    "age_group":        {"type": "array_any", "vocab": ["adult","child","infant","elderly","pregnant"]},
+    "storage":          {"type": "exact",     "vocab": ["room","refrigerated"]}
+  },
+
+  "jewelry_accessories": {
+    "item_type": {"type": "array_any", "vocab": ["ring","necklace","earring","bracelet","bangle","anklet","chain","pendant","watch","cufflink","tie-clip","brooch","hair-accessory","wallet","belt","bag","sunglasses","hat","scarf"]},
+    "material":  {"type": "array_any", "vocab": ["gold","silver","platinum","diamond","stone","pearl","copper","brass","stainless-steel","leather","fabric","wood","resin"]},
+    "occasion":  {"type": "array_any", "vocab": ["daily","wedding","party","festive","office","gift","engagement","religious","casual"]},
+    "gender":    {"type": "exact",     "vocab": ["women","men","unisex","kids"]},
+    "gemstone":  {"type": "array_any", "vocab": ["diamond","ruby","sapphire","emerald","topaz","pearl","opal","zircon","cubic-zirconia","amethyst","none"]}
+  },
+
+  "sports_fitness": {
+    "activity":  {"type": "array_any", "vocab": ["running","gym","yoga","cricket","football","cycling","swimming","hiking","boxing","martial-arts","tennis","badminton","basketball","weightlifting","pilates","hiit"]},
+    "item_type": {"type": "array_any", "vocab": ["equipment","apparel","footwear","accessory","supplement","protein","water-bottle","gym-bag","fitness-tracker","mat","weight","band","ball"]},
+    "gender":    {"type": "exact",     "vocab": ["men","women","unisex","kids"]},
+    "level":     {"type": "exact",     "vocab": ["beginner","intermediate","professional"]},
+    "size":      {"type": "array_any", "vocab": ["xs","s","m","l","xl","xxl","free-size"]}
+  },
+
+  "books_stationery": {
+    "item_type":      {"type": "array_any", "vocab": ["novel","textbook","non-fiction","poetry","biography","comic","children-book","reference","religious","notebook","diary","pen","pencil","marker","highlighter","stapler","folder","calculator","school-supply","office-supply","art-supply","planner"]},
+    "language":       {"type": "array_any", "vocab": ["bangla","english","arabic","hindi","urdu"]},
+    "age_group":      {"type": "array_any", "vocab": ["kids","teen","adult","toddler","school-student","college","professional"]},
+    "genre":          {"type": "array_any", "vocab": ["fiction","non-fiction","romance","mystery","thriller","fantasy","sci-fi","biography","history","religious","self-help","business","education","poetry","academic"]},
+    "board_or_class": {"type": "array_any", "vocab": ["class-1","class-2","class-3","class-4","class-5","class-6","class-7","class-8","class-9","class-10","hsc","ssc","university","competitive-exam","general"]}
+  },
+
+  "toys_baby": {
+    "age_range": {"type": "array_any", "vocab": ["0-6-months","6-12-months","1-3-years","3-5-years","5-8-years","8-12-years","teen"]},
+    "item_type": {"type": "array_any", "vocab": ["toy","clothing","feeding","diaper","bath","health","furniture","stroller","car-seat","educational-toy","doll","car-toy","puzzle","board-game","stuffed-animal","action-figure","building-block","musical-toy"]},
+    "gender":    {"type": "exact",     "vocab": ["boys","girls","unisex"]},
+    "safety":    {"type": "array_all", "vocab": ["bpa-free","non-toxic","food-grade","hypoallergenic","phthalate-free"]},
+    "purpose":   {"type": "array_any", "vocab": ["educational","entertainment","physical-activity","creative","comfort","safety","health","developmental"]}
+  },
+
+  "clothing_fashion": {
+    "garment_type": {"type": "array_any", "vocab": ["shirt","t-shirt","polo","pants","jeans","dress","gown","saree","salwar-kameez","kurta","punjabi","hijab","abaya","burqa","jacket","blazer","sweater","hoodie","shorts","skirt","undergarment","socks","tie","shawl","lehenga","co-ord-set"]},
+    "size":         {"type": "array_any", "vocab": ["xs","s","m","l","xl","xxl","xxxl","free-size","28","30","32","34","36","38","40","42"]},
+    "color":        {"type": "array_any", "vocab": ["red","blue","black","white","green","yellow","pink","purple","orange","brown","grey","beige","navy","maroon","gold","silver","multicolor"]},
+    "occasion":     {"type": "array_any", "vocab": ["casual","formal","party","office","festive","wedding","sport","religious","travel","home","daily"]},
+    "material":     {"type": "array_any", "vocab": ["cotton","silk","denim","linen","polyester","wool","chiffon","georgette","leather","synthetic","viscose","satin","velvet","khadi","jamdani"]},
+    "gender":       {"type": "exact",     "vocab": ["men","women","unisex","kids","boys","girls"]},
+    "season":       {"type": "array_any", "vocab": ["summer","winter","monsoon","all-season"]}
+  },
+
+  "automotive": {
+    "vehicle_type": {"type": "array_any", "vocab": ["car","motorbike","truck","bus","cng","rickshaw","bicycle","scooter","van","universal"]},
+    "part_type":    {"type": "array_any", "vocab": ["engine","tire","battery","oil","filter","light","body","interior","exterior","electronic","tool","accessory","brake","suspension"]},
+    "brand":        {"type": "array_any", "vocab": ["toyota","honda","suzuki","yamaha","hero","bajaj","tvs","hyundai","kia","nissan","mitsubishi","mahindra","universal"]},
+    "condition":    {"type": "exact",     "vocab": ["new","used","refurbished"]}
+  },
+
+  "services": {
+    "service_type":  {"type": "array_any", "vocab": ["repair","maintenance","installation","cleaning","consultation","delivery","tutoring","photography","event","catering","design","legal","medical","beauty-service","fitness-coaching","home-service","tech-support"]},
+    "duration":      {"type": "exact",     "vocab": ["one-time","subscription","hourly","daily","weekly","monthly"]},
+    "coverage":      {"type": "exact",     "vocab": ["at-home","at-shop","online","field-visit"]}
+  },
+
+  "adult_products": {
+    "product_type":  {"type": "array_any", "vocab": ["wellness","personal-care","protection","intimacy-aid","supplement","lubricant","apparel"]},
+    "material":      {"type": "array_any", "vocab": ["silicone","latex","tpe","glass","metal","natural","fabric"]},
+    "size":          {"type": "exact",     "vocab": ["small","medium","large","xl","one-size"]},
+    "features":      {"type": "array_any", "vocab": ["waterproof","rechargeable","quiet","travel-size","body-safe","non-latex","organic","fragrance-free"]},
+    "gender_target": {"type": "exact",     "vocab": ["women","men","couples","unisex"]},
+    "discretion":    {"type": "bool"}
+  },
+
+  "general_mixed": {
+    "category_hint": {"type": "array_any", "vocab": []},
+    "brand":         {"type": "array_any", "vocab": []},
+    "color":         {"type": "array_any", "vocab": []},
+    "size":          {"type": "array_any", "vocab": []},
+    "material":      {"type": "array_any", "vocab": []},
+    "gender":        {"type": "exact",     "vocab": ["men","women","unisex","kids"]}
+  }
+}

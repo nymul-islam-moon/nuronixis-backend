@@ -1,0 +1,198 @@
+"""Admin product review workflow.
+
+Products arrive in review_status='submitted'. Admin approves → enrichment runs → live.
+Admin rejects → page owner sees rejection_reason and can fix+resubmit.
+"""
+import uuid
+import logging
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.orm import Session
+from app.core.database import get_db
+from app.core.auth import get_current_admin
+from app import models
+from app.core.api_response import ok
+from app.modules.catalog.services import job_tracker_service
+from app.modules.catalog.services.search import search_cache
+from app.integrations.arq_queue import get_arq_pool
+from app.constants import ReviewStatus
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/api/admin/product-uploads", tags=["admin-uploads"])
+
+
+def _serialize(product: models.Product) -> dict:
+    return {
+        "id": str(product.id),
+        "page_id": str(product.page_id),
+        "product_name": product.product_name,
+        "category": product.category,
+        "description": product.description,
+        "price": float(product.price) if product.price is not None else None,
+        "discount_price": float(product.discount_price) if product.discount_price is not None else None,
+        "stock": product.stock,
+        "post_link": product.post_link,
+        "review_status": product.review_status,
+        "rejection_reason": product.rejection_reason,
+        "normalization_status": product.normalization_status,
+        "created_at": str(product.created_at),
+        "updated_at": str(product.updated_at),
+    }
+
+
+@router.get("/pending")
+def list_pending_submissions(offset: int = 0, limit: int = 20,
+                             admin: models.Admin = Depends(get_current_admin),
+                             db: Session = Depends(get_db)):
+    """List products awaiting admin review (review_status='requested')."""
+    products = (
+        db.query(models.Product)
+        .filter(models.Product.review_status == ReviewStatus.SUBMITTED)
+        .order_by(models.Product.updated_at.desc())
+        .offset(offset)
+        .limit(limit)
+        .all()
+    )
+    return ok(
+        [_serialize(p) for p in products],
+        f"Found {len(products)} submissions pending review.",
+    )
+
+
+@router.get("/{upload_id}")
+def get_upload_details(upload_id: uuid.UUID,
+                       admin: models.Admin = Depends(get_current_admin),
+                       db: Session = Depends(get_db)):
+    """View full details of a product pending review."""
+    product = db.query(models.Product).filter(models.Product.id == upload_id).first()
+    if not product:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
+    return ok(_serialize(product), "Product details.")
+
+
+@router.post("/{upload_id}/approve")
+async def approve_upload(upload_id: uuid.UUID,
+                         admin: models.Admin = Depends(get_current_admin),
+                         db: Session = Depends(get_db)):
+    """Approve a product: enqueue enrichment → review_status goes live on completion."""
+    logger.info(f"[APPROVE] product={upload_id} admin={admin.email}")
+
+    product = db.query(models.Product).filter(models.Product.id == upload_id).first()
+    if not product:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
+
+    if product.review_status != ReviewStatus.SUBMITTED:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Cannot approve product in '{product.review_status}' status. Must be 'submitted'.",
+        )
+
+    # Mark as processing so a page reload won't surface it in the pending list.
+    product.review_status = ReviewStatus.PROCESSING
+    job = job_tracker_service.create_job(db, "admin_approve", product.page_id, [upload_id], admin.id)
+    db.commit()
+    logger.info(f"[APPROVE] job={job.id} created for product {upload_id}")
+
+    pool = await get_arq_pool()
+    await pool.enqueue_job("enrich_upload_task", str(job.id), str(upload_id), str(admin.id))
+    logger.info(f"[APPROVE] enqueued enrich_upload_task job={job.id}")
+
+    # C1 — approval will publish new/updated searchable content shortly; drop
+    # any cached results for this page so customers see the new catalog on
+    # their next query.
+    search_cache.invalidate_page(str(product.page_id))
+
+    return ok(
+        {"job_id": str(job.id)},
+        f"✅ Approval queued. Track progress at /api/admin/jobs/{job.id}/stream",
+    )
+
+
+@router.post("/{upload_id}/reject")
+def reject_upload(upload_id: uuid.UUID, req: dict,
+                  admin: models.Admin = Depends(get_current_admin),
+                  db: Session = Depends(get_db)):
+    """Reject a product with a reason. Page owner can fix and re-request review."""
+    rejection_reason = (req.get("rejection_reason") or "").strip()
+    if not rejection_reason:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="rejection_reason is required")
+
+    product = db.query(models.Product).filter(models.Product.id == upload_id).first()
+    if not product:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
+
+    if product.review_status != ReviewStatus.SUBMITTED:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Cannot reject product in '{product.review_status}' status. Must be 'submitted'.",
+        )
+
+    product.review_status = ReviewStatus.REJECTED
+    product.rejection_reason = rejection_reason
+    db.commit()
+    db.refresh(product)
+
+    # C1 — a rejected product could previously have appeared in search
+    # results if it was ever `live`. Drop the page cache so it disappears.
+    search_cache.invalidate_page(str(product.page_id))
+
+    return ok(_serialize(product), "✗ Rejected. Page owner can now edit and resubmit.")
+
+
+@router.post("/bulk-approve")
+async def bulk_approve_uploads(payload: dict,
+                               admin: models.Admin = Depends(get_current_admin),
+                               db: Session = Depends(get_db)):
+    """Bulk approve products in 'requested' status.
+
+    Request body: { "upload_ids": ["id1", "id2"] }
+    """
+    raw_ids = payload.get("upload_ids", [])
+    if not raw_ids:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No product IDs provided")
+
+    try:
+        product_ids = [uuid.UUID(str(i)) for i in raw_ids]
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid product ID format")
+
+    products = [
+        db.query(models.Product).filter(models.Product.id == pid).first()
+        for pid in product_ids
+    ]
+    invalid = [p for p in products if not p or p.review_status != ReviewStatus.SUBMITTED]
+    if invalid:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"{len(invalid)} products not found or not in 'submitted' status",
+        )
+
+    valid_products = [p for p in products if p]
+
+    # Mark all as processing so a page reload won't surface them in the pending list.
+    for p in valid_products:
+        p.review_status = ReviewStatus.PROCESSING
+    job = job_tracker_service.create_job(
+        db, "admin_approve", valid_products[0].page_id, product_ids, admin.id
+    )
+    db.commit()
+
+    pool = await get_arq_pool()
+    await pool.enqueue_job(
+        "enrich_bulk_task",
+        [str(pid) for pid in product_ids],
+        str(job.id),
+        str(admin.id),
+    )
+    logger.info(f"[BULK APPROVE] enqueued enrich_bulk_task job={job.id} count={len(product_ids)}")
+
+    # C1 — bulk approvals will republish this page's catalog; drop cache
+    # for every distinct page in the batch (usually one, but code is safe).
+    for _page_id in {str(p.page_id) for p in valid_products}:
+        search_cache.invalidate_page(_page_id)
+
+    return ok(
+        {"job_id": str(job.id), "approved_count": len(product_ids)},
+        f"✅ Bulk approval queued. Track progress at /api/admin/jobs/{job.id}/stream",
+    )
