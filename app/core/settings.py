@@ -79,6 +79,9 @@ class Settings(BaseSettings):
     # (see app/modules/bot/services/ai). The Bot Tester can try "ai" per request
     # while this stays "classic".
     BOT_ENGINE: str = "classic"
+    # Quiet time (seconds) before the bot answers a batch of rapid free-text
+    # messages together; the AI engine only. 0 turns combining off.
+    BOT_COMBINE_QUIET_SECONDS: float = 3.0
     SEARCH_PRE_EXPAND_ENABLED: bool = False          # B2 — off until we validate expansion terms don't over-fetch
     SEARCH_CACHE_TTL_SECONDS: int = 600              # C1 — 10 minutes
     SEARCH_CACHE_PER_PAGE: int = 500                 # C1 — LRU cap per page
