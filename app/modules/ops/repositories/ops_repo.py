@@ -89,14 +89,12 @@ def list_tokens(db: Session) -> list[models.OpsToken]:
 
 
 def delete_token(db: Session, token: models.OpsToken) -> None:
-    delete_grants_of_token(db, token.id)     # a grant cannot outlive its token (N65)
     db.delete(token)
     db.commit()
 
 
-def add_access_log(db: Session, token_id: uuid.UUID, path: str, ip: str | None,
-                   grant_id: uuid.UUID | None = None) -> None:
-    db.add(models.OpsAccessLog(token_id=token_id, path=path[:300], ip=ip, grant_id=grant_id))
+def add_access_log(db: Session, token_id: uuid.UUID, path: str, ip: str | None) -> None:
+    db.add(models.OpsAccessLog(token_id=token_id, path=path[:300], ip=ip))
     db.commit()
 
 
@@ -110,50 +108,6 @@ def prune_access_logs(db: Session, before: datetime) -> int:
     n = db.query(models.OpsAccessLog).filter(models.OpsAccessLog.created_at < before).delete()
     db.commit()
     return n
-
-
-# ── Conversation grants (N64) ──────────────────────────────────────────────
-
-def add_grant(db: Session, grant: models.OpsConversationGrant) -> models.OpsConversationGrant:
-    db.add(grant)
-    db.commit()
-    db.refresh(grant)
-    return grant
-
-
-def get_grant(db: Session, grant_id: uuid.UUID) -> Optional[models.OpsConversationGrant]:
-    return db.query(models.OpsConversationGrant).filter(models.OpsConversationGrant.id == grant_id).first()
-
-
-def get_grant_by_hash(db: Session, token_hash: str) -> Optional[models.OpsConversationGrant]:
-    return (db.query(models.OpsConversationGrant)
-            .filter(models.OpsConversationGrant.token_hash == token_hash).first())
-
-
-def list_grants(db: Session) -> list[models.OpsConversationGrant]:
-    return db.query(models.OpsConversationGrant).order_by(models.OpsConversationGrant.created_at.desc()).all()
-
-
-def delete_grant(db: Session, grant: models.OpsConversationGrant) -> None:
-    db.delete(grant)
-    db.commit()
-
-
-def prune_grants(db: Session, before: datetime) -> int:
-    """Grants whose token is gone, expired or was revoked before `before` — or that
-    were revoked themselves before then — are of no use any more."""
-    G, T = models.OpsConversationGrant, models.OpsToken
-    dead_tokens = db.query(T.id).filter((T.expires_at < before) | (T.revoked_at < before))
-    n = (db.query(G).filter((G.token_id.is_(None)) | (G.revoked_at < before)
-                            | G.token_id.in_(dead_tokens)
-                            | ~G.token_id.in_(db.query(T.id)))
-         .delete(synchronize_session=False))
-    db.commit()
-    return n
-
-
-def delete_grants_of_token(db: Session, token_id: uuid.UUID) -> None:
-    db.query(models.OpsConversationGrant).filter(models.OpsConversationGrant.token_id == token_id).delete()
 
 
 # ── Settings (GlobalConfig keys) ───────────────────────────────────────────

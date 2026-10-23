@@ -1,11 +1,7 @@
-"""Read-only access tokens for the System Monitor API (N50, reworked in N64).
+"""Access tokens for the Bot Tester API.
 
-An access token carries a **scope** and a **lifetime in hours**:
-  - "system":   the System Monitor API on its own;
-  - "messages": page messages, but only together with a conversation grant
-                (a second token naming the exact conversations; see grant_service);
-  - "tester":   the Bot Tester endpoints only, optionally limited to N calls.
-It is the first of the two tokens: it proves who may call and until when.
+A token has one scope, **tester**, a **lifetime in hours** and an optional
+**call limit**. It can call /api/ops/tester/* and nothing else.
 
 Format: `nxops_<43 url-safe chars>`. Only the SHA-256 is stored, so a
 database leak does not leak usable tokens; the plain token is returned once
@@ -27,7 +23,7 @@ from app.modules.ops.repositories import ops_repo
 
 TOKEN_PREFIX = "nxops_"
 ALLOWED_EXPIRY_HOURS = (1, 3, 6, 12, 24)
-SCOPES = ("system", "messages", "tester")
+SCOPES = ("tester",)
 ACCESS_LOG_RETENTION_DAYS = 30
 
 
@@ -78,7 +74,7 @@ def create(db: Session, name: str, scope: str, expires_in_hours: int,
         token_prefix=raw[:len(TOKEN_PREFIX) + 6],
         scope=scope,
         ttl_hours=expires_in_hours,
-        max_calls=max_calls if scope == "tester" else None,
+        max_calls=max_calls,
         calls_used=0,
         expires_at=datetime.utcnow() + timedelta(hours=expires_in_hours),
     ))
@@ -125,8 +121,7 @@ def list_all(db: Session) -> list[models.OpsToken]:
 
 def authenticate(db: Session, raw: str, ip: str | None) -> models.OpsToken | None:
     """Valid, unexpired, unrevoked token → the row (last use recorded); else None.
-    The audit row is written separately (log_access) once the whole request,
-    including a conversation grant, has been checked."""
+    The audit row is written separately (log_access) once the token is accepted."""
     token = ops_repo.get_token_by_hash(db, _hash(raw))
     if token is None or token_status(token) != "active":
         return None
@@ -149,14 +144,13 @@ def use_call(db: Session, token_id: uuid.UUID) -> bool:
     return True
 
 
-def log_access(db: Session, token_id: uuid.UUID, path: str, ip: str | None, grant_id: uuid.UUID | None = None) -> None:
-    ops_repo.add_access_log(db, token_id, path, ip, grant_id)
+def log_access(db: Session, token_id: uuid.UUID, path: str, ip: str | None) -> None:
+    ops_repo.add_access_log(db, token_id, path, ip)
 
 
 def access_log(db: Session, token_id: uuid.UUID, limit: int = 50) -> list[dict]:
     _get_or_404(db, token_id)
-    return [{"path": r.path, "ip": r.ip, "at": r.created_at.isoformat() + "Z",
-             "grant_id": str(r.grant_id) if r.grant_id else None}
+    return [{"path": r.path, "ip": r.ip, "at": r.created_at.isoformat() + "Z"}
             for r in ops_repo.list_access_logs(db, token_id, limit)]
 
 

@@ -979,7 +979,7 @@ class SystemErrorGroup(Base):
 
 
 class OpsToken(Base):
-    """Read-only access token for the System Monitor API (/api/ops/*).
+    """Access token for the Bot Tester API (/api/ops/tester/*).
     Only the SHA-256 of the token is stored; the token itself is shown once."""
     __tablename__ = "ops_tokens"
 
@@ -987,9 +987,8 @@ class OpsToken(Base):
     name = Column(String(100), nullable=False)
     token_hash = Column(String(64), unique=True, index=True, nullable=False)
     token_prefix = Column(String(16), nullable=False)
-    # N64 — what the token is for: "system" (System Monitor API on its own) or
-    # "messages" (page messages, only together with a conversation grant).
-    scope = Column(String(16), nullable=False, default="system")
+    # What the token is for. Only "tester" (the Bot Tester) exists now.
+    scope = Column(String(16), nullable=False, default="tester")
     ttl_hours = Column(Integer, nullable=False, default=24)     # chosen lifetime, kept on regenerate
     # Bot Tester tokens may carry a call limit (null = only the lifetime applies).
     max_calls = Column(Integer, nullable=True)
@@ -1011,25 +1010,4 @@ class OpsAccessLog(Base):
                       nullable=False, index=True)
     path = Column(String(300), nullable=False)
     ip = Column(String(64), nullable=True)
-    grant_id = Column(UUID(as_uuid=True), nullable=True)   # N64 — the conversation grant used, if any
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
-
-
-class OpsConversationGrant(Base):
-    """N64 — the second token: which conversations a messages token may read.
-    A conversation is one customer message + the bot's reply, identified by
-    Meta's message id. Only the SHA-256 of the token is stored."""
-    __tablename__ = "ops_conversation_grants"
-
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    label = Column(String(100), nullable=True)
-    token_hash = Column(String(64), unique=True, index=True, nullable=False)
-    token_prefix = Column(String(16), nullable=False)
-    conversations = Column(JSONB, nullable=False, default=list)   # [{page_id, psid, mid}]
-    # N65: the grant belongs to ONE messages token and lives exactly as long as it does
-    token_id = Column(UUID(as_uuid=True), index=True, nullable=True)
-    expires_at = Column(DateTime, nullable=True)    # unused since N65 — the token holds the time
-    revoked_at = Column(DateTime, nullable=True)
-    last_used_at = Column(DateTime, nullable=True)
-    last_used_ip = Column(String(64), nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)

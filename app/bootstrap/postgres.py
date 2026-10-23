@@ -45,13 +45,12 @@ def add_missing_columns(engine: Engine) -> None:
         # Bot Tester tokens: optional call limit
         "ALTER TABLE ops_tokens ADD COLUMN IF NOT EXISTS max_calls INTEGER",
         "ALTER TABLE ops_tokens ADD COLUMN IF NOT EXISTS calls_used INTEGER NOT NULL DEFAULT 0",
-        "ALTER TABLE ops_access_logs ADD COLUMN IF NOT EXISTS grant_id UUID",
-        # N65 — a grant follows its messages token (no timer of its own). Grants
-        # made by the previous release have no token and cannot be tied to one.
-        "ALTER TABLE ops_conversation_grants ADD COLUMN IF NOT EXISTS token_id UUID",
-        "CREATE INDEX IF NOT EXISTS ix_ops_conversation_grants_token_id ON ops_conversation_grants (token_id)",
-        "ALTER TABLE ops_conversation_grants ALTER COLUMN expires_at DROP NOT NULL",
-        "DELETE FROM ops_conversation_grants WHERE token_id IS NULL",
+        # Only Bot Tester ("tester") access tokens remain: the system and messages
+        # scopes and the conversation grants are gone.
+        "DELETE FROM ops_access_logs WHERE token_id IN (SELECT id FROM ops_tokens WHERE scope <> 'tester')",
+        "DELETE FROM ops_tokens WHERE scope <> 'tester'",
+        "DROP TABLE IF EXISTS ops_conversation_grants",
+        "ALTER TABLE ops_access_logs DROP COLUMN IF EXISTS grant_id",
         # Security feature removed: drop its tables and settings
         "DROP TABLE IF EXISTS security_blocked_ips",
         "DROP TABLE IF EXISTS security_allowed_ips",

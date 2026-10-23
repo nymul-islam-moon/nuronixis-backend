@@ -209,10 +209,9 @@ def run(db: Session) -> dict:
     _remove_empty_dirs(log_portal.PAGES_DIR)
 
     # retention of the small tables
-    from app.modules.ops.services import error_tracker, grant_service, token_service
+    from app.modules.ops.services import error_tracker, token_service
     errors_pruned = error_tracker.prune(db)
     access_pruned = token_service.prune_access_logs(db)
-    grants_pruned = grant_service.prune(db)
 
     summary = {
         "ran_at": now.isoformat(),
@@ -221,7 +220,6 @@ def run(db: Session) -> dict:
         "freed_pages_bytes": freed["pages"],
         "errors_pruned": errors_pruned,
         "access_logs_pruned": access_pruned,
-        "grants_pruned": grants_pruned,
         "warnings": warnings,
     }
     _write_status(summary)
