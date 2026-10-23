@@ -202,3 +202,14 @@ def delete_all_logs(page_username: str) -> int:
             shutil.rmtree(psid_dir)
             count += 1
     return count
+
+
+def remove_page_log_dir(page_username: str) -> int:
+    """Delete a page's whole log folder, the folder itself included (the page is
+    gone). Returns how many customer folders it held."""
+    page_dir = _page_log_dir(page_username)
+    if not page_dir.exists():
+        return 0
+    count = sum(1 for d in page_dir.iterdir() if d.is_dir())
+    shutil.rmtree(page_dir, ignore_errors=True)
+    return count

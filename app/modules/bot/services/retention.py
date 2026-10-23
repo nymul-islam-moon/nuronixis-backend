@@ -30,3 +30,11 @@ def sweep_message_retention(db: Session, now: datetime | None = None) -> dict:
     db.commit()
     return {"webhook_events_deleted": events, "sessions_cleared": sessions,
             "cutoff": cutoff.isoformat()}
+
+
+def purge_page_events(db: Session, meta_page_id: str | None) -> int:
+    """Delete one page's webhook audit rows now (page delete / hard wipe).
+    Caller commits."""
+    if not meta_page_id:
+        return 0
+    return webhook_event_repo.delete_for_page(db, meta_page_id)
