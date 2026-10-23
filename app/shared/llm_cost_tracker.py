@@ -77,6 +77,8 @@ def set_path(path: str) -> None:
     state = _ctx.get()
     if state is not None:
         state["response_path"] = path
+    from app.modules.bot.services import tester_context
+    tester_context.trace("path", path=path)
 
 
 def get_llm_summary() -> dict:

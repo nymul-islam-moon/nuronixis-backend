@@ -20,7 +20,7 @@ from app.modules.pages.services import page_service
 from app.modules.catalog.services import product_service
 from app.modules.catalog.repositories import product_repo
 from app.modules.catalog.services.price_extractor import extract_price_constraints
-from app.modules.bot.services import conversation_logger
+from app.modules.bot.services import conversation_logger, tester_context
 from app.constants import OrderStatus
 from app.modules.customers.repositories import orders_repo
 from app.modules.pages.repositories import business_profile_repo
@@ -133,7 +133,11 @@ async def process_messaging_event(event: dict, page_id: str):
 
         # LLM pre-flight gate: check if LLM is enabled + subscription active.
         # If not, send a single canned Bangla reply and stop.
-        gate_ok, gate_reason = _llm_gate_check(db, page)
+        if tester_context.active():
+            gate_ok, gate_reason = True, "tester_dry_run"
+            tester_context.trace("gates", skipped=True, note="Meta, LLM and subscription gates are not applied in a dry run")
+        else:
+            gate_ok, gate_reason = _llm_gate_check(db, page)
         if not gate_ok:
             print(f"[GATE BLOCKED] page={page_id} psid={mask_psid(sender_psid)} reason={gate_reason}", flush=True)
             llm_cost_tracker.set_path(f"gated:{gate_reason}")
@@ -209,7 +213,8 @@ async def process_messaging_event(event: dict, page_id: str):
         # CASE B — text (product search, follow-ups, business info)
         if message.get("text"):
             text = message["text"]
-            conversation_logger.log_inbound(page, sender_psid, text)
+            if not tester_context.active():
+                conversation_logger.log_inbound(page, sender_psid, text)
             session_row = conversation_session_repo.get_for_psid(db, sender_psid, page.id)
 
             # Recognize a filled-in checkout form BEFORE the chat-length gate.
@@ -233,6 +238,16 @@ async def process_messaging_event(event: dict, page_id: str):
                 print(f"[GATE BLOCKED] page={page_id} psid={mask_psid(sender_psid)} reason=message_too_long len={len(text)}", flush=True)
                 llm_cost_tracker.set_path("gated:message_too_long")
                 await send_text_message(sender_psid, msg.get("input.message_too_long"), page_id, access_token)
+                return
+
+            if _has_form_signal and tester_context.active():
+                # A dry run never creates an order (it would reserve real stock).
+                tester_context.trace("order_form", blocked=True)
+                await send_text_message(
+                    sender_psid,
+                    "[Bot Tester] This looks like a filled-in order form. Orders are not created in a dry run.",
+                    page_id, access_token,
+                )
                 return
 
             if _has_form_signal:
@@ -638,6 +653,12 @@ async def process_messaging_event(event: dict, page_id: str):
                 await send_text_message(sender_psid, reply, page_id, access_token)
                 return
             text_for_search = _routing["query"]
+            tester_context.trace(
+                "analyzer", raw=text, action=_routing.get("action"), query=text_for_search,
+                attributes=_routing.get("attributes") or {}, vertical_hint=_routing.get("vertical_hint"),
+                min_price=_routing.get("min_price"), max_price=_routing.get("max_price"),
+                confidence=_routing.get("confidence"),
+            )
             # Analyzer-extracted structured filters. Forwarded to the cascade
             # calls below; when analyzer didn't run (skip conditions),
             # extract_price_constraints in the main product_search branch still
@@ -935,7 +956,8 @@ async def process_messaging_event(event: dict, page_id: str):
                     from app.modules.catalog.services import stock_service as _stock  # noqa: PLC0415
                     _wq_state = _stock.classify_availability(_wq_found, _wq_backorder_on(db, page.id))
                     if _wq_state == "out_of_stock":
-                        _stock.record_ask(db, page.id, _wq_found.id, sender_psid)
+                        if not tester_context.active():
+                            _stock.record_ask(db, page.id, _wq_found.id, sender_psid)
                         reply = _stock.out_of_stock_reply()
                         llm_cost_tracker.set_path(f"intent:wishlist_update:{_wq_state}")
                         print(f"[REPLY] to={sender_psid} query={text!r} intent=wishlist_update:{_wq_state} reply={reply!r}", flush=True)
@@ -1068,6 +1090,10 @@ async def process_messaging_event(event: dict, page_id: str):
                 intent_result = {"intent": "product_search", "normalized_query": _raw_query}
 
             llm_cost_tracker.set_path(f"intent:{intent_result['intent']}")
+            tester_context.trace(
+                "intent", intent=intent_result.get("intent"), normalized_query=intent_result.get("normalized_query"),
+                source=intent_result.get("source"),
+            )
 
             # S9.M3 — OpenAI circuit breaker fired. Serve the deterministic
             # Bangla "we're catching up" reply and short-circuit before any
@@ -1284,6 +1310,15 @@ async def process_messaging_event(event: dict, page_id: str):
                         vertical_hint=_analyzer_vertical,
                     )
 
+                tester_context.trace(
+                    "search", query=search_query, tier=result.get("tier"), layer=result.get("match_layer"),
+                    category=target_category, min_price=min_price, max_price=max_price, attributes=_search_attrs,
+                    results=[
+                        {"name": r.get("product_name"), "score": r.get("relevance_score"), "price": r.get("price"),
+                         "discount_price": r.get("discount_price")}
+                        for r in (result.get("results") or [])[:10]
+                    ],
+                )
                 llm_cost_tracker.set_path(
                     f"intent:product_search:tier={result['tier']}"
                     + (f":cat={target_category}" if target_category else "")
@@ -1318,6 +1353,10 @@ async def process_messaging_event(event: dict, page_id: str):
                         search_query, text,
                         lambda ws: {w for n in product_service.product_names_containing_any(db, page.id, ws)
                                     for w in query_match.tokens(n)},
+                    )
+                    tester_context.trace(
+                        "choose_header", asked_terms=_asked, shown=[p["product_name"] for p in _display],
+                        covered=query_match.list_covers(_asked, [p["product_name"] for p in _display]) if _asked else None,
                     )
                     if _asked and not query_match.list_covers(_asked, [p["product_name"] for p in _display]):
                         _header = msg.get(

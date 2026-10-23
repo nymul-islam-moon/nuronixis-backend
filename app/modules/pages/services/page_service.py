@@ -37,7 +37,14 @@ def get_page_by_username(db: Session, page_username: str) -> Optional[models.Pag
 
 
 def get_page_by_meta_id(db: Session, meta_page_id: str) -> Optional[models.Page]:
-    """Bot webhook uses this to resolve incoming events to a page."""
+    """Bot webhook uses this to resolve incoming events to a page.
+
+    During a Bot Tester dry run the page may have no Meta id at all; the runner
+    passes "tester:<page uuid>" and it resolves here, for that run only."""
+    from app.modules.bot.services import tester_context  # noqa: PLC0415
+    run = tester_context.current()
+    if run is not None and meta_page_id == tester_context.page_key(run.page_id):
+        return page_repo.get_by_id(db, run.page_id)
     return page_repo.get_by_meta_page_id(db, meta_page_id)
 
 
