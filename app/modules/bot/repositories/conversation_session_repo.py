@@ -33,6 +33,22 @@ def delete_for_psid(db: Session, psid: str, page_id) -> int:
     )
 
 
+MAX_TURNS = 6
+_USER_TURN_CHARS = 400
+_BOT_TURN_CHARS = 200
+
+
+def append_turns(db: Session, session_row: models.ConversationSession, turns: list[tuple[str, str]]) -> None:
+    """Add (role, text) turns — role is "user" or "bot" — keeping the last
+    MAX_TURNS of both sides. Same 7-day retention as the rest of recent_turns."""
+    kept = list(session_row.recent_turns or [])
+    for role, text in turns:
+        limit = _USER_TURN_CHARS if role == "user" else _BOT_TURN_CHARS
+        kept.append({"role": role, "text": (text or "")[:limit]})
+    session_row.recent_turns = kept[-MAX_TURNS:]
+    db.commit()
+
+
 def clear_context(db: Session, session_row: models.ConversationSession) -> None:
     """Forget the products shown and the recent messages, so the next message
     is not read as a follow-up to them (used once an order is placed)."""
