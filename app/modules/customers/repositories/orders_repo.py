@@ -160,6 +160,17 @@ def get_section_by_status_for_group(
     )
 
 
+def list_groups_by_psid_like(db: Session, psid_like: str, created_before=None,
+                             exact: bool = False) -> list[models.OrderGroup]:
+    """Order groups of customers whose psid matches `psid_like` (the Bot Tester's `test-%`),
+    or equals it when `exact`."""
+    col = models.OrderGroup.psid
+    q = db.query(models.OrderGroup).filter(col == psid_like if exact else col.like(psid_like))
+    if created_before is not None:
+        q = q.filter(models.OrderGroup.created_at < created_before)
+    return q.all()
+
+
 def list_expired_groups(db: Session, limit: int = 500) -> list[models.OrderGroup]:
     """OrderGroups whose 24h cleanup_at has passed, oldest first."""
     from sqlalchemy import func

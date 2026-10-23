@@ -33,14 +33,13 @@ _RESERVING_STATUSES = (
 )
 
 
-def sweep_cleanup_orders(db: Session) -> dict:
-    """Delete every OrderGroup whose cleanup_at has passed, releasing any
-    stock it still reserves. One transaction per group so a bad row can't
-    block the rest. Commits before returning."""
+def _delete_groups(db: Session, groups) -> dict:
+    """Delete order groups one transaction each, releasing the stock their
+    unapproved sections still reserve. A bad row cannot block the rest."""
     deleted = 0
     released_units = 0
     failed = 0
-    for group in orders_repo.list_expired_groups(db):
+    for group in groups:
         page_id, psid = group.page_id, group.psid
         try:
             group_units = 0
@@ -65,3 +64,16 @@ def sweep_cleanup_orders(db: Session) -> dict:
         except Exception:  # noqa: BLE001 — cache is best-effort
             pass
     return {"deleted": deleted, "released_units": released_units, "failed": failed}
+
+
+def sweep_cleanup_orders(db: Session) -> dict:
+    """Delete every OrderGroup whose cleanup_at has passed, releasing any
+    stock it still reserves. One transaction per group so a bad row can't
+    block the rest. Commits before returning."""
+    return _delete_groups(db, orders_repo.list_expired_groups(db))
+
+
+def delete_test_orders(db: Session, psid_like: str, created_before=None, exact: bool = False) -> dict:
+    """Remove the Bot Tester's orders (psid `test-%`), giving back the stock they
+    reserved. `created_before=None` removes all of them (Delete all test data)."""
+    return _delete_groups(db, orders_repo.list_groups_by_psid_like(db, psid_like, created_before, exact))
