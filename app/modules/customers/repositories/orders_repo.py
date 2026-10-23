@@ -1,0 +1,175 @@
+"""Repository layer for OrderGroups and their Order sections. Customer-side
+lookups all resolve to a group (by code, phone, txn, or recency); the
+page-owner side reaches through Order → OrderGroup as needed."""
+from __future__ import annotations
+
+import uuid
+from typing import Iterable, Optional
+from sqlalchemy import func
+from sqlalchemy.orm import Session
+
+from app import models
+
+
+def similarity_score(db: Session, product_name: str, normalized: str) -> Optional[float]:
+    return db.query(func.similarity(product_name, normalized)).scalar()
+
+
+def get_order_by_id(db: Session, order_id: uuid.UUID) -> Optional[models.Order]:
+    return db.query(models.Order).filter(models.Order.id == order_id).first()
+
+
+def list_order_ids_for_psid(db: Session, page_id: uuid.UUID, psid: str) -> list[uuid.UUID]:
+    """Every order section belonging to the customer's order groups."""
+    rows = (
+        db.query(models.Order.id)
+        .join(models.OrderGroup, models.Order.group_id == models.OrderGroup.id)
+        .filter(models.OrderGroup.page_id == page_id, models.OrderGroup.psid == psid)
+        .all()
+    )
+    return [r[0] for r in rows]
+
+
+def delete_empty_groups_for_psid(db: Session, page_id: uuid.UUID, psid: str) -> int:
+    """Remove order groups for the customer that have no sections left."""
+    groups = (
+        db.query(models.OrderGroup)
+        .filter(models.OrderGroup.page_id == page_id, models.OrderGroup.psid == psid)
+        .all()
+    )
+    removed = 0
+    for g in groups:
+        if not g.sections:
+            db.delete(g)
+            removed += 1
+    return removed
+
+
+def find_group_by_code_for_psid(
+    db: Session, page_id: uuid.UUID, psid: str, code: str,
+) -> Optional[models.OrderGroup]:
+    """Resolve an 11-digit Luhn code to its OrderGroup, scoped to
+    (page, psid) so a caller guessing someone else's code gets None."""
+    needle = (code or "").strip()
+    if not needle:
+        return None
+    return (
+        db.query(models.OrderGroup)
+        .filter(
+            models.OrderGroup.page_id == page_id,
+            models.OrderGroup.psid == psid,
+            models.OrderGroup.order_code == needle,
+        )
+        .first()
+    )
+
+
+def find_group_by_code_or_phone(
+    db: Session, page_id: uuid.UUID, psid: str, token: str,
+) -> Optional[models.OrderGroup]:
+    """Match `token` against order_code / customer_phone / payment_phone
+    on the group. Most recent match wins."""
+    needle = (token or "").strip()
+    if not needle:
+        return None
+    return (
+        db.query(models.OrderGroup)
+        .filter(
+            models.OrderGroup.page_id == page_id,
+            models.OrderGroup.psid == psid,
+            (models.OrderGroup.order_code == needle)
+            | (models.OrderGroup.customer_phone == needle)
+            | (models.OrderGroup.payment_phone == needle),
+        )
+        .order_by(models.OrderGroup.created_at.desc())
+        .first()
+    )
+
+
+def find_recent_group_by_psid(
+    db: Session, page_id: uuid.UUID, psid: str,
+) -> Optional[models.OrderGroup]:
+    """Most recent OrderGroup for this customer on this page."""
+    return (
+        db.query(models.OrderGroup)
+        .filter(
+            models.OrderGroup.page_id == page_id,
+            models.OrderGroup.psid == psid,
+        )
+        .order_by(models.OrderGroup.created_at.desc())
+        .first()
+    )
+
+
+def find_group_by_txn(
+    db: Session, page_id: uuid.UUID, psid: str, transaction_id: str,
+) -> Optional[models.OrderGroup]:
+    """Existing OrderGroup for the (page, customer, txn) triple. Duplicate
+    form replies resolve to the same group instead of racing the unique
+    constraint."""
+    return (
+        db.query(models.OrderGroup)
+        .filter(
+            models.OrderGroup.page_id == page_id,
+            models.OrderGroup.psid == psid,
+            models.OrderGroup.transaction_id == transaction_id,
+        )
+        .first()
+    )
+
+
+def _primary_section(group: Optional[models.OrderGroup]) -> Optional[models.Order]:
+    """Pick the section a customer's status-lookup should surface: the
+    `normal` section if present, otherwise the `preorder` section."""
+    if group is None or not group.sections:
+        return None
+    for sec in group.sections:
+        if sec.section == "normal":
+            return sec
+    return group.sections[0]
+
+
+def find_section_by_code_or_phone(
+    db: Session, page_id: uuid.UUID, psid: str, token: str,
+) -> Optional[models.Order]:
+    """Same lookup as find_group_by_code_or_phone but returns the primary
+    section directly — used by the customer-side status-lookup reply
+    which quotes items and total from one section."""
+    return _primary_section(find_group_by_code_or_phone(db, page_id, psid, token))
+
+
+def find_recent_section_by_psid(
+    db: Session, page_id: uuid.UUID, psid: str,
+) -> Optional[models.Order]:
+    """Primary section of the customer's most recent OrderGroup on this
+    page, or None if they've never checked out."""
+    return _primary_section(find_recent_group_by_psid(db, page_id, psid))
+
+
+def get_section_by_status_for_group(
+    db: Session, group_id: uuid.UUID, statuses: Iterable[str],
+) -> Optional[models.Order]:
+    """First section under the given group matching any of `statuses`."""
+    return (
+        db.query(models.Order)
+        .filter(
+            models.Order.group_id == group_id,
+            models.Order.status.in_(list(statuses)),
+        )
+        .first()
+    )
+
+
+def list_expired_groups(db: Session, limit: int = 500) -> list[models.OrderGroup]:
+    """OrderGroups whose 24h cleanup_at has passed, oldest first."""
+    from sqlalchemy import func
+    return (
+        db.query(models.OrderGroup)
+        .filter(
+            models.OrderGroup.cleanup_at.isnot(None),
+            models.OrderGroup.cleanup_at <= func.now(),
+        )
+        .order_by(models.OrderGroup.cleanup_at.asc())
+        .limit(limit)
+        .all()
+    )
