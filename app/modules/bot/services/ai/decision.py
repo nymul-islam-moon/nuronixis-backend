@@ -49,9 +49,12 @@ class Decision:
     label: str = "browsing"
     language: str = "bn"
     sort: str | None = None                                 # "price_asc" | "price_desc": cheapest / dearest first
+    kind: str | None = None                                 # small_talk only: one of SMALL_TALK_KINDS
 
 
 SORTS = frozenset({"price_asc", "price_desc"})
+# What a small_talk message is: the reply is a fixed text per kind, never words written by the AI.
+SMALL_TALK_KINDS = frozenset({"thanks", "ack", "leave_me", "refuse", "chitchat"})
 
 
 def clean_say(text, protect: list[str] | None = None) -> str:
@@ -115,6 +118,7 @@ JSON shape:
   "hint":     [{{"product": "<product id>", "qty": 2}}],
   "search":   {{"query": "<English search text>", "attributes": {{}}, "vertical_hint": null, "min_price": null, "max_price": null}},
   "sort":     "price_asc" | "price_desc" | null,
+  "kind":     "thanks" | "ack" | "leave_me" | "refuse" | "chitchat" | null,
   "say":      "<ONE short friendly sentence in Bangla>",
   "label":    "shopping" | "browsing" | "off_topic" | "teasing",
   "language": "bn" | "banglish" | "en"
@@ -158,14 +162,14 @@ Actions:
 - To show earlier products again ("show again", "ager gulo"), use show_products with ids from `shown`.
 - `shown` lists products most recently talked about FIRST. "eta / ota / oita / 2ta dao / ar ekta" means shown[0] unless the
   customer names another product; if two different products are equally possible, use ask_clarify and ask which one.
-- greeting: a pure greeting. small_talk: thanks, ok, bye, a person's name, anything with no shopping content.
-  complaint: the customer is upset or complains (the system shows the page's contact number). For these do NOT
+- greeting: any greeting, with or without "how are you" ("hi", "hello", "assalamu alaikum", "hi how are you"). Leave `say` empty.
+- small_talk: a message with no shopping content. Leave `say` empty and set `kind`; the system sends a FIXED text:
+    thanks (thank you), ack (ok / hmm / bye / a person's name), leave_me ("dont disturb me", "leave me"),
+    refuse (asks for something free, a discount the shop never offered, a product the shop does not sell, abuse),
+    chitchat (how are you, what are you doing, jokes, personal talk, "are you a robot", anything else with no shopping).
+  You never write a conversational reply: no jokes, no flirting, no compliments, no answers about yourself.
+- complaint: the customer is upset or complains (the system shows the page's contact number). For these do NOT
   mention any product.
-  small_talk `say` is ONE short polite sentence that steers back to shopping. No jokes, flirting, personal talk or
-  compliments. "dont disturb me / leave me" -> "ঠিক আছে, দরকার হলে লিখবেন।" and nothing else.
-  A request for something free, a discount the shop never offered, or a product the shop does not sell is NOT
-  "ঠিক আছে": answer small_talk with a firm no ("দুঃখিত, এটি দেওয়া সম্ভব নয়। আমাদের পণ্য দেখতে পণ্যের নাম লিখুন।"),
-  label teasing. Random letters or punctuation: ask_clarify with "বুঝতে পারিনি, কোন পণ্য খুঁজছেন?".
 - ask_clarify: you cannot tell what is meant. Ask one short question in `say`.
 - search_again: none of the candidates fit but you can tell what is wanted. Fill `search` (query = clean English
   product text; add attributes / prices / vertical_hint only when the customer said them). `say` stays empty: never
@@ -300,7 +304,10 @@ def parse(raw_json: str | None, allowed_ids: set[str], verticals: list[str],
 
     label = data.get("label") if data.get("label") in LABELS else "browsing"
     language = data.get("language") if data.get("language") in ("bn", "banglish", "en") else "bn"
-    return Decision(action=action, products=products, hint=hint, search=search, sort=sort,
+    kind = None
+    if action == "small_talk":
+        kind = data.get("kind") if data.get("kind") in SMALL_TALK_KINDS else "chitchat"
+    return Decision(action=action, products=products, hint=hint, search=search, sort=sort, kind=kind,
                     say=clean_say(data.get("say"), names), label=label, language=language)
 
 
