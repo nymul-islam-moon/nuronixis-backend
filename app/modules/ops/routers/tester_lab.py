@@ -55,7 +55,7 @@ def _own_run(db: Session, caller: OpsCaller, run_id: uuid.UUID):
 
 
 @router.post("/load")
-@limiter.limit("3/hour")
+@limiter.limit("10/hour")
 async def start_load(request: Request, body: LoadBody, caller: OpsCaller = Depends(tester_caller),
                      db: Session = Depends(get_db)):
     """Simulate many customers at once on the test Page. The first call (confirm=false) only returns the
