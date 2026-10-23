@@ -991,6 +991,9 @@ class OpsToken(Base):
     # "messages" (page messages, only together with a conversation grant).
     scope = Column(String(16), nullable=False, default="system")
     ttl_hours = Column(Integer, nullable=False, default=24)     # chosen lifetime, kept on regenerate
+    # Bot Tester tokens may carry a call limit (null = only the lifetime applies).
+    max_calls = Column(Integer, nullable=True)
+    calls_used = Column(Integer, nullable=False, default=0)
     expires_at = Column(DateTime, nullable=False)
     revoked_at = Column(DateTime, nullable=True)
     last_used_at = Column(DateTime, nullable=True)

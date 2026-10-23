@@ -300,14 +300,15 @@ class OpsTokenCreate(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     scope: str = "system"
     expires_in_hours: int = 6
+    max_calls: int | None = Field(default=None, ge=1, le=1000)   # tester tokens only
 
     _name = field_validator("name")(_clean)
 
     @field_validator("scope")
     @classmethod
     def _scope(cls, v: str) -> str:
-        if v not in ("system", "messages"):
-            raise ValueError("must be 'system' or 'messages'")
+        if v not in ("system", "messages", "tester"):
+            raise ValueError("must be 'system', 'messages' or 'tester'")
         return v
 
     _hours = field_validator("expires_in_hours")(lambda cls, v: _check_hours(v))

@@ -42,6 +42,9 @@ def add_missing_columns(engine: Engine) -> None:
         "UPDATE ops_tokens SET scope='messages' WHERE can_open_conversations; END IF; END $$",
         "ALTER TABLE ops_tokens DROP COLUMN IF EXISTS can_open_conversations",
         "ALTER TABLE ops_tokens DROP COLUMN IF EXISTS can_read_messages",
+        # Bot Tester tokens: optional call limit
+        "ALTER TABLE ops_tokens ADD COLUMN IF NOT EXISTS max_calls INTEGER",
+        "ALTER TABLE ops_tokens ADD COLUMN IF NOT EXISTS calls_used INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE ops_access_logs ADD COLUMN IF NOT EXISTS grant_id UUID",
         # N65 — a grant follows its messages token (no timer of its own). Grants
         # made by the previous release have no token and cannot be tied to one.
