@@ -997,6 +997,8 @@ class TesterRun(Base):
     status = Column(String(12), nullable=False, default="running")  # running | done | stopped | failed
     params = Column(JSONB, nullable=False, default=dict)
     summary = Column(JSONB, nullable=True)
+    # Scenario transcript while it runs and after: message, reply, latency, cost (no step trace).
+    messages = Column(JSONB, nullable=True)
     log_file = Column(String(100), nullable=True)                 # file name inside logs/testlab, null once gone
     log_expires_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)

@@ -12,6 +12,10 @@ def sellable_by_ids(db: Session, page_id: uuid.UUID, ids: list[str]) -> list[mod
     return product_repo.get_sellable_by_ids(db, page_id, ids)
 
 
+def discount_summary(db: Session, page_id: uuid.UUID) -> tuple[int, int]:
+    return product_repo.discount_summary(db, page_id)
+
+
 def count_products_for_page(db: Session, page_id: uuid.UUID) -> int:
     return product_repo.count_for_page(db, page_id)
 
