@@ -296,19 +296,19 @@ def _check_hours(v):
 
 
 class OpsTokenCreate(BaseModel):
-    """First token: what it is for (scope) and how long it lives (hours)."""
+    """A Bot Tester token: a name, how long it lives (hours) and an optional call limit."""
     name: str = Field(min_length=1, max_length=100)
-    scope: str = "system"
+    scope: str = "tester"
     expires_in_hours: int = 6
-    max_calls: int | None = Field(default=None, ge=1, le=1000)   # tester tokens only
+    max_calls: int | None = Field(default=None, ge=1, le=1000)
 
     _name = field_validator("name")(_clean)
 
     @field_validator("scope")
     @classmethod
     def _scope(cls, v: str) -> str:
-        if v not in ("system", "messages", "tester"):
-            raise ValueError("must be 'system', 'messages' or 'tester'")
+        if v != "tester":
+            raise ValueError("must be 'tester'")
         return v
 
     _hours = field_validator("expires_in_hours")(lambda cls, v: _check_hours(v))
@@ -318,21 +318,6 @@ class OpsTokenRegenerate(BaseModel):
     expires_in_hours: Optional[int] = None
 
     _hours = field_validator("expires_in_hours")(lambda cls, v: _check_hours(v))
-
-
-class OpsGrantConversation(BaseModel):
-    page_id: uuid.UUID
-    psid: str = Field(min_length=1, max_length=200)
-    mid: str = Field(min_length=1, max_length=400)
-
-
-class OpsGrantCreate(BaseModel):
-    """Second token: the conversations one Messages access token may read. It has
-    no time of its own — it lasts as long as that token."""
-    model_config = ConfigDict(extra="forbid")
-    label: Optional[str] = Field(default=None, max_length=100)
-    token_id: uuid.UUID
-    conversations: list[OpsGrantConversation] = Field(min_length=1, max_length=50)
 
 
 class OpsSettingsUpdate(BaseModel):

@@ -1,13 +1,10 @@
-"""System Monitor read API — /api/ops/* (N50, reworked in N64).
+"""System Monitor read API — /api/ops/* (N50).
 
-Every endpoint is GET-only. Who may call:
-  - the admin JWT (admin panel) — the system endpoints only;
-  - an access token (`Authorization: Bearer nxops_…`) with scope **system**:
-    the system endpoints, on its own;
-  - an access token with scope **messages** PLUS a conversation grant
-    (`X-Conversation-Grant: nxcg_…`): only the conversations the grant names.
-Tokens expire in hours. Every token call is audited (including the grant);
-failed attempts count against the per-IP LOGIN_RATE_LIMIT.
+Every endpoint is GET-only and needs the admin login (the System Monitor in the
+admin panel). Access tokens (`Authorization: Bearer nxops_…`, scope "tester") are
+for the Bot Tester only (/api/ops/tester/*) and cannot read anything here.
+Every token call is audited; failed attempts count against the per-IP
+LOGIN_RATE_LIMIT.
 """
 from __future__ import annotations
 
@@ -15,20 +12,19 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from limits import parse
 from slowapi.util import get_remote_address
 from sqlalchemy.orm import Session
 
-from app import models
 from app.core import auth, log_portal
 from app.core.api_response import ok
 from app.core.database import get_db
 from app.core.rate_limiting import LOGIN_RATE_LIMIT, limiter
 from app.modules.ops.repositories import ops_repo
 from app.modules.ops.services import (
-    error_tracker, grant_service, health_service, log_reader, message_share, token_service, worker_monitor,
+    error_tracker, health_service, log_reader, token_service, worker_monitor,
 )
 
 # Every ERROR log record of this process now also lands in the grouped
@@ -47,8 +43,7 @@ _NAMESPACE = "ops-auth-failed"
 class OpsCaller:
     kind: str                                    # "admin" | "token"
     name: str
-    scope: str                                   # "admin" | "system" | "messages" | "tester"
-    grant: models.OpsConversationGrant | None = None
+    scope: str                                   # "admin" | "tester"
     token_id: uuid.UUID | None = None
 
 
@@ -58,11 +53,9 @@ def _count_failed_attempt_ip(ip: str) -> None:
 
 def ops_reader(request: Request,
                credentials: HTTPAuthorizationCredentials | None = Depends(_bearer),
-               grant_token: str | None = Header(None, alias=grant_service.GRANT_HEADER),
                db: Session = Depends(get_db)) -> OpsCaller:
-    """Who is calling. Checks the access token (or admin JWT) and, when sent,
-    the conversation grant. What they may *do* is decided by system_reader /
-    messages_reader below."""
+    """Who is calling: a tester access token or the admin JWT. What they may *do*
+    is decided by system_reader here and tester_caller in the tester router."""
     ip = get_remote_address(request)
     if not limiter.limiter.test(_failed_limit, _NAMESPACE, ip):
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -76,15 +69,8 @@ def ops_reader(request: Request,
             _count_failed_attempt_ip(ip)
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
                                 detail="Invalid, expired or revoked access token.")
-        grant = None
-        if grant_token:
-            grant = grant_service.authenticate(db, grant_token, ip, token)
-            if grant is None:
-                _count_failed_attempt_ip(ip)
-                raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
-                                    detail="Invalid, expired or revoked conversation grant.")
-        token_service.log_access(db, token.id, request.url.path, ip, grant.id if grant else None)
-        return OpsCaller("token", token.name, token.scope, grant, token.id)
+        token_service.log_access(db, token.id, request.url.path, ip)
+        return OpsCaller("token", token.name, token.scope, token.id)
     try:
         admin = auth.admin_from_query_token(db, raw)
     except HTTPException:
@@ -94,27 +80,15 @@ def ops_reader(request: Request,
 
 
 def system_reader(caller: OpsCaller = Depends(ops_reader)) -> OpsCaller:
-    """System endpoints: the admin, or an access token with scope "system"."""
-    if caller.kind == "token" and caller.scope != "system":
+    """System endpoints: the admin login only. Access tokens are for the Bot Tester."""
+    if caller.kind == "token":
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
-                            detail=f"This access token has the '{caller.scope}' scope. Use a System token to read the system.")
-    return caller
-
-
-def messages_reader(caller: OpsCaller = Depends(ops_reader)) -> OpsCaller:
-    """Message endpoints: an access token with scope "messages" AND a valid grant."""
-    if caller.kind != "token" or caller.scope != "messages":
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
-                            detail="Messages need a Messages access token together with a conversation grant.")
-    if caller.grant is None:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
-                            detail=f"Send the conversation grant in the {grant_service.GRANT_HEADER} header.")
+                            detail="Access tokens are for the Bot Tester only. The System Monitor needs the admin login.")
     return caller
 
 
 _READER = Depends(ops_reader)
 _SYSTEM = Depends(system_reader)
-_MESSAGES = Depends(messages_reader)
 
 
 _SYSTEM_ENDPOINTS = {
@@ -133,25 +107,14 @@ _TESTER_ENDPOINTS = {
     "POST /api/ops/tester/ask": "{page_id, message, conversation_id?, reset?} run one message as a test customer; "
                                 "returns the reply and the step-by-step trace. Nothing is sent to Meta.",
 }
-_MESSAGE_ENDPOINTS = {
-    "GET /api/ops/messages": f"the conversations this grant allows (send the {grant_service.GRANT_HEADER} header too)",
-    "GET /api/ops/messages/{mid}": "one conversation: the customer's message and the bot's reply, phone numbers and "
-                                   "payment ids masked; add ?logs=1 for the system log lines of that message",
-}
 
 
 @router.get("")
 def index(caller: OpsCaller = _READER):
     """What this API offers this caller — a starting point for a token holder."""
-    if caller.kind == "token" and caller.scope == "messages":
-        endpoints = _MESSAGE_ENDPOINTS
-    elif caller.kind == "token" and caller.scope == "tester":
-        endpoints = _TESTER_ENDPOINTS
-    else:
-        endpoints = _SYSTEM_ENDPOINTS
+    endpoints = _TESTER_ENDPOINTS if caller.kind == "token" else _SYSTEM_ENDPOINTS
     return ok({
-        "caller": {"kind": caller.kind, "name": caller.name, "scope": caller.scope,
-                   "grant": bool(caller.grant)},
+        "caller": {"kind": caller.kind, "name": caller.name, "scope": caller.scope},
         "endpoints": endpoints,
     }, "System Monitor API.")
 
@@ -215,35 +178,3 @@ def get_error(error_id: uuid.UUID, caller: OpsCaller = _SYSTEM, db: Session = De
     if row is None:
         raise HTTPException(status_code=404, detail="Error not found.")
     return ok(error_tracker.to_dict(row, with_trace=True), "Error details.")
-
-
-def _count_failed_attempt(request: Request) -> None:
-    _count_failed_attempt_ip(get_remote_address(request))
-
-
-@router.get("/messages")
-def list_messages(caller: OpsCaller = _MESSAGES, db: Session = Depends(get_db)):
-    """The conversations this grant allows — ids and times only; open one to read it."""
-    items = message_share.list_for_grant(db, caller.grant)
-    return ok({"items": items, "count": len(items),
-               "expires_at": grant_service.to_dict(db, caller.grant)["expires_at"]},
-              "Granted conversations.")
-
-
-@router.get("/messages/{mid}")
-def get_message(mid: str, request: Request, logs: bool = Query(False),
-                caller: OpsCaller = _MESSAGES, db: Session = Depends(get_db)):
-    """One granted conversation (the customer's message + the bot's reply),
-    masked. A conversation outside the grant is refused and counts as a failed
-    attempt (same IP lock as bad tokens)."""
-    try:
-        result = message_share.read(db, caller.grant, mid, include_logs=logs)
-    except message_share.ConversationGone:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
-                            detail="This conversation is no longer in the message log "
-                                   "(only today and yesterday are kept).")
-    if result is None:
-        _count_failed_attempt(request)
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
-                            detail="That conversation is not part of this grant.")
-    return ok(result, "Conversation (phone numbers and payment ids masked).")
