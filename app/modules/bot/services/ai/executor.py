@@ -120,12 +120,17 @@ async def execute(*, db, page, session_row, psid: str, page_id: str, access_toke
             "discounts": {"products_with_a_discount": discounted, "products_in_total": total,
                           "note": "Every product shows its current discounted price when it has one."},
             "not_set_up": "return and refund policy, exchange, warranty, authenticity guarantee, order cancellation",
+            "contact_phone": page.business_profile.contact_phone if page.business_profile else None,
         }
         reply = await _answer_business_info_query(page, text, facts)
         return await send(reply, "(shop information)")
 
-    if action == "cancel_order":
-        return await send(msg.get("order.cancel_info"), "(how to cancel an order)")
+    if action in ("contact_page", "complaint"):
+        # The bot only helps find products and place the order: cancel, return, refund, complaints and
+        # anything else go to the page itself, by its contact number.
+        phone = page.business_profile.contact_phone if page.business_profile else None
+        reply = (msg.get("contact.page_with_phone", contact_phone=phone) if phone else msg.get("contact.page_no_phone"))
+        return await send(reply, "(sent the page's contact number)")
 
     if action == "greeting":
         if is_new_session:
@@ -140,9 +145,6 @@ async def execute(*, db, page, session_row, psid: str, page_id: str, access_toke
 
     if action == "identity_probe":
         return await send(msg.get("identity.fallback"), "(identity answer)")
-
-    if action == "complaint":
-        return await send(say or msg.get("complaint.fallback"), say or "(apologised)")
 
     if action == "small_talk":
         return await send(say or msg.get("greeting.small_talk"), say or "(small talk)")
