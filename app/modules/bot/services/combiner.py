@@ -23,7 +23,7 @@ from dataclasses import dataclass
 
 from app.core.database import SessionLocal
 from app.core.settings import settings
-from app.modules.bot.services.ai import command_gate, engine as ai_engine
+from app.modules.bot.services.ai import command_gate
 from app.modules.catalog.services import product_service
 from app.modules.customers.services import flag_service, orders
 from app.modules.pages.services import page_service
@@ -84,7 +84,7 @@ async def try_buffer(redis, event: dict, page_id: str, *, quiet_for=None, typing
         return False
     psid = (event.get("sender") or {}).get("id")
     text = is_free_text(event)
-    if not psid or text is None or ai_engine.engine_for() != "ai":
+    if not psid or text is None:
         return False
 
     default_quiet = lambda _page, _psid: settings.BOT_COMBINE_QUIET_SECONDS  # noqa: E731

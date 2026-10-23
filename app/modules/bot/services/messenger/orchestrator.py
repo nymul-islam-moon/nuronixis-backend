@@ -3,28 +3,21 @@ import traceback
 import uuid
 from datetime import datetime, timedelta
 from decimal import Decimal
-from difflib import SequenceMatcher
 
 from sqlalchemy.exc import IntegrityError
 
 from app.core.database import SessionLocal
 from app import models
 from app.shared import llm_cost_tracker
-from app.modules.catalog.services.search import cascade as search
-from app.modules.bot.services import intent
-from app.modules.bot.services import query_analyzer
-from app.modules.bot.services import query_match
 from app.modules.bot.repositories import conversation_session_repo
 from app.modules.customers.services import flag_service, orders
 from app.modules.pages.services import page_service
-from app.modules.catalog.services import product_service
 from app.modules.catalog.repositories import product_repo
-from app.modules.catalog.services.price_extractor import extract_price_constraints
 from app.modules.bot.services import conversation_logger, tester_context
 from app.constants import OrderStatus
 from app.modules.customers.repositories import orders_repo
 from app.modules.pages.repositories import business_profile_repo
-from app.integrations import order_lookup_cache, wishlist_cache
+from app.integrations import order_lookup_cache
 from app.shared import order_code as order_code_util
 from app.modules.bot.messages import msg
 
@@ -33,26 +26,20 @@ from .cart import (
     _save_cart,
     _clear_cart,
     _fuzzy_match_cart_item,
-    _wishlist_fuzzy_match,
     _format_wishlist_summary,
 )
-from .catalog import _collect_urls, _detect_target_category, _get_catalog_summary, _load_business_settings
+from .catalog import _collect_urls, _load_business_settings
 from app.modules.bot.services.ai import command_gate, engine as ai_engine
 from .form_builder import build_form_body
-from .formatting import _price_line, _product_link_line, format_currency, set_backorder_context
-from .gates import _answer_business_info_query, _gated_reply_for, _llm_gate_check
+from .formatting import _product_link_line, format_currency, set_backorder_context
+from .gates import _gated_reply_for, _llm_gate_check
 from .replies import (
-    _build_product_reply,
     _empty_cart_reply_for,
     _format_order_status_reply,
     _hint_after_cart_update,
-    _hint_choose,
     _payment_form_lines,
-    _product_card,
     _reply_with_direct_product,
     _serialize_product,
-    _session_last_products,
-    _sort_choose_results,
     short_stock_reply,
 )
 from .send import send_text_message
@@ -643,97 +630,31 @@ async def process_messaging_event(event: dict, page_id: str):
                     )
                     return
 
-            # AI engine (BOT_ENGINE=ai, or a Bot Tester run that asks for it).
-            # System commands (Place Order, an order code, `Product name (qty)`
-            # lines) go straight to the existing handlers below with no AI at all.
-            # Every other free-text message gets ONE AI decision. If the AI is
-            # unusable the message continues through the classic pipeline.
-            _use_ai = ai_engine.engine_for() == "ai"
-            _ai_fallback = False
-            if _use_ai:
-                _command = command_gate.system_command(text)
-                tester_context.trace("command_gate", command=_command)
-                if _command is None:
-                    _ai = await ai_engine.handle(
-                        db=db, page=page, session_row=session_row, psid=sender_psid,
-                        page_id=page_id, access_token=access_token, text=text,
-                    )
-                    if _ai.replied:
-                        return
-                    if _ai.rewrite_text is not None:
-                        text = _ai.rewrite_text          # e.g. "Place Order" for an order wish
-                    else:
-                        _ai_fallback = True
-                    session_row = conversation_session_repo.get_for_psid(db, sender_psid, page.id)
-            _skip_classic_ai = _use_ai and not _ai_fallback
-
-            # Query analyzer. Runs BEFORE follow-up matcher + intent classifier
-            # on short messages that have session context. Returns a structured
-            # routing decision:
-            #   - action=reply → send the canned reply and return (greeting only)
-            #   - action=order_status_prompt → serve status prompt and return
-            #   - action=search → provide (query, attributes, min_price, max_price)
-            #     for the cascade. Attributes flow into the new attribute-filter
-            #     layer (Phase 2) enabling descriptor queries like "spicy" to
-            #     match Sriracha / Kimchi / etc. without the word "spicy" in
-            #     the product name.
-            # Skip conditions inside `_should_analyze` (no session, no prior
-            # context, ≥8 tokens) mean no LLM cost on trivial paths.
-            _routing = (
-                query_analyzer.passthrough(text) if _skip_classic_ai
-                else await query_analyzer.analyze(db, page.id, session_row, text)
-            )
-            if _routing["action"] == "reply":
-                llm_cost_tracker.set_path(_routing.get("log", "analyzer:reply"))
-                print(f"[REPLY] to={mask_psid(sender_psid)} query={summarize_text(text)} {_routing.get('log')} reply={_routing['text']!r}", flush=True)
-                await send_text_message(sender_psid, _routing["text"], page_id, access_token)
-                return
-            if _routing["action"] == "order_status_prompt":
-                llm_cost_tracker.set_path("analyzer:order_status")
-                reply = msg.get("order.status_prompt")
-                print(f"[REPLY] to={mask_psid(sender_psid)} query={summarize_text(text)} analyzer:order_status reply={summarize_text(reply)}", flush=True)
-                await send_text_message(sender_psid, reply, page_id, access_token)
-                return
-            text_for_search = _routing["query"]
-            # A bare brand word ("ACI") must list every product of that brand. With
-            # chat context the analyzer may rewrite it into the product the customer
-            # just looked at ("ACI Aroma Chinigura Rice") and the reply narrows to
-            # that one product — keep the word as typed.
-            if _routing["action"] == "search" and text_for_search != text:
-                _brand = query_match.brand_word(text)
-                if _brand and query_match.is_brand_query(
-                    _brand, product_service.product_names_containing_any(db, page.id, [_brand])
-                ):
-                    tester_context.trace("analyzer_override", reason="brand word kept as typed",
-                                         analyzer_query=text_for_search, kept=text)
-                    text_for_search = text
-                    _routing = {**_routing, "query": text, "attributes": {}}
-            tester_context.trace(
-                "analyzer", raw=text, action=_routing.get("action"), query=text_for_search,
-                attributes=_routing.get("attributes") or {}, vertical_hint=_routing.get("vertical_hint"),
-                min_price=_routing.get("min_price"), max_price=_routing.get("max_price"),
-                confidence=_routing.get("confidence"),
-            )
-            # Analyzer-extracted structured filters. Forwarded to the cascade
-            # calls below; when analyzer didn't run (skip conditions),
-            # extract_price_constraints in the main product_search branch still
-            # covers price extraction from long messages.
-            _analyzer_attrs = _routing.get("attributes") or {}
-            _analyzer_min = _routing.get("min_price")
-            _analyzer_max = _routing.get("max_price")
-            _analyzer_vertical = _routing.get("vertical_hint")
-            if text_for_search != text or _analyzer_attrs or _analyzer_min or _analyzer_max or _analyzer_vertical:
-                print(
-                    f"[ANALYZER] psid={mask_psid(sender_psid)} raw={summarize_text(text)} query={summarize_text(text_for_search)} "
-                    f"vertical={_analyzer_vertical} attrs={_analyzer_attrs} "
-                    f"price=({_analyzer_min},{_analyzer_max})",
-                    flush=True,
+            # System commands (Place Order, an order code, `Product name (qty)` lines)
+            # are handled by the code below with no AI at all. Every other message
+            # gets ONE AI decision (see bot/services/ai).
+            _command = command_gate.system_command(text)
+            tester_context.trace("command_gate", command=_command)
+            _ai_tried = False
+            if _command is None:
+                _ai_tried = True
+                _ai = await ai_engine.handle(
+                    db=db, page=page, session_row=session_row, psid=sender_psid,
+                    page_id=page_id, access_token=access_token, text=text,
                 )
+                if _ai.replied:
+                    return
+                if _ai.rewrite_text is None:
+                    # The AI could not be used for this message: say so, never go silent.
+                    llm_cost_tracker.set_path("ai:unavailable")
+                    await send_text_message(sender_psid, msg.get("error.generic"), page_id, access_token)
+                    return
+                text = _ai.rewrite_text          # an order wish: "Place Order"
+                session_row = conversation_session_repo.get_for_psid(db, sender_psid, page.id)
 
-            # B1 — append the current inbound turn to session.recent_turns so
-            # the NEXT message's rewriter has more context. Cap at last 3.
-            # Appends only when a session row exists (created lazily by intent
-            # classification on first message from a PSID).
+            # B1 — append the current inbound turn to session.recent_turns so the
+            # AI has the chat so far on the next message (last MAX_TURNS turns of
+            # both sides). Messages the AI answers are recorded by the engine.
             if session_row is not None:
                 _turns = list(session_row.recent_turns or [])[-(conversation_session_repo.MAX_TURNS - 1):]
                 _turns.append({"role": "user", "text": (text or "")[:400]})
@@ -742,24 +663,6 @@ async def process_messaging_event(event: dict, page_id: str):
                     db.commit()
                 except Exception:  # noqa: BLE001
                     db.rollback()
-
-            # Checked FIRST, before any intent classification — session-specific context
-            # (what was just shown to THIS customer), not a general language pattern.
-            followup_result = (
-                None if _skip_classic_ai
-                else await intent.try_resolve_followup(db, sender_psid, page.id, text_for_search)
-            )
-            if followup_result:
-                llm_cost_tracker.set_path("followup")
-                intent.get_or_update_session(db, sender_psid, page.id, "product_search")
-                p = followup_result["results"][0]
-                reply = _build_product_reply(p, msg.get("header.found_yes"))
-                # Deliberately do NOT overwrite last_search_results here — it must keep
-                # holding the ORIGINAL multi-item list so a later "expensive" after "cheap"
-                # still resolves against all the original options, not just the one just shown.
-                print(f"[REPLY] to={mask_psid(sender_psid)} query={summarize_text(text)} intent=followup reply={summarize_text(reply)}", flush=True)
-                await send_text_message(sender_psid, reply, page_id, access_token)
-                return
 
             # "Place Order" — the only explicit trigger for the payment/order form.
             # The `ProductName (N)` syntax is now the only way to mutate the cart
@@ -852,77 +755,6 @@ async def process_messaging_event(event: dict, page_id: str):
                 print(f"[REPLY] to={mask_psid(sender_psid)} query={summarize_text(text)} intent=place_order reply={summarize_text(reply)}", flush=True)
                 await send_text_message(sender_psid, reply, page_id, access_token)
                 return
-
-            # Budget follow-up: customer replies with ONLY a price/budget after seeing products.
-            # E.g. "my budget is 400 taka" or "400 taka" after seeing a product list.
-            # Skip if the message has product keywords (e.g. "tea between 400 to 500") —
-            # those are fresh product searches and must go through normal intent classification.
-            _price_followup = extract_price_constraints(text)
-            _has_price = _price_followup["min_price"] is not None or _price_followup["max_price"] is not None
-            _PRICE_NOISE = frozenset({
-                "my", "our", "is", "are", "the", "i", "can", "a", "an", "do", "have",
-                "budget", "price", "range", "taka", "tk", "টাকা", "বাজেট",
-                "under", "below", "above", "over", "between", "around", "about",
-                "within", "theke", "to", "and", "er", "থেকে", "নিচে", "মধ্যে", "উপরে",
-            })
-            _product_words = [
-                w for w in re.sub(r"[^\w\s]", " ", text.lower()).split()
-                if w not in _PRICE_NOISE
-                and not re.fullmatch(r"[\d,]+(?:\.\d+)?", w)
-                and len(w) > 2
-            ]
-            _is_pure_price_message = _has_price and not _product_words
-            if _is_pure_price_message:
-                _session_row_check = conversation_session_repo.get_for_psid(db, sender_psid, page.id)
-                _last_shown = _session_row_check.last_search_results if _session_row_check else None
-                if _last_shown:
-                    # Re-search using a query derived from the last shown product names
-                    _last_names = " ".join(p["product_name"] for p in _last_shown[:3])
-                    # Prefer analyzer-extracted price over the deterministic
-                    # extractor when the analyzer ran and produced one.
-                    if _analyzer_min is not None or _analyzer_max is not None:
-                        _min_p, _max_p = _analyzer_min, _analyzer_max
-                    else:
-                        _min_p = _price_followup["min_price"]
-                        _max_p = _price_followup["max_price"]
-                    _bf_attrs = _analyzer_attrs if any(_analyzer_attrs.values()) else None
-                    print(f"[BUDGET FOLLOWUP] re-searching derived_query={_last_names!r} min={_min_p} max={_max_p} attrs={_bf_attrs} vertical={_analyzer_vertical}", flush=True)
-                    _budget_result = await search.search_products(
-                        db, page.id, _last_names, limit=5,
-                        min_price=_min_p, max_price=_max_p,
-                        attributes=_bf_attrs,
-                        vertical_hint=_analyzer_vertical,
-                    )
-                    intent.get_or_update_session(db, sender_psid, page.id, "product_search")
-
-                    def _bl():
-                        if _max_p and _min_p:
-                            return f"৳{format_currency(_min_p)}–৳{format_currency(_max_p)}"
-                        if _max_p:
-                            return f"৳{format_currency(_max_p)}-এর মধ্যে"
-                        return f"৳{format_currency(_min_p)}-এর উপরে"
-
-                    bl = _bl()
-                    if _budget_result["tier"] in ("found", "choose", "similar"):
-                        if _budget_result["tier"] == "choose":
-                            _bl_sorted, _bl_used_top = _sort_choose_results(db, page.id, _budget_result["results"], limit=5)
-                            names = "\n".join(
-                                f"- {p['product_name']} ({_price_line(p)})" + (f"\n  🔗 {p['post_link']}" if p.get("post_link") else "")
-                                for p in _bl_sorted
-                            )
-                            _bl_header = msg.get("header.top_selling") if _bl_used_top else msg.get("header.budget_available", label=bl)
-                            reply = f"{_bl_header}\n{names}" + _hint_choose(_bl_sorted[0]["product_name"])
-                            intent.set_last_search_results(db, sender_psid, page.id, _bl_sorted)
-                        else:
-                            p = _budget_result["results"][0]
-                            reply = _product_card(p, msg.get("header.budget_found", label=bl))
-                            intent.set_last_search_results(db, sender_psid, page.id, _budget_result["results"])
-                    else:
-                        reply = msg.get("product.budget_none", label=bl)
-
-                    print(f"[REPLY] to={mask_psid(sender_psid)} query={summarize_text(text)} intent=budget_followup reply={summarize_text(reply)}", flush=True)
-                    await send_text_message(sender_psid, reply, page_id, access_token)
-                    return
 
             # C1 — unified 11-digit lookup. Every \d{11} token is checked
             # against BOTH order_code and customer_phone/payment_phone in a
@@ -1112,415 +944,16 @@ async def process_messaging_event(event: dict, page_id: str):
                 await send_text_message(sender_psid, reply, page_id, access_token)
                 return
 
-            # B1 — direct exact-name resolver. If the (possibly rewritten)
-            # text is a single-line exact match for a live product on this
-            # page, answer directly. Same shared code path the URL resolver
-            # uses, so wishlist-first + last_search_results + session update
-            # all behave identically. Skips LLM classification + cascade.
-            _direct_needle = (text_for_search or "").strip()
-            if _direct_needle and "\n" not in _direct_needle and 3 <= len(_direct_needle) <= 120:
-                _direct_hit = product_repo.get_by_name_for_page(db, page.id, _direct_needle)
-                if _direct_hit is not None and _direct_hit.review_status == "live":
-                    await _reply_with_direct_product(
-                        db, page, sender_psid, page_id, access_token,
-                        _serialize_product(_direct_hit),
-                        header=msg.get("header.found_yes"),
-                        log_tag="direct_name",
-                    )
-                    return
-
-            _recent_turns = list(session_row.recent_turns or []) if session_row else []
-            intent_result = await intent.classify_intent(db, text_for_search, recent_turns=_recent_turns)
-
-            # order_intent always demotes to product_search here — the cart
-            # is only ever mutated by the `ProductName (N)` syntax (Section
-            # 13), which is handled BEFORE intent classification. A message
-            # the LLM reads as intent-to-buy ("i want to buy X") should show
-            # the product card with hint text, not silently add to the cart.
-            if intent_result["intent"] == "order_intent":
-                _raw_query = intent_result.get("normalized_query") or text.strip("?! ").strip()
-                intent_result = {"intent": "product_search", "normalized_query": _raw_query}
-
-            llm_cost_tracker.set_path(f"intent:{intent_result['intent']}")
-            tester_context.trace(
-                "intent", intent=intent_result.get("intent"), normalized_query=intent_result.get("normalized_query"),
-                source=intent_result.get("source"),
+            # A command that matched nothing (for example an 11-digit number that is no
+            # order) is ordinary text after all: one AI decision. Anything else that
+            # reaches this point gets a neutral reply instead of silence.
+            _ai = None if _ai_tried else await ai_engine.handle(
+                db=db, page=page, session_row=session_row, psid=sender_psid,
+                page_id=page_id, access_token=access_token, text=text,
             )
-
-            # S9.M3 — OpenAI circuit breaker fired. Serve the deterministic
-            # Bangla "we're catching up" reply and short-circuit before any
-            # downstream branch tries to make another LLM call. No session
-            # update — the customer's message hasn't really been processed.
-            if intent_result["intent"] == "system_backoff":
-                reply = msg.get("system.backoff")
-                print(f"[REPLY] to={mask_psid(sender_psid)} query={summarize_text(text)} intent=system_backoff (circuit_open)", flush=True)
-                await send_text_message(sender_psid, reply, page_id, access_token)
+            if _ai is not None and _ai.replied:
                 return
-
-            session_info = intent.get_or_update_session(
-                db, sender_psid, page.id, intent_result["intent"]
-            )
-
-            if intent_result["intent"] == "greeting":
-                if session_info["is_new_session"]:
-                    catalog_summary = _get_catalog_summary(db, page.id)
-                    opener = intent_result.get("cached_reply") or msg.get("greeting.opener_default")
-                    reply = msg.get(
-                        "greeting.new_session",
-                        opener=opener,
-                        catalog_summary=catalog_summary,
-                    )
-                else:
-                    reply = msg.get("greeting.followup")
-
-            elif intent_result["intent"] == "identity_probe":
-                reply = intent_result.get("cached_reply") or msg.get("identity.fallback")
-
-            elif intent_result["intent"] == "business_info":
-                reply = await _answer_business_info_query(page, text)
-
-            elif intent_result["intent"] == "catalog_overview":
-                catalog_summary = _get_catalog_summary(db, page.id)
-                reply = catalog_summary + msg.get("catalog.overview_suffix")
-
-            elif intent_result["intent"] == "complaint":
-                reply = intent_result.get("cached_reply") or msg.get("complaint.fallback")
-
-            elif intent_result["intent"] == "order_status_inquiry":
-                reply = msg.get("order.status_prompt")
-
-            elif intent_result["intent"] == "show_previous":
-                _sp_row = conversation_session_repo.get_for_psid(db, sender_psid, page.id)
-                _sp_results = _session_last_products(_sp_row)
-                if not _sp_results:
-                    reply = msg.get("product.no_previous")
-                elif len(_sp_results) == 1:
-                    reply = _build_product_reply(_sp_results[0], msg.get("product.previous_single_header"))
-                else:
-                    names = "\n".join(
-                        f"- {p['product_name']} ({_price_line(p)})" + (f"\n  🔗 {p['post_link']}" if p.get("post_link") else "")
-                        for p in _sp_results
-                    )
-                    reply = msg.get("product.previous_list", names=names)
-
-            elif intent_result["intent"] == "unrecognized":
-                catalog_summary = _get_catalog_summary(db, page.id)
-                reply = msg.get("product.unrecognized", catalog_summary=catalog_summary)
-
-            elif intent_result["intent"] == "checkout_intent":
-                # checkout_intent (e.g. "checkout korbo") → same as "Place Order".
-                _pending = orders_repo.find_recent_section_by_psid(db, page.id, sender_psid)
-                _pending_reminder = ""
-                if _pending is not None and _pending.status == OrderStatus.AWAITING_ADMIN_REVIEW:
-                    _pending_reminder = msg.get(
-                        "order.pending_reminder_prefix",
-                        status=_format_order_status_reply(_pending),
-                    )
-                biz = _load_business_settings(db, page_id)
-                cod_on = bool(biz.get("cod_enabled"))
-                methods = biz.get("accepted_payment_methods") or []
-                delivery_charge_raw = biz.get("delivery_charge_default")
-                delivery_charge = Decimal(str(delivery_charge_raw)) if delivery_charge_raw is not None else Decimal("0")
-                _has_area_overrides = bool(biz.get("delivery_area_overrides"))
-                session_row = conversation_session_repo.get_for_psid(db, sender_psid, page.id)
-                _checkout_cart = _get_cart(session_row)
-
-                if not _checkout_cart:
-                    # Strict: no fallback to last_search_results. Same nudge as
-                    # "Place Order" — re-serve the last shown product with an
-                    # add-to-cart hint when we have one.
-                    reply = _empty_cart_reply_for(session_row)
-                    print(f"[REPLY] to={mask_psid(sender_psid)} query={summarize_text(text)} intent=checkout_intent:empty reply={summarize_text(reply)}", flush=True)
-                    await send_text_message(sender_psid, reply, page_id, access_token)
-                    return
-
-                if not methods:
-                    reply = _pending_reminder + msg.get("order.no_methods")
-                else:
-                    method_lines = "\n".join(
-                        f"• {(m.get('method') or '').capitalize() or 'Method'}: {m.get('number') or 'নম্বর নেই'}"
-                        for m in methods if isinstance(m, dict)
-                    )
-                    summary_lines: list[str] = [msg.get("cart.header")]
-                    product_total = Decimal("0")
-                    for _ci in _checkout_cart:
-                        _ci_price = Decimal(str(_ci.get("discount_price") or _ci.get("price") or 0))
-                        _ci_qty = int(_ci.get("qty") or 1)
-                        _ci_subtotal = _ci_price * _ci_qty
-                        product_total += _ci_subtotal
-                        _ci_line = f"পণ্য: {_ci.get('product_name')} — ৳{format_currency(_ci_price)}"
-                        if _ci_qty > 1:
-                            _ci_line += f" × {_ci_qty} = ৳{format_currency(_ci_subtotal)}"
-                        if _ci.get("is_preorder"):
-                            _ci_line += " [PRE-ORDER]"
-                        _ci_line += _product_link_line(_ci)
-                        summary_lines.append(_ci_line)
-                    summary_lines.append("")
-                    _delivery_label = (
-                        msg.get("order.delivery_charge_area_variable", amount=format_currency(delivery_charge))
-                        if _has_area_overrides else f"৳{format_currency(delivery_charge)}"
-                    )
-                    _delivery_zones_text = ""
-                    if _has_area_overrides:
-                        _overrides = biz.get("delivery_area_overrides") or []
-                        _zone_lines = "\n".join(
-                            f"  • {ov.get('area', '?')}: ৳{format_currency(ov.get('charge', 0))}"
-                            for ov in _overrides if isinstance(ov, dict)
-                        )
-                        if _zone_lines:
-                            _delivery_zones_text = msg.get("order.delivery_zones_block", lines=_zone_lines)
-                    if cod_on:
-                        payable_line = msg.get(
-                            "order.payable_cod",
-                            delivery_label=_delivery_label,
-                            product_total=format_currency(product_total),
-                        )
-                    else:
-                        advance_amount = product_total + delivery_charge
-                        payable_line = msg.get(
-                            "order.payable_no_cod",
-                            advance_amount=format_currency(advance_amount),
-                            product_total=format_currency(product_total),
-                            delivery_label=_delivery_label,
-                        )
-                    _form_header, _form_body = _payment_form_lines(db, page.id, sender_psid)
-                    reply = (
-                        _pending_reminder
-                        + (("\n".join(summary_lines) + "\n") if summary_lines else "")
-                        + f"{payable_line}{_delivery_zones_text}\n\n"
-                        + msg.get("order.methods_intro") + "\n"
-                        + f"{method_lines}\n\n"
-                        + f"{_form_header}\n\n"
-                        + _form_body
-                    )
-                print(f"[REPLY] to={mask_psid(sender_psid)} query={summarize_text(text)} intent=checkout_intent cod={cod_on} reply={summarize_text(reply)}", flush=True)
-                await send_text_message(sender_psid, reply, page_id, access_token)
-                return
-
-            else:  # product_search
-                search_query = intent_result["normalized_query"]
-
-                # C4 — wishlist-first check. If the query fuzzy-matches an
-                # item already in the customer's cart, tell them so instead of
-                # running the full cascade. Reads Redis (C2 mirror) with a DB
-                # fallback via the already-loaded session_row.
-                _wl_from_cache = wishlist_cache.get(page.id, sender_psid)
-                _wl_cart = _wl_from_cache if _wl_from_cache is not None else _get_cart(session_row)
-                _wl_hit = _wishlist_fuzzy_match(_wl_cart, search_query)
-                if _wl_hit is not None:
-                    llm_cost_tracker.set_path("intent:product_search:wishlist_hit")
-                    _wl_qty = _wl_hit.get("qty", 1)
-                    reply = msg.get(
-                        "cart.already_in_cart_short",
-                        qty=_wl_qty,
-                        hint=_hint_after_cart_update(_wl_hit["product_name"]),
-                    )
-                    print(f"[REPLY] to={mask_psid(sender_psid)} query={summarize_text(text)} intent=product_search:wishlist_hit product={_wl_hit['product_name']!r}", flush=True)
-                    await send_text_message(sender_psid, reply, page_id, access_token)
-                    return
-
-                target_category = _detect_target_category(db, page.id, text)
-                if target_category:
-                    print(f"[CATEGORY ANCHOR] query={summarize_text(text)} -> filter category={target_category!r}", flush=True)
-
-                # Price constraints — analyzer's structured output takes priority
-                # (it handles multilingual phrasing "৳200-এর মধ্যে", "under 200 taka",
-                # "200 tk er niche" reliably). extract_price_constraints stays as
-                # the deterministic fallback for long messages where the analyzer
-                # didn't run.
-                if _analyzer_min is not None or _analyzer_max is not None:
-                    min_price, max_price = _analyzer_min, _analyzer_max
-                else:
-                    price_constraints = extract_price_constraints(text)
-                    min_price = price_constraints["min_price"]
-                    max_price = price_constraints["max_price"]
-                has_budget = min_price is not None or max_price is not None
-
-                # Attribute filters (Phase 2) — descriptor-based narrowing.
-                # Only set when the analyzer actually extracted something.
-                _search_attrs = _analyzer_attrs if any(_analyzer_attrs.values()) else None
-                has_attributes = bool(_search_attrs)
-
-                if has_budget:
-                    print(f"[PRICE FILTER] min={min_price} max={max_price} query={summarize_text(text)}", flush=True)
-                if has_attributes:
-                    print(f"[ATTR FILTER] {_search_attrs} query={summarize_text(text)}", flush=True)
-
-                # Use pre-loaded search results if available (from Stage 1.5b),
-                # otherwise search. Skip the shortcut whenever budget OR
-                # attribute constraints are active — the pre-loaded results
-                # weren't filtered against them.
-                if ("search_results" in intent_result and intent_result["search_results"]
-                        and not has_budget and not has_attributes):
-                    result = {"results": intent_result["search_results"], "tier": "found"}
-                else:
-                    result = await search.search_products(
-                        db, page.id, search_query,
-                        category=target_category, limit=6,
-                        min_price=min_price, max_price=max_price,
-                        attributes=_search_attrs,
-                        vertical_hint=_analyzer_vertical,
-                    )
-
-                tester_context.trace(
-                    "search", query=search_query, tier=result.get("tier"), layer=result.get("match_layer"),
-                    category=target_category, min_price=min_price, max_price=max_price, attributes=_search_attrs,
-                    results=[
-                        {"name": r.get("product_name"), "score": r.get("relevance_score"), "price": r.get("price"),
-                         "discount_price": r.get("discount_price")}
-                        for r in (result.get("results") or [])[:10]
-                    ],
-                )
-                llm_cost_tracker.set_path(
-                    f"intent:product_search:tier={result['tier']}"
-                    + (f":cat={target_category}" if target_category else "")
-                    + (f":budget_max={max_price}" if max_price else "")
-                    + (f":budget_min={min_price}" if min_price else "")
-                    + (f":attrs" if has_attributes else "")
-                )
-
-                # Build a budget label for messages (e.g. "under ৳400")
-                def _budget_label():
-                    if max_price and min_price:
-                        return f"৳{format_currency(min_price)}–৳{format_currency(max_price)}"
-                    if max_price:
-                        return f"৳{format_currency(max_price)}-এর মধ্যে"
-                    if min_price:
-                        return f"৳{format_currency(min_price)}-এর উপরে"
-                    return ""
-
-                if result["tier"] == "choose":
-                    _display, _used_top_selling = _sort_choose_results(db, page.id, result["results"], limit=5)
-                    _has_more = len(result["results"]) > 5
-                    names = "\n".join(
-                        f"- {p['product_name']} ({_price_line(p)})" + (f"\n  🔗 {p['post_link']}" if p.get("post_link") else "")
-                        for p in _display
-                    )
-                    _more_note = msg.get("product.more_available_note") if _has_more else ""
-                    # A specific product (brand / size / variant) that no listed
-                    # product matches — never existed, or on Hold and so hidden:
-                    # say so instead of "yes, we have it". Budget and descriptor
-                    # searches are not name lookups and keep their openings.
-                    _asked = [] if (has_budget or has_attributes) else query_match.asked_terms(
-                        search_query, text,
-                        lambda ws: {w for n in product_service.product_names_containing_any(db, page.id, ws)
-                                    for w in query_match.tokens(n)},
-                    )
-                    tester_context.trace(
-                        "choose_header", asked_terms=_asked, shown=[p["product_name"] for p in _display],
-                        covered=query_match.list_covers(_asked, [p["product_name"] for p in _display]) if _asked else None,
-                    )
-                    if _asked and not query_match.list_covers(_asked, [p["product_name"] for p in _display]):
-                        _header = msg.get(
-                            "header.unavailable_similar_offer" if any(p.get("discount_price") for p in _display)
-                            else "header.unavailable_similar",
-                            name=query_match.display_name(text, search_query),
-                        )
-                    elif _used_top_selling:
-                        _header = msg.get("header.top_selling_five")
-                    elif has_budget:
-                        bl = _budget_label()
-                        _header = msg.get("header.budget_available_cheap", label=bl)
-                    else:
-                        _header = msg.get("header.available_cheap")
-                    reply = f"{_header}\n{names}{_more_note}" + _hint_choose(_display[0]["product_name"])
-                    intent.set_last_search_results(db, sender_psid, page.id, _display)
-
-                elif result["tier"] == "found":
-                    p = result["results"][0]
-                    if has_budget:
-                        bl = _budget_label()
-                        header = msg.get("header.budget_found", label=bl)
-                    else:
-                        header = msg.get("header.found_yes")
-                    reply = _product_card(p, header)
-                    intent.set_last_search_results(db, sender_psid, page.id, result["results"])
-
-                elif result["tier"] == "similar":
-                    p = result["results"][0]
-                    header = msg.get("header.did_you_mean")
-                    reply = _product_card(p, header)
-                    intent.set_last_search_results(db, sender_psid, page.id, result["results"])
-
-                else:  # tier == "none"
-                    # Gap 4: budget-only query — customer asked for products within a
-                    # price range without naming a specific product. Surface cheapest
-                    # options from the full catalog instead of "not found".
-                    _is_budget_only = has_budget and not search_query.strip()
-                    if _is_budget_only:
-                        _cheap = product_repo.find_cheapest_for_page(db, page.id, max_price=max_price, limit=5)
-                        if _cheap:
-                            bl = _budget_label()
-                            _cheap_lines = "\n".join(
-                                f"- {p.product_name} (৳{format_currency(p.discount_price if p.discount_price else p.price)})"
-                                + (" 🎉" if p.discount_price else "")
-                                + _product_link_line(p)
-                                for p in _cheap
-                            )
-                            reply = msg.get("product.budget_dump", label=bl, lines=_cheap_lines) + _hint_choose(_cheap[0].product_name)
-                            _cheap_dicts = [
-                                {"id": str(p.id), "product_name": p.product_name,
-                                 "price": float(p.price),
-                                 "discount_price": float(p.discount_price) if p.discount_price else None,
-                                 "post_link": p.post_link}
-                                for p in _cheap
-                            ]
-                            intent.set_last_search_results(db, sender_psid, page.id, _cheap_dicts)
-                            llm_cost_tracker.set_path(f"intent:product_search:tier=none:budget_catalog_dump")
-                        else:
-                            bl = _budget_label()
-                            # Show the cheapest item we DO have so the customer has a reference
-                            _any_cheap = product_repo.find_cheapest_for_page(db, page.id, limit=1)
-                            if _any_cheap:
-                                _p = _any_cheap[0]
-                                _ep = _p.discount_price or _p.price
-                                reply = msg.get(
-                                    "product.budget_none_with_alt",
-                                    label=bl, name=_p.product_name, price=format_currency(_ep),
-                                )
-                            else:
-                                reply = msg.get("product.none_available")
-                            llm_cost_tracker.set_path(f"intent:product_search:tier=none:budget_none")
-                    else:
-                        # Named-product miss — check if product exists outside budget first
-                        budget_fallback_result = None
-                        if has_budget:
-                            budget_fallback_result = await search.search_products(
-                                db, page.id, search_query, category=target_category, limit=5
-                            )
-
-                        if has_budget and budget_fallback_result and budget_fallback_result["tier"] != "none":
-                            # Product exists but not within budget — show what IS available
-                            bl = _budget_label()
-                            out_names = "\n".join(
-                                f"- {p['product_name']} ({_price_line(p)}){_product_link_line(p)}"
-                                for p in budget_fallback_result["results"]
-                            )
-                            reply = msg.get("product.budget_exceeded", label=bl, lines=out_names)
-                            intent.set_last_search_results(db, sender_psid, page.id, budget_fallback_result["results"])
-                            llm_cost_tracker.set_path(f"intent:product_search:tier=none:budget_exceeded")
-                        else:
-                            # No products at all — try category upsell then catalog summary
-                            category_items = []
-                            if target_category:
-                                category_items = product_service.list_products_by_category(
-                                    db, page.id, target_category, limit=6
-                                )
-
-                            if category_items:
-                                lines = "\n".join(
-                                    f"- {p.product_name} (৳{format_currency(p.discount_price if p.discount_price else p.price)})"
-                                    + (" 🎉" if p.discount_price else "")
-                                    + _product_link_line(p)
-                                    for p in category_items
-                                )
-                                reply = msg.get("product.category_upsell", category=target_category, lines=lines)
-                                llm_cost_tracker.set_path(f"intent:product_search:tier=none:cat_upsell={target_category}")
-                            else:
-                                catalog_summary = _get_catalog_summary(db, page.id)
-                                reply = msg.get("product.not_found_catalog", catalog_summary=catalog_summary)
-
-            print(f"[REPLY] to={mask_psid(sender_psid)} query={summarize_text(text)} intent={intent_result['intent']} reply={summarize_text(reply)}", flush=True)
+            reply = msg.get("ai.place_order_hint") if (_ai is not None and _ai.rewrite_text is not None) else msg.get("error.generic")
             await send_text_message(sender_psid, reply, page_id, access_token)
             return
 
