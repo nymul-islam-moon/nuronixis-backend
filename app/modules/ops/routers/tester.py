@@ -86,9 +86,8 @@ def find_pages(q: str = Query("", max_length=100), limit: int = Query(10, ge=1, 
                caller: OpsCaller = Depends(tester_caller), db: Session = Depends(get_db)):
     """Find a page by name to get its id. Returns only the id, the name and how
     many live products the bot can serve — no owner or customer details."""
-    rows = ops_repo.find_pages_with_live_counts(db, q, limit)
-    if caller.kind == "token" and caller.page_id is not None:
-        rows = [(p, n) for p, n in rows if p.id == caller.page_id]
+    bound = caller.page_id if caller.kind == "token" else None
+    rows = ops_repo.find_pages_with_live_counts(db, q, limit, page_id=bound)
     items = [{"id": str(p.id), "name": p.page_name or p.page_username, "username": p.page_username,
               "live_products": n, "orders_allowed": bool(p.tester_orders_allowed)} for p, n in rows]
     return ok({"items": items, "count": len(items)}, "Pages found.")

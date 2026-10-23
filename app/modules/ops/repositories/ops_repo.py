@@ -159,7 +159,8 @@ def list_sellable_products_for_tester(db: Session, page_id: uuid.UUID, limit: in
     } for p in rows]
 
 
-def find_pages_with_live_counts(db: Session, term: str, limit: int) -> list[tuple[models.Page, int]]:
+def find_pages_with_live_counts(db: Session, term: str, limit: int,
+                                page_id: uuid.UUID | None = None) -> list[tuple[models.Page, int]]:
     """Pages whose name or username contains `term`, each with the number of
     products the bot can serve (review_status = live)."""
     from app.constants import ReviewStatus  # noqa: PLC0415
@@ -167,6 +168,8 @@ def find_pages_with_live_counts(db: Session, term: str, limit: int) -> list[tupl
             .filter(models.Product.review_status == ReviewStatus.LIVE)
             .group_by(models.Product.page_id).subquery())
     query = db.query(models.Page, func.coalesce(live.c.n, 0)).outerjoin(live, live.c.page_id == models.Page.id)
+    if page_id is not None:
+        query = query.filter(models.Page.id == page_id)
     term = (term or "").strip()
     if term:
         like = f"%{term}%"
