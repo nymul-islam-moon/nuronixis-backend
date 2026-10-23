@@ -15,7 +15,7 @@ from app.modules.bot.services import intent
 from app.modules.bot.services import query_analyzer
 from app.modules.bot.services import query_match
 from app.modules.bot.repositories import conversation_session_repo
-from app.modules.customers.services import orders
+from app.modules.customers.services import flag_service, orders
 from app.modules.pages.services import page_service
 from app.modules.catalog.services import product_service
 from app.modules.catalog.repositories import product_repo
@@ -132,6 +132,14 @@ async def process_messaging_event(event: dict, page_id: str):
             inbound_text=message.get("text"),
             mid=message.get("mid"),
         )
+
+        # The owner's flag, checked before anything else: a customer the Page owner
+        # marked as a fake-order creator gets no automatic reply at all — no AI,
+        # no credit. The owner answers by hand in the Page inbox.
+        if not tester_context.active() and flag_service.is_flagged(db, page.id, sender_psid):
+            print(f"[FLAG] dropped message from flagged customer psid={mask_psid(sender_psid)} page={page_id}", flush=True)
+            llm_cost_tracker.set_path("gated:flagged")
+            return
 
         # LLM pre-flight gate: check if LLM is enabled + subscription active.
         # If not, send a single canned Bangla reply and stop.
@@ -250,6 +258,16 @@ async def process_messaging_event(event: dict, page_id: str):
                     "[Bot Tester] This looks like a filled-in order form. Orders are not created in a dry run.",
                     page_id, access_token,
                 )
+                return
+
+            if _has_form_signal and flag_service.block_order_form(
+                db, page.id, sender_psid,
+                [_parsed_form.get("phone"), _parsed_form.get("payment_phone")], _parsed_form.get("customer_name"),
+            ):
+                # The form uses a phone number of a flagged customer: no order, no
+                # reply; this Messenger ID is flagged for the remaining days.
+                print(f"[FLAG] order form with a flagged phone dropped psid={mask_psid(sender_psid)} page={page_id}", flush=True)
+                llm_cost_tracker.set_path("gated:flagged_phone")
                 return
 
             if _has_form_signal:
