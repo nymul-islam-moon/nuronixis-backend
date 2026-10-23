@@ -27,7 +27,9 @@ from app.modules.bot.services.webhook_worker import (
     CONVERSATION_MAX_TRIES, flush_combined_messages_task, process_webhook_event_task,
 )
 from app.modules.catalog.services.enrichment_reaper import reap_stale_processing_task
-from app.modules.bot.services.schedulers import lifecycle_sweep_task, order_cleanup_task, tester_purge_task
+from app.modules.bot.services.schedulers import (
+    flag_purge_task, lifecycle_sweep_task, order_cleanup_task, tester_purge_task,
+)
 from app.modules.pages.services.meta_compliance_service import meta_data_deletion_task
 from app.modules.ops.services import error_tracker
 from app.modules.ops.services.maintenance_task import log_maintenance_task
@@ -117,6 +119,8 @@ class WorkerSettings:
         cron(lifecycle_sweep_task, hour=0, minute=17, run_at_startup=False),
         # Bot Tester — drop test customers' sessions older than 24 h.
         cron(tester_purge_task, minute={23}, run_at_startup=False),
+        # The owner's fake-order flags: erase the ones whose days have ended.
+        cron(flag_purge_task, minute={43}, run_at_startup=False),
         # N50 — log retention (12 h system window, today + yesterday page
         # messages = the 12 AM reset), log budget and free-disk guard.
         cron(log_maintenance_task, minute={1, 11, 21, 31, 41, 51}, run_at_startup=False),
