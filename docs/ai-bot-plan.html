@@ -1,0 +1,434 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Full-AI Bot Plan</title>
+<style>
+  :root { --bg:#0e1116; --card:#161b22; --card2:#1c2230; --text:#e6e8ee; --muted:#9aa3b2; --line:#2a313d;
+          --accent:#7aa2ff; --green:#4ade80; --amber:#fbbf24; --red:#f87171; --violet:#c4b5fd; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.65 system-ui,"Noto Sans Bengali","Segoe UI",sans-serif; }
+  main { max-width:980px; margin:0 auto; padding:28px 16px 64px; }
+  h1 { font-size:26px; margin:0 0 6px; }
+  h2 { font-size:20px; margin:40px 0 12px; padding-top:14px; border-top:1px solid var(--line); color:var(--accent); }
+  h3 { font-size:16px; margin:22px 0 8px; }
+  p { margin:8px 0; }
+  .muted { color:var(--muted); font-size:13px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 16px; margin:12px 0; }
+  .card2 { background:var(--card2); border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin:8px 0; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  @media (max-width:720px){ .grid2 { grid-template-columns:1fr; } }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th, td { text-align:left; padding:7px 9px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-weight:600; font-size:12px; text-transform:uppercase; letter-spacing:.04em; }
+  .tablewrap { overflow-x:auto; }
+  code, pre { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12.5px; }
+  pre { background:#0b0e13; border:1px solid var(--line); border-radius:8px; padding:10px 12px; overflow-x:auto; margin:8px 0; white-space:pre-wrap; }
+  .msg { display:flex; gap:8px; margin:6px 0; }
+  .who { flex:0 0 74px; font-size:12px; color:var(--muted); padding-top:3px; }
+  .bubble { background:#22304a; border-radius:12px; padding:6px 10px; max-width:640px; }
+  .bot .bubble { background:#1f2a22; }
+  .tag { display:inline-block; font-size:11px; font-weight:700; padding:1px 7px; border-radius:999px; border:1px solid var(--line); margin-right:4px; }
+  .g { color:var(--green); border-color:#2f5a3d; } .a { color:var(--amber); border-color:#5c4a1d; } .r { color:var(--red); border-color:#5b2a2a; } .v { color:var(--violet); border-color:#3f3a66; }
+  .flow { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:8px 0; }
+  .step { background:var(--card2); border:1px solid var(--line); border-radius:8px; padding:6px 10px; font-size:13px; }
+  .arrow { color:var(--muted); }
+  .old { border-left:3px solid var(--red); } .new { border-left:3px solid var(--green); }
+  ul { margin:6px 0 6px 20px; padding:0; }
+  li { margin:3px 0; }
+  .toc a { color:var(--accent); text-decoration:none; }
+  .q { border-left:3px solid var(--amber); }
+</style>
+</head>
+<body>
+<main>
+<h1>Full-AI Messenger Bot — Plan &amp; Real-Life Walkthrough</h1>
+<p class="muted">Nuronixis · prepared October 23, 2026 · for approval before implementation</p>
+
+<div class="card toc">
+<b>Contents</b>
+<ol>
+<li><a href="#idea">The idea in one minute</a></li>
+<li><a href="#today">How the bot works today (and why it breaks)</a></li>
+<li><a href="#gate">The command gate — what skips the AI</a></li>
+<li><a href="#new">How the new bot works — the 6 steps</a></li>
+<li><a href="#example">Real-life example: one shop, five customers, one day</a></li>
+<li><a href="#naughty">The naughty customer — handled without blocking</a></li>
+<li><a href="#cost">Cost: today vs new</a></li>
+<li><a href="#safety">Safety rules (what the AI can and cannot do)</a></li>
+<li><a href="#verdict">Keep or replace? Verdict on what exists today</a></li>
+<li><a href="#changes">What gets removed, what stays, what is new</a></li>
+<li><a href="#phases">Implementation phases (GitHub issues)</a></li>
+<li><a href="#decisions">Decisions I need from you</a></li>
+</ol>
+</div>
+
+<h2 id="idea">1. The idea in one minute</h2>
+<div class="card">
+<p><b>Code handles system commands. AI understands everything else. Code executes.</b> A <b>command gate</b> stands in front of the AI: a message that is a system command is handled directly by code (no AI, no cost, no delay). Only messages that are <i>not</i> system commands go to the AI. The AI reads such a message once, with everything it needs: the chat so far, the cart, the products already shown, the order status and ~8 matching products from the catalog. The AI returns a small structured <i>decision</i> ("show these products", "add 2 of this", "send the order form", "this is just chit-chat"…). The code then carries out the decision using <b>only real data from the database</b> — prices, stock, delivery charges and orders never come from the AI.</p>
+<p>There are <b>no word lists for understanding</b>: no "hi / hello" table, no "this one / first one" list, no cached meanings.</p>
+<p><b>Cart and order commands stay exactly as today:</b> the customer adds or changes a product by typing its name with the quantity — <code>Fortune Kalijira Polao Rice 1kg (2)</code> — and sends <b>Place Order</b> for the order form. These are handled by the existing code before any AI. The AI never changes the cart; when a customer writes "2ta dao", the AI replies with the exact line to copy.</p>
+<p>Three cost-and-abuse guards sit around the AI without ever blocking a customer:</p>
+<ul>
+<li><b>Message combining</b> — rapid messages are answered together in one AI call.</li>
+<li><b>Behaviour level</b> — built from the AI's own labels; noisy customers get lighter, slower AI, never silence.</li>
+<li><b>Owner's flag</b> — the Page owner marks a customer who keeps placing fake orders; for the days the owner chooses, the bot and the AI stay silent for that customer on that Page and the owner answers manually.</li>
+</ul>
+</div>
+
+<h2 id="today">2. How the bot works today (and why it breaks)</h2>
+<div class="card old">
+<div class="flow">
+<span class="step">Message</span><span class="arrow">→</span>
+<span class="step">exact-name check</span><span class="arrow">→</span>
+<span class="step">AI analyzer (only with context, &lt;8 words)</span><span class="arrow">→</span>
+<span class="step">"this one / cheap one" word list</span><span class="arrow">→</span>
+<span class="step">"place order" / "Name (2)" patterns</span><span class="arrow">→</span>
+<span class="step">greeting table → intent cache → AI classifier</span><span class="arrow">→</span>
+<span class="step">search → template reply</span>
+</div>
+<ul>
+<li><b>Two different AIs</b> (analyzer and classifier) see different information and can disagree. Seen live: "Dont disturb me" → analyzer rewrote it into the last product → "পেয়েছি ✅".</li>
+<li><b>Word lists decide meaning</b> before any AI looks: "this one", "second one", greetings — anything outside the lists is guessed.</li>
+<li><b>Cache of meanings</b>: the same words get the same intent forever, even when the conversation is different.</li>
+<li><b>Every message is answered separately</b>: 7 quick messages = 7 replies = 7 package credits.</li>
+<li>No idea who is a real buyer and who is wasting the page's time.</li>
+</ul>
+</div>
+
+<h2 id="gate">3. The command gate — what skips the AI</h2>
+<div class="card new">
+<p>The first thing that happens to every message is a check against the <b>system commands</b> — messages that have a fixed shape we defined ourselves. These are not guesses about meaning, so they stay as fast, free code:</p>
+<div class="tablewrap"><table>
+<tr><th>System command</th><th>Recognised by</th><th>Handled by (existing code)</th><th>AI?</th></tr>
+<tr><td><b>Message from a flagged customer</b></td><td>the sender's Messenger ID on this Page has an active owner flag</td><td>nothing — no reply; the owner answers manually in the Page inbox</td><td><span class="tag g">no, and no reply</span></td></tr>
+<tr><td><code>Product name (qty)</code></td><td>the line shape <code>text (number)</code>, and the text finds a product on <b>this Page</b> in the database</td><td>cart update with stock / pre-order rules, then the cart summary</td><td><span class="tag g">no</span></td></tr>
+<tr><td><code>Place Order</code></td><td>the fixed phrase</td><td>order form with totals</td><td><span class="tag g">no</span></td></tr>
+<tr><td>Filled-in order form</td><td>our own field labels (Name:, Transaction ID: …)</td><td>form reader → order</td><td><span class="tag g">no</span></td></tr>
+<tr><td>Shared post link</td><td>a URL that matches a product post</td><td>product lookup</td><td><span class="tag g">no</span></td></tr>
+<tr><td>Photo / sticker / file</td><td>message has an attachment</td><td>polite "please type" reply</td><td><span class="tag g">no</span></td></tr>
+<tr><td>Exact product name typed alone</td><td>the whole message equals a live product's name (case-insensitive)</td><td>product card</td><td><span class="tag g">no</span></td></tr>
+</table></div>
+<p><b>Rule:</b> the flag check comes first. After that, a message goes to the AI <b>only if no command matched</b>. If a message looks like <code>Name (2)</code> but the name finds no product, the customer gets today's "not found / did you mean" reply from the existing search (still no AI) — the AI is not used to guess a cart change.</p>
+<p><b>What the AI sees as context:</b> the commands the customer already used (the cart, the orders) — so a later free-text message like "ar ekta dao" is understood against the real cart.</p>
+<p class="muted">Result: in a normal shopping chat most of the "work" messages (add lines, Place Order, the form) cost nothing. AI is used for the conversational part: discovery, questions, clarifications and chit-chat.</p>
+</div>
+
+<h2 id="new">4. How the new bot works — the 6 steps (for messages that passed the gate)</h2>
+<div class="card new">
+<div class="flow">
+<span class="step">⓪ Command gate (above)</span><span class="arrow">→ not a command →</span>
+<span class="step">① Collect</span><span class="arrow">→</span>
+<span class="step">② Build context</span><span class="arrow">→</span>
+<span class="step">③ Find candidates</span><span class="arrow">→</span>
+<span class="step">④ One AI decision</span><span class="arrow">→</span>
+<span class="step">⑤ Check &amp; execute</span><span class="arrow">→</span>
+<span class="step">⑥ Reply</span>
+</div>
+
+<h3>① Collect (message combining)</h3>
+<p>Only messages that are <b>not</b> system commands reach this step. Each is put in a short per-customer buffer and a "typing…" indicator is shown at once. When the customer has been quiet for <b>3 seconds</b> (10 s for a noisy customer, 30 s for an abusive one), everything in the buffer is processed together. Messages that match a system command (section 3) never enter this buffer — they are answered immediately by code.</p>
+
+<h3>② Build context</h3>
+<p>Assembled from the database, never from a cache of meanings:</p>
+<pre>shop:       name, what it sells, delivery charges, payment methods, COD on/off, pre-order on/off
+chat:       last 6 turns (customer + bot)
+cart:       items with id, name, price, qty
+shown:      products shown in the last replies (id, name, price, in_stock / out / pre-order)
+orders:     latest order status (confirmed orders are deleted after 24 hours, so no order history)
+customer:   behaviour level (normal / noisy / abusive)
+messages:   the combined new message(s)</pre>
+<p class="muted">Stock is given to the AI only as in_stock / out / pre-order — never the count, so the AI can never reveal it.</p>
+
+<h3>③ Find candidates</h3>
+<p>The existing product search (exact → keyword → fuzzy → full-text → vector) runs on the customer's own words and returns up to <b>8 candidate products</b>. This is plain search, not meaning rules. If the AI later decides it needs a different search ("cheaper rice"), it asks for one (step ④, second pass).</p>
+
+<h3>④ One AI decision</h3>
+<p>One call to <code>gpt-4o-mini</code> with structured output. The AI must answer in this shape:</p>
+<pre>{
+  "action":   "show_products | product_detail | ask_clarify | cart_hint | show_cart |
+               checkout_wish | order_status | shop_info |
+               greeting | small_talk | complaint | search_again",
+  "products": ["&lt;product id from candidates / shown / cart only&gt;"],
+  "hint":     [{"product": "&lt;id&gt;", "qty": 2}],   // lines the customer can copy: "Name (2)"
+  "search":   {"query": "...", "attributes": {...}, "vertical_hint": "...",
+               "min_price": null, "max_price": null},   // only for search_again (same fields the analyzer extracts today)
+  "say":      "&lt;short natural Bangla sentence, no numbers&gt;",
+  "label":    "shopping | browsing | off_topic | teasing",
+  "language": "bn | banglish | en"
+}</pre>
+<p><code>cart_hint</code> never touches the cart: the code turns <code>hint</code> into ready-to-copy lines like <code>Fortune Kalijira Polao Rice 1kg (2)</code>. <code>checkout_wish</code> ("order korbo") does exactly what the current checkout intent does today (same form, same empty-cart reply). If the action is <code>search_again</code>, the code searches with the AI's query and makes <b>one</b> second call with the new candidates. Never more than two calls per batch.</p>
+
+<h3>⑤ Check &amp; execute</h3>
+<ul>
+<li><b>Validator</b>: every product id must be one the AI was given; quantities 1–99; unknown action → <code>ask_clarify</code>. Anything invalid is dropped, never guessed.</li>
+<li><b>Executor</b>: existing, tested code does the real work — product cards, copy-ready cart lines, the order form (same as today's checkout), order status lookup, shop info. The cart itself is changed only by the "Product name (quantity)" lines, with today's stock rules.</li>
+<li><b>Behaviour</b>: the AI's <code>label</code> updates the customer's behaviour score (section 5).</li>
+</ul>
+
+<h3>⑥ Reply</h3>
+<p>The reply is the AI's short sentence (<code>say</code>) <b>plus</b> fact blocks built by code from the database: product cards (name, price, discount, in stock / pre-order, post link), cart summary, form, order status. The AI's sentence is not allowed to contain numbers — any digit or ৳ in it is removed — so every price, quantity and charge the customer sees comes from the database.</p>
+</div>
+
+<h2 id="example">5. Real-life example: one shop, five customers, one day</h2>
+<div class="card">
+<p><b>Shop:</b> "Moon Grocery" (example) — rice, oil, tea, sugar. Delivery ৳60 inside Dhaka, ৳120 outside. bKash and Nagad, cash on delivery on, pre-order on (7 days).</p>
+<div class="tablewrap"><table>
+<tr><th>Product</th><th>Price</th><th>Stock</th></tr>
+<tr><td>Fortune Kalijira Polao Rice 1kg</td><td>৳170 → ৳155 offer</td><td>in stock</td></tr>
+<tr><td>Pran Chinigura Polao Rice 1kg</td><td>৳160</td><td>in stock</td></tr>
+<tr><td>ACI Aroma Chinigura Rice 1kg</td><td>৳150</td><td>in stock</td></tr>
+<tr><td>Radhuni Mustard Oil 1L</td><td>৳320</td><td>out (pre-order)</td></tr>
+<tr><td>Ispahani Mirzapore Tea 400g</td><td>৳250</td><td>in stock</td></tr>
+</table></div>
+<p class="muted">Each step shows: what the customer sends → what the new system does → the reply → what today's system would do. <span class="tag g">gate</span> = handled directly by code (no AI) · <span class="tag v">AI</span> = sent to the AI.</p>
+</div>
+
+<h3>👤 Rahim — new customer, Banglish, buys rice</h3>
+<div class="card">
+<div class="msg"><div class="who">10:02 Rahim</div><div class="bubble">polao chal ache?</div></div>
+<div class="card2"><b>New:</b> no context yet → candidates: the 3 polao rice products → AI:
+<pre>{"action":"show_products","products":["fortune","pran","aci"],"say":"জি, আমাদের পোলাও চাল আছে 😊","label":"shopping"}</pre>
+1 AI call ≈ $0.0005</div>
+<div class="msg bot"><div class="who">Bot</div><div class="bubble">জি, আমাদের পোলাও চাল আছে 😊<br>• Fortune Kalijira Polao Rice 1kg — ৳155 (অফার)<br>• Pran Chinigura Polao Rice 1kg — ৳160<br>• ACI Aroma Chinigura Rice 1kg — ৳150<br>কোনটা কতটি লাগবে লিখুন।</div></div>
+
+<div class="msg"><div class="who">10:03 Rahim</div><div class="bubble">fortune ta 2kg dao</div></div>
+<div class="card2"><b>New:</b> the AI understands he wants 2 packets of Fortune, but it does not change the cart — it gives him the exact line to send:
+<pre>{"action":"cart_hint","hint":[{"product":"fortune","qty":2}],"say":"কার্টে যোগ করতে নিচের লাইনটি কপি করে পাঠান 👇","label":"shopping"}</pre>
+<span class="tag a">today ~</span> today this is searched as "fortune 2kg" and the product card is shown again with a generic "(1)" hint.</div>
+<div class="msg bot"><div class="who">Bot</div><div class="bubble">কার্টে যোগ করতে নিচের লাইনটি কপি করে পাঠান 👇<br>Fortune Kalijira Polao Rice 1kg (2)</div></div>
+
+<div class="msg"><div class="who">10:03 Rahim</div><div class="bubble">Fortune Kalijira Polao Rice 1kg (2)</div></div>
+<div class="card2"><b>New and today (same):</b> the existing cart code adds 2 (stock rules, order-limit wording). No AI call.</div>
+<div class="msg bot"><div class="who">Bot</div><div class="bubble">✅ কার্ট আপডেট হয়েছে!<br>🛒 Fortune Kalijira Polao Rice 1kg — ৳155 × 2 = ৳310</div></div>
+
+<div class="msg"><div class="who">10:04 Rahim</div><div class="bubble">Ispahani Mirzapore Tea 400g (1)</div></div>
+<div class="card2"><b>New and today (same):</b> cart code adds the tea. No AI call.</div>
+
+<div class="msg"><div class="who">10:05 Rahim</div><div class="bubble">Place Order</div></div>
+<div class="card2"><b>New and today (same):</b> the order form with totals (৳560 + delivery). No AI call. If he had written "ok order korbo" instead, the AI returns <code>checkout_wish</code> and the same form is sent — exactly what today's checkout intent does.</div>
+
+<div class="msg"><div class="who">10:09 Rahim</div><div class="bubble">(filled order form with bKash Transaction ID)</div></div>
+<div class="card2"><b>New and today (same):</b> the form is read by the existing form reader — no AI, exact field labels we wrote ourselves. Order created, cart cleared, chat context cleared.</div>
+
+<div class="msg"><div class="who">10:10 Rahim</div><div class="bubble">thanks bhai</div></div>
+<div class="card2"><b>New:</b> <code>small_talk</code>, label shopping-neutral → "আপনাকেও ধন্যবাদ! 😊 অর্ডার নিশ্চিত হলে জানিয়ে দেব।" No product card.</div>
+<p class="muted">Rahim total: 3 AI calls ≈ $0.0015 (the cart lines, Place Order and the form need no AI) · 7 replies · behaviour stays 🟢 normal.</p>
+</div>
+
+<h3>👤 Nusrat — compares, asks "eta koto?", wants cheaper</h3>
+<div class="card">
+<div class="msg"><div class="who">11:20 Nusrat</div><div class="bubble">chinigura chal dekhan</div></div>
+<div class="card2"><b>New:</b> <code>show_products</code> Pran and ACI.</div>
+<div class="msg"><div class="who">11:21 Nusrat</div><div class="bubble">eta koto?</div></div>
+<div class="card2"><b>New:</b> two products were shown, so "eta" is ambiguous → <code>ask_clarify</code>: "কোনটার দাম জানতে চাইছেন — Pran না ACI?" <span class="tag r">today ✗</span> today "eta" is in no list; the analyzer may guess one of them.</div>
+<div class="msg"><div class="who">11:21 Nusrat</div><div class="bubble">2 number ta</div></div>
+<div class="card2"><b>New:</b> <code>product_detail</code> ACI (second shown). <span class="tag a">today ~</span> only "second one" / "দ্বিতীয়টা" are in the word list.</div>
+<div class="msg"><div class="who">11:22 Nusrat</div><div class="bubble">ar kom dame kichu nai?</div></div>
+<div class="card2"><b>New:</b> first call: <code>search_again</code> {"query":"rice","max_price":149} → code searches → second call with new candidates → nothing cheaper → "এর চেয়ে কম দামে এখন চাল নেই; ACI ৳150-ই সবচেয়ে সাশ্রয়ী।" (the number comes from the product card). 2 AI calls.</div>
+<p class="muted">Nusrat total: 5 AI calls ≈ $0.0025 · no order yet · 🟢 normal (browsing is never penalised).</p>
+</div>
+
+<h3>👤 Karim — asks a shop question in the middle of checkout</h3>
+<div class="card">
+<div class="msg"><div class="who">13:40 Karim</div><div class="bubble">(has a cart, got the order form) chittagong e delivery charge koto?</div></div>
+<div class="card2"><b>New:</b> <code>shop_info</code> → code inserts the real outside-Dhaka charge (৳120) and repeats "ফর্মটি পূরণ করে পাঠালেই অর্ডার হবে।" The cart and form stay as they are. <span class="tag g">today ✓</span> works today too (separate business-info AI call).</div>
+<div class="msg"><div class="who">13:41 Karim</div><div class="bubble">oil ta ache?</div></div>
+<div class="card2"><b>New:</b> <code>product_detail</code> mustard oil → card says "এই মুহূর্তে স্টকে নেই — প্রি-অর্ডার করা যাবে (৭+ দিন)". Stock count is never shown.</div>
+</div>
+
+<h3>👤 Sadia — returning customer, "same as last time" <span class="tag a">not included</span></h3>
+<div class="card">
+<p>Not possible with today's privacy rules: <b>every order record, including confirmed ones, is deleted 24 hours after it is placed</b> (stated in the Privacy Policy). The bot has nothing to refill a cart from. If Sadia writes "ager order tai abar dibo" the AI treats it as a normal shopping message and asks which products she wants. Supporting it would mean keeping order items longer, which needs a Privacy Policy change — left out unless you decide otherwise.</p>
+</div>
+
+<h3>👤 Joy — the naughty customer (details in section 5)</h3>
+<div class="card">
+<div class="msg"><div class="who">18:00:01 Joy</div><div class="bubble">hi</div></div>
+<div class="msg"><div class="who">18:00:03 Joy</div><div class="bubble">hi</div></div>
+<div class="msg"><div class="who">18:00:04 Joy</div><div class="bubble">reply den</div></div>
+<div class="msg"><div class="who">18:00:06 Joy</div><div class="bubble">?</div></div>
+<div class="msg"><div class="who">18:00:08 Joy</div><div class="bubble">tumi ke 😂</div></div>
+<div class="card2"><b>New:</b> one batch of 5 messages → 1 AI call → <code>greeting</code>, label teasing → one reply: "জি বলুন 😊 আমি Moon Grocery-র সহকারী। কোনো পণ্য লাগলে নাম লিখুন।" 1 credit.<br>
+<b>Today:</b> 5 separate pipelines, up to 5 replies, 5 credits, and with chat context any of them can turn into a random product card.</div>
+</div>
+
+<h2 id="naughty">6. The naughty customer — handled without blocking</h2>
+<div class="card">
+<h3>Behaviour score (per customer, per Page)</h3>
+<p>Built only from the AI's own <code>label</code> and from orders — no word lists.</p>
+<div class="tablewrap"><table>
+<tr><th>Event</th><th>Score</th></tr>
+<tr><td>AI label <i>off_topic</i></td><td>+1</td></tr>
+<tr><td>AI label <i>teasing</i></td><td>+3</td></tr>
+<tr><td>AI label <i>shopping</i></td><td>−2</td></tr>
+<tr><td>Order approved by the owner</td><td>−5</td></tr>
+<tr><td>Time</td><td>score halves every 24 hours</td></tr>
+</table></div>
+<div class="tablewrap"><table>
+<tr><th>Level</th><th>Score</th><th>What changes</th></tr>
+<tr><td><span class="tag g">🟢 normal</span></td><td>0–4</td><td>full AI, 3 s combining</td></tr>
+<tr><td><span class="tag a">🟡 noisy</span></td><td>5–11</td><td>light AI first (short prompt, no catalog; full call only if it sees real shopping), 10 s combining, off-topic replies don't use package credits*</td></tr>
+<tr><td><span class="tag r">🔴 abusive</span></td><td>12+</td><td>light AI, 30 s combining, at most one reply per minute, owner notified with a <b>Flag this customer</b> button</td></tr>
+</table></div>
+<p class="muted">* needs your decision (section 10).</p>
+
+<h3>Joy's evening, step by step</h3>
+<div class="tablewrap"><table>
+<tr><th>Time</th><th>Joy sends</th><th>New system</th><th>Score / level</th></tr>
+<tr><td>18:00</td><td>5 messages (above)</td><td>1 call, label teasing, 1 reply</td><td>3 🟢</td></tr>
+<tr><td>18:02</td><td>"dont disturb me lol", "U leave now"</td><td>1 call, small_talk, label off_topic → polite one-liner, no product</td><td>4 🟢</td></tr>
+<tr><td>18:04</td><td>"100 ta oil order korbo ekhon i"</td><td>1 call: <code>cart_hint</code> → "Radhuni Mustard Oil 1L (100)" to copy, with the card saying it is pre-order. AI label shopping (benefit of the doubt). When he sends that line, today's cart code applies the normal rules (order limit / pre-order note) — no AI</td><td>2 🟢</td></tr>
+<tr><td>18:06</td><td>order form with Transaction ID "123456"</td><td>form reader creates the order (the owner reviews every order anyway)</td><td>2 🟢</td></tr>
+<tr><td>18:07–18:15</td><td>12 messages: "order confirm koren", "?", "fast", "ki holo" …</td><td>combined into 3 calls; AI sees an open order → <code>order_status</code> "আপনার অর্ডার রিভিউতে আছে" each time; labels off_topic/teasing</td><td>9 🟡 noisy</td></tr>
+<tr><td>18:20</td><td>Owner checks the payment, finds the Transaction ID is fake → taps <b>Flag as fake-order creator</b>, 5 days</td><td>Joy's profile on this Page is flagged for 5 days; his phone is stored too. From now on the bot does nothing for him</td><td>flagged ⛔</td></tr>
+<tr><td>18:21–19:00</td><td>40 more messages</td><td><b>Silence: 0 AI calls, 0 replies, 0 credits.</b> The messages arrive in the Page inbox for the owner</td><td>flagged ⛔</td></tr>
+<tr><td>next day 18:30</td><td>"oil er dam koto?"</td><td>score halved overnight → 🟡; light call sees shopping → full call → real answer + "এই অর্ডারের জন্য অগ্রিম পেমেন্ট প্রয়োজন"</td><td>~6 🟡</td></tr>
+</table></div>
+<p><b>Note:</b> if Joy spams system commands (e.g. 50 lines of <code>Radhuni Mustard Oil 1L (100)</code>) before being flagged, they are answered by code at no AI cost, and the existing cart quantity rules still apply.</p>
+<p><b>Not blocked by the system on its own:</b> until the owner flags him, Joy always gets an answer when he asks something real; he only gets slower, shorter, cheaper answers while misbehaving. Only the owner can silence a customer, and can undo it at any time.</p>
+<p><b>Joy's cost:</b> today ≈ 60 separate pipelines, ~60 replies, ~60 credits. New ≈ 14 AI calls (mostly light) ≈ $0.003, ~14 replies, ~14 credits (fewer if off-topic replies are free).</p>
+
+<h3>Owner's flag: "Fake-order creator"</h3>
+<p>Per Page, per customer. A flag on <b>Nuronixis</b> never affects the same person on any other Page.</p>
+<ul>
+<li><b>Where:</b> a <b>Flag customer</b> button on an order and on the customer's row; the owner picks the days (default choices 7 / 30 / 90, or any number such as 5) and may add a note. A confirmation says "No automatic replies to this customer for N days".</li>
+<li><b>What is stored (this Page only):</b> the customer's Messenger ID on this Page, name, phone, payer phone and delivery address from the order, the note, the flag date and the end date. Phone numbers are kept in a hashed form for matching. There is no email — Messenger does not give us one and the order form does not ask for it.</li>
+<li><b>While flagged:</b> a message from that Messenger ID is stopped at the very first step of the gate: no AI, no reply, no package credit. The owner sees and answers it in the Page's own Messenger inbox. Nothing is deleted or hidden there.</li>
+<li><b>New profile, same person:</b> a new Messenger ID is treated as a normal customer until it submits an order form. If the form contains a flagged phone or payer phone, the order is <b>not created</b>, the bot stays silent from then on for that new profile (it gets the same flag for the remaining days) and the owner sees "blocked attempt" on the Flagged customers page.</li>
+<li><b>Flagged customers page:</b> name, masked phone, days left, note, blocked attempts, and an <b>Unflag</b> button. Flags end by themselves and their data is erased when the days end (or when the owner unflags).</li>
+<li><b>Privacy:</b> one short sentence is added to the built-in Privacy Policy about this.</li>
+</ul>
+</ul>
+</div>
+
+<h2 id="cost">7. Cost: today vs new</h2>
+<div class="card">
+<p class="muted">gpt-4o-mini at about $0.15 per million input tokens and $0.60 per million output tokens (check current pricing). Full call ≈ 2,500 tokens in + 200 out ≈ $0.0005. Light call ≈ 600 in + 80 out ≈ $0.0001. OpenAI's automatic prompt caching makes the fixed instructions cheaper, so real cost is usually lower.</p>
+<div class="tablewrap"><table>
+<tr><th>Moon Grocery's day</th><th>Customer messages</th><th>Today: AI calls / replies (credits)</th><th>New: AI calls / replies (credits)</th><th>New AI cost</th></tr>
+<tr><td>Rahim</td><td>7</td><td>~6 / 7</td><td>3 / 7</td><td>$0.0015</td></tr>
+<tr><td>Nusrat</td><td>4</td><td>~6 / 4</td><td>5 / 4</td><td>$0.0025</td></tr>
+<tr><td>Karim</td><td>3</td><td>~4 / 3</td><td>3 / 3</td><td>$0.0015</td></tr>
+<tr><td>Joy</td><td>~60</td><td>~70 / ~60</td><td>~14 / ~14</td><td>$0.003</td></tr>
+<tr><td><b>Total</b></td><td>~78</td><td>~91 / ~78</td><td><b>~26 / ~32</b></td><td><b>≈ $0.01</b></td></tr>
+</table></div>
+<p class="muted">Cart lines, Place Order, the form, post links and exact names are answered by code at zero AI cost, so the AI numbers above count only conversational messages.</p>
+<p><b>Scale:</b> 10,000 customer messages a month on a busy page ≈ 6,000–8,000 AI calls after combining ≈ <b>$3–4 per month</b>. A per-Page daily AI cost cap (default $1/day, owner notified when reached; replies continue in light mode) protects against anything unexpected.</p>
+</div>
+
+<h2 id="safety">8. Safety rules (what the AI can and cannot do)</h2>
+<div class="grid2">
+<div class="card new"><b>The AI can</b>
+<ul>
+<li>understand any wording in Bangla, Banglish or English</li>
+<li>pick products from the list it was given</li>
+<li>choose an action and a quantity</li>
+<li>ask a clarifying question when unsure</li>
+<li>write one short friendly sentence</li>
+<li>label the message (shopping / off-topic / teasing …)</li>
+</ul></div>
+<div class="card old"><b>The AI cannot</b>
+<ul>
+<li>invent a product, price, discount, stock or delivery charge (numbers removed from its text; facts come from the database)</li>
+<li>see stock counts (only in stock / out / pre-order)</li>
+<li>change the cart (only "Product name (quantity)" lines do) or create, approve or change an order (only the form reader creates; only the owner approves)</li>
+<li>block a customer</li>
+<li>use a product id it wasn't given (validator drops it)</li>
+</ul></div>
+</div>
+<div class="card">
+<b>When the AI service fails</b> (timeout, outage — the existing circuit breaker): the customer gets "একটু পরে আবার লিখুন, আমরা দেখছি 🙏" once, the message stays in the buffer and is answered when the service is back. Order forms and post links keep working because they don't need AI.
+</div>
+
+<h2 id="verdict">Keep or replace? Verdict on what exists today</h2>
+<div class="card">
+<p>Rule: <b>what exists today and is better than this plan stays.</b> Only the parts that guess meaning with rules, caches or two separate AIs are replaced.</p>
+<div class="tablewrap"><table>
+<tr><th>Today's part</th><th>Verdict</th><th>Why</th></tr>
+<tr><td>Product search (exact → keyword → fuzzy → full-text → vector) and its structured filters</td><td><span class="tag g">KEEP</span></td><td>Finds the candidate products; it is database work, not meaning rules</td></tr>
+<tr><td>Analyzer's <b>attribute / price / vertical extraction</b> (taste, dietary, device_type, symptom…)</td><td><span class="tag g">KEEP, moved into the AI decision</span></td><td>Better than a plain query: the AI decision's <code>search</code> field carries <code>query, attributes, vertical_hint, min_price, max_price</code> so descriptor searches ("not too spicy for kids") keep working</td></tr>
+<tr><td>Sensitive-category safety rules (health / medicine, adult products)</td><td><span class="tag g">KEEP</span></td><td>Moved word-for-word into the new AI prompt</td></tr>
+<tr><td>Business-info answerer (strict "use only this data, say 'not set' if empty")</td><td><span class="tag g">KEEP</span></td><td>Safer than letting the main AI answer shop questions; used for the <code>shop_info</code> action</td></tr>
+<tr><td>Brand-word helper (bare "ACI" lists every ACI product)</td><td><span class="tag g">KEEP</span></td><td>A database check, not a meaning guess; stays in the candidate finder</td></tr>
+<tr><td>Exact product-name direct match</td><td><span class="tag g">KEEP, in the gate</span></td><td>Free, exact, never wrong</td></tr>
+<tr><td>Cart lines, stock / pre-order rules, order form, form reader, order status text, post-link lookup, attachment reply</td><td><span class="tag g">KEEP</span></td><td>Tested code; your rule "Product name (qty)" and "Place Order" unchanged</td></tr>
+<tr><td>Greeting opener with catalog summary, product / cart / form templates and the stock-hiding wording</td><td><span class="tag g">KEEP</span></td><td>Reply facts come from the database; the AI only adds one short sentence</td></tr>
+<tr><td>Subscription / Meta / LLM-enabled gates, 300-character chat limit, per-customer lock, circuit breaker, cost tracker, Bot Tester trace</td><td><span class="tag g">KEEP</span></td><td>Safety and cost controls the plan depends on</td></tr>
+<tr><td>7-day message retention and context clearing after an order</td><td><span class="tag g">KEEP</span></td><td>Matches the Privacy Policy</td></tr>
+<tr><td>Two AIs (analyzer + intent classifier)</td><td><span class="tag r">REPLACE</span></td><td>Disagree with each other (the "Dont disturb me" bug); one decision call replaces both</td></tr>
+<tr><td>Greeting / "is this a bot" phrase table, intent cache, embedding cache of meanings, ignored-words table</td><td><span class="tag r">REPLACE</span></td><td>Meaning rules and cached meanings; wrong when the conversation differs (saves only ≈ $0.0001 per greeting)</td></tr>
+<tr><td>"cheap / expensive / first one / this one" word lists</td><td><span class="tag r">REPLACE</span></td><td>The AI sees the products shown and understands any wording</td></tr>
+</table></div>
+<h3>Gaps found in the plan itself (fixed here)</h3>
+<ul>
+<li><b>The bot's own replies are not stored today</b> (only the customer's messages, last 3). The new context needs the bot's last replies too, so <code>recent_turns</code> will keep the last 6 turns of both sides (bot replies cut to 200 characters, deleted with the 7-day retention and when an order is placed).</li>
+<li><b>Attribute search</b> was missing from the first draft of the decision format — now part of <code>search</code> (see the table above).</li>
+<li>A flagged customer's messages still count as <i>received</i> but produce no reply and no credit.</li>
+</ul>
+</div>
+
+<h2 id="changes">9. What gets removed, what stays, what is new</h2>
+<div class="tablewrap card"><table>
+<tr><th>Removed (meaning rules)</th><th>Stays = the command gate (no AI)</th><th>New</th></tr>
+<tr><td>
+greeting / bot-question phrase table<br>
+intent cache and "unrecognized words" table<br>
+"this one / first one / cheap one" lists<br>
+query analyzer + intent classifier (two AIs → one decision call)
+</td><td>
+<b>"Product name (quantity)" cart lines — unchanged</b><br>
+<b>Place Order → order form — unchanged</b><br>
+order form reader (our own field labels)<br>
+shared post-link → product lookup<br>
+image/attachment polite redirect<br>
+subscription / Meta gates<br>
+product search (as candidate finder) + attribute / price / vertical filters<br>
+business-info answerer (for shop questions), brand-word helper, exact-name match<br>
+cart, stock, pre-order, order, status code<br>
+product card / cart / form templates
+</td><td>
+command gate (routes commands to code, everything else to the AI)<br>
+message combiner + typing indicator<br>
+context builder<br>
+one AI decision call + validator<br>
+executor (maps actions to existing code)<br>
+behaviour score + levels<br>
+owner flag: Flag customer button, per-Page flag list, silent gate step 0, blocked-attempt log<br>
+Flagged customers page + automatic end / erase of flag data<br>
+daily AI cost cap per Page<br>
+Bot Tester trace: context, candidates, decision, cost, level
+</td></tr>
+</table></div>
+
+<h2 id="phases">10. Implementation phases (GitHub issues)</h2>
+<div class="card">
+<p>Each phase: issue → branch from <code>develop</code> → code + tests (with a stand-in AI, plus your live Bot Tester check) → PR → merge → production → server commands.</p>
+<div class="tablewrap"><table>
+<tr><th>#</th><th>Phase</th><th>Repo</th><th>Result you can check</th></tr>
+<tr><td>1</td><td><b>Command gate + AI core</b>: gate (existing command handlers kept as they are), context builder, candidate finder, decision call (structured output), validator, executor, reply composer. Switch <code>BOT_ENGINE=ai</code> (default) with <code>classic</code> kept one release for instant rollback.</td><td>backend</td><td>Rahim, Nusrat and Karim flows work in the Bot Tester</td></tr>
+<tr><td>2</td><td><b>Message combiner</b> + typing indicator (per-customer buffer in Redis, 3 / 10 / 30 s quiet time).</td><td>backend</td><td>5 quick messages → 1 reply</td></tr>
+<tr><td>3</td><td><b>Behaviour score</b> + levels + light AI mode + one-reply-per-minute for abusive + daily cost cap.</td><td>backend</td><td>Joy's evening in the Bot Tester</td></tr>
+<tr><td>4</td><td><b>Owner's flag</b>: per-Page flag (Messenger ID + phone match), Flag customer button, silent gate step 0, Flagged customers page, auto-expiry and erase, Privacy Policy sentence.</td><td>backend + frontend</td><td>Flag Joy on the Orders page; he gets silence</td></tr>
+<tr><td>5</td><td><b>Clean-up</b>: remove the classic engine and all word lists/tables; Bot Tester shows the new trace; docs updated.</td><td>backend + frontend</td><td>smaller codebase, same behaviour</td></tr>
+</table></div>
+<p class="muted">Phases 1–3 can ship one after another in a few days each; phase 5 only after you have used the new bot on real customers for about a week.</p>
+</div>
+
+<h2 id="decisions">11. Decisions I need from you</h2>
+<div class="card q">
+<ol>
+<li><b>Credits for noisy customers:</b> should off-topic replies to 🟡/🔴 customers stop using the Page's package credits? <i>(I recommend yes.)</i></li>
+<li><b>AI sentence:</b> OK that the AI writes one short friendly sentence while all facts come from templates? <i>(I recommend yes — natural, but safe.)</i></li>
+<li><b>Combining wait:</b> 3 seconds for normal customers OK? <i>(Typing indicator shows immediately.)</i></li>
+<li><b>Flag defaults:</b> default day choices 7 / 30 / 90 plus a custom number — OK? Flagged customers get complete silence (no one-time message) — confirmed?</li>
+<li><b>Reorder "same as last time"</b>: dropped (orders are deleted after 24 hours, see Sadia).</li>
+<li><b>Model:</b> stay on <code>gpt-4o-mini</code>? <i>(I recommend yes.)</i></li>
+<li><b>Command gate list:</b> OK as in section 3 (cart lines, Place Order, order form, post link, attachments, exact product name)? Anything to add or remove?</li>
+</ol>
+<p>Reply with your answers (or "all recommended") and I will start phase 1 with the GitHub issue.</p>
+</div>
+</main>
+</body>
+</html>
