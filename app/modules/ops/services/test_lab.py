@@ -97,6 +97,7 @@ def build_summary(records: list[dict], wall_seconds: float, *, customers: int, c
             k["cost_usd"] += float(c["cost_usd"])
     for group in (by_model, by_kind):
         for v in group.values():
+            v["avg_cost_per_call_usd"] = round(v["cost_usd"] / v["calls"], 6) if v["calls"] else 0.0
             v["cost_usd"] = round(v["cost_usd"], 6)
     pricing = {m: {"input_per_1m_usd": llm_cost_tracker.PRICING[m][0], "output_per_1m_usd": llm_cost_tracker.PRICING[m][1]}
                for m in by_model if m in llm_cost_tracker.PRICING}
