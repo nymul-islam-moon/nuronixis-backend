@@ -44,10 +44,10 @@ from .replies import (
     _build_product_reply,
     _empty_cart_reply_for,
     _format_order_status_reply,
-    _hint_add_single,
     _hint_after_cart_update,
     _hint_choose,
     _payment_form_lines,
+    _product_card,
     _reply_with_direct_product,
     _serialize_product,
     _session_last_products,
@@ -570,6 +570,8 @@ async def process_messaging_event(event: dict, page_id: str):
                         else:
                             db.refresh(group)
                             _clear_cart(db, _session_row_for_order)
+                            if _session_row_for_order is not None:
+                                conversation_session_repo.clear_context(db, _session_row_for_order)
                             order_lookup_cache.invalidate_for_psid(page.id, sender_psid)
                             print(
                                 f"[S8.M10] OrderGroup created id={group.id} psid={mask_psid(sender_psid)} "
@@ -866,7 +868,7 @@ async def process_messaging_event(event: dict, page_id: str):
                             intent.set_last_search_results(db, sender_psid, page.id, _bl_sorted)
                         else:
                             p = _budget_result["results"][0]
-                            reply = _build_product_reply(p, msg.get("header.budget_found", label=bl)) + _hint_add_single(p["product_name"])
+                            reply = _product_card(p, msg.get("header.budget_found", label=bl))
                             intent.set_last_search_results(db, sender_psid, page.id, _budget_result["results"])
                     else:
                         reply = msg.get("product.budget_none", label=bl)
@@ -1384,13 +1386,13 @@ async def process_messaging_event(event: dict, page_id: str):
                         header = msg.get("header.budget_found", label=bl)
                     else:
                         header = msg.get("header.found_yes")
-                    reply = _build_product_reply(p, header) + _hint_add_single(p["product_name"])
+                    reply = _product_card(p, header)
                     intent.set_last_search_results(db, sender_psid, page.id, result["results"])
 
                 elif result["tier"] == "similar":
                     p = result["results"][0]
                     header = msg.get("header.did_you_mean")
-                    reply = _build_product_reply(p, header) + _hint_add_single(p["product_name"])
+                    reply = _product_card(p, header)
                     intent.set_last_search_results(db, sender_psid, page.id, result["results"])
 
                 else:  # tier == "none"
