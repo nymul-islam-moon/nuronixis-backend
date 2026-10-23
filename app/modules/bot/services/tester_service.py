@@ -58,6 +58,32 @@ async def run_message(page_id: uuid.UUID, text: str, conversation_id: str | None
     }
 
 
+def approve_test_order(db: Session, page, order_code: str) -> dict | None:
+    """Approve a TEST customer's order the way the Page owner would, and return what the
+    customer would be told. Nothing goes to Meta. A real customer's order is never found
+    (only psids starting with the test prefix). None when there is no such test order."""
+    from app.modules.customers.services import order_review  # noqa: PLC0415
+    from app.modules.pages.services import order_notice  # noqa: PLC0415
+
+    group = order_cleanup.find_test_order(db, page.id, order_code, tester_context.TEST_PSID_PREFIX + "%")
+    if group is None:
+        return None
+    approved = []
+    for section in list(group.sections):
+        if section.status == "awaiting_admin_review":
+            done = order_review.approve_for_page(db, section.id, page.id)
+            if done is not None:
+                approved.append(section.section)
+    db.refresh(group)
+    return {
+        "order_code": group.order_code,
+        "approved_sections": approved,
+        "sections": [{"section": s.section, "status": getattr(s.status, "value", s.status)} for s in group.sections],
+        "customer_message": order_notice.approved_notice(db, page, group) if approved else None,
+        "note": "Test customer: nothing was sent to Meta.",
+    }
+
+
 def purge_psid(db: Session, page_id: uuid.UUID, psid: str) -> int:
     """Remove one test customer's data on one page."""
     if not tester_context.is_test_psid(psid):
