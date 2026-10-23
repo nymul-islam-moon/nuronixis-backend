@@ -18,7 +18,7 @@ TEST_DATA_MAX_AGE = timedelta(hours=24)
 
 
 async def run_message(page_id: uuid.UUID, text: str, conversation_id: str | None = None,
-                      reset: bool = False) -> dict:
+                      reset: bool = False, engine: str | None = None) -> dict:
     """Send `text` as a test customer to the page. The same conversation_id keeps
     one session across calls ("rice", then "ACI"); reset=True starts it over."""
     from app.core.database import SessionLocal  # noqa: PLC0415
@@ -32,7 +32,7 @@ async def run_message(page_id: uuid.UUID, text: str, conversation_id: str | None
         finally:
             db.close()
 
-    token = tester_context.start(page_id, psid)
+    token = tester_context.start(page_id, psid, engine=engine)
     error = None
     try:
         event = {"sender": {"id": psid}, "message": {"mid": f"test-{uuid.uuid4().hex}", "text": text}}
@@ -53,6 +53,7 @@ async def run_message(page_id: uuid.UUID, text: str, conversation_id: str | None
         "cost_usd": cost.get("cost_usd", 0.0),
         "llm_calls": [{"model": c["model"], "kind": c["kind"], "cost_usd": c["cost_usd"]}
                       for c in cost.get("llm_calls", [])],
+        "engine": run.engine if run and run.engine else None,
         "error": error,
     }
 

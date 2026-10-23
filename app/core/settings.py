@@ -72,6 +72,13 @@ class Settings(BaseSettings):
     SEARCH_TYPE_GATE_MODE: str = "penalty"           # A1 — "penalty" fixes over-rejection of use-case queries
     SEARCH_FUZZY_BACKFILL_ENABLED: bool = True       # C2 — cheap, additive; surfaces typo matches
     SEARCH_RESULT_CACHE_ENABLED: bool = True         # C1 — pure win; invalidated on approve/reject/enrich
+
+    # --- Messenger bot engine ---
+    # "classic": the original pipeline (analyzer + intent classifier + word lists).
+    # "ai": system commands handled by code, everything else by one AI decision
+    # (see app/modules/bot/services/ai). The Bot Tester can try "ai" per request
+    # while this stays "classic".
+    BOT_ENGINE: str = "classic"
     SEARCH_PRE_EXPAND_ENABLED: bool = False          # B2 — off until we validate expansion terms don't over-fetch
     SEARCH_CACHE_TTL_SECONDS: int = 600              # C1 — 10 minutes
     SEARCH_CACHE_PER_PAGE: int = 500                 # C1 — LRU cap per page
