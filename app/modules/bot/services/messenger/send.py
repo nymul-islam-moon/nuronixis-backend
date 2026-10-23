@@ -1,4 +1,6 @@
 import asyncio
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 import httpx
 
@@ -7,6 +9,20 @@ from app.integrations.meta_graph import _graph_url, describe_token_error, is_fat
 from app.modules.pages.services import page_service
 from app.modules.bot.services import conversation_logger, tester_context
 from app.shared.log_redact import mask_psid
+
+
+# Replies sent while this is set do not use a package credit (off-topic answers to
+# noisy customers: the Page should not pay for them).
+_free_reply: ContextVar[bool] = ContextVar("free_reply", default=False)
+
+
+@contextmanager
+def free_replies():
+    token = _free_reply.set(True)
+    try:
+        yield
+    finally:
+        _free_reply.reset(token)
 
 
 _MSG_CHAR_LIMIT = 1900  # Facebook Messenger hard limit is 2000; stay under it
@@ -121,7 +137,8 @@ async def send_text_message(recipient_psid: str, message_text: str, page_id: str
             print(f"[SEND OK] to={mask_psid(recipient_psid)} message_id={last_result.get('message_id')}", flush=True)
             _log_outbound_if_enabled(page_id, recipient_psid, chunk)
             if not charged:
-                _decrement_message_count(page_id)
+                if not _free_reply.get():
+                    _decrement_message_count(page_id)
                 charged = True
         else:
             print(f"[SEND ERROR] to={mask_psid(recipient_psid)} status={resp.status_code} body={resp.text}", flush=True)
