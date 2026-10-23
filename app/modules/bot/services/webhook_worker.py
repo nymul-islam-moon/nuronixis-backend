@@ -14,7 +14,9 @@ import time
 import uuid
 
 from app.core import log_portal
+from app.modules.bot.services import combiner
 from app.modules.bot.services.messenger import process_messaging_event
+from app.modules.bot.services.messenger.send import send_typing_indicator
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +42,12 @@ async def process_webhook_event_task(ctx: dict, event: dict, page_id: str,
         release_conversation_lock,
     )
     redis = ctx.get("redis")
+
+    # Quick free-text messages wait for their neighbours and are answered once
+    # (AI engine only). The flush job below sends them back as one event.
+    if redis is not None and await combiner.try_buffer(redis, event, page_id, typing=send_typing_indicator):
+        await _close_audit_row(event_row_id, "processed", None)
+        return {"ok": True, "page_id": page_id, "buffered": True}
 
     # S3 — one message per customer at a time. If this customer's previous
     # message is still being handled, put this job back on the queue with a
@@ -96,6 +104,20 @@ async def process_webhook_event_task(ctx: dict, event: dict, page_id: str,
             await release_conversation_lock(redis, page_id, psid, lock_token)
 
     return {"ok": True, "page_id": page_id}
+
+
+async def flush_combined_messages_task(ctx: dict, page_id: str, psid: str) -> dict:
+    """Answer a customer's buffered messages together once they stop typing."""
+    from app.integrations.arq_queue import Retry
+
+    redis = ctx["redis"]
+    messages, wait = await combiner.take_ready(redis, page_id, psid)
+    if wait > 0:
+        raise Retry(defer=wait)
+    if not messages:
+        return {"ok": True, "empty": True}
+    await redis.enqueue_job("process_webhook_event_task", combiner.combined_event(psid, messages), page_id, None)
+    return {"ok": True, "messages": len(messages)}
 
 
 async def _resolve_internal_page_id(meta_page_id: str) -> str | None:
