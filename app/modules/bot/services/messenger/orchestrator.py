@@ -37,6 +37,7 @@ from .cart import (
     _format_wishlist_summary,
 )
 from .catalog import _collect_urls, _detect_target_category, _get_catalog_summary, _load_business_settings
+from app.modules.bot.services.ai import command_gate, engine as ai_engine
 from .form_builder import build_form_body
 from .formatting import _price_line, _product_link_line, format_currency, set_backorder_context
 from .gates import _answer_business_info_query, _gated_reply_for, _llm_gate_check
@@ -75,14 +76,14 @@ _MAX_INBOUND_HARD_CHARS = 3500
 
 # Customer-facing order code — 11 numeric digits. Every candidate that matches
 # this regex is Luhn-validated before we touch the DB (see order_code.py).
-_ORDER_CODE_RE = re.compile(r"\b(\d{11})\b")
+_ORDER_CODE_RE = command_gate.ORDER_CODE_RE
 
 # Explicit trigger for the payment/order form. The customer reads the
 # copy-paste prompt under every product reply and sends the phrase verbatim.
-_PLACE_ORDER_RE = re.compile(r"\bplace\s+order\b", re.IGNORECASE)
+_PLACE_ORDER_RE = command_gate.PLACE_ORDER_RE
 # Stage-0 wishlist quantity update: "ProductName (N)" — N is a non-negative integer.
 # Matched per line so multi-line messages can update several items at once.
-_WISHLIST_QTY_RE = re.compile(r"^(.+?)\s*\((\d+)\)\s*$")
+_WISHLIST_QTY_RE = command_gate.WISHLIST_QTY_RE
 
 
 # S8.C6 — _handle_checkout_flow removed. The whole "collect Name/Phone/Address/
@@ -624,6 +625,30 @@ async def process_messaging_event(event: dict, page_id: str):
                     )
                     return
 
+            # AI engine (BOT_ENGINE=ai, or a Bot Tester run that asks for it).
+            # System commands (Place Order, an order code, `Product name (qty)`
+            # lines) go straight to the existing handlers below with no AI at all.
+            # Every other free-text message gets ONE AI decision. If the AI is
+            # unusable the message continues through the classic pipeline.
+            _use_ai = ai_engine.engine_for() == "ai"
+            _ai_fallback = False
+            if _use_ai:
+                _command = command_gate.system_command(text)
+                tester_context.trace("command_gate", command=_command)
+                if _command is None:
+                    _ai = await ai_engine.handle(
+                        db=db, page=page, session_row=session_row, psid=sender_psid,
+                        page_id=page_id, access_token=access_token, text=text,
+                    )
+                    if _ai.replied:
+                        return
+                    if _ai.rewrite_text is not None:
+                        text = _ai.rewrite_text          # e.g. "Place Order" for an order wish
+                    else:
+                        _ai_fallback = True
+                    session_row = conversation_session_repo.get_for_psid(db, sender_psid, page.id)
+            _skip_classic_ai = _use_ai and not _ai_fallback
+
             # Query analyzer. Runs BEFORE follow-up matcher + intent classifier
             # on short messages that have session context. Returns a structured
             # routing decision:
@@ -636,8 +661,9 @@ async def process_messaging_event(event: dict, page_id: str):
             #     the product name.
             # Skip conditions inside `_should_analyze` (no session, no prior
             # context, ≥8 tokens) mean no LLM cost on trivial paths.
-            _routing = await query_analyzer.analyze(
-                db, page.id, session_row, text,
+            _routing = (
+                query_analyzer.passthrough(text) if _skip_classic_ai
+                else await query_analyzer.analyze(db, page.id, session_row, text)
             )
             if _routing["action"] == "reply":
                 llm_cost_tracker.set_path(_routing.get("log", "analyzer:reply"))
@@ -691,7 +717,7 @@ async def process_messaging_event(event: dict, page_id: str):
             # Appends only when a session row exists (created lazily by intent
             # classification on first message from a PSID).
             if session_row is not None:
-                _turns = list(session_row.recent_turns or [])[-3:]
+                _turns = list(session_row.recent_turns or [])[-(conversation_session_repo.MAX_TURNS - 1):]
                 _turns.append({"role": "user", "text": (text or "")[:400]})
                 session_row.recent_turns = _turns
                 try:
@@ -701,7 +727,10 @@ async def process_messaging_event(event: dict, page_id: str):
 
             # Checked FIRST, before any intent classification — session-specific context
             # (what was just shown to THIS customer), not a general language pattern.
-            followup_result = await intent.try_resolve_followup(db, sender_psid, page.id, text_for_search)
+            followup_result = (
+                None if _skip_classic_ai
+                else await intent.try_resolve_followup(db, sender_psid, page.id, text_for_search)
+            )
             if followup_result:
                 llm_cost_tracker.set_path("followup")
                 intent.get_or_update_session(db, sender_psid, page.id, "product_search")

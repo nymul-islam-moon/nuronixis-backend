@@ -1,0 +1,197 @@
+"""The AI decision: one structured answer per customer message.
+
+The AI reads the message with its context (shop, recent turns, cart, products
+shown, candidate products, latest order) and returns WHAT TO DO — never facts.
+Product ids must come from the lists it was given, numbers are stripped from
+its sentence, and the cart / orders are never changed by it. Everything the
+customer sees as a fact (price, availability, cart, order status) is built by
+code from the database in executor.py.
+"""
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+
+from app.modules.bot.services import query_analyzer
+
+ACTIONS = frozenset({
+    "show_products",   # list / card of the given products
+    "product_detail",  # one product the customer asks about
+    "ask_clarify",     # unsure which product / what the customer means
+    "cart_hint",       # customer wants to add: reply with copy-ready "Name (qty)" lines
+    "show_cart",       # customer asks what is in the cart
+    "checkout_wish",   # customer wants to order now -> same as "Place Order"
+    "order_status",    # asks about an existing order
+    "shop_info",       # shop question: address, delivery, payment, hours
+    "greeting", "small_talk", "complaint",
+    "search_again",    # candidates don't fit: search with a better query (once)
+})
+LABELS = frozenset({"shopping", "browsing", "off_topic", "teasing"})
+_PRODUCT_ACTIONS = frozenset({"show_products", "product_detail", "cart_hint"})
+MAX_QTY = 99
+MAX_SAY_CHARS = 200
+
+_NUMBERS_RE = re.compile(r"[0-9০-৯৳]+(?:[.,][0-9০-৯]+)*")
+_URL_RE = re.compile(r"https?://\S+")
+
+
+@dataclass
+class Decision:
+    action: str
+    products: list[str] = field(default_factory=list)       # ids, validated
+    hint: list[dict] = field(default_factory=list)          # [{"product": id, "qty": int}]
+    search: dict | None = None                              # for search_again
+    say: str = ""
+    label: str = "browsing"
+    language: str = "bn"
+
+
+def clean_say(text) -> str:
+    """The AI's one sentence with every number, price and link removed — those
+    always come from the database, never from the AI."""
+    s = _URL_RE.sub("", str(text or ""))
+    s = _NUMBERS_RE.sub("", s)
+    s = re.sub(r"[ \t]{2,}", " ", s).strip(" \n\t-—:,")
+    return s[:MAX_SAY_CHARS].strip()
+
+
+def build_system_prompt(verticals: list[str], *, second_pass: bool = False) -> str:
+    schemas, safety = query_analyzer.attribute_prompt_sections(verticals)
+    many = (
+        f"This shop sells several kinds of products: {json.dumps(verticals)}. Set vertical_hint to the matching "
+        "one when the request is specific to it, else null."
+        if len(verticals) > 1 else
+        f'This shop sells only "{verticals[0]}". Use only that schema for attributes.'
+    )
+    second = (
+        "\nThis is the SECOND pass: the candidate list was searched again for you. Do not answer "
+        "search_again again; choose another action."
+        if second_pass else ""
+    )
+    return f"""You are the brain of a Bangladeshi Facebook Messenger shop assistant. Customers write in Bangla,
+Banglish (Bangla in English letters) or English, often very short ("eta koto?", "ar ache?", "2ta dao").
+Decide what the assistant should DO with the customer's latest message. Reply ONLY with a JSON object.
+{second}
+{many}
+
+JSON shape:
+{{
+  "action":   one of {sorted(ACTIONS)},
+  "products": ["<product id>", ...],
+  "hint":     [{{"product": "<product id>", "qty": 2}}],
+  "search":   {{"query": "<English search text>", "attributes": {{}}, "vertical_hint": null, "min_price": null, "max_price": null}},
+  "say":      "<ONE short friendly sentence in Bangla>",
+  "label":    "shopping" | "browsing" | "off_topic" | "teasing",
+  "language": "bn" | "banglish" | "en"
+}}
+Include only the fields the action needs.
+
+Actions:
+- show_products: the customer wants to see / asks about products. products = the matching ids (best first).
+- product_detail: asks about ONE product ("eta koto?", "size ki?"). products = [that id]. If more than one product
+  was shown and the message does not say which, use ask_clarify and ask which one.
+- cart_hint: the customer wants to ADD something ("2ta dao", "ar ekta tea o dio", "fortune ta lagbe 3 ta").
+  hint = [{{"product": id, "qty": n}}]. You never change the cart: the customer copies the line the assistant shows.
+- show_cart: asks what is in the cart.
+- checkout_wish: wants to order / pay / confirm now ("order korbo", "ok kine nibo").
+- order_status: asks where / when an order they placed will arrive.
+- shop_info: asks about the shop itself: address, delivery charge or time, payment methods, cash on delivery, hours.
+- greeting: a pure greeting. small_talk: thanks, ok, bye, a person's name, jokes, "dont disturb me", anything with no
+  shopping content. complaint: the customer is upset. For these three do NOT mention any product.
+- ask_clarify: you cannot tell what is meant. Ask one short question in `say`.
+- search_again: none of the candidates fit but you can tell what is wanted. Fill `search` (query = clean English
+  product text; add attributes / prices / vertical_hint only when the customer said them).
+
+Rules (breaking them breaks customer trust):
+- Product ids MUST be copied from the lists you are given (candidates, shown, cart). Never invent an id.
+- `say` is ONE short Bangla sentence. It must contain NO numbers, prices, stock or discounts and no links. The
+  system adds all facts itself.
+- A message that refers to a product ("eta", "ota", "this", "first one", "2 number ta", "cheap ta") means products from
+  `shown`, `cart` or the last bot turn. A message with no shopping content is small_talk even if a product was shown
+  just before. Never copy a previously shown product into a message that does not ask about products.
+- Prefer a candidate that matches the customer's words; if unsure which candidate, ask_clarify.
+- label: shopping (wants to buy / asks product or order questions), browsing (just looking), off_topic (chit-chat,
+  unrelated), teasing (mocking, repeated pointless messages, pretending to order).
+- Never describe stock. Availability is only "in_stock", "preorder" or "out_of_stock" and is shown by the system.
+{safety}
+
+Attribute schemas for `search.attributes` (use only these keys and values):
+{schemas}
+
+Examples:
+- shown: [Basmati Rice 5kg]; "eta koto?" -> {{"action":"product_detail","products":["<its id>"],"say":"জি, দেখুন","label":"shopping"}}
+- "polao chal ache?" -> {{"action":"show_products","products":["<matching ids>"],"say":"জি, আছে","label":"shopping"}}
+- candidates [Fortune Rice]; "fortune ta 2kg dao" -> {{"action":"cart_hint","hint":[{{"product":"<its id>","qty":2}}],"say":"কার্টে যোগ করতে নিচের লাইনটি পাঠান","label":"shopping"}}
+- "dont disturb me" -> {{"action":"small_talk","say":"ঠিক আছে","label":"off_topic"}}
+- "chittagong e delivery koto?" -> {{"action":"shop_info","say":"জি, জানাচ্ছি","label":"shopping"}}
+- "ar kom dame kichu nai?" (rice shown) -> {{"action":"search_again","search":{{"query":"rice","max_price":null}},"say":"দেখছি","label":"shopping"}}
+"""
+
+
+def build_user_message(context: dict) -> str:
+    return json.dumps(context, ensure_ascii=False)
+
+
+def parse(raw_json: str | None, allowed_ids: set[str], verticals: list[str]) -> Decision | None:
+    """Turn the model's JSON into a validated Decision, or None when it is not a
+    usable answer (the caller then falls back to the classic pipeline)."""
+    try:
+        data = json.loads((raw_json or "").strip())
+    except Exception:  # noqa: BLE001
+        return None
+    if not isinstance(data, dict):
+        return None
+
+    action = data.get("action")
+    if action not in ACTIONS:
+        return None
+
+    products = [str(p) for p in (data.get("products") or []) if isinstance(p, (str, int)) and str(p) in allowed_ids]
+    products = list(dict.fromkeys(products))
+
+    hint = []
+    for h in data.get("hint") or []:
+        if not isinstance(h, dict) or str(h.get("product")) not in allowed_ids:
+            continue
+        try:
+            qty = int(h.get("qty") or 1)
+        except (TypeError, ValueError):
+            qty = 1
+        hint.append({"product": str(h["product"]), "qty": max(1, min(MAX_QTY, qty))})
+
+    search = None
+    raw_search = data.get("search")
+    if action == "search_again" and isinstance(raw_search, dict) and str(raw_search.get("query") or "").strip():
+        vertical = (str(raw_search.get("vertical_hint") or "").strip().lower() or None)
+        if vertical not in verticals:
+            vertical = None
+        search = {
+            "query": str(raw_search["query"]).strip()[:200],
+            "attributes": query_analyzer.normalize_attrs(raw_search.get("attributes"), vertical),
+            "vertical_hint": vertical,
+            "min_price": _num(raw_search.get("min_price")),
+            "max_price": _num(raw_search.get("max_price")),
+        }
+    elif action == "search_again":
+        action = "ask_clarify"
+
+    # An action that needs products but got no valid ones cannot be carried out.
+    if action == "cart_hint" and not hint and products:
+        hint = [{"product": p, "qty": 1} for p in products[:3]]
+    if action == "cart_hint" and not hint:
+        action = "ask_clarify"
+    if action in ("show_products", "product_detail") and not products:
+        action = "show_products"   # executor answers "not found" with the catalog summary
+
+    label = data.get("label") if data.get("label") in LABELS else "browsing"
+    language = data.get("language") if data.get("language") in ("bn", "banglish", "en") else "bn"
+    return Decision(action=action, products=products, hint=hint, search=search,
+                    say=clean_say(data.get("say")), label=label, language=language)
+
+
+def _num(v):
+    try:
+        return float(v) if v is not None else None
+    except (TypeError, ValueError):
+        return None
