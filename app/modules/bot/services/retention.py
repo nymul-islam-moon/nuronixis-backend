@@ -1,11 +1,9 @@
 """Message-text retention.
 
-Customer message text reaches two tables: `webhook_events` (inbound audit
-trail, incl. message_text / response_text) and
-`conversation_sessions.recent_turns` (short context for the next reply).
-Neither is needed after a conversation goes quiet, and the Privacy Policy
-promises it is not kept, so this sweep removes it after
-MESSAGE_RETENTION_DAYS (default 7).
+Customer message text is kept in one place only: `conversation_sessions.recent_turns`
+(short context for the next reply). The webhook audit rows hold no text. The text is not
+needed after a conversation goes quiet, and the Privacy Policy promises it is not kept,
+so this sweep clears it after MESSAGE_RETENTION_DAYS (default 7) and deletes old audit rows.
 """
 import os
 from datetime import datetime, timedelta
