@@ -856,7 +856,7 @@ async def process_messaging_event(event: dict, page_id: str):
                             _stock.record_ask(db, page.id, _wq_found.id, sender_psid)
                         reply = _stock.out_of_stock_reply()
                         llm_cost_tracker.set_path(f"intent:wishlist_update:{_wq_state}")
-                        print(f"[REPLY] to={sender_psid} query={text!r} intent=wishlist_update:{_wq_state} reply={reply!r}", flush=True)
+                        print(f"[REPLY] to={mask_psid(sender_psid)} query={summarize_text(text)} intent=wishlist_update:{_wq_state} reply={summarize_text(reply)}", flush=True)
                         await send_text_message(sender_psid, reply, page_id, access_token)
                         return
                     _existing_in_cart = next(

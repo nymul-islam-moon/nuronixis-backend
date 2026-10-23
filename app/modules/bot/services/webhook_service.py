@@ -39,7 +39,6 @@ def create_webhook_event_record(
     page_id: str,
     event_type: str,
     sender_psid: Optional[str] = None,
-    message_text: Optional[str] = None,
     status: WebhookEventStatus = WebhookEventStatus.RECEIVED,
     signature_valid: bool = True,
 ) -> models.WebhookEvent:
@@ -50,7 +49,6 @@ def create_webhook_event_record(
         page_id: Meta page ID
         event_type: Type of webhook event (message, postback, etc)
         sender_psid: Customer PSID
-        message_text: Message text content
         status: Current processing status
         signature_valid: Whether signature was valid
 
@@ -63,7 +61,6 @@ def create_webhook_event_record(
             page_id=page_id,
             event_type=event_type,
             sender_psid=sender_psid,
-            message_text=message_text,
             status=status,
             signature_valid=signature_valid,
         )
@@ -88,7 +85,6 @@ def update_webhook_event(
     error_message: Optional[str] = None,
     error_details: Optional[Dict[str, Any]] = None,
     response_sent: bool = False,
-    response_text: Optional[str] = None,
 ) -> None:
     """Update webhook event status and error information.
 
@@ -99,7 +95,6 @@ def update_webhook_event(
         error_message: Error message if failed
         error_details: Detailed error info
         response_sent: Whether response was sent
-        response_text: Response text if sent
     """
     try:
         event = webhook_event_repo.get_by_id(db, event_id)
@@ -115,9 +110,6 @@ def update_webhook_event(
         if error_details:
             event.error_details = error_details
         event.response_sent = response_sent
-        if response_text:
-            event.response_text = response_text
-
         db.commit()
         db.refresh(event)
 
@@ -252,7 +244,6 @@ def _process_message_event(db: Session, page_id: str, event_data: Dict) -> Dict:
             page_id=page_id,
             event_type="message",
             sender_psid=sender,
-            message_text=text if text is not None else ("[attachment]" if message.get("attachments") else None),
             status=WebhookEventStatus.PROCESSING,
         )
     except Exception as e:

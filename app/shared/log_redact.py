@@ -3,17 +3,13 @@
 Bot logs used to print the full Meta event and every customer message and
 reply verbatim — including checkout forms with name, phone, address and
 payment transaction id. These helpers keep logs useful for debugging
-(which customer, how long, what kind of message) without the personal data.
+(which customer, how long, what kind of message) without the personal data or the words.
 """
 from __future__ import annotations
 
-import re
-
-_DIGITS = re.compile(r"\d{4,}")
 # Labels the checkout form uses (form_builder.py); any of them means the text
 # is a filled-in form and is never echoed, even partially.
 _FORM_MARKERS = ("transaction id", "payment phone", "contact phone", "street/house", "post code")
-_PREVIEW_CHARS = 60
 
 
 def mask_psid(psid) -> str:
@@ -29,16 +25,13 @@ def mask_tail(value, keep: int = 3) -> str:
 
 
 def summarize_text(text) -> str:
-    """Short, digit-masked preview plus length. Checkout forms → '<form>'."""
+    """Only the length of a message or reply, never its words. Checkout forms → '<form>'."""
     if text is None:
         return "<none>"
     s = str(text)
     if any(m in s.lower() for m in _FORM_MARKERS):
         return f"<form len={len(s)}>"
-    preview = _DIGITS.sub(lambda m: "#" * len(m.group()), s.replace("\n", " "))
-    if len(preview) > _PREVIEW_CHARS:
-        preview = preview[:_PREVIEW_CHARS] + "…"
-    return f"{preview!r} (len={len(s)})"
+    return f"<text len={len(s)}>"
 
 
 def summarize_event(event: dict) -> str:
