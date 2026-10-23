@@ -1,9 +1,11 @@
 """Privacy Policy and Terms of Service, edited in Admin → Settings → Legal pages.
 
 Each document is stored as sanitised HTML under `site.legal.<doc>` in
-`global_config`, with its effective date and who last saved it. There is no
-built-in copy: the admin pastes the documents in, and until then the public
-page says it is not published yet. Every save goes through nh3 with a strict
+`global_config`, with its effective date and who last saved it. Until the admin
+saves their own text, the public page shows the built-in text
+(legal_defaults), rendered from the company profile so it always carries the
+current company details. Saving custom text replaces it; `reset_document`
+brings the built-in text back. Every save goes through nh3 with a strict
 allow-list: structure only (headings, paragraphs, lists, links,
 emphasis, tables) — no styles, classes, scripts or event handlers.
 """
@@ -16,7 +18,9 @@ import nh3
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
+from app.modules.bot.services import retention
 from app.modules.site.repositories import site_setting_repo
+from app.modules.site.services import company_service, legal_defaults
 
 DOCS = {"privacy": "Privacy Policy", "terms": "Terms of Service"}
 MAX_HTML_CHARS = 300_000
@@ -54,13 +58,28 @@ def _today() -> str:
     return f"{now.strftime('%B')} {now.day}, {now.year}"
 
 
-def get_document(db: Session, doc: str) -> dict | None:
+def _default_document(db: Session, doc: str) -> dict:
+    html = legal_defaults.RENDERERS[doc](company_service.get_company(db), retention.retention_days())
+    return {"doc": doc, "title": DOCS[doc], "html": sanitize(html),
+            "effective_date": legal_defaults.EFFECTIVE_DATE, "updated_at": None, "updated_by": None,
+            "is_default": True}
+
+
+def get_document(db: Session, doc: str) -> dict:
+    """The saved text if the admin wrote one, else the built-in text. Never empty."""
     _check_doc(doc)
     raw = site_setting_repo.get_value(db, _key(doc))
     if not raw:
-        return None
+        return _default_document(db, doc)
     data = json.loads(raw)
-    return {"doc": doc, "title": DOCS[doc], **data}
+    return {"doc": doc, "title": DOCS[doc], **data, "is_default": False}
+
+
+def reset_document(db: Session, doc: str) -> dict:
+    """Forget the admin's own text so the built-in text is shown again."""
+    _check_doc(doc)
+    site_setting_repo.delete_value(db, _key(doc))
+    return _default_document(db, doc)
 
 
 def save_document(db: Session, doc: str, html: str, updated_by: str) -> dict:
@@ -78,5 +97,5 @@ def save_document(db: Session, doc: str, html: str, updated_by: str) -> dict:
         "updated_by": updated_by,
     }
     site_setting_repo.set_value(db, _key(doc), json.dumps(data), f"{DOCS[doc]} (HTML)")
-    return {"doc": doc, "title": DOCS[doc], **data}
+    return {"doc": doc, "title": DOCS[doc], **data, "is_default": False}
 
