@@ -3,7 +3,8 @@
 An access token carries a **scope** and a **lifetime in hours**:
   - "system":   the System Monitor API on its own;
   - "messages": page messages, but only together with a conversation grant
-                (a second token naming the exact conversations; see grant_service).
+                (a second token naming the exact conversations; see grant_service);
+  - "tester":   the Bot Tester endpoints only, optionally limited to N calls.
 It is the first of the two tokens: it proves who may call and until when.
 
 Format: `nxops_<43 url-safe chars>`. Only the SHA-256 is stored, so a
@@ -26,7 +27,7 @@ from app.modules.ops.repositories import ops_repo
 
 TOKEN_PREFIX = "nxops_"
 ALLOWED_EXPIRY_HOURS = (1, 3, 6, 12, 24)
-SCOPES = ("system", "messages")
+SCOPES = ("system", "messages", "tester")
 ACCESS_LOG_RETENTION_DAYS = 30
 
 
@@ -57,6 +58,8 @@ def to_dict(t: models.OpsToken) -> dict:
         "token_prefix": t.token_prefix,
         "scope": t.scope,
         "ttl_hours": t.ttl_hours,
+        "max_calls": t.max_calls,
+        "calls_used": t.calls_used or 0,
         "status": token_status(t),
         "expires_at": t.expires_at.isoformat() + "Z",
         "revoked_at": t.revoked_at.isoformat() + "Z" if t.revoked_at else None,
@@ -66,7 +69,8 @@ def to_dict(t: models.OpsToken) -> dict:
     }
 
 
-def create(db: Session, name: str, scope: str, expires_in_hours: int) -> tuple[models.OpsToken, str]:
+def create(db: Session, name: str, scope: str, expires_in_hours: int,
+           max_calls: int | None = None) -> tuple[models.OpsToken, str]:
     raw = _new_secret()
     token = ops_repo.add_token(db, models.OpsToken(
         name=name.strip(),
@@ -74,6 +78,8 @@ def create(db: Session, name: str, scope: str, expires_in_hours: int) -> tuple[m
         token_prefix=raw[:len(TOKEN_PREFIX) + 6],
         scope=scope,
         ttl_hours=expires_in_hours,
+        max_calls=max_calls if scope == "tester" else None,
+        calls_used=0,
         expires_at=datetime.utcnow() + timedelta(hours=expires_in_hours),
     ))
     return token, raw
@@ -94,6 +100,7 @@ def regenerate(db: Session, token_id: uuid.UUID, expires_in_hours: int | None) -
     token.revoked_at = None
     token.last_used_at = None
     token.last_used_ip = None
+    token.calls_used = 0
     token.ttl_hours = expires_in_hours or token.ttl_hours
     token.expires_at = datetime.utcnow() + timedelta(hours=token.ttl_hours)
     ops_repo.save(db, token)
@@ -127,6 +134,19 @@ def authenticate(db: Session, raw: str, ip: str | None) -> models.OpsToken | Non
     token.last_used_ip = ip
     ops_repo.save(db, token)
     return token
+
+
+def use_call(db: Session, token_id: uuid.UUID) -> bool:
+    """Count one tester call against the token's limit. False = limit reached
+    (the call must not run). Tokens without a limit always succeed."""
+    token = ops_repo.get_token(db, token_id)
+    if token is None:
+        return False
+    if token.max_calls is not None and (token.calls_used or 0) >= token.max_calls:
+        return False
+    token.calls_used = (token.calls_used or 0) + 1
+    ops_repo.save(db, token)
+    return True
 
 
 def log_access(db: Session, token_id: uuid.UUID, path: str, ip: str | None, grant_id: uuid.UUID | None = None) -> None:

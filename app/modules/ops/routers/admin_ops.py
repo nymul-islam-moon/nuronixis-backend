@@ -32,7 +32,7 @@ def list_tokens(admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get
 
 @router.post("/tokens")
 def create_token(body: OpsTokenCreate, admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
-    token, raw = token_service.create(db, body.name, body.scope, body.expires_in_hours)
+    token, raw = token_service.create(db, body.name, body.scope, body.expires_in_hours, body.max_calls)
     return ok({**token_service.to_dict(token), "token": raw},
               "Access token created. Copy it now — it will not be shown again.")
 

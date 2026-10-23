@@ -47,8 +47,9 @@ _NAMESPACE = "ops-auth-failed"
 class OpsCaller:
     kind: str                                    # "admin" | "token"
     name: str
-    scope: str                                   # "admin" | "system" | "messages"
+    scope: str                                   # "admin" | "system" | "messages" | "tester"
     grant: models.OpsConversationGrant | None = None
+    token_id: uuid.UUID | None = None
 
 
 def _count_failed_attempt_ip(ip: str) -> None:
@@ -83,7 +84,7 @@ def ops_reader(request: Request,
                 raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
                                     detail="Invalid, expired or revoked conversation grant.")
         token_service.log_access(db, token.id, request.url.path, ip, grant.id if grant else None)
-        return OpsCaller("token", token.name, token.scope, grant)
+        return OpsCaller("token", token.name, token.scope, grant, token.id)
     try:
         admin = auth.admin_from_query_token(db, raw)
     except HTTPException:
@@ -96,7 +97,7 @@ def system_reader(caller: OpsCaller = Depends(ops_reader)) -> OpsCaller:
     """System endpoints: the admin, or an access token with scope "system"."""
     if caller.kind == "token" and caller.scope != "system":
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
-                            detail="This access token is for messages. Use a System token to read the system.")
+                            detail=f"This access token has the '{caller.scope}' scope. Use a System token to read the system.")
     return caller
 
 
@@ -127,6 +128,11 @@ _SYSTEM_ENDPOINTS = {
     "GET /api/ops/errors": "grouped errors; source= hours= limit=",
     "GET /api/ops/errors/{id}": "one error with traceback",
 }
+_TESTER_ENDPOINTS = {
+    "GET /api/ops/tester/pages": "q= find a page by name to get its id",
+    "POST /api/ops/tester/ask": "{page_id, message, conversation_id?, reset?} run one message as a test customer; "
+                                "returns the reply and the step-by-step trace. Nothing is sent to Meta.",
+}
 _MESSAGE_ENDPOINTS = {
     "GET /api/ops/messages": f"the conversations this grant allows (send the {grant_service.GRANT_HEADER} header too)",
     "GET /api/ops/messages/{mid}": "one conversation: the customer's message and the bot's reply, phone numbers and "
@@ -137,7 +143,12 @@ _MESSAGE_ENDPOINTS = {
 @router.get("")
 def index(caller: OpsCaller = _READER):
     """What this API offers this caller — a starting point for a token holder."""
-    endpoints = _MESSAGE_ENDPOINTS if (caller.kind == "token" and caller.scope == "messages") else _SYSTEM_ENDPOINTS
+    if caller.kind == "token" and caller.scope == "messages":
+        endpoints = _MESSAGE_ENDPOINTS
+    elif caller.kind == "token" and caller.scope == "tester":
+        endpoints = _TESTER_ENDPOINTS
+    else:
+        endpoints = _SYSTEM_ENDPOINTS
     return ok({
         "caller": {"kind": caller.kind, "name": caller.name, "scope": caller.scope,
                    "grant": bool(caller.grant)},
