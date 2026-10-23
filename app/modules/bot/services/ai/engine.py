@@ -185,6 +185,7 @@ def _apply_brand_guard(db, page, text: str, decision) -> None:
         decision.action = "show_products"
         decision.products = [str(r.id) for r in rows]
         decision.hint = []
+        decision.say = ""      # the list can hold several kinds of product: no AI header that names one
 
 
 async def handle(*, db, page, session_row, psid: str, page_id: str, access_token: str, text: str) -> Outcome:
