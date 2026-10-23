@@ -49,3 +49,22 @@ def clear_message_text_idle_since(db: Session, cutoff) -> int:
                     func.coalesce(func.jsonb_array_length(S.recent_turns), 0) > 0))
         .update({S.recent_turns: [], S.last_search_results: null()}, synchronize_session=False)
     )
+
+
+def delete_for_psid(db: Session, page_id, psid: str) -> int:
+    """Delete one customer's session row on a page. Caller commits."""
+    return (
+        db.query(models.ConversationSession)
+        .filter(models.ConversationSession.page_id == page_id,
+                models.ConversationSession.psid == psid)
+        .delete(synchronize_session=False)
+    )
+
+
+def list_by_psid_like(db: Session, psid_like: str, last_message_before=None) -> list[models.ConversationSession]:
+    """Sessions whose psid matches a LIKE pattern, optionally only those idle
+    since before `last_message_before`. Used to find Bot Tester sessions."""
+    q = db.query(models.ConversationSession).filter(models.ConversationSession.psid.like(psid_like))
+    if last_message_before is not None:
+        q = q.filter(models.ConversationSession.last_message_at < last_message_before)
+    return q.all()
