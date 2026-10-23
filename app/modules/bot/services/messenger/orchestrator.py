@@ -52,6 +52,7 @@ from .replies import (
     _serialize_product,
     _session_last_products,
     _sort_choose_results,
+    short_stock_reply,
 )
 from .send import send_text_message
 from app.shared.log_redact import mask_psid, mask_tail, summarize_text, summarize_event
@@ -456,12 +457,7 @@ async def process_messaging_event(event: dict, page_id: str):
                                 f"requested={_sse.requested}",
                                 flush=True,
                             )
-                            reply = msg.get(
-                                "stock.order_short_no_backorder",
-                                product=_sse.product_name,
-                                available=_sse.available,
-                                requested=_sse.requested,
-                            )
+                            reply = short_stock_reply(_sse.product_name, _sse.available)
                             await send_text_message(sender_psid, reply, page_id, access_token)
                             return
 
@@ -1027,17 +1023,11 @@ async def process_messaging_event(event: dict, page_id: str):
                         _wq_preorder_notes.append(msg.get(
                             "stock.cart_preorder_note",
                             product=_c.get("product_name") or "",
-                            available=_c_stock,
                             requested=_c_qty,
                             days=_wq_back_days,
                         ))
                     if _wq_refuse is not None:
-                        reply = msg.get(
-                            "stock.order_short_no_backorder",
-                            product=_wq_refuse[0],
-                            available=_wq_refuse[1],
-                            requested=_wq_refuse[2],
-                        )
+                        reply = short_stock_reply(_wq_refuse[0], _wq_refuse[1])
                         llm_cost_tracker.set_path("intent:wishlist_update:refuse_short")
                         print(f"[REPLY] to={mask_psid(sender_psid)} query={summarize_text(text)} intent=wishlist_update:refuse_short reply={summarize_text(reply)}", flush=True)
                         await send_text_message(sender_psid, reply, page_id, access_token)
