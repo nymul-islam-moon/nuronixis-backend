@@ -1,3 +1,4 @@
+import logging
 import uuid
 from datetime import datetime
 from typing import Optional
@@ -10,6 +11,8 @@ from app.core.settings import settings
 from app.integrations.meta_graph import subscribe_page_to_webhook, get_subscribed_apps, unsubscribe_page_from_webhook, get_page_picture
 from app.modules.pages.repositories import page_repo, page_operator_repo, business_profile_repo
 from app.modules.pages.services import profile_picture_service
+
+logger = logging.getLogger(__name__)
 
 
 # ── Cross-module read helpers (module-boundary rule 2) ─────────────────────
@@ -413,24 +416,51 @@ def webhook_health(db: Session, page_id: uuid.UUID) -> dict:
 
 
 def delete_page(db: Session, page_id: uuid.UUID, admin: models.Admin) -> dict:
-    """Delete a page and cascade its children (business_profile → page)."""
+    """Delete a page and ALL of its data.
+
+    Order: leave Meta (best-effort webhook unsubscribe, stored token forgotten) →
+    business profile → the page row (every page_id foreign key cascades: products,
+    orders, order groups, sessions, checkout info, stock requests, uploads, account,
+    purchases, periods, ledger, costs) → what has no foreign key: webhook events,
+    conversation log files and Redis / in-process caches → the profile photo.
+    The counts are returned and written to the audit log."""
+    from app.modules.pages.services import page_cleanup  # noqa: PLC0415
+
     page = page_repo.get_by_id(db, page_id)
     if not page:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
 
+    page_name = page.page_name
+    meta_page_id = page.meta_page_id
+    page_username = page.page_username
+    photo = page.profile_picture
+
+    meta = disconnect_meta_for_page(db, page)      # clears meta_page_id + token; photo removed too
+
+    # Orders point at products, so the page's rows go children-first before the page row
+    # (a plain page delete fails once the page has any order).
+    from app.modules.billing.services import subscription_lifecycle_service  # noqa: PLC0415
+    wiped = subscription_lifecycle_service.wipe_page_data(db, page_id)
     bp_deleted = business_profile_repo.delete_by_page_id(db, page_id)
     db.commit()
 
-    page_name = page.page_name
-    photo = page.profile_picture
+    db.expire_all()
+    page = page_repo.get_by_id(db, page_id)
     db.delete(page)
     db.commit()
     profile_picture_service._delete_file(photo, db)
 
+    traces = page_cleanup.purge_page_traces(
+        db, page_id=page_id, meta_page_id=meta_page_id, page_username=page_username,
+    )
+    invalidate_page_ref(meta_page_id)
+
+    cascade = {"business_profile": bp_deleted, **wiped, **traces,
+               "meta_webhook_unsubscribed": meta.get("webhook_unsubscribed", False)}
+    logger.warning("[AUDIT] page deleted page_id=%s name=%r by=%s cascade=%s",
+                   page_id, page_name, getattr(admin, "email", None), cascade)
     return {
         "status": "success",
-        "message": f"Page '{page_name}' deleted",
-        "cascade": {
-            "business_profile": bp_deleted,
-        },
+        "message": f"Page '{page_name}' and all of its data deleted",
+        "cascade": cascade,
     }

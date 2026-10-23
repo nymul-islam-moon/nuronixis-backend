@@ -82,6 +82,13 @@ def sweep_lifecycle(db: Session) -> dict:
             page_id = acc.page_id
             grace_started = acc.grace_started_at
             wipe = hard_delete_repo.wipe_for_page(db, page_id)
+            # What has no foreign key: webhook events, conversation log files, caches.
+            from app.modules.pages.services import page_cleanup, page_service  # noqa: PLC0415
+            page = page_service.get_page(db, page_id)
+            if page is not None:
+                wipe.update({k: v for k, v in page_cleanup.purge_page_traces(
+                    db, page_id=page_id, meta_page_id=page.meta_page_id,
+                    page_username=page.page_username).items() if isinstance(v, int)})
             # N9 — audit trail for an irreversible delete.
             logger.warning(
                 "[AUDIT] hard-deleted page data page_id=%s grace_started_at=%s "
@@ -102,6 +109,14 @@ def sweep_lifecycle(db: Session) -> dict:
         "wipe_counts": total_wipe_counts,
         "grace_window_days": grace_window.days,
     }
+
+
+def wipe_page_data(db: Session, page_id) -> dict[str, int]:
+    """Delete a page's per-page rows (orders and items, order groups, saved checkout
+    info, stock requests, uploads, products, sessions, account, cost summary), children
+    before parents. Used by a page delete so no order still points at a product when the
+    page row goes. Commits; returns per-table counts."""
+    return hard_delete_repo.wipe_for_page(db, page_id)
 
 
 def list_pending_wipe(db: Session) -> list[dict]:
