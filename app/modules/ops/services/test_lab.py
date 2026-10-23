@@ -233,6 +233,7 @@ def run_to_dict(run: models.TesterRun) -> dict:
         "status": run.status,
         "params": run.params,
         "summary": run.summary,
+        "messages": run.messages,
         "created_at": run.created_at.isoformat() + "Z",
         "finished_at": run.finished_at.isoformat() + "Z" if run.finished_at else None,
         "log_available": available,
@@ -252,6 +253,72 @@ def record_scenario(db: Session, page: models.Page, token_id: uuid.UUID | None, 
                             stopped_reason=stopped)
     _finish(db, run, records, summary, "stopped" if stopped else "done")
     return run
+
+
+def start_scenario(db: Session, page: models.Page, token_id: uuid.UUID | None, *, messages: list[str],
+                   conversation_id: str, reset: bool, spent_fn, add_fn) -> models.TesterRun:
+    """Run a conversation in the background and return at once: the transcript grows in the run while it
+    runs, so a dropped connection or a slow proxy loses nothing."""
+    run = tester_run_repo.add(db, models.TesterRun(
+        page_id=page.id, token_id=token_id, kind="scenario", title=f"Scenario · {len(messages)} messages",
+        params={"conversation_id": conversation_id, "messages": len(messages)}, messages=[]))
+    task = asyncio.create_task(_execute_scenario(run.id, page.id, token_id, messages, conversation_id, reset,
+                                                 spent_fn, add_fn))
+    _tasks[str(run.id)] = task
+    task.add_done_callback(lambda _t, key=str(run.id): _tasks.pop(key, None))
+    return run
+
+
+async def _execute_scenario(run_id, page_id, token_id, messages, conversation_id, reset, spent_fn, add_fn) -> None:
+    from sqlalchemy.orm.attributes import flag_modified  # noqa: PLC0415
+    from app.modules.ops.services import token_service  # noqa: PLC0415
+
+    records: list[dict] = []
+    stopped = None
+    started = time.perf_counter()
+    try:
+        for i, text in enumerate(messages):
+            if str(run_id) in _cancel_flags:
+                stopped = "stopped by the admin"
+                break
+            if spent_fn() >= tester_budget.TESTER_DAILY_COST_USD:
+                stopped = "the daily test budget is used up"
+                break
+            if token_id is not None:
+                db = SessionLocal()
+                try:
+                    allowed = token_service.use_call(db, token_id)
+                finally:
+                    db.close()
+                if not allowed:
+                    stopped = "this token has used all of its calls"
+                    break
+            result = await tester_service.run_message(page_id, text, conversation_id, reset and i == 0)
+            add_fn(float(result.get("cost_usd") or 0.0))
+            records.append(make_record(0, i, text, result))
+            db = SessionLocal()
+            try:
+                run = tester_run_repo.get(db, run_id)
+                run.messages = [{k: r[k] for k in ("step", "message", "reply", "latency_ms", "cost_usd", "error")} for r in records]
+                flag_modified(run, "messages")
+                tester_run_repo.save(db)
+            finally:
+                db.close()
+        status = "stopped" if stopped else "done"
+    except Exception as exc:  # noqa: BLE001 — the run is saved as failed instead of vanishing
+        logger.exception("[TESTLAB] scenario failed")
+        stopped, status = f"{type(exc).__name__}: {exc}", "failed"
+    finally:
+        _cancel_flags.discard(str(run_id))
+    summary = build_summary(records, time.perf_counter() - started, customers=1, concurrency=1,
+                            planned_messages=len(messages), stopped_reason=stopped)
+    db = SessionLocal()
+    try:
+        run = tester_run_repo.get(db, run_id)
+        if run is not None:
+            _finish(db, run, records, summary, status)
+    finally:
+        db.close()
 
 
 # ── Load test ──────────────────────────────────────────────────────────────
