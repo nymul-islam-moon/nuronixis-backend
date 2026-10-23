@@ -93,7 +93,8 @@ def privacy_policy(company: dict, retention_days: int) -> str:
 </ul>
 
 <h2>7. Your choices and rights</h2>
-<p>You can ask us to delete your data at any time: see the <a href="/data-deletion">Data Deletion</a> page. Customers can also ask the Page they ordered from. Page owners can ask for their whole account and all of its data to be deleted. You can ask what we hold about you, and ask us to correct it: {reach}.</p>
+<p><strong>Page owners</strong> can remove {p} from Facebook or ask for their Page and all of its data to be deleted, as described on the <a href="/data-deletion">Data Deletion</a> page. You can ask what we hold about you, and ask us to correct it: {reach}.</p>
+<p><strong>Customers</strong> who messaged a Page should contact that Page: the Page owner decides about its customers' information, and it is deleted with the Page's data or automatically as described above. Your messages stay in the Page's Messenger inbox, which {p} does not control.</p>
 
 <h2>8. Security</h2>
 <p>All traffic uses HTTPS. Page access tokens are stored encrypted. Logins are protected by rate limits and a human check, and access to administration is limited to authorised people. No system is perfectly secure, but we work to keep your data safe and to delete it when it is no longer needed.</p>
