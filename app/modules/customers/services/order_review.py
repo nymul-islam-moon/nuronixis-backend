@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session
 
 from app import models
 from app.constants import OrderStatus
-from app.integrations import order_lookup_cache, top_selling_cache
+from app.integrations import customer_behavior, order_lookup_cache, top_selling_cache
 from app.modules.catalog.repositories import product_repo
 from app.modules.customers.repositories import (
     customer_checkout_info_repo,
@@ -75,6 +75,7 @@ def approve_for_page(db: Session, order_id: uuid.UUID, page_id: uuid.UUID) -> Op
     db.refresh(order)
     order_lookup_cache.invalidate_for_psid(page_id, psid)
     top_selling_cache.invalidate(page_id)
+    customer_behavior.record(page_id, psid, "order_approved")   # a real buyer: score goes down
     return order
 
 
