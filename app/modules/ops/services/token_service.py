@@ -56,6 +56,8 @@ def to_dict(t: models.OpsToken) -> dict:
         "ttl_hours": t.ttl_hours,
         "max_calls": t.max_calls,
         "calls_used": t.calls_used or 0,
+        "page_id": str(t.page_id) if t.page_id else None,
+        "page_name": (t.page.page_name or t.page.page_username) if t.page else None,
         "status": token_status(t),
         "expires_at": t.expires_at.isoformat() + "Z",
         "revoked_at": t.revoked_at.isoformat() + "Z" if t.revoked_at else None,
@@ -66,7 +68,7 @@ def to_dict(t: models.OpsToken) -> dict:
 
 
 def create(db: Session, name: str, scope: str, expires_in_hours: int,
-           max_calls: int | None = None) -> tuple[models.OpsToken, str]:
+           max_calls: int | None = None, page_id: uuid.UUID | None = None) -> tuple[models.OpsToken, str]:
     raw = _new_secret()
     token = ops_repo.add_token(db, models.OpsToken(
         name=name.strip(),
@@ -76,6 +78,7 @@ def create(db: Session, name: str, scope: str, expires_in_hours: int,
         ttl_hours=expires_in_hours,
         max_calls=max_calls,
         calls_used=0,
+        page_id=page_id,
         expires_at=datetime.utcnow() + timedelta(hours=expires_in_hours),
     ))
     return token, raw

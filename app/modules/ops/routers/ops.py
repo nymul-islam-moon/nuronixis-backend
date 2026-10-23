@@ -45,6 +45,7 @@ class OpsCaller:
     name: str
     scope: str                                   # "admin" | "tester"
     token_id: uuid.UUID | None = None
+    page_id: uuid.UUID | None = None             # a tester token is bound to one Page
 
 
 def _count_failed_attempt_ip(ip: str) -> None:
@@ -70,7 +71,7 @@ def ops_reader(request: Request,
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
                                 detail="Invalid, expired or revoked access token.")
         token_service.log_access(db, token.id, request.url.path, ip)
-        return OpsCaller("token", token.name, token.scope, token.id)
+        return OpsCaller("token", token.name, token.scope, token.id, token.page_id)
     try:
         admin = auth.admin_from_query_token(db, raw)
     except HTTPException:
@@ -103,9 +104,16 @@ _SYSTEM_ENDPOINTS = {
     "GET /api/ops/errors/{id}": "one error with traceback",
 }
 _TESTER_ENDPOINTS = {
-    "GET /api/ops/tester/pages": "q= find a page by name to get its id",
-    "POST /api/ops/tester/ask": "{page_id, message, conversation_id?, reset?} run one message as a test customer; "
-                                "returns the reply and the step-by-step trace. Nothing is sent to Meta.",
+    "GET /api/ops/tester/pages": "your Page (a token is bound to one Page): id, live products, whether test orders are on",
+    "GET /api/ops/tester/products": "what the Page sells: name, category, price, discount, availability (never stock)",
+    "POST /api/ops/tester/ask": "{message, conversation_id?, reset?} one message as a test customer; reply + step trace + AI cost",
+    "POST /api/ops/tester/scenario": "{messages[<=20], conversation_id?} a whole conversation; transcript + saved run with report",
+    "POST /api/ops/tester/approve": "{order_code} confirm a TEST customer's order; returns the customer's confirmation message",
+    "POST /api/ops/tester/load": "{customers<=200, concurrency, ramp_seconds, script?, max_cost_usd?, confirm} load test; "
+                                 "confirm=false returns the plan and price, confirm=true starts it",
+    "GET /api/ops/tester/runs": "saved runs of your Page, newest first",
+    "GET /api/ops/tester/runs/{id}": "one run with its report: counts, latency p50/p95/p99, cost by model and step, issues",
+    "POST /api/ops/tester/runs/{id}/stop": "stop a running load test",
 }
 
 

@@ -45,6 +45,7 @@ def add_missing_columns(engine: Engine) -> None:
         "ALTER TABLE ops_tokens DROP COLUMN IF EXISTS can_read_messages",
         # Bot Tester tokens: optional call limit
         "ALTER TABLE ops_tokens ADD COLUMN IF NOT EXISTS max_calls INTEGER",
+        "ALTER TABLE ops_tokens ADD COLUMN IF NOT EXISTS page_id UUID REFERENCES pages(id) ON DELETE CASCADE",
         "ALTER TABLE ops_tokens ADD COLUMN IF NOT EXISTS calls_used INTEGER NOT NULL DEFAULT 0",
         # Only Bot Tester ("tester") access tokens remain: the system and messages
         # scopes and the conversation grants are gone.

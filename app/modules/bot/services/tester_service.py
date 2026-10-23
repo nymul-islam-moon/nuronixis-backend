@@ -3,6 +3,7 @@ customer, without Meta and without touching real customers (see tester_context),
 and clean up the test customers' data afterwards."""
 from __future__ import annotations
 
+import time
 import uuid
 from datetime import datetime, timedelta
 
@@ -34,6 +35,7 @@ async def run_message(page_id: uuid.UUID, text: str, conversation_id: str | None
 
     token = tester_context.start(page_id, psid)
     error = None
+    started = time.perf_counter()
     try:
         event = {"sender": {"id": psid}, "message": {"mid": f"test-{uuid.uuid4().hex}", "text": text}}
         try:
@@ -51,7 +53,9 @@ async def run_message(page_id: uuid.UUID, text: str, conversation_id: str | None
         "replies": run.replies if run else [],
         "trace": run.trace if run else [],
         "cost_usd": cost.get("cost_usd", 0.0),
-        "llm_calls": [{"model": c["model"], "kind": c["kind"], "cost_usd": c["cost_usd"]}
+        "latency_ms": int((time.perf_counter() - started) * 1000),
+        "llm_calls": [{"model": c["model"], "kind": c["kind"], "prompt_tokens": c.get("prompt_tokens", 0),
+                       "completion_tokens": c.get("completion_tokens", 0), "cost_usd": c["cost_usd"]}
                       for c in cost.get("llm_calls", [])],
         "error": error,
     }
