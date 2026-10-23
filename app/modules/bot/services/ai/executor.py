@@ -84,7 +84,7 @@ async def execute(*, db, page, session_row, psid: str, page_id: str, access_toke
             p = products.get(h["product"])
             if p is None:
                 continue
-            if int(p.get("stock") or 0) <= 0 and not backorder_context():
+            if h["qty"] > 0 and int(p.get("stock") or 0) <= 0 and not backorder_context():
                 blocked.append(p)
                 continue
             lines.append(f"{p['product_name']} ({h['qty']})")
@@ -94,10 +94,11 @@ async def execute(*, db, page, session_row, psid: str, page_id: str, access_toke
                     stock_service.record_ask(db, page.id, uuid.UUID(blocked[0]["id"]), psid)
                 return await send(stock_service.out_of_stock_reply(), "(out of stock)")
             return await send(say or msg.get("ai.clarify_default"), say)
-        reply = (say or msg.get("ai.cart_copy_hint")) + "\n\n" + "\n".join(lines)
+        removing = all(h["qty"] == 0 for h in decision.hint if h["product"] in products)
+        reply = (say or msg.get("ai.cart_remove_hint" if removing else "ai.cart_copy_hint")) + "\n\n" + "\n".join(lines)
         # "2ta dao / ar ekta" next means THIS product: it becomes the most recently talked-about one.
         hinted = [products[h["product"]] for h in decision.hint if h["product"] in products
-                  and int(products[h["product"]].get("stock") or 0) > 0]
+                  and h["qty"] > 0 and int(products[h["product"]].get("stock") or 0) > 0]
         if hinted:
             intent.set_last_search_results(db, psid, page.id, hinted)
         return await send(reply, f"{say} " + "; ".join(lines))
