@@ -104,7 +104,7 @@
     "pending_reminder_prefix": "⚠️ আপনার আগের একটি অর্ডার যাচাইয়ের অপেক্ষায়:\n{status}\n\n---\n\n",
     "delivery_charge_area_variable": "৳{amount} (এলাকাভেদে পরিবর্তন হতে পারে)",
     "delivery_zones_block": "\n📍 ডেলিভারি চার্জ (এলাকাভেদে):\n{lines}\n",
-    "payable_cod": "💵 আগাম পরিশোধযোগ্য (ডেলিভারি চার্জ): {delivery_label}\nবাকিটা ({product_total} টাকা) পণ্য হাতে পেয়ে পরিশোধ করবেন।",
+    "payable_cod": "💵 আগাম পরিশোধযোগ্য (ডেলিভারি চার্জ): {delivery_label}\nবাকিটা (৳{product_total}) পণ্য হাতে পেয়ে পরিশোধ করবেন।",
     "payable_no_cod": "💵 আগাম পরিশোধযোগ্য মোট: ৳{advance_amount}\n(পণ্য ৳{product_total} + ডেলিভারি {delivery_label})\nএই পেজে ক্যাশ-অন-ডেলিভারি চালু নেই — সম্পূর্ণ টাকা আগাম পাঠাতে হবে।",
     "approved_confirmation": "আপনার পেমেন্ট নিশ্চিত হয়েছে! ✅\nআনুমানিক {days} দিনের মধ্যে ডেলিভারি হবে।\nডেলিভারি ঠিকানা: {address}\n{contact_line}ধন্যবাদ {page_name}-এর সাথে থাকার জন্য! 😊",
     "approved_contact_line": "\n📞 অর্ডার বা বাতিল সংক্রান্ত যেকোনো প্রশ্নের জন্য কল করুন: {contact_phone}\n",
@@ -153,7 +153,8 @@
   "ai": {
     "cart_copy_hint": "কার্টে যোগ করতে নিচের লাইনটি কপি করে পাঠান 👇",
     "place_order_hint": "অর্ডার করতে নিচের শব্দটি লিখে পাঠান 👇\n\nPlace Order",
-    "clarify_default": "একটু বুঝিয়ে বলবেন? কোন পণ্যটির কথা বলছেন, নাম লিখে জানান। 😊"
+    "clarify_default": "একটু বুঝিয়ে বলবেন? কোন পণ্যটির কথা বলছেন, নাম লিখে জানান। 😊",
+    "cart_remove_hint": "কার্ট থেকে সরাতে নিচের লাইনটি কপি করে পাঠান 👇"
   },
   "stock": {
     "out_of_stock_generic": "দুঃখিত, এই পণ্যটি এখন স্টকে নেই। যখন পাওয়া যাবে আপনাকে জানাব। 🙏",
