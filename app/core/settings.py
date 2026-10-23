@@ -82,6 +82,9 @@ class Settings(BaseSettings):
     # Quiet time (seconds) before the bot answers a batch of rapid free-text
     # messages together; the AI engine only. 0 turns combining off.
     BOT_COMBINE_QUIET_SECONDS: float = 3.0
+    # Daily AI spend per Page (USD). Past it the bot answers in light mode (cheap
+    # AI call + plain product search) for the rest of the day. 0 = no cap.
+    BOT_DAILY_AI_CAP_USD: float = 1.0
     SEARCH_PRE_EXPAND_ENABLED: bool = False          # B2 — off until we validate expansion terms don't over-fetch
     SEARCH_CACHE_TTL_SECONDS: int = 600              # C1 — 10 minutes
     SEARCH_CACHE_PER_PAGE: int = 500                 # C1 — LRU cap per page
