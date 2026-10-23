@@ -78,7 +78,7 @@ def list_psids(page_username: str) -> list[dict]:
 def _group_indexes(entries: list[dict]) -> list[list[int]]:
     """Indexes of `entries` grouped into conversations: one customer message plus the
     bot's reply(ies), joined by the Meta message id (`mid`). Entries without a `mid`
-    (written before N64, or postbacks) cannot be granted: an inbound one is paired
+    (written before N64, or postbacks) have no Meta id: an inbound one is paired
     with the outbound that directly follows it, anything else stands alone."""
     groups: list[list[int]] = []
     by_mid: dict[str, list[int]] = {}
@@ -104,17 +104,9 @@ def _group_indexes(entries: list[dict]) -> list[list[int]]:
 
 def group_conversations(entries: list[dict]) -> list[dict]:
     """Group a customer's log entries into conversations (see _group_indexes);
-    `mid` is None for the ones that cannot be granted."""
+    `mid` is None for the ones without a Meta id."""
     return [{"mid": entries[g[0]].get("mid") or None, "ts": entries[g[0]].get("ts"),
              "items": [entries[i] for i in g]} for g in _group_indexes(entries)]
-
-
-def get_conversation(page_username: str, psid: str, mid: str) -> list[dict]:
-    """The log entries of one conversation (both day files), oldest first."""
-    psid_dir = _page_log_dir(page_username) / _sanitize(psid, "unknown_psid")
-    if not psid_dir.is_dir() or not mid:
-        return []
-    return [e for e in _read_entries(psid_dir) if e.get("mid") == mid]
 
 
 def get_entries(page_username: str, psid: str, offset: int = 0, limit: int = 200) -> dict:
