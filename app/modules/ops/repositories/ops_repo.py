@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import text
+from sqlalchemy import func, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -180,3 +180,20 @@ def ping(db: Session) -> None:
 
 def database_size_bytes(db: Session) -> int:
     return int(db.execute(text("SELECT pg_database_size(current_database())")).scalar() or 0)
+
+
+# ── Bot Tester ─────────────────────────────────────────────────────────────
+
+def find_pages_with_live_counts(db: Session, term: str, limit: int) -> list[tuple[models.Page, int]]:
+    """Pages whose name or username contains `term`, each with the number of
+    products the bot can serve (review_status = live)."""
+    from app.constants import ReviewStatus  # noqa: PLC0415
+    live = (db.query(models.Product.page_id, func.count(models.Product.id).label("n"))
+            .filter(models.Product.review_status == ReviewStatus.LIVE)
+            .group_by(models.Product.page_id).subquery())
+    query = db.query(models.Page, func.coalesce(live.c.n, 0)).outerjoin(live, live.c.page_id == models.Page.id)
+    term = (term or "").strip()
+    if term:
+        like = f"%{term}%"
+        query = query.filter(models.Page.page_name.ilike(like) | models.Page.page_username.ilike(like))
+    return [(p, int(n)) for p, n in query.order_by(models.Page.page_name).limit(limit).all()]

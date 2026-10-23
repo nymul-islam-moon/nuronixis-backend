@@ -102,3 +102,13 @@ def delete_for_psid(db: Session, page_id: uuid.UUID, psid: str) -> int:
                 models.CustomerCheckoutInfo.psid == psid)
         .delete(synchronize_session=False)
     )
+
+
+def delete_by_psid_like(db: Session, psid_like: str) -> int:
+    """Delete saved checkout rows whose psid matches a LIKE pattern (Bot Tester
+    customers). Caller commits."""
+    return (
+        db.query(models.CustomerCheckoutInfo)
+        .filter(models.CustomerCheckoutInfo.psid.like(psid_like))
+        .delete(synchronize_session=False)
+    )

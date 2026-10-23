@@ -18,16 +18,15 @@ from datetime import datetime
 import redis
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app import models
-from app.constants import ReviewStatus
 from app.core.api_response import ok
 from app.core.database import get_db
 from app.core.rate_limiting import limiter
 from app.core.settings import settings
 from app.modules.bot.services import tester_service
+from app.modules.ops.repositories import ops_repo
+from app.modules.pages.services import page_service
 from app.modules.ops.routers.ops import OpsCaller, ops_reader
 from app.modules.ops.services import token_service
 
@@ -104,17 +103,9 @@ def find_pages(q: str = Query("", max_length=100), limit: int = Query(10, ge=1, 
                caller: OpsCaller = Depends(tester_caller), db: Session = Depends(get_db)):
     """Find a page by name to get its id. Returns only the id, the name and how
     many live products the bot can serve — no owner or customer details."""
-    live = (db.query(models.Product.page_id, func.count(models.Product.id).label("n"))
-            .filter(models.Product.review_status == ReviewStatus.LIVE)
-            .group_by(models.Product.page_id).subquery())
-    query = db.query(models.Page, func.coalesce(live.c.n, 0)).outerjoin(live, live.c.page_id == models.Page.id)
-    term = q.strip()
-    if term:
-        like = f"%{term}%"
-        query = query.filter(models.Page.page_name.ilike(like) | models.Page.page_username.ilike(like))
-    rows = query.order_by(models.Page.page_name).limit(limit).all()
+    rows = ops_repo.find_pages_with_live_counts(db, q, limit)
     items = [{"id": str(p.id), "name": p.page_name or p.page_username, "username": p.page_username,
-              "live_products": int(n)} for p, n in rows]
+              "live_products": n} for p, n in rows]
     return ok({"items": items, "count": len(items)}, "Pages found.")
 
 
@@ -122,7 +113,7 @@ def find_pages(q: str = Query("", max_length=100), limit: int = Query(10, ge=1, 
 @limiter.limit(TESTER_RATE_LIMIT)
 async def ask(request: Request, body: AskBody, caller: OpsCaller = Depends(tester_caller),
               db: Session = Depends(get_db)):
-    page = db.query(models.Page).filter(models.Page.id == body.page_id).first()
+    page = page_service.get_page(db, body.page_id)
     if page is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found.")
     if _spent_today() >= TESTER_DAILY_COST_USD:
