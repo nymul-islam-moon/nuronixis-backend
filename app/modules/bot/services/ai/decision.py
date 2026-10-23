@@ -129,6 +129,35 @@ Examples:
 """
 
 
+LIGHT_KINDS = frozenset({"shopping", "greeting", "small_talk", "complaint", "off_topic"})
+
+
+def build_light_prompt() -> str:
+    """Short prompt for customers who send a lot of off-topic messages, and for the
+    rest of the day once a Page's AI budget is used: only SAY WHAT KIND of message
+    this is. Real shopping is then answered by the full path (or plain search)."""
+    return """You sort messages sent to a Bangladeshi Facebook shop (Bangla, Banglish or English).
+Reply ONLY with JSON: {"kind": "shopping" | "greeting" | "small_talk" | "complaint" | "off_topic",
+"say": "<ONE short polite sentence in Bangla, no numbers>", "label": "shopping" | "browsing" | "off_topic" | "teasing"}
+- shopping: asks about or wants products, prices, orders, delivery, payment, or anything about buying.
+- greeting: only a greeting. complaint: upset about the shop or an order.
+- small_talk: thanks, ok, bye, a name, jokes. off_topic: unrelated or pointless text.
+When unsure whether it is about shopping, answer shopping.
+label: shopping (wants to buy / asks shop questions), browsing, off_topic (chit-chat, unrelated), teasing (mocking,
+pointless repeats, pretending). `say` must contain no numbers, prices or links."""
+
+
+def parse_light(raw_json: str | None) -> dict | None:
+    try:
+        data = json.loads((raw_json or "").strip())
+    except Exception:  # noqa: BLE001
+        return None
+    if not isinstance(data, dict) or data.get("kind") not in LIGHT_KINDS:
+        return None
+    label = data.get("label") if data.get("label") in LABELS else "browsing"
+    return {"kind": data["kind"], "say": clean_say(data.get("say")), "label": label}
+
+
 def build_user_message(context: dict) -> str:
     return json.dumps(context, ensure_ascii=False)
 
