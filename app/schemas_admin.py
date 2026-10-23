@@ -301,6 +301,7 @@ class OpsTokenCreate(BaseModel):
     scope: str = "tester"
     expires_in_hours: int = 6
     max_calls: int | None = Field(default=None, ge=1, le=1000)
+    page_id: uuid.UUID                      # the one Page this token may test
 
     _name = field_validator("name")(_clean)
 

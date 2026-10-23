@@ -31,6 +31,7 @@ LOGS_ROOT = Path(__file__).resolve().parents[2] / "logs"
 SYSTEM_DIR = LOGS_ROOT / "system"
 PAGES_DIR = LOGS_ROOT / "pages"
 OPS_DIR = LOGS_ROOT / "ops"
+TESTLAB_DIR = LOGS_ROOT / "testlab"     # one-time test-run logs, gone after download or 1 hour
 
 SOURCES = ("backend", "worker", "nginx", "frontend")
 
@@ -95,7 +96,7 @@ def ensure_dirs() -> None:
     """Create the portal folders. ops/ and system/nginx/ are world-writable:
     the host helper (non-root, outside Docker) writes into ops/, and nginx
     worker processes (user `nginx`) create the hourly files in system/nginx/."""
-    for d in [SYSTEM_DIR / s for s in SOURCES] + [PAGES_DIR, OPS_DIR]:
+    for d in [SYSTEM_DIR / s for s in SOURCES] + [PAGES_DIR, OPS_DIR, TESTLAB_DIR]:
         d.mkdir(parents=True, exist_ok=True)
     for d in (OPS_DIR, SYSTEM_DIR / "nginx"):
         try:
