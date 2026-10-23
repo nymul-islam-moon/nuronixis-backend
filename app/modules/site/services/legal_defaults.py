@@ -1,0 +1,162 @@
+"""Built-in Privacy Policy and Terms of Service.
+
+Shown until the admin saves their own text. They are rendered from the company
+profile (name, address, phone, email, website), so changing the profile updates
+them everywhere, and they describe what the system actually does:
+
+  - message text is deleted automatically after MESSAGE_RETENTION_DAYS (7);
+  - order records are deleted automatically 24 hours after they are placed;
+  - saved checkout details are kept for returning customers until deleted;
+  - Page access tokens are stored encrypted;
+  - data is processed by Meta (Messenger), the hosting provider, Cloudflare and
+    an AI service provider;
+  - deleting a Page deletes all of its data.
+
+If any of that changes, change this file with it.
+"""
+from __future__ import annotations
+
+from html import escape
+
+EFFECTIVE_DATE = "October 23, 2026"
+_ORDER_RETENTION_HOURS = 24
+_LOG_RETENTION = "the current and the previous day"
+
+
+def _contact(company: dict) -> str:
+    """Contact lines for the company: only the fields that are filled in."""
+    rows = [f"<strong>{escape(company['name'])}</strong>"]
+    if company.get("address"):
+        rows.append(escape(company["address"]))
+    if company.get("phone"):
+        rows.append(f"Phone: {escape(company['phone'])}")
+    if company.get("email"):
+        rows.append(f'Email: <a href="mailto:{escape(company["email"], quote=True)}">{escape(company["email"])}</a>')
+    if company.get("website"):
+        rows.append(f'Website: <a href="{escape(company["website"], quote=True)}">{escape(company["website"])}</a>')
+    if not company.get("email") and company.get("support_url"):
+        rows.append(f'Contact us on the <a href="{escape(company["support_url"], quote=True)}">{escape(company["product_name"])} Facebook Page</a>')
+    return "<p>" + "<br>".join(rows) + "</p>"
+
+
+def _how_to_reach(company: dict) -> str:
+    if company.get("email"):
+        return f'email <a href="mailto:{escape(company["email"], quote=True)}">{escape(company["email"])}</a>'
+    if company.get("support_url"):
+        return f'message the <a href="{escape(company["support_url"], quote=True)}">{escape(company["product_name"])} Facebook Page</a>'
+    return "contact us using the details at the end of this page"
+
+
+def privacy_policy(company: dict, retention_days: int) -> str:
+    n, p = escape(company["name"]), escape(company["product_name"])
+    reach = _how_to_reach(company)
+    return f"""
+<h2>1. Who we are</h2>
+<p>{p} is an AI sales assistant for Facebook Pages in Bangladesh. It is a product of <strong>{n}</strong> ("we", "us"). It answers customers' messages on a Page's Messenger inbox, helps them find products and collects their orders for the Page owner to review.</p>
+<p>Two kinds of people use {p}: a <strong>Page owner</strong> is a business that connects its Facebook Page to {p}; a <strong>customer</strong> is a person who sends a message to that Page. For what customers tell a Page, the Page owner decides why and how it is used, and {n} processes it on the Page owner's behalf to run the assistant. For the Page owner's own account information, {n} is responsible.</p>
+
+<h2>2. Information we handle</h2>
+<p><strong>Page owners:</strong> the login name and password (stored as a one-way hash), the business details you enter (business name, address, phone, delivery and payment settings), your products and prices, and your subscription and payment records. When you connect a Page through Facebook Login for Business we receive the Page id, name and profile picture, the Facebook user id of the person who connected it, and a Page access token, which we store encrypted.</p>
+<p><strong>Customers:</strong> the Messenger page-scoped id Meta gives us for the conversation, the text of your messages, the assistant's replies, your cart, and the order details you choose to send: name, phone number, delivery address, payment method, payment phone number and transaction id. We do not receive your Facebook profile, friends list or email address from Meta.</p>
+<p><strong>Technical:</strong> IP addresses and request logs, used for security and to limit abuse.</p>
+
+<h2>3. How we use it</h2>
+<ul>
+<li>to reply to customers on a Page's behalf, search the Page's products and collect orders;</li>
+<li>to show each order to the Page owner, who reviews and confirms it;</li>
+<li>to run subscriptions and billing;</li>
+<li>to keep the service secure, prevent abuse and fix faults.</li>
+</ul>
+<p>We do not sell personal data and we do not use messages for advertising.</p>
+
+<h2>4. Artificial intelligence</h2>
+<p>To understand a customer's request and prepare a reply, the text of the message and the Page's product information are sent to an AI service provider. The assistant does not confirm orders and does not handle payments: the Page owner reviews and confirms every order.</p>
+
+<h2>5. Who we share it with</h2>
+<ul>
+<li><strong>Meta:</strong> the Messenger Platform delivers customers' messages to us and carries our replies back.</li>
+<li><strong>Our hosting provider</strong>, which runs the servers.</li>
+<li><strong>Cloudflare</strong>, which protects the network and provides the human check on login.</li>
+<li><strong>Our AI service provider</strong>, as described above.</li>
+<li><strong>The Page owner</strong>, who sees their own customers' messages and orders.</li>
+</ul>
+<p>We share data only as needed to run the service.</p>
+
+<h2>6. How long we keep it</h2>
+<ul>
+<li>The text of customers' messages is kept for at most {retention_days} days after the last message so the assistant can follow the conversation, and is then deleted automatically.</li>
+<li>Order records are deleted automatically {_ORDER_RETENTION_HOURS} hours after the order is placed. Page owners should review and confirm orders within that time and keep their own records.</li>
+<li>Saved checkout details (name, phone number and delivery address) are kept so a returning customer does not need to type them again, until the customer or the Page owner asks us to delete them or the Page's data is deleted.</li>
+<li>If diagnostic conversation logging is switched on for a Page, the logs are kept for {_LOG_RETENTION} only and can be deleted earlier.</li>
+<li>When a Page is deleted from {p}, all of its data is deleted: products, orders, customer data, logs and cached data. When a subscription ends we keep the data for a limited grace period and then delete it.</li>
+<li>If a Page owner removes {p} in Facebook Settings (Business Integrations), we disconnect the Page and delete the stored Facebook connection data (the Page access token and the link to the Facebook account).</li>
+</ul>
+
+<h2>7. Your choices and rights</h2>
+<p>You can ask us to delete your data at any time: see the <a href="/data-deletion">Data Deletion</a> page. Customers can also ask the Page they ordered from. Page owners can ask for their whole account and all of its data to be deleted. You can ask what we hold about you, and ask us to correct it: {reach}.</p>
+
+<h2>8. Security</h2>
+<p>All traffic uses HTTPS. Page access tokens are stored encrypted. Logins are protected by rate limits and a human check, and access to administration is limited to authorised people. No system is perfectly secure, but we work to keep your data safe and to delete it when it is no longer needed.</p>
+
+<h2>9. Children</h2>
+<p>{p} is not meant for children under 13, and we do not knowingly collect their data.</p>
+
+<h2>10. Changes to this policy</h2>
+<p>If we change this policy we will update this page and its effective date. Important changes will also be shown to Page owners.</p>
+
+<h2>11. Contact</h2>
+{_contact(company)}
+"""
+
+
+def terms_of_service(company: dict, retention_days: int) -> str:
+    n, p = escape(company["name"]), escape(company["product_name"])
+    reach = _how_to_reach(company)
+    return f"""
+<h2>1. About these terms</h2>
+<p>{p} is an AI sales assistant for Facebook Pages, a product of <strong>{n}</strong> ("we", "us"). By connecting a Page to {p} or using it, you agree to these terms. If you do not agree, do not use the service.</p>
+
+<h2>2. Your account</h2>
+<p>Give accurate information, keep your login private, and connect only a Page you are allowed to manage. You are responsible for what happens under your account.</p>
+
+<h2>3. Acceptable use</h2>
+<ul>
+<li>Sell only goods and services that are legal in Bangladesh and allowed by Meta's policies.</li>
+<li>Follow the Meta Platform Terms, the Messenger Platform policies and the Facebook Community Standards.</li>
+<li>Do not use {p} to send spam, mislead customers, harass people or break the law.</li>
+</ul>
+<p>We may suspend a Page that breaks these rules.</p>
+
+<h2>4. How the assistant works</h2>
+<p>The assistant replies to your customers using the products, prices and business details you provide. It uses AI and can make mistakes, so keep your product information accurate and up to date. The assistant collects orders; <strong>you review and confirm every order</strong>. {p} does not take payment: customers pay in the way you arrange with them. You are responsible for prices, stock, delivery, returns and customer service.</p>
+
+<h2>5. Subscription and fees</h2>
+<p>{p} is sold as packages with a number of messages, product slots and days of service, as shown when you buy. Access lasts for the period you paid for. When it ends the assistant stops replying; we keep your data for a limited grace period and then delete it, as described in the <a href="/privacy-policy">Privacy Policy</a>.</p>
+
+<h2>6. Customer data</h2>
+<p>You are responsible for using your customers' information lawfully. We process it on your behalf to run the assistant, as described in the <a href="/privacy-policy">Privacy Policy</a>. Customers' message text is deleted automatically after {retention_days} days and order records after {_ORDER_RETENTION_HOURS} hours.</p>
+
+<h2>7. Availability</h2>
+<p>We work to keep {p} running but cannot promise it will always be available or error-free. The service depends on Meta's platform and other providers, and may be interrupted by their outages or by maintenance.</p>
+
+<h2>8. Ending your use</h2>
+<p>You can stop using {p} at any time and ask us to delete your account and data ({reach}). We may end or suspend access if these terms are broken. When your Page is deleted its data is deleted as described in the Privacy Policy.</p>
+
+<h2>9. Ownership</h2>
+<p>{n} owns {p} and its software. You keep ownership of your products, content and customer relationships, and you allow us to use them only to run the service for you.</p>
+
+<h2>10. Limits of liability</h2>
+<p>{p} is provided "as is". To the extent the law allows, {n} is not liable for lost sales, lost profit or indirect loss, or for mistakes in replies you did not review. Nothing in these terms limits liability that cannot be limited by law.</p>
+
+<h2>11. Governing law</h2>
+<p>These terms are governed by the laws of Bangladesh. Disputes are for the courts of Dhaka.</p>
+
+<h2>12. Changes</h2>
+<p>We may update these terms. The updated terms and their effective date are shown on this page; continuing to use {p} after a change means you accept it.</p>
+
+<h2>13. Contact</h2>
+{_contact(company)}
+"""
+
+
+RENDERERS = {"privacy": privacy_policy, "terms": terms_of_service}

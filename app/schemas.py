@@ -2,7 +2,7 @@ import re
 import uuid
 from datetime import datetime
 from decimal import Decimal
-from pydantic import BaseModel, field_validator, Field
+from pydantic import BaseModel, ConfigDict, field_validator, Field
 from typing import Optional, Any, List
 
 
@@ -332,6 +332,56 @@ class MetaPageSelect(BaseModel):
     selection_id: str
     meta_page_id: str
 
+
+
+class CompanyUpdate(BaseModel):
+    """Admin edit of the company details shown on the website. Plain text only;
+    every field is optional (an empty value clears it)."""
+    model_config = ConfigDict(extra="forbid")
+    name: Optional[str] = Field(default=None, max_length=120)
+    website: Optional[str] = Field(default=None, max_length=200)
+    address: Optional[str] = Field(default=None, max_length=300)
+    phone: Optional[str] = Field(default=None, max_length=30)
+    email: Optional[str] = Field(default=None, max_length=120)
+    support_url: Optional[str] = Field(default=None, max_length=300)
+
+    @field_validator("name", "website", "address", "phone", "email", "support_url", mode="before")
+    @classmethod
+    def _plain(cls, v):
+        if v is None:
+            return v
+        v = str(v)
+        if "<" in v or ">" in v or any(ord(c) < 32 and c not in "\n\t" for c in v):
+            raise ValueError("must be plain text (no HTML or control characters)")
+        return " ".join(v.split())
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, v):
+        if v is not None and len(v) < 2:
+            raise ValueError("company name must be at least 2 characters")
+        return v
+
+    @field_validator("website", "support_url")
+    @classmethod
+    def _url(cls, v):
+        if v and not re.fullmatch(r"https?://[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]+", v):
+            raise ValueError("must be a full web address starting with http:// or https://")
+        return v
+
+    @field_validator("phone")
+    @classmethod
+    def _phone(cls, v):
+        if v and (not re.fullmatch(r"[0-9+()\- ]+", v) or len(re.sub(r"\D", "", v)) < 6):
+            raise ValueError("phone may contain digits, spaces, + ( ) and - only (at least 6 digits)")
+        return v
+
+    @field_validator("email")
+    @classmethod
+    def _email(cls, v):
+        if v and not re.fullmatch(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", v):
+            raise ValueError("must be a valid email address")
+        return v
 
 
 class LegalPageUpdate(BaseModel):
