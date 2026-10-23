@@ -9,8 +9,7 @@ Why route through here:
 - Connection pooling — one shared HTTP client instead of per-caller instances.
 - Single choke point for the S9.M3 circuit breaker (>2s timeout / 3
   consecutive errors → 60s open). Enforced via `call_openai`.
-- Single choke point for IntentCache (exact + embedding) — the classify path
-  will consult the cache before/after client calls, all from one place.
+- Single choke point for the bot's AI calls (the decision and shop answers).
 - Single choke point for the S6.M16 subscription gate — callers wrap the
   request in `with subscription_context(page_id):` and `call_openai` refuses
   any page whose PageAccount.subscription_state != "active".

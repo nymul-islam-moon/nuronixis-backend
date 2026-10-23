@@ -278,7 +278,6 @@ def create_indexes(engine: Engine) -> None:
     """Indexes SQLAlchemy models can't declare natively:
       - HNSW on the three adaptive vector columns (cosine ops)
       - GIN trigram on lower(product_name) for Layer 2 fuzzy match
-      - GIN trigram on seed_phrases.phrase for the intent-seed fuzzy layer
       - GIN full-text on semantic_text for Layer 2.5 keyword search
     """
     statements = [
@@ -292,11 +291,9 @@ def create_indexes(engine: Engine) -> None:
         "CREATE INDEX IF NOT EXISTS idx_products_vec_full "
         "ON products USING hnsw (vec_full vector_cosine_ops) "
         "WITH (m = 16, ef_construction = 64)",
-        # Trigram indexes (name search + intent seed phrases).
+        # Trigram index (product name search).
         "CREATE INDEX IF NOT EXISTS ix_products_name_trgm "
         "ON products USING gin (lower(product_name) gin_trgm_ops)",
-        "CREATE INDEX IF NOT EXISTS ix_seedphrase_phrase_trgm "
-        "ON seed_phrases USING gin (phrase gin_trgm_ops)",
         # Full-text on the adaptive semantic_text column (Layer 2.5).
         "CREATE INDEX IF NOT EXISTS idx_products_semantic_text_gin "
         "ON products USING gin (to_tsvector('simple', COALESCE(semantic_text, '')))",

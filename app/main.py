@@ -59,9 +59,6 @@ Base.metadata.create_all(bind=engine)
 
 bootstrap.run_startup(engine, SessionLocal)
 
-# Seed static intent phrases once per process boot.
-schedulers.seed_static_phrases()
-
 
 # ── App + middleware ──────────────────────────────────────────────────────
 
