@@ -11,7 +11,7 @@ messages when the session has prior context.
 Output shape (all optional except `action`):
 
     {
-      "action":        "search" | "reply" | "order_status_prompt",
+      "action":        "search" | "reply" | "order_status_prompt",   (reply: greeting or small talk)
       "query":         "<english search text; blank when nothing to search>",
       "text":          "<bangla reply; only when action == reply>",
       "log":           "<log path tag; only when action == reply>",
@@ -153,12 +153,16 @@ Rules (violating these breaks customer trust):
   price/attribute words already captured in structured fields. When the query
   is purely attribute-based ("anything spicy", "vegan snacks"), set query to
   the category noun ("noodles", "snacks") if clear, else empty string.
-- Refinements of prior products: incorporate the prior product name into query.
+- Prior products: put a previously shown product into `query` ONLY when the
+  message clearly refers to it ("eta koto?", "this one in red", "ar ache?",
+  "size ki?"). Never copy a prior product into `query` for a message that does
+  not ask about products.
 - greeting: pure greetings with NO product content (hi, hello, thanks, ok, salam, bye).
 - order_intent: explicit purchase words. Set query = "I want to buy <prior product>".
 - order_status: fuzzy status question ("kobe pabo?", "delivery kokhon?").
-- small_talk / unrelated: use ONLY for unambiguous chit-chat with zero shopping
-  content. These do NOT short-circuit downstream — they fall through to search.
+- small_talk / unrelated: chit-chat with zero shopping content — a person's name,
+  "ok bye", "don't disturb me", "leave me", "who are you to me", jokes. Set
+  query to "". The customer gets a short polite reply; nothing is searched.
 - Confidence "low" ONLY for genuinely ambiguous messages. Downstream falls
   back to raw-text search on low confidence.
 - Output valid JSON only. Any deviation is treated as low-confidence.
@@ -182,6 +186,9 @@ If the page sells [clothing_fashion]:
 
 Universal (independent of vertical):
   "hi"           → {{"intent":"greeting","query":"","vertical_hint":null,"attributes":{{}},"min_price":null,"max_price":null,"confidence":"high"}}
+  "dont disturb me" → {{"intent":"small_talk","query":"","vertical_hint":null,"attributes":{{}},"min_price":null,"max_price":null,"confidence":"high"}}
+  "Rahim Uddin"  → {{"intent":"unrelated","query":"","vertical_hint":null,"attributes":{{}},"min_price":null,"max_price":null,"confidence":"high"}}
+  "eta koto?" (after showing "Basmati Rice 5kg") → {{"intent":"product_search","query":"Basmati Rice 5kg","vertical_hint":null,"attributes":{{}},"min_price":null,"max_price":null,"confidence":"high"}}
   "kobe pabo?"   → {{"intent":"order_status","query":"","vertical_hint":null,"attributes":{{}},"min_price":null,"max_price":null,"confidence":"high"}}
   "apple"        → {{"intent":"product_search","query":"apple","vertical_hint":null,"attributes":{{}},"min_price":null,"max_price":null,"confidence":"high"}}
 """
@@ -305,9 +312,16 @@ async def analyze(db, page_id, session, raw_text: str) -> dict:
         }
     if intent == "order_status":
         return {"action": "order_status_prompt"}
+    if intent in ("small_talk", "unrelated"):
+        # Confident chit-chat: a polite reply, never a search. Searching here
+        # used to answer "dont disturb me" with the product shown before it.
+        return {
+            "action": "reply",
+            "text":   msg.get("greeting.small_talk"),
+            "log":    f"analyzer:{intent}",
+        }
 
-    # product_search / order_intent / small_talk / unrelated all route to
-    # search — small_talk and unrelated deliberately do NOT short-circuit.
+    # product_search / order_intent route to search.
     return {
         "action":        "search",
         "query":         query or raw_text,
