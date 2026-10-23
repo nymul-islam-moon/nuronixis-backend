@@ -190,6 +190,14 @@ def _hint_after_cart_update(first_cart_item_name: str) -> str:
     return msg.get("hint.after_cart_update", first_cart_item_name=first_cart_item_name)
 
 
+def short_stock_reply(product_name: str, available: int) -> str:
+    """Customer reply when an order asks for more than is in stock. Phrased as an
+    order limit so the exact stock count is never revealed."""
+    if available <= 0:
+        return msg.get("stock.order_short_none", product=product_name)
+    return msg.get("stock.order_short_no_backorder", product=product_name, max_qty=available)
+
+
 def _build_product_reply(p: dict, header: str) -> str:
     reply = f"{header}\n{p['product_name']}\n" + msg.get(
         "product.price_original", price=format_currency(p['price'])
@@ -197,7 +205,7 @@ def _build_product_reply(p: dict, header: str) -> str:
     if p.get("discount_price"):
         reply += msg.get("product.discount_line", price=format_currency(p['discount_price']))
     if p['stock'] > 0:
-        stock_line = msg.get("product.stock_in", count=p['stock'])
+        stock_line = msg.get("product.stock_in")
     else:
         stock_line = msg.get("product.stock_preorder" if backorder_context() else "product.stock_out")
     reply += f"\n\n{stock_line}"
