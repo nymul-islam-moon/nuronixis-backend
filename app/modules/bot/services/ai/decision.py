@@ -25,6 +25,8 @@ ACTIONS = frozenset({
     "order_status",    # asks about an existing order
     "shop_info",       # shop question: address, delivery, payment, hours
     "greeting", "small_talk", "complaint",
+    "catalog_overview",  # asks in general what the shop sells
+    "identity_probe",    # asks whether they are talking to a bot / AI / a person
     "search_again",    # candidates don't fit: search with a better query (once)
 })
 LABELS = frozenset({"shopping", "browsing", "off_topic", "teasing"})
@@ -97,6 +99,9 @@ Actions:
 - checkout_wish: wants to order / pay / confirm now ("order korbo", "ok kine nibo").
 - order_status: asks where / when an order they placed will arrive.
 - shop_info: asks about the shop itself: address, delivery charge or time, payment methods, cash on delivery, hours.
+- catalog_overview: asks in general what the shop sells ("ki ki ache?", "what do you sell?").
+- identity_probe: asks whether this is a bot, an AI or a real person.
+- To show earlier products again ("show again", "ager gulo"), use show_products with ids from `shown`.
 - greeting: a pure greeting. small_talk: thanks, ok, bye, a person's name, jokes, "dont disturb me", anything with no
   shopping content. complaint: the customer is upset. For these three do NOT mention any product.
 - ask_clarify: you cannot tell what is meant. Ask one short question in `say`.
