@@ -23,7 +23,9 @@ from app.modules.catalog.services.enrichment_worker import (
     enrich_bulk_task,
 )
 from app.modules.catalog.services.csv_import_worker import import_csv_rows_task
-from app.modules.bot.services.webhook_worker import CONVERSATION_MAX_TRIES, process_webhook_event_task
+from app.modules.bot.services.webhook_worker import (
+    CONVERSATION_MAX_TRIES, flush_combined_messages_task, process_webhook_event_task,
+)
 from app.modules.catalog.services.enrichment_reaper import reap_stale_processing_task
 from app.modules.bot.services.schedulers import lifecycle_sweep_task, order_cleanup_task, tester_purge_task
 from app.modules.pages.services.meta_compliance_service import meta_data_deletion_task
@@ -98,6 +100,8 @@ class WorkerSettings:
         import_csv_rows_task,
         # S3 — own retry budget: waiting for the per-customer lock uses Retry.
         func(process_webhook_event_task, max_tries=CONVERSATION_MAX_TRIES + 1),
+        # Waits while the customer keeps typing (each wait is one Retry).
+        func(flush_combined_messages_task, max_tries=200),
         meta_data_deletion_task,
     ]
 
