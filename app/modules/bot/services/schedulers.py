@@ -68,6 +68,24 @@ async def order_cleanup_task(ctx: dict) -> None:
     await asyncio.to_thread(run_order_cleanup_sweep)
 
 
+def run_tester_purge_sweep() -> None:
+    """Hourly: delete Bot Tester customers' data older than 24 hours."""
+    from app.modules.bot.services import tester_service
+
+    db = SessionLocal()
+    try:
+        summary = tester_service.purge(db)
+        print(f"[SCHEDULER] tester data purge complete: {summary}", flush=True)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[SCHEDULER] tester data purge failed: {exc}", flush=True)
+    finally:
+        db.close()
+
+
+async def tester_purge_task(ctx: dict) -> None:
+    await asyncio.to_thread(run_tester_purge_sweep)
+
+
 # ── Legacy in-API loops (only with RUN_SCHEDULERS_IN_API=1) ────────────────
 
 async def _subscription_lifecycle_loop():
