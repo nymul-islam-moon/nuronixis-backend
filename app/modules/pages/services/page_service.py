@@ -73,14 +73,13 @@ _page_refs: dict[str, tuple[float, Optional["PageRef"]]] = {}
 
 class PageRef:
     """Read-only subset of a Page row; safe to share across sessions."""
-    __slots__ = ("id", "meta_page_id", "page_username", "page_name", "conversation_log_enabled")
+    __slots__ = ("id", "meta_page_id", "page_username", "page_name")
 
     def __init__(self, page: models.Page):
         self.id = page.id
         self.meta_page_id = page.meta_page_id
         self.page_username = page.page_username
         self.page_name = page.page_name
-        self.conversation_log_enabled = bool(page.conversation_log_enabled)
 
 
 def get_page_ref_by_meta_id(meta_page_id: str) -> Optional[PageRef]:
