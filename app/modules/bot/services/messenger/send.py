@@ -52,6 +52,20 @@ async def _post_with_retry(url: str, access_token: str, payload: dict):
     raise last_exc  # every attempt was a network error
 
 
+async def send_typing_indicator(recipient_psid: str, meta_page_id: str, access_token: str) -> None:
+    """Show "typing…" to the customer while their messages are being collected.
+    Best effort: a failure here never matters. Not a message, so no credit."""
+    if tester_context.active() or not access_token:
+        return
+    try:
+        await _get_client().post(
+            _graph_url(f"{meta_page_id}/messages"), params={"access_token": access_token},
+            json={"recipient": {"id": recipient_psid}, "sender_action": "typing_on"},
+        )
+    except Exception as exc:  # noqa: BLE001
+        print(f"[TYPING] failed: {type(exc).__name__}", flush=True)
+
+
 def _split_message(text: str) -> list[str]:
     """Split text into chunks that fit within Facebook's 2000-char message limit.
     Splits on newlines first, then falls back to hard cut at the limit."""
