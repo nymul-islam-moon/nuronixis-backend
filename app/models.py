@@ -781,6 +781,35 @@ class CustomerCheckoutInfo(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
+class FlaggedCustomer(Base):
+    """A customer the Page owner marked as a fake-order creator. While `ends_at`
+    is in the future the bot does not answer that Messenger ID on this Page, and
+    an order form that uses one of the stored phone numbers creates no order.
+
+    Per Page only — never shared with another Page. Phone numbers are stored as
+    keyed hashes (matching only); the last four digits are kept for display.
+    Deleted when the days end, when the owner unflags, and with the Page."""
+    __tablename__ = "flagged_customers"
+    __table_args__ = (
+        UniqueConstraint("page_id", "psid", name="uq_flagged_customers_page_psid"),
+    )
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    page_id = Column(UUID(as_uuid=True), ForeignKey("pages.id", ondelete="CASCADE"),
+                     nullable=False, index=True)
+    psid = Column(Text, nullable=False, index=True)
+    customer_name = Column(Text, nullable=True)
+    phone_hash = Column(Text, nullable=True, index=True)
+    payer_phone_hash = Column(Text, nullable=True, index=True)
+    phone_last4 = Column(String(4), nullable=True)
+    address = Column(Text, nullable=True)
+    note = Column(Text, nullable=True)
+    flagged_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    ends_at = Column(DateTime, nullable=False, index=True)
+    blocked_attempts = Column(Integer, default=0, nullable=False)
+    last_blocked_at = Column(DateTime, nullable=True)
+
+
 class UploadJob(Base):
     """One row per CSV upload. Scoped to a Page."""
     __tablename__ = "upload_jobs"
