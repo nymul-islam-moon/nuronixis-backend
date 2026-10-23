@@ -324,14 +324,3 @@ class OpsSettingsUpdate(BaseModel):
     log_budget_percent: float = Field(ge=1, le=30)
 
 
-class ConversationTrim(BaseModel):
-    """Delete chosen conversations (by Meta message id) OR keep only the newest N."""
-    model_config = ConfigDict(extra="forbid")
-    mids: Optional[list[str]] = Field(default=None, min_length=1, max_length=500)
-    keep_last: Optional[int] = Field(default=None, ge=1, le=500)
-
-    @model_validator(mode="after")
-    def _one_of(self):
-        if (self.mids is None) == (self.keep_last is None):
-            raise ValueError("Send either mids or keep_last, not both.")
-        return self
