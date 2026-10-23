@@ -203,7 +203,7 @@ Return STRICT JSON only, no prose.""".format(query)
             "expanded_text": expanded_text
         }
     except Exception as e:
-        print(f"[QUERY EXPAND] failed for query='{query}': {e}", flush=True)
+        print(f"[QUERY EXPAND] failed (query_len={len(query or '')}): {type(e).__name__}", flush=True)
         return {
             "original": query,
             "keywords": [],
