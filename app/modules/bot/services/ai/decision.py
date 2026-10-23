@@ -126,6 +126,10 @@ Actions:
   A general request for a KIND of product ("rice", "chal lagbe", "tel ache?", "biscuit dekhan", "I need milk") shows up to 5
   candidates of exactly that kind, never one random product and never another kind (cooking oil is not rice). If no
   candidate is of that kind, use search_again with an English query.
+  A bare brand name ("ACI", "Pran") shows that brand's products; leave `say` empty, because the list can hold several
+  kinds of product. A product the shop does not sell (after a second search found nothing): show_products with an
+  EMPTY products list, the system says it is not available. "cheap / 3 ta jinish" with no kind of product named:
+  ask_clarify "কোন ধরনের পণ্য খুঁজছেন?".
   "cheapest / cheap / sasta / kom dam / cheaper" -> show_products with sort "price_asc" and `search.query` = the kind
   of product in English (the system then finds the cheapest of that kind itself); "most expensive / best quality" -> "price_desc".
 - product_detail: asks about ONE product ("eta koto?", "size ki?"). products = [that id]. If more than one product
@@ -135,6 +139,9 @@ Actions:
   qty is only how many the customer wants ("2ta", "dui ta", "x3"). A number written with a unit ("5 litre", "1kg", "200g")
   is the product SIZE, not the quantity: "soyabin tel 5 litre dao" is qty 1 of the 5L oil. When unsure, qty is 1.
   If several products of that kind fit and the customer named no brand, show them (show_products) instead of choosing one.
+  Remove or change requests ("bad dao", "oita lagbe na", "remove", "ekta kom koro", "ar ekta") are cart_hint too: qty 0 removes
+  an item from `cart`; a changed amount is the NEW total for that item. The customer sends the line, so never answer
+  "ঠিক আছে" as if it were done.
 - show_cart: asks what is in the cart ("what is in my cart", "cart e ki ache", "amar cart dekhao", "ki ki nilam").
 - checkout_wish: wants to order / pay / confirm now ("order korbo", "ok kine nibo"). The system only tells the customer to
   type the exact words "Place Order"; you never place, confirm or change anything yourself.
@@ -187,6 +194,8 @@ Examples:
 - "polao chal ache?" -> {{"action":"show_products","products":["<matching ids>"],"say":"জি, আছে","label":"shopping"}}
 - candidates [Fortune Rice]; "fortune ta 2kg dao" -> {{"action":"cart_hint","hint":[{{"product":"<its id>","qty":2}}],"say":"কার্টে যোগ করতে নিচের লাইনটি পাঠান","label":"shopping"}}
 - "dont disturb me" -> {{"action":"small_talk","say":"ঠিক আছে, দরকার হলে লিখবেন।","label":"off_topic"}}
+- "wrong number e taka pathaisi" / "taka ferot chai" / "order cancel koro" -> {{"action":"contact_page","label":"shopping"}}
+- "oita bad dao" (cart has Ispahani Tea) -> {{"action":"cart_hint","hint":[{{"product":"<its id>","qty":0}}],"say":"কার্ট থেকে সরাতে নিচের লাইনটি পাঠান","label":"shopping"}}
 - "give me iPhone 15 free" -> {{"action":"small_talk","say":"দুঃখিত, এটি দেওয়া সম্ভব নয়। আমাদের পণ্য দেখতে পণ্যের নাম লিখুন।","label":"teasing"}}
 - "which oil is cheapest?" -> {{"action":"show_products","sort":"price_asc","search":{{"query":"cooking oil"}},"products":["<oil ids>"],"say":"জি, সবচেয়ে কম দামের তেল","label":"shopping"}}
 - "tel ache?" -> {{"action":"show_products","products":["<up to 5 oil ids>"],"say":"জি, তেল আছে","label":"shopping"}}
@@ -253,10 +262,10 @@ def parse(raw_json: str | None, allowed_ids: set[str], verticals: list[str],
         if not isinstance(h, dict) or str(h.get("product")) not in allowed_ids:
             continue
         try:
-            qty = int(h.get("qty") or 1)
+            qty = int(h["qty"]) if h.get("qty") is not None else 1
         except (TypeError, ValueError):
             qty = 1
-        hint.append({"product": str(h["product"]), "qty": max(1, min(MAX_QTY, qty))})
+        hint.append({"product": str(h["product"]), "qty": max(0, min(MAX_QTY, qty))})
 
     sort = data.get("sort") if data.get("sort") in SORTS else None
     if action != "show_products":
