@@ -120,6 +120,19 @@ def _page_files() -> list[tuple[str, float, Path]]:
     return out
 
 
+def erase_legacy_page_logs() -> int:
+    """Delete every per-page conversation file left by the removed Conversation
+    Logs feature, so no old customer message stays on the server. Returns the
+    number of files removed."""
+    root = log_portal.PAGES_DIR
+    if not root.is_dir():
+        return 0
+    count = sum(1 for p in root.rglob("*") if p.is_file())
+    shutil.rmtree(root, ignore_errors=True)
+    root.mkdir(parents=True, exist_ok=True)
+    return count
+
+
 def _remove(path: Path) -> int:
     try:
         size = path.stat().st_size

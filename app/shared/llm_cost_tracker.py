@@ -7,9 +7,8 @@ has been removed).
 Used by:
   - orchestrator.py's set_path() calls, tagging the current request with a
     response_path for cost/routing visibility during the request itself.
-  - conversation_logger.py's get_llm_summary(), so the per-page opt-in
-    conversation log (conversation_log_enabled) can still embed accurate
-    per-reply LLM cost without needing a second, always-on log file.
+  - tester_service, which reads get_llm_summary() to report each test
+    message's AI calls and cost.
   - message_cost_service.py / product_cost_service.py, which only need the
     PRICING table + _cost() for worst-case cost math — no request context.
 """
@@ -83,7 +82,7 @@ def set_path(path: str) -> None:
 
 def get_llm_summary() -> dict:
     """Return the accumulated LLM usage for the current event without resetting.
-    Called by conversation_logger to embed cost data into the per-page JSONL log."""
+    Used by the Bot Tester to report cost per message."""
     state = _ctx.get()
     if state is None:
         return {"used_llm": False, "cost_usd": 0.0, "llm_calls": [], "response_path": None}
