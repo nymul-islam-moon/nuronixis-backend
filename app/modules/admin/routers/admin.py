@@ -28,7 +28,6 @@ from app.integrations.meta_graph import fetch_meta_page, debug_token as meta_deb
 from app.modules.auth.services import auth_service
 from app.modules.pages.services import page_service
 from app.modules.catalog.services import product_service
-from app.modules.admin.services import llm_stats_service
 from app.modules.admin.services import ttfv_service
 from app.core.api_response import ApiResponse, ok, paginated
 
@@ -512,14 +511,5 @@ def admin_ttfv(admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_
     per-page breakdown + activation rate."""
     return ok(ttfv_service.compute_ttfv(db), "TTFV computed.")
 
-
-# ==================== LLM STATS (S3.M4) ====================
-@router.get("/llm/stats")
-def admin_llm_stats(admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
-    """Aggregate cache stats for both IntentCache (exact + embedding match)
-    and UnrecognizedQuery. Row counts, cumulative hit_count, average hits
-    per entry, most recent activity."""
-    stats = llm_stats_service.get_stats(db)
-    return ok(stats, "LLM cache stats retrieved.")
 
 

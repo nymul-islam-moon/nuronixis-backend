@@ -5,7 +5,7 @@ Product, ProductUpload history, Order history, order groups, saved checkout
 info, stock-request waiting lists, ConversationSession, PageCostSummary).
 Keeps: the Page row (login credentials + Meta id), BusinessProfile
 (merchant re-onboard convenience), Purchase (financial audit),
-and any global tables (IntentCache / UnrecognizedQuery — no page_id).
+and any global tables that have no page_id.
 
 Order matters: children before parents.
 """

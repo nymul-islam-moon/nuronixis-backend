@@ -28,7 +28,6 @@ class TesterRun:
     psid: str
     replies: list[str] = field(default_factory=list)
     trace: list[dict] = field(default_factory=list)
-    engine: str | None = None   # "ai" | "classic": overrides settings.BOT_ENGINE for this run
 
 
 _run: ContextVar[TesterRun | None] = ContextVar("tester_run", default=None)
@@ -50,11 +49,11 @@ def is_test_psid(psid: str | None) -> bool:
     return bool(psid) and psid.startswith(TEST_PSID_PREFIX)
 
 
-def start(page_id: uuid.UUID, psid: str, engine: str | None = None):
+def start(page_id: uuid.UUID, psid: str):
     """Begin a dry run in the current context. Returns the token for stop()."""
     if not is_test_psid(psid):
         raise ValueError("a tester run needs a test- psid")
-    return _run.set(TesterRun(page_id=page_id, psid=psid, engine=engine))
+    return _run.set(TesterRun(page_id=page_id, psid=psid))
 
 
 def stop(token) -> TesterRun | None:

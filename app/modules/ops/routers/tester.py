@@ -88,9 +88,6 @@ class AskBody(BaseModel):
     message: str = Field(min_length=1, max_length=_MAX_MESSAGE_CHARS)
     conversation_id: str | None = Field(default=None, max_length=40)
     reset: bool = False
-    # Try the new AI engine ("ai") or the current one ("classic") for this message
-    # only; empty = whatever the server is set to.
-    engine: str | None = Field(None, pattern="^(ai|classic)$")
 
     @field_validator("message")
     @classmethod
@@ -127,8 +124,7 @@ async def ask(request: Request, body: AskBody, caller: OpsCaller = Depends(teste
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
                                 detail="This token has used all of its calls. Create a new one.")
 
-    result = await tester_service.run_message(page.id, body.message, body.conversation_id, body.reset,
-                                                  engine=body.engine)
+    result = await tester_service.run_message(page.id, body.message, body.conversation_id, body.reset)
     _add_cost(float(result.get("cost_usd") or 0.0))
     result["page"] = {"id": str(page.id), "name": page.page_name or page.page_username}
     result["message"] = body.message
