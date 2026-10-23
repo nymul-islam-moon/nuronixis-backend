@@ -7,6 +7,11 @@ from app import models
 from app.modules.catalog.repositories import product_repo
 
 
+def sellable_by_ids(db: Session, page_id: uuid.UUID, ids: list[str]) -> list[models.Product]:
+    """Sellable (live, not on hold) products of a page by id, in the order given."""
+    return product_repo.get_sellable_by_ids(db, page_id, ids)
+
+
 def count_products_for_page(db: Session, page_id: uuid.UUID) -> int:
     return product_repo.count_for_page(db, page_id)
 

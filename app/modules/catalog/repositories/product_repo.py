@@ -166,6 +166,21 @@ def get_by_name_for_page(
     return q.first()
 
 
+def get_sellable_by_ids(db: Session, page_id: uuid.UUID, ids: list[str]) -> list[models.Product]:
+    """Sellable products (live, not on hold) of a page by id, in the order given.
+    Unknown, other-page or unsellable ids are simply absent from the result."""
+    wanted = [i for i in dict.fromkeys(ids) if i]
+    if not wanted:
+        return []
+    rows = (
+        db.query(models.Product)
+        .filter(models.Product.page_id == page_id, models.Product.id.in_(wanted), *_sellable())
+        .all()
+    )
+    by_id = {str(r.id): r for r in rows}
+    return [by_id[i] for i in wanted if i in by_id]
+
+
 # Query parameters that identify the post itself (permalink.php,
 # photo.php, watch). Everything else (mibextid, rdid, __cft__, ...) is
 # tracking noise added by the share sheet and must not affect matching.
