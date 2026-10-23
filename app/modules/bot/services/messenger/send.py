@@ -5,7 +5,7 @@ import httpx
 from app.core.database import SessionLocal
 from app.integrations.meta_graph import _graph_url, describe_token_error, is_fatal_token_error, meta_error_info
 from app.modules.pages.services import page_service
-from app.modules.bot.services import conversation_logger
+from app.modules.bot.services import conversation_logger, tester_context
 from app.shared.log_redact import mask_psid
 
 
@@ -80,6 +80,11 @@ async def send_text_message(recipient_psid: str, message_text: str, page_id: str
     """Send a text message to a Messenger user via the Send API, using the
     page credentials resolved from the DB for the page that received the event.
     Messages longer than 1900 chars are automatically split into multiple sends."""
+    if tester_context.active():
+        # Bot Tester dry run: hand the reply back to the caller — nothing goes to
+        # Meta, no credit is charged, nothing is logged.
+        tester_context.capture_reply(message_text)
+        return {"message_id": "tester-dry-run"}
     url = _graph_url(f"{page_id}/messages")
     chunks = _split_message(message_text)
     last_result: dict = {}
