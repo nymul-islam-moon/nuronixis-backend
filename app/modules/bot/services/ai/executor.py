@@ -67,7 +67,7 @@ async def execute(*, db, page, session_row, psid: str, page_id: str, access_toke
         if len(chosen) == 1:
             await _reply_with_direct_product(
                 db, page, psid, page_id, access_token, chosen[0],
-                header=(say if action == "product_detail" else None) or msg.get("header.found_yes"), log_tag="ai",
+                header=say or msg.get("header.found_yes"), log_tag="ai",
             )
             return Executed(bot_turn=f"{say} {chosen[0]['product_name']}".strip())
         names = "\n".join(
