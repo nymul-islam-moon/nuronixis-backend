@@ -871,7 +871,7 @@ class WebhookEvent(Base):
     page_id = Column(String, nullable=False, index=True)  # Meta page_id
     event_type = Column(String, nullable=False)  # message | postback | delivery | read | etc
     sender_psid = Column(String, nullable=True)  # Customer PSID
-    message_text = Column(Text, nullable=True)
+    # No message or reply text is stored here: only who, what kind, status and timing.
     status = Column(
         SAEnum("received", "processing", "processed", "failed",
                name="webhook_event_status_enum"),
@@ -885,7 +885,6 @@ class WebhookEvent(Base):
 
     # Response tracking
     response_sent = Column(Boolean, default=False)
-    response_text = Column(Text, nullable=True)
 
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
     processed_at = Column(DateTime, nullable=True)

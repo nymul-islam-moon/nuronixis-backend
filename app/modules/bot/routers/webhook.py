@@ -239,7 +239,7 @@ def webhook_test_message(
     if not os.getenv("DEV_MODE"):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Dev endpoint not enabled")
 
-    webhook_logger.info(f"Test message: page_id={page_id} psid={psid} text={text[:50]}")
+    webhook_logger.info(f"Test message: page_id={page_id} psid={psid} text_len={len(text)}")
 
     try:
         page = page_service.get_page_by_meta_id(db, page_id)
@@ -321,7 +321,6 @@ def get_webhook_events(
                         "page_id": e.page_id,
                         "event_type": e.event_type,
                         "sender_psid": e.sender_psid,
-                        "message_text": e.message_text,
                         "status": e.status,
                         "signature_valid": e.signature_valid,
                         "error_message": e.error_message,
