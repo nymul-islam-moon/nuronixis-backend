@@ -101,3 +101,21 @@ def display_name(raw_text: str, normalized_query: str, max_len: int = 60) -> str
     if raw and "\n" not in raw and len(raw) <= max_len:
         return raw
     return (normalized_query or raw).strip()[:max_len]
+
+
+def brand_word(raw_text: str | None) -> str | None:
+    """The customer's whole message when it is one plain word (letters only, so
+    sizes like `1kg` and numbers are out), else None."""
+    words = tokens(raw_text)
+    if len(words) != 1:
+        return None
+    word = words[0]
+    return word if word.isalpha() and _script(word) == "en" else None
+
+
+def is_brand_query(word: str, product_names: Iterable[str], min_products: int = 2) -> bool:
+    """True when `word` opens at least `min_products` of the given product names
+    ("ACI Pure Chili Powder", "ACI Aroma Rice"): a brand the customer is asking
+    for, whose products should all be listed rather than narrowed to one."""
+    first_words = (next(iter(tokens(name)), None) for name in product_names)
+    return sum(1 for w in first_words if w == word) >= min_products
