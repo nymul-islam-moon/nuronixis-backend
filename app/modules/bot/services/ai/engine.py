@@ -19,7 +19,6 @@ import json
 import logging
 from dataclasses import dataclass
 
-from app.core.settings import settings
 from app.integrations import customer_behavior as behavior
 from app.integrations.openai_client import CircuitOpenError, call_openai, get_client_with_timeout
 from app.modules.bot.messages import msg
@@ -45,14 +44,6 @@ _OFF_TOPIC_LABELS = ("off_topic", "teasing")
 class Outcome:
     replied: bool                       # the customer already got an answer
     rewrite_text: str | None = None     # continue through an existing command with this text
-
-
-def engine_for() -> str:
-    """"ai" or "classic": a Bot Tester run may choose, otherwise the server setting."""
-    run = tester_context.current()
-    if run is not None and run.engine in ("ai", "classic"):
-        return run.engine
-    return "ai" if settings.BOT_ENGINE == "ai" else "classic"
 
 
 async def _candidates(db, page_id, query: str, **filters) -> list[dict]:
