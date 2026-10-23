@@ -73,6 +73,11 @@ def sweep_cleanup_orders(db: Session) -> dict:
     return _delete_groups(db, orders_repo.list_expired_groups(db))
 
 
+def find_test_order(db: Session, page_id, code: str, psid_like: str):
+    """A test customer's order by its code (never a real customer's)."""
+    return orders_repo.find_test_group_by_code(db, page_id, code, psid_like)
+
+
 def delete_test_orders(db: Session, psid_like: str, created_before=None, exact: bool = False) -> dict:
     """Remove the Bot Tester's orders (psid `test-%`), giving back the stock they
     reserved. `created_before=None` removes all of them (Delete all test data)."""
