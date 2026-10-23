@@ -86,13 +86,6 @@ def page_me(background_tasks: BackgroundTasks, page: models.Page = Depends(auth.
             "meta_page_id": page.meta_page_id,
             "is_meta_connected": page.is_meta_connected,
             "llm_enabled": page.llm_enabled,
-            # Privacy Policy transparency requirement — message content is
-            # NOT stored by default anywhere in the system; this flag is
-            # the one exception (admin-toggled per page, for debugging a
-            # specific merchant's bot behavior). The page owner's own
-            # dashboard must show a clear warning whenever this is true —
-            # never silently on.
-            "conversation_log_enabled": page.conversation_log_enabled,
             "meta_connected_via": page.meta_connected_via,
             "meta_disconnect_reason": page.meta_disconnect_reason,
             "meta_disconnected_at": page.meta_disconnected_at,

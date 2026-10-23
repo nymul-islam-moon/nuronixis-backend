@@ -13,7 +13,7 @@ from app.modules.bot.repositories import conversation_session_repo
 from app.modules.customers.services import flag_service, orders
 from app.modules.pages.services import page_service
 from app.modules.catalog.repositories import product_repo
-from app.modules.bot.services import conversation_logger, tester_context
+from app.modules.bot.services import tester_context
 from app.constants import OrderStatus
 from app.modules.customers.repositories import orders_repo
 from app.modules.pages.repositories import business_profile_repo
@@ -210,8 +210,6 @@ async def process_messaging_event(event: dict, page_id: str):
         # CASE B — text (product search, follow-ups, business info)
         if message.get("text"):
             text = message["text"]
-            if not tester_context.active():
-                conversation_logger.log_inbound(page, sender_psid, text)
             session_row = conversation_session_repo.get_for_psid(db, sender_psid, page.id)
 
             # Recognize a filled-in checkout form BEFORE the chat-length gate.
