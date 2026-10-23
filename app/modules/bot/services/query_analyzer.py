@@ -95,6 +95,28 @@ def _resolve_page_verticals(db, page_id) -> list[str]:
     return filtered or ["general_mixed"]
 
 
+def attribute_prompt_sections(verticals: list[str]) -> tuple[str, str]:
+    """(attribute schema text, sensitive-vertical rules text) for a prompt — shared
+    by the classic analyzer and the AI decision so both use the same vocabulary."""
+    schema_blocks = [f"### vertical: {v}\n{_schemas.describe_for_prompt(v)}" for v in verticals]
+    safety_lines = [_SENSITIVE_ANALYZER_RULES[v] for v in _schemas.sensitive_hits(verticals)]
+    safety = "\nSensitive-vertical rules:\n" + "\n".join(safety_lines) if safety_lines else ""
+    return "\n".join(schema_blocks), safety
+
+
+def resolve_page_verticals(db, page_id) -> list[str]:
+    return _resolve_page_verticals(db, page_id)
+
+
+def normalize_attrs(raw, allowed_vertical: str | None) -> dict:
+    return _normalize_attrs(raw, allowed_vertical)
+
+
+def passthrough(raw_text: str) -> dict:
+    """The no-analysis result: search the customer's words as typed."""
+    return _passthrough(raw_text)
+
+
 def _build_system_prompt(verticals: list[str]) -> str:
     """Assemble the vertical-aware system prompt at request time. Includes each
     of the page's business_types' schemas so the LLM knows which attribute keys
