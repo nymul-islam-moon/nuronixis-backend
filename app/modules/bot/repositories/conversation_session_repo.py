@@ -33,6 +33,14 @@ def delete_for_psid(db: Session, psid: str, page_id) -> int:
     )
 
 
+def clear_context(db: Session, session_row: models.ConversationSession) -> None:
+    """Forget the products shown and the recent messages, so the next message
+    is not read as a follow-up to them (used once an order is placed)."""
+    session_row.recent_turns = []
+    session_row.last_search_results = None
+    db.commit()
+
+
 def add(db: Session, session_row: models.ConversationSession) -> None:
     db.add(session_row)
 
