@@ -8,9 +8,10 @@ from datetime import datetime, timedelta
 
 from sqlalchemy.orm import Session
 
-from app import models
 from app.integrations import wishlist_cache
+from app.modules.bot.repositories import conversation_session_repo
 from app.modules.bot.services import tester_context
+from app.modules.customers.services import checkout_info_service
 from app.shared import llm_cost_tracker
 
 TEST_DATA_MAX_AGE = timedelta(hours=24)
@@ -60,9 +61,7 @@ def purge_psid(db: Session, page_id: uuid.UUID, psid: str) -> int:
     """Remove one test customer's data on one page."""
     if not tester_context.is_test_psid(psid):
         return 0
-    n = (db.query(models.ConversationSession)
-         .filter(models.ConversationSession.page_id == page_id, models.ConversationSession.psid == psid)
-         .delete(synchronize_session=False))
+    n = conversation_session_repo.delete_for_psid(db, page_id, psid)
     db.commit()
     wishlist_cache.invalidate(page_id, psid)
     return n
@@ -75,21 +74,12 @@ def purge(db: Session, older_than: timedelta | None = TEST_DATA_MAX_AGE, now: da
     like = tester_context.TEST_PSID_PREFIX + "%"
     cutoff = (now or datetime.utcnow()) - older_than if older_than is not None else None
 
-    S = models.ConversationSession
-    q = db.query(S).filter(S.psid.like(like))
-    if cutoff is not None:
-        q = q.filter(S.last_message_at < cutoff)
-    sessions = q.all()
-    for s in sessions:
-        wishlist_cache.invalidate(s.page_id, s.psid)
+    sessions = conversation_session_repo.list_by_psid_like(db, like, cutoff)
+    for sess in sessions:
+        wishlist_cache.invalidate(sess.page_id, sess.psid)
+        db.delete(sess)
     deleted_sessions = len(sessions)
-    for s in sessions:
-        db.delete(s)
-
-    C = models.CustomerCheckoutInfo
-    cq = db.query(C).filter(C.psid.like(like))
-    deleted_checkout = cq.delete(synchronize_session=False)
-
+    deleted_checkout = checkout_info_service.delete_by_psid_like(db, like)
     db.commit()
     return {"sessions_deleted": deleted_sessions, "checkout_info_deleted": deleted_checkout,
             "scope": "all test data" if cutoff is None else f"older than {older_than}"}
