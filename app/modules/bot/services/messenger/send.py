@@ -7,7 +7,7 @@ import httpx
 from app.core.database import SessionLocal
 from app.integrations.meta_graph import _graph_url, describe_token_error, is_fatal_token_error, meta_error_info
 from app.modules.pages.services import page_service
-from app.modules.bot.services import conversation_logger, tester_context
+from app.modules.bot.services import tester_context
 from app.shared.log_redact import mask_psid
 
 
@@ -135,7 +135,6 @@ async def send_text_message(recipient_psid: str, message_text: str, page_id: str
         if resp.status_code == 200:
             last_result = resp.json()
             print(f"[SEND OK] to={mask_psid(recipient_psid)} message_id={last_result.get('message_id')}", flush=True)
-            _log_outbound_if_enabled(page_id, recipient_psid, chunk)
             if not charged:
                 if not _free_reply.get():
                     _decrement_message_count(page_id)
@@ -150,23 +149,11 @@ async def send_text_message(recipient_psid: str, message_text: str, page_id: str
     return last_result
 
 
-def _log_outbound_if_enabled(meta_page_id: str, psid: str, text: str) -> None:
-    """Resolve the Page from its Meta id and append the outbound reply to the
-    per-page conversation log when the admin toggle is on. Uses a short-lived
-    session because send_text_message is called from async contexts that may
-    or may not have a live DB session."""
-    try:
-        page = page_service.get_page_ref_by_meta_id(meta_page_id)
-        conversation_logger.log_outbound(page, psid, text)
-    except Exception as exc:
-        print(f"[CONV LOG] outbound resolve failed page_id={meta_page_id}: {exc}", flush=True)
-
-
 def _decrement_message_count(meta_page_id: str) -> None:
     """Decrement messages_remaining by 1 for the page after a reply's first
     successful chunk (a reply costs one credit however many chunks it takes). Handles the active→halted transition and LLM auto-disable
-    when the balance hits 0. Uses its own short-lived session for the same
-    reason as _log_outbound_if_enabled."""
+    when the balance hits 0. Uses its own short-lived session because
+    send_text_message may run without a live DB session."""
     from app.modules.billing.repositories import page_account_repo
     page = page_service.get_page_ref_by_meta_id(meta_page_id)
     if page is None:

@@ -238,6 +238,8 @@ def add_missing_columns(engine: Engine) -> None:
         "ALTER TABLE pages ADD COLUMN IF NOT EXISTS meta_business_name TEXT",
         "ALTER TABLE pages ADD COLUMN IF NOT EXISTS meta_business_verification_status TEXT",
         "ALTER TABLE pages ADD COLUMN IF NOT EXISTS meta_business_primary_page_id TEXT",
+        # conversation logs were removed: customer messages are no longer kept anywhere
+        "ALTER TABLE pages DROP COLUMN IF EXISTS conversation_log_enabled",
         # Selling switch (continue / hold) replaces availability_state.
         # Out of stock and discontinued both become "hold" (hidden, kept);
         # stock == 0 + backorder now decides stock-out vs preorder.
