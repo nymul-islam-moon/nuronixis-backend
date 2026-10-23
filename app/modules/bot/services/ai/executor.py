@@ -49,7 +49,9 @@ async def execute(*, db, page, session_row, psid: str, page_id: str, access_toke
     say = decision.say
     llm_cost_tracker.set_path(f"ai:{action}")
 
-    async def send(reply: str, turn: str | None = None) -> Executed:
+    async def send(reply: str, turn: str | None = None, next_step: bool = False) -> Executed:
+        if next_step:   # every reply that does not already carry a command ends with the next one to type
+            reply += msg.get("next.with_cart" if _get_cart(session_row) else "next.no_cart")
         print(f"[AI REPLY] to={psid[:6]}… action={action} reply_chars={len(reply)}", flush=True)
         await send_text_message(psid, reply, page_id, access_token)
         return Executed(bot_turn=(turn or reply))
@@ -63,7 +65,7 @@ async def execute(*, db, page, session_row, psid: str, page_id: str, access_toke
     if action in ("show_products", "product_detail"):
         if not chosen:
             return await send(msg.get("product.not_found_catalog", catalog_summary=_get_catalog_summary(db, page.id)),
-                              "(product not found)")
+                              "(product not found)", next_step=True)
         if len(chosen) == 1:
             await _reply_with_direct_product(
                 db, page, psid, page_id, access_token, chosen[0],
@@ -92,8 +94,8 @@ async def execute(*, db, page, session_row, psid: str, page_id: str, access_toke
             if blocked:
                 if not tester_context.active():   # a dry run never writes real data
                     stock_service.record_ask(db, page.id, uuid.UUID(blocked[0]["id"]), psid)
-                return await send(stock_service.out_of_stock_reply(), "(out of stock)")
-            return await send(say or msg.get("ai.clarify_default"), say)
+                return await send(stock_service.out_of_stock_reply(), "(out of stock)", next_step=True)
+            return await send(say or msg.get("ai.clarify_default"), say, next_step=True)
         removing = all(h["qty"] == 0 for h in decision.hint if h["product"] in products)
         reply = (say or msg.get("ai.cart_remove_hint" if removing else "ai.cart_copy_hint")) + "\n\n" + "\n".join(lines)
         # "2ta dao / ar ekta" next means THIS product: it becomes the most recently talked-about one.
@@ -113,7 +115,7 @@ async def execute(*, db, page, session_row, psid: str, page_id: str, access_toke
     if action == "order_status":
         order = order_lookup.latest_order_section(db, page.id, psid)
         reply = _format_order_status_reply(order) if order is not None else msg.get("order.status_prompt")
-        return await send(reply, "(order status)")
+        return await send(reply, "(order status)", next_step=True)
 
     if action == "shop_info":
         total, discounted = product_service.discount_summary(db, page.id)
@@ -124,31 +126,37 @@ async def execute(*, db, page, session_row, psid: str, page_id: str, access_toke
             "contact_phone": page.business_profile.contact_phone if page.business_profile else None,
         }
         reply = await _answer_business_info_query(page, text, facts)
-        return await send(reply, "(shop information)")
+        return await send(reply, "(shop information)", next_step=True)
 
     if action in ("contact_page", "complaint"):
         # The bot only helps find products and place the order: cancel, return, refund, complaints and
         # anything else go to the page itself, by its contact number.
         phone = page.business_profile.contact_phone if page.business_profile else None
         reply = (msg.get("contact.page_with_phone", contact_phone=phone) if phone else msg.get("contact.page_no_phone"))
-        return await send(reply, "(sent the page's contact number)")
+        return await send(reply, "(sent the page's contact number)", next_step=True)
+
+    def clean_block() -> str:
+        """The clean business message: greeting, what the shop sells (from the business setup page, so the page
+        owner changes it there), the page link, and the commands the customer can type next."""
+        return msg.get("greeting.new_session", opener=msg.get("greeting.opener_default"),
+                       catalog_summary=_get_catalog_summary(db, page.id))
 
     if action == "greeting":
         if is_new_session:
-            reply = msg.get("greeting.new_session", opener=say or msg.get("greeting.opener_default"),
-                            catalog_summary=_get_catalog_summary(db, page.id))
-        else:
-            reply = say or msg.get("greeting.followup")
-        return await send(reply, say or "(greeted)")
+            return await send(clean_block(), "(greeted)")
+        return await send(msg.get("greeting.followup"), "(greeted)", next_step=True)
 
     if action == "catalog_overview":
         return await send(_get_catalog_summary(db, page.id) + msg.get("catalog.overview_suffix"), "(what the shop sells)")
 
     if action == "identity_probe":
-        return await send(msg.get("identity.fallback"), "(identity answer)")
+        return await send(msg.get("identity.fallback"), "(identity answer)", next_step=True)
 
     if action == "small_talk":
-        return await send(say or msg.get("greeting.small_talk"), say or "(small talk)")
+        kind = decision.kind or "chitchat"
+        if kind == "chitchat":     # how are you, what are you doing, jokes: the same clean business message
+            return await send(clean_block(), "(small talk: chitchat)")
+        return await send(msg.get(f"smalltalk.{kind}"), f"(small talk: {kind})", next_step=True)
 
     # ask_clarify (and anything unexpected): the AI's own question, or a neutral prompt.
-    return await send(say or msg.get("ai.clarify_default"), say or "(asked what is meant)")
+    return await send(say or msg.get("ai.clarify_default"), say or "(asked what is meant)", next_step=True)
