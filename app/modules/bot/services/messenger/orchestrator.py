@@ -237,16 +237,6 @@ async def process_messaging_event(event: dict, page_id: str):
                 await send_text_message(sender_psid, msg.get("input.message_too_long"), page_id, access_token)
                 return
 
-            if _has_form_signal and tester_context.active():
-                # A dry run never creates an order (it would reserve real stock).
-                tester_context.trace("order_form", blocked=True)
-                await send_text_message(
-                    sender_psid,
-                    "[Bot Tester] This looks like a filled-in order form. Orders are not created in a dry run.",
-                    page_id, access_token,
-                )
-                return
-
             if _has_form_signal and flag_service.block_order_form(
                 db, page.id, sender_psid,
                 [_parsed_form.get("phone"), _parsed_form.get("payment_phone")], _parsed_form.get("customer_name"),
@@ -597,6 +587,13 @@ async def process_messaging_event(event: dict, page_id: str):
                             )
                             if _any_preorder:
                                 reply = reply + "\n\n" + msg.get("stock.order_split_preorder_note")
+                            tester_context.trace(
+                                "order_created", order_code=group.order_code, total=float(group.total_price or 0),
+                                sections=[{"section": sec.section, "status": sec.status,
+                                           "items": [f"{it.product_name} x{it.quantity}" for it in sec.items]}
+                                          for sec in group.sections],
+                                note="a real order: the owner can approve it; it is removed with Delete all test data or after 24 hours",
+                            )
                 await send_text_message(sender_psid, reply, page_id, access_token)
                 return
 

@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.integrations import wishlist_cache
 from app.modules.bot.repositories import conversation_session_repo
 from app.modules.bot.services import tester_context
-from app.modules.customers.services import checkout_info_service
+from app.modules.customers.services import checkout_info_service, order_cleanup
 from app.shared import llm_cost_tracker
 
 TEST_DATA_MAX_AGE = timedelta(hours=24)
@@ -63,6 +63,7 @@ def purge_psid(db: Session, page_id: uuid.UUID, psid: str) -> int:
         return 0
     n = conversation_session_repo.delete_for_psid(db, page_id, psid)
     db.commit()
+    order_cleanup.delete_test_orders(db, psid, exact=True)   # its orders too, stock given back
     wishlist_cache.invalidate(page_id, psid)
     return n
 
@@ -81,5 +82,7 @@ def purge(db: Session, older_than: timedelta | None = TEST_DATA_MAX_AGE, now: da
     deleted_sessions = len(sessions)
     deleted_checkout = checkout_info_service.delete_by_psid_like(db, like)
     db.commit()
+    orders = order_cleanup.delete_test_orders(db, like, cutoff)
     return {"sessions_deleted": deleted_sessions, "checkout_info_deleted": deleted_checkout,
+            "orders_deleted": orders["deleted"], "stock_released_units": orders["released_units"],
             "scope": "all test data" if cutoff is None else f"older than {older_than}"}
