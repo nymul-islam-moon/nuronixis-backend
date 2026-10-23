@@ -32,6 +32,7 @@ from app.modules.bot.services.schedulers import (
 )
 from app.modules.pages.services.meta_compliance_service import meta_data_deletion_task
 from app.modules.ops.services import error_tracker
+from app.modules.ops.services import log_maintenance
 from app.modules.ops.services.maintenance_task import log_maintenance_task
 
 # N50 — this process's logs go to logs/system/worker/, its errors (including
@@ -86,6 +87,10 @@ async def on_startup(ctx: dict) -> None:
     logger.info("[ARQ:worker] startup — functions=%s max_jobs=%d",
                 [_task_name(f) for f in WorkerSettings.functions], WorkerSettings.max_jobs)
     ctx["heartbeat_task"] = asyncio.create_task(_heartbeat_loop(ctx["redis"]))
+    # Conversation Logs were removed: erase any message files left on disk.
+    erased = await asyncio.to_thread(log_maintenance.erase_legacy_page_logs)
+    if erased:
+        logger.info("[PRIVACY] erased %d old conversation log file(s)", erased)
 
 
 async def on_shutdown(ctx: dict) -> None:

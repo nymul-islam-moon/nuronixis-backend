@@ -5,8 +5,7 @@ real webhook events are never affected):
   - send_text_message captures the reply instead of calling Meta;
   - the orchestrator resolves the page by its internal id and skips the Meta /
     subscription gates;
-  - anything that would write real customer data (orders, stock requests,
-    conversation-log files) is skipped;
+  - anything that would write real customer data (stock requests) is skipped;
   - key steps add entries to a trace the caller returns.
 
 Test customers use a psid that starts with TEST_PSID_PREFIX so their data can
