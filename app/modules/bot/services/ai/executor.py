@@ -120,6 +120,12 @@ async def execute(*, db, page, session_row, psid: str, page_id: str, access_toke
             reply = say or msg.get("greeting.followup")
         return await send(reply, say or "(greeted)")
 
+    if action == "catalog_overview":
+        return await send(_get_catalog_summary(db, page.id) + msg.get("catalog.overview_suffix"), "(what the shop sells)")
+
+    if action == "identity_probe":
+        return await send(msg.get("identity.fallback"), "(identity answer)")
+
     if action == "complaint":
         return await send(say or msg.get("complaint.fallback"), say or "(apologised)")
 
