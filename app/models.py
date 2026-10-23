@@ -505,39 +505,6 @@ class Product(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
-class SeedPhrase(Base):
-    """Table 1 — static, hardcoded, seeded at startup (see app.intent.seed_static_phrases).
-    Fast pg_trgm fuzzy match for common greetings/bot-probes, checked BEFORE
-    IntentCache (Table 2) so these — and their typo/near-typo variants — never
-    need an embedding or LLM call. Only covers "greeting"/"identity_probe";
-    business_info/product_search always require real classification."""
-    __tablename__ = "seed_phrases"
-
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
-    phrase = Column(Text, unique=True, index=True)       # canonical normalized (lowercase, stripped) phrase
-    intent = Column(Text)                                # "greeting" | "identity_probe"
-    reply = Column(Text)                                 # ready-made reply (generic opener for greeting)
-    created_at = Column(DateTime, default=datetime.utcnow)
-
-
-class IntentCache(Base):
-    """Global (not per-customer) cache of classified non-product-search intents —
-    greetings/business-info/identity-probe small talk are language patterns,
-    not business-specific. product_search is never cached here (see
-    app/intent.py)."""
-    __tablename__ = "intent_cache"
-
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
-    query_text = Column(Text, unique=True, index=True)  # normalized text; also the dedup key —
-                                                          # see classify_intent()'s IntegrityError handling
-    query_embedding = Column(Vector(EMBEDDING_DIM))
-    intent = Column(Text)                                # greeting|business_info|identity_probe|product_search
-    cached_reply = Column(Text, nullable=True)           # NULL for intent="product_search"
-    hit_count = Column(Integer, default=0)
-    last_used_at = Column(DateTime, default=datetime.utcnow)
-    created_at = Column(DateTime, default=datetime.utcnow)
-
-
 class ConversationSession(Base):
     """Tracks per-(psid, page) recency so the messenger flow can tell a brand
     new conversation from an active one and pick the right greeting tone.
@@ -551,11 +518,8 @@ class ConversationSession(Base):
     page_id = Column(UUID(as_uuid=True), ForeignKey("pages.id", ondelete="CASCADE"), index=True)
     last_message_at = Column(DateTime, default=datetime.utcnow)
     last_intent = Column(Text, nullable=True)
-    last_search_results = Column(JSONB, nullable=True)  # products shown in the most recent resolved
-                                                          # product_search reply (found/similar/choose),
-                                                          # used by app.intent.try_resolve_followup() to
-                                                          # answer "cheap"/"expensive"/"this one" follow-ups
-                                                          # without re-classifying or re-searching
+    last_search_results = Column(JSONB, nullable=True)  # products shown in the most recent reply; the AI
+                                                          # engine reads them as context ("this one", "show again")
     # B1 — short rolling turn history for the query rewriter. List of
     # {"role":"user"|"bot", "text": <=400 chars, "ts": ISO8601}. Capped at
     # the last 5 turns on append. NULL for legacy rows — rewriter treats
@@ -571,20 +535,6 @@ class ConversationSession(Base):
     # Written after a product_search that included a price filter; cleared when
     # the customer mentions a new budget or starts a fresh query with no price.
     session_context = Column(JSONB, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
-
-
-class UnrecognizedQuery(Base):
-    """Ignore table for garbage single words the LLM couldn't make sense of
-    (e.g. "asdkfj") — a repeat of the same nonsense word skips Stage 2 (the LLM
-    call) entirely via classify_intent()'s early check, same cost-saving shape
-    as IntentCache/SeedPhrase."""
-    __tablename__ = "unrecognized_queries"
-
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
-    query_text = Column(Text, unique=True, index=True)
-    hit_count = Column(Integer, default=1)
-    last_seen_at = Column(DateTime, default=datetime.utcnow)
     created_at = Column(DateTime, default=datetime.utcnow)
 
 

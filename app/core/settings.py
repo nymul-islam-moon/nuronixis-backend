@@ -73,12 +73,9 @@ class Settings(BaseSettings):
     SEARCH_FUZZY_BACKFILL_ENABLED: bool = True       # C2 — cheap, additive; surfaces typo matches
     SEARCH_RESULT_CACHE_ENABLED: bool = True         # C1 — pure win; invalidated on approve/reject/enrich
 
-    # --- Messenger bot engine ---
-    # "classic": the original pipeline (analyzer + intent classifier + word lists).
-    # "ai": system commands handled by code, everything else by one AI decision
-    # (see app/modules/bot/services/ai). The Bot Tester can try "ai" per request
-    # while this stays "classic".
-    BOT_ENGINE: str = "classic"
+    # --- Messenger bot ---
+    # System commands are handled by code, everything else by one AI decision
+    # (see app/modules/bot/services/ai).
     # Quiet time (seconds) before the bot answers a batch of rapid free-text
     # messages together; the AI engine only. 0 turns combining off.
     BOT_COMBINE_QUIET_SECONDS: float = 3.0

@@ -19,12 +19,11 @@ import json
 import logging
 from dataclasses import dataclass
 
-from app.core.settings import settings
 from app.integrations import customer_behavior as behavior
 from app.integrations.openai_client import CircuitOpenError, call_openai, get_client_with_timeout
 from app.modules.bot.messages import msg
 from app.modules.bot.repositories import conversation_session_repo
-from app.modules.bot.services import intent, query_analyzer, tester_context
+from app.modules.bot.services import intent, query_analyzer, query_match, tester_context
 from app.modules.bot.services.ai import context as ai_context
 from app.modules.bot.services.ai import decision as ai_decision
 from app.modules.bot.services.ai import executor
@@ -45,14 +44,6 @@ _OFF_TOPIC_LABELS = ("off_topic", "teasing")
 class Outcome:
     replied: bool                       # the customer already got an answer
     rewrite_text: str | None = None     # continue through an existing command with this text
-
-
-def engine_for() -> str:
-    """"ai" or "classic": a Bot Tester run may choose, otherwise the server setting."""
-    run = tester_context.current()
-    if run is not None and run.engine in ("ai", "classic"):
-        return run.engine
-    return "ai" if settings.BOT_ENGINE == "ai" else "classic"
 
 
 async def _candidates(db, page_id, query: str, **filters) -> list[dict]:
@@ -143,6 +134,22 @@ async def _answer_degraded(db, page, session_row, psid, page_id, access_token, t
     return Outcome(replied=True)
 
 
+def _apply_brand_guard(db, page, text: str, decision) -> None:
+    """A bare brand word ("ACI") lists every product of that brand, whatever the AI
+    picked: the customer asked for the brand, not for the product they saw last."""
+    word = query_match.brand_word(text)
+    if not word or decision.action not in ("show_products", "product_detail", "ask_clarify", "cart_hint"):
+        return
+    if not query_match.is_brand_query(word, product_service.product_names_containing_any(db, page.id, [word])):
+        return
+    rows = product_service.sellable_starting_with(db, page.id, word)
+    if len(rows) >= 2:
+        tester_context.trace("ai_brand_guard", word=word, products=[r.product_name for r in rows])
+        decision.action = "show_products"
+        decision.products = [str(r.id) for r in rows]
+        decision.hint = []
+
+
 async def handle(*, db, page, session_row, psid: str, page_id: str, access_token: str, text: str) -> Outcome:
     session_info = intent.get_or_update_session(db, psid, page.id, "product_search")
     session_row = conversation_session_repo.get_for_psid(db, psid, page.id)
@@ -197,6 +204,7 @@ async def handle(*, db, page, session_row, psid: str, page_id: str, access_token
         tester_context.trace("ai_fallback", reason="unusable answer")
         return Outcome(replied=False)
 
+    _apply_brand_guard(db, page, text, decision)
     new_level = await asyncio.to_thread(behavior.record, page.id, psid, decision.label)
     tester_context.trace(
         "ai_decision", action=decision.action, label=decision.label, language=decision.language,

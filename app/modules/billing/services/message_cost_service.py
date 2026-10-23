@@ -15,15 +15,15 @@ never reaches any LLM call, so it can't add to this worst-case number. A
 separate, larger _MAX_INBOUND_HARD_CHARS ceiling still applies to it as a
 pure size/DoS backstop, unrelated to LLM cost.
 
-Call sites priced (see orchestrator.py's real call trace):
-  1. query_analyzer.analyze     — gpt-4o-mini, capped output (query_analyzer.py)
-  2. intent._embed (cache check) — text-embedding-3-small, one short call
-  3. intent.classify_intent      — gpt-4o, capped output (intent.py)
-  4. cascade adaptive embed_query — text-embedding-3-small, one call
-  5. gates._answer_business_info_query — gpt-4o-mini, capped output (optional,
-     only fires for business_info intent; included in the worst case since a
-     single turn's intent is one of these paths, not both #3/#5 together —
-     but we price it additively to stay conservative)
+Call sites priced (the AI engine, see bot/services/ai/engine.py):
+  1. cascade adaptive embed_query  — text-embedding-3-small, one call
+  2. the AI decision               — gpt-4o-mini, system prompt + chat context + message
+  3. search_again (second pass)    — one more embedding and one more decision call
+  4. gates._answer_business_info_query — gpt-4o-mini, capped output (shop questions)
+
+Messages that are system commands (Place Order, `Product name (qty)`, order codes,
+the order form) never reach an LLM and cost nothing; the light call used for noisy
+customers is cheaper than the decision, so it is not additive for a normal customer.
 
 This intentionally prices the WORST realistic case (every optional call
 fires), not an average, so "worst-case cost per message" is a true ceiling
@@ -35,7 +35,7 @@ from dataclasses import dataclass
 
 from app.shared import llm_cost_tracker
 from app.shared.token_estimator import count_tokens
-from app.modules.bot.services.intent import INTENT_SYSTEM_PROMPT
+from app.modules.bot.services.ai import decision as ai_decision
 from app.modules.bot.services.messenger.orchestrator import _MAX_INBOUND_MESSAGE_CHARS
 
 
@@ -50,24 +50,21 @@ def usd_to_bdt_rate() -> float:
 
 
 # Output ceilings — mirror the max_tokens actually set on each call site.
-_QUERY_ANALYZER_MAX_OUTPUT = 350   # query_analyzer.py
-_INTENT_CLASSIFY_MAX_OUTPUT = 250  # intent.py (Phase 2 addition)
+_DECISION_MAX_OUTPUT = 500         # ai/engine.py
 _BUSINESS_INFO_MAX_OUTPUT = 200    # gates.py
 
-# History context the classify call includes — up to 3 turns, 400 chars each
-# (intent.py:_light_clean_query / classify_intent truncation).
-_HISTORY_TURNS = 3
-_HISTORY_CHARS_PER_TURN = 400
+# What the decision call carries besides its instructions: shop settings, the last 6
+# turns, the cart, the products shown and up to 8 candidate products (a ceiling).
+_DECISION_CONTEXT_TOKENS = 1500
 
 _EMBEDDING_MODEL = "text-embedding-3-small"
 
 
 @dataclass
 class MessageCostBreakdown:
-    query_analyzer_usd: float
-    intent_embed_cache_usd: float
-    intent_classify_usd: float
     search_embed_usd: float
+    decision_usd: float
+    second_pass_usd: float
     business_info_usd: float
     total_usd: float
     total_bdt: float
@@ -82,44 +79,33 @@ def _call_cost_usd(model: str, input_tokens: int, output_tokens: int) -> float:
 
 
 def worst_case_message_cost(usd_to_bdt: float = 120.0) -> MessageCostBreakdown:
-    """Worst-case cost ceiling for ONE customer message turn, given the
-    Phase 2 input cap and each call site's output cap. Deterministic — same
-    inputs always produce the same number, no live measurement involved."""
+    """Worst-case cost ceiling for ONE customer message turn, given the input cap
+    and each call site's output cap. Deterministic — same inputs always produce the
+    same number, no live measurement involved."""
 
     inbound_tokens = count_tokens("x" * _MAX_INBOUND_MESSAGE_CHARS)
 
-    # 1. query_analyzer — short system+user prompt, capped output.
-    qa_input = inbound_tokens + 150  # + query_analyzer's own instruction wrapper
-    query_analyzer_usd = _call_cost_usd("gpt-4o-mini", qa_input, _QUERY_ANALYZER_MAX_OUTPUT)
-
-    # 2. intent embedding-cache lookup — one short embedding call, no output tokens.
-    intent_embed_cache_usd = _call_cost_usd(_EMBEDDING_MODEL, inbound_tokens, 0)
-
-    # 3. intent.classify_intent — system prompt + up to 3 history turns + the message.
-    system_tokens = count_tokens(INTENT_SYSTEM_PROMPT)
-    history_tokens = count_tokens("x" * _HISTORY_CHARS_PER_TURN) * _HISTORY_TURNS
-    classify_input = system_tokens + history_tokens + inbound_tokens
-    intent_classify_usd = _call_cost_usd("gpt-4o", classify_input, _INTENT_CLASSIFY_MAX_OUTPUT)
-
-    # 4. cascade adaptive embed_query — one embedding call on the (bounded) query text.
+    # 1. candidate search — one embedding call on the (bounded) message.
     search_embed_usd = _call_cost_usd(_EMBEDDING_MODEL, inbound_tokens, 0)
 
-    # 5. business_info — full business-profile JSON + the question, capped output.
-    #    Business profile fields are themselves admin-entered and not
-    #    unbounded in practice; ~400 tokens is a realistic ceiling.
-    business_info_input = 400 + inbound_tokens
-    business_info_usd = _call_cost_usd("gpt-4o-mini", business_info_input, _BUSINESS_INFO_MAX_OUTPUT)
+    # 2. the AI decision — instructions + context + the message, capped output.
+    instructions = count_tokens(ai_decision.build_system_prompt(["general_mixed"]))
+    decision_input = instructions + _DECISION_CONTEXT_TOKENS + inbound_tokens
+    decision_usd = _call_cost_usd("gpt-4o-mini", decision_input, _DECISION_MAX_OUTPUT)
 
-    total_usd = (
-        query_analyzer_usd + intent_embed_cache_usd + intent_classify_usd
-        + search_embed_usd + business_info_usd
-    )
+    # 3. search_again — a second embedding and a second decision call.
+    second_pass_usd = search_embed_usd + decision_usd
+
+    # 4. shop information — full business-profile JSON + the question, capped output
+    #    (~400 tokens is a realistic ceiling for the admin-entered profile).
+    business_info_usd = _call_cost_usd("gpt-4o-mini", 400 + inbound_tokens, _BUSINESS_INFO_MAX_OUTPUT)
+
+    total_usd = search_embed_usd + decision_usd + second_pass_usd + business_info_usd
 
     return MessageCostBreakdown(
-        query_analyzer_usd=round(query_analyzer_usd, 6),
-        intent_embed_cache_usd=round(intent_embed_cache_usd, 6),
-        intent_classify_usd=round(intent_classify_usd, 6),
         search_embed_usd=round(search_embed_usd, 6),
+        decision_usd=round(decision_usd, 6),
+        second_pass_usd=round(second_pass_usd, 6),
         business_info_usd=round(business_info_usd, 6),
         total_usd=round(total_usd, 6),
         total_bdt=round(total_usd * usd_to_bdt, 4),
