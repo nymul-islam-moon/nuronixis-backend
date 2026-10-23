@@ -160,6 +160,17 @@ def get_section_by_status_for_group(
     )
 
 
+def find_test_group_by_code(db: Session, page_id: uuid.UUID, code: str, psid_like: str) -> Optional[models.OrderGroup]:
+    """The order with this code on this Page, only if it belongs to a customer matching
+    `psid_like` (the Bot Tester's `test-%`) — so a real customer's order is never found."""
+    return (
+        db.query(models.OrderGroup)
+        .filter(models.OrderGroup.page_id == page_id, models.OrderGroup.order_code == (code or "").strip(),
+                models.OrderGroup.psid.like(psid_like))
+        .first()
+    )
+
+
 def list_groups_by_psid_like(db: Session, psid_like: str, created_before=None,
                              exact: bool = False) -> list[models.OrderGroup]:
     """Order groups of customers whose psid matches `psid_like` (the Bot Tester's `test-%`),

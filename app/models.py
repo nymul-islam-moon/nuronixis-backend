@@ -31,6 +31,9 @@ class Page(Base):
 
     # page_name is set from Meta on connect; null before that
     page_name = Column(String, nullable=True)
+    # Bot Tester: may test customers create (real, removable) orders on this Page?
+    # Off by default; only an admin switches it on, for the admin's own test Page.
+    tester_orders_allowed = Column(Boolean, default=False, nullable=False, server_default="false")
     # N61 — the page's Facebook profile photo, copied to our storage on connect
     # (file name under media/page-photos/); Meta's own link expires.
     profile_picture = Column(String, nullable=True)
