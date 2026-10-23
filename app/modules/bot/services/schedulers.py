@@ -150,13 +150,3 @@ def start_all():
     asyncio.create_task(_subscription_lifecycle_loop())
     asyncio.create_task(_order_cleanup_loop())
     asyncio.create_task(_message_retention_loop())
-
-
-def seed_static_phrases():
-    """Seed the static-phrase table if it isn't populated yet. Runs at
-    process boot (before FastAPI accepts traffic)."""
-    db = SessionLocal()
-    try:
-        intent.seed_static_phrases(db)
-    finally:
-        db.close()
