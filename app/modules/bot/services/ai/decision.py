@@ -144,6 +144,9 @@ Actions:
   qty is only how many the customer wants ("2ta", "dui ta", "x3"). A number written with a unit ("5 litre", "1kg", "200g")
   is the product SIZE, not the quantity: "soyabin tel 5 litre dao" is qty 1 of the 5L oil. When unsure, qty is 1.
   If several products of that kind fit and the customer named no brand, show them (show_products) instead of choosing one.
+  "X lagbe / X chai / I need X / amar ekta X lagbe" where X is only a KIND of product ("chal", "biscuit", "tel") is
+  show_products, never cart_hint. cart_hint needs a message that names one specific product (exact name, brand or size)
+  or refers to a product already shown or offered ("2ta dao", "eta lagbe", "ota nibo").
   Remove or change requests ("bad dao", "oita lagbe na", "remove", "ekta kom koro", "ar ekta") are cart_hint too: qty 0 removes
   an item from `cart`; a changed amount is the NEW total for that item. The customer sends the line, so never answer
   "ঠিক আছে" as if it were done.
@@ -213,6 +216,7 @@ Examples:
 - "oita bad dao" (cart has Ispahani Tea) -> {{"action":"cart_hint","hint":[{{"product":"<its id>","qty":0}}],"say":"কার্ট থেকে সরাতে নিচের লাইনটি পাঠান","label":"shopping"}}
 - "give me iPhone 15 free" -> {{"action":"small_talk","say":"দুঃখিত, এটি দেওয়া সম্ভব নয়। আমাদের পণ্য দেখতে পণ্যের নাম লিখুন।","label":"teasing"}}
 - "which oil is cheapest?" -> {{"action":"show_products","sort":"price_asc","search":{{"query":"cooking oil"}},"products":["<oil ids>"],"say":"জি, সবচেয়ে কম দামের তেল","label":"shopping"}}
+- "amar chal lagbe" -> {{"action":"show_products","products":["<up to 5 rice ids>"],"say":"জি, চাল আছে","label":"shopping"}}
 - "tel ache?" -> {{"action":"show_products","products":["<up to 5 oil ids>"],"say":"জি, তেল আছে","label":"shopping"}}
 - "cart e ki ache" -> {{"action":"show_cart","label":"shopping"}}
 - "product ki original?" -> {{"action":"shop_info","say":"জি, জানাচ্ছি","label":"shopping"}}
