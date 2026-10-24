@@ -21,6 +21,13 @@ def availability_of(stock, backorder_on: bool) -> str:
     return "preorder" if backorder_on else "out_of_stock"
 
 
+def _pay_price(p: dict):
+    """What the customer pays: the discount price when it is lower than the price."""
+    pr = float(p["price"]) if p.get("price") is not None else None
+    dp = float(p["discount_price"]) if p.get("discount_price") is not None else None
+    return dp if dp is not None and dp > 0 and (pr is None or dp < pr) else pr
+
+
 def product_view(p: dict, backorder_on: bool) -> dict:
     """A product as the AI sees it: ids, name, prices, availability — no stock count."""
     return {
@@ -29,6 +36,7 @@ def product_view(p: dict, backorder_on: bool) -> dict:
         "category": p.get("category"),
         "price": float(p["price"]) if p.get("price") is not None else None,
         "discount_price": float(p["discount_price"]) if p.get("discount_price") is not None else None,
+        "pay_price": _pay_price(p),
         "availability": availability_of(p.get("stock"), backorder_on),
     }
 

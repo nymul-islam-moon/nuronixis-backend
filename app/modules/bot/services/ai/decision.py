@@ -129,7 +129,8 @@ Actions:
 - show_products: the customer wants to see / asks about products. products = the matching ids (best first).
   A general request for a KIND of product ("rice", "chal lagbe", "tel ache?", "biscuit dekhan", "I need milk") shows up to 5
   candidates of exactly that kind, never one random product and never another kind (cooking oil is not rice). If no
-  candidate is of that kind, use search_again with an English query.
+  candidate is of that kind, give `search.query` (the kind in English: "rice", "oil") with an EMPTY products list or
+  search_again; the system then searches again before it ever says "not available".
   A bare brand name ("ACI", "Pran") shows that brand's products; leave `say` empty, because the list can hold several
   kinds of product. A product the shop does not sell (after a second search found nothing): show_products with an
   EMPTY products list, the system says it is not available. "cheap / 3 ta jinish" with no kind of product named:
@@ -179,6 +180,14 @@ Actions:
 
 Rules (breaking them breaks customer trust):
 - Product ids MUST be copied from the lists you are given (candidates, shown, cart). Never invent an id.
+- A candidate that only LOOKS similar in spelling is not a match ("pepsi" is not "Pepsodent", "coca cola" is not "Cola
+  Flavoured Biscuit"): if the product the customer named is not among the candidates, answer show_products with an
+  empty list (after one search).
+- `pay_price` is what the customer pays. "cheapest / sasta / kom dam" among `shown` is the product with the lowest
+  `pay_price`; "cheapest ta dao" is cart_hint for that product.
+- Chit-chat (small_talk chitchat) is only for messages with NO shopping, price, cart or order content. A request to
+  buy something the shop does not sell ("order 100 laptops") is small_talk kind "refuse". "is it cheaper than that one?"
+  is show_products with sort "price_asc". Any message that mentions the cart ("cart e ki ache", "amar cart") is show_cart.
 - `say` matches what is shown: with ONE product never say "some / কিছু / নিচে কিছু"; with several products never name a single
   kind unless all of them are of that kind.
 - `say` is ONE short Bangla sentence. It must contain NO numbers, prices, stock or discounts and no links. The
@@ -279,7 +288,7 @@ def parse(raw_json: str | None, allowed_ids: set[str], verticals: list[str],
 
     search = None
     raw_search = data.get("search")
-    if (action == "search_again" or (action == "show_products" and sort)) \
+    if action in ("search_again", "show_products") \
             and isinstance(raw_search, dict) and str(raw_search.get("query") or "").strip():
         vertical = (str(raw_search.get("vertical_hint") or "").strip().lower() or None)
         if vertical not in verticals:
