@@ -52,6 +52,17 @@ PHONE_FIELDS = ("phone", "payment_phone")
 _PHONE_STRIP_RE = re.compile(r"[\s\-+()]+")
 _PHONE_11_DIGITS_RE = re.compile(r"^\d{11}$")
 _POST_CODE_RE = re.compile(r"^\d{4}$")
+_PAYMENT_PHONE_HINT = "(যে নম্বর থেকে পেমেন্ট পাঠিয়েছেন)"
+MIN_TRANSACTION_ID_LEN = 6
+_DISTRICTS = frozenset('''
+bagerhat bandarban barguna barishal barisal bhola bogura bogra brahmanbaria chandpur chapainawabganj
+chattogram chittagong chuadanga comilla cumilla coxsbazar cox\'sbazar dhaka dinajpur faridpur feni gaibandha
+gazipur gopalganj habiganj jamalpur jashore jessore jhalokathi jhenaidah joypurhat khagrachhari khagrachari
+khulna kishoreganj kurigram kushtia lakshmipur lalmonirhat madaripur magura manikganj meherpur moulvibazar
+munshiganj mymensingh naogaon narail narayanganj narsingdi natore netrokona nilphamari noakhali pabna
+panchagarh patuakhali pirojpur rajbari rajshahi rangamati rangpur satkhira shariatpur sherpur sirajganj
+sunamganj sylhet tangail thakurgaon
+'''.split())
 
 
 def required_form_fields(address_config: list | None) -> tuple[str, ...]:
@@ -88,7 +99,7 @@ def try_parse_order_form(text: str) -> dict:
             m = pattern.match(line)
             if not m:
                 continue
-            value = line[m.end():].strip()
+            value = line[m.end():].strip().replace(_PAYMENT_PHONE_HINT, "").strip()
             if value:
                 if key in PHONE_FIELDS:
                     value = _normalize_phone(value)
@@ -123,6 +134,30 @@ def invalid_post_code(parsed_form: dict) -> bool:
     """True if post_code is present but not exactly 4 digits."""
     value = parsed_form.get("post_code")
     return bool(value) and not _POST_CODE_RE.match(value.strip())
+
+
+def invalid_payment_method(parsed_form: dict, accepted: list | None) -> bool:
+    """True if a payment method is given but is not one the page accepts.
+    No accepted list configured -> nothing to check against."""
+    value = (parsed_form.get("payment_method") or "").strip().lower()
+    names = {str(m.get("method", "")).lower() for m in (accepted or []) if isinstance(m, dict)}
+    names.discard("")
+    return bool(value and names and value not in names)
+
+
+def short_transaction_id(parsed_form: dict) -> bool:
+    value = (parsed_form.get("transaction_id") or "").strip()
+    return bool(value) and len(value) < MIN_TRANSACTION_ID_LEN
+
+
+def invalid_district(parsed_form: dict) -> bool:
+    """True for an ASCII district that is not one of the 64 districts.
+    Bangla text is not checked (no list of spellings)."""
+    value = (parsed_form.get("district") or "").strip()
+    if not value or not value.isascii():
+        return False
+    key = re.sub(r"[^a-z']", "", value.lower())
+    return key not in _DISTRICTS
 
 
 def invalid_phone_fields(parsed_form: dict) -> list[str]:
