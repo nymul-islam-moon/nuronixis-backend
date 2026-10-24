@@ -189,10 +189,14 @@ async def health(db: Session) -> dict:
     nginx, frontend, rw = await asyncio.gather(
         _http_check("nginx", NGINX_URL), _http_check("frontend", FRONTEND_URL), _redis_and_worker(),
     )
+    # Blocking checks (database, disk, /proc, host file) run in a thread so they never stall the event loop.
+    db_c, disk_c, mem_c, cpu_c, cont_c = await asyncio.gather(
+        asyncio.to_thread(_db_check, db), asyncio.to_thread(_disk_check), asyncio.to_thread(_memory_check),
+        asyncio.to_thread(_cpu_check), asyncio.to_thread(_containers_check),
+    )
     components = [
         _component("api", "ok", f"up {int(time.time() - _PROCESS_STARTED)} s"),
-        _db_check(db), *rw, nginx, frontend,
-        _disk_check(), _memory_check(), _cpu_check(), _containers_check(),
+        db_c, *rw, nginx, frontend, disk_c, mem_c, cpu_c, cont_c,
     ]
     return {"status": _worst([c["status"] for c in components]), "components": components}
 
@@ -245,16 +249,24 @@ def storage(db: Session) -> dict:
 
 
 async def report(db: Session) -> dict:
-    """Everything needed to diagnose the system in one call."""
-    recent = ops_repo.list_errors(db, since=datetime.utcnow() - timedelta(hours=24), limit=15)
+    """Everything needed to diagnose the system in one call. File, disk and database reads run in threads."""
+    recent = await asyncio.to_thread(
+        ops_repo.list_errors, db, since=datetime.utcnow() - timedelta(hours=24), limit=15)
+    health_v = await health(db)
+    metrics_v, version_v, storage_v, problems = await asyncio.gather(
+        asyncio.to_thread(metrics),
+        asyncio.to_thread(version),
+        asyncio.to_thread(storage, db),
+        asyncio.to_thread(log_reader.read_logs, sources=list(log_portal.SOURCES), level="warning",
+                          since_minutes=180, limit=100),
+    )
     return {
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "health": await health(db),
-        "metrics": metrics(),
-        "version": version(),
+        "health": health_v,
+        "metrics": metrics_v,
+        "version": version_v,
         "workers": await worker_monitor.snapshot(db),
-        "storage": storage(db),
+        "storage": storage_v,
         "errors_24h": [error_tracker.to_dict(e) for e in recent],
-        "recent_problems": log_reader.read_logs(
-            sources=list(log_portal.SOURCES), level="warning", since_minutes=180, limit=100),
+        "recent_problems": problems,
     }
