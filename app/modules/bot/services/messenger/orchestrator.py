@@ -123,7 +123,8 @@ async def process_messaging_event(event: dict, page_id: str):
         # The owner's flag, checked before anything else: a customer the Page owner
         # marked as a fake-order creator gets no automatic reply at all — no AI,
         # no credit. The owner answers by hand in the Page inbox.
-        if not tester_context.active() and flag_service.is_flagged(db, page.id, sender_psid):
+        if flag_service.is_flagged(db, page.id, sender_psid):
+            tester_context.trace("flag_gate", note="customer is flagged by the owner: no reply")
             print(f"[FLAG] dropped message from flagged customer psid={mask_psid(sender_psid)} page={page_id}", flush=True)
             llm_cost_tracker.set_path("gated:flagged")
             return
