@@ -83,7 +83,8 @@ def _call_llm(system_prompt: str, user_message: str, max_tokens: int = 500) -> t
 
 async def _ask(page, system_prompt: str, user_message: str, max_tokens: int = 500) -> str:
     raw, pt, ct = await asyncio.to_thread(_call_llm, system_prompt, user_message, max_tokens)
-    await asyncio.to_thread(behavior.add_cost, page.id, behavior.cost_of(pt, ct))   # daily budget
+    if not tester_context.active():   # Test Lab spend has its own budget; it must not use up the page's cap
+        await asyncio.to_thread(behavior.add_cost, page.id, behavior.cost_of(pt, ct))   # daily budget
     return raw
 
 
