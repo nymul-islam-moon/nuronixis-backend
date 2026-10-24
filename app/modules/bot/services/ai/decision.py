@@ -221,7 +221,6 @@ Examples:
 - "cart e ki ache" -> {{"action":"show_cart","label":"shopping"}}
 - "thanks" / "dhonnobad" / "ok" right after products were shown -> {{"action":"small_talk","kind":"thanks","label":"off_topic"}} (never cart_hint)
 - "cash on delivery hobe?" / "bkash e payment kora jay?" -> {{"action":"shop_info","say":"জি, জানাচ্ছি","label":"shopping"}}
-- "show me everything under 100 taka" -> {{"action":"show_products","search":{{"query":"products","max_price":100}},"products":[],"say":"জি, কম দামের পণ্য","label":"shopping"}}
 - "product ki original?" -> {{"action":"shop_info","say":"জি, জানাচ্ছি","label":"shopping"}}
 - "chittagong e delivery koto?" -> {{"action":"shop_info","say":"জি, জানাচ্ছি","label":"shopping"}}
 - "ar kom dame kichu nai?" (rice shown) -> {{"action":"show_products","sort":"price_asc","search":{{"query":"rice"}},"products":["<rice ids>"],"say":"জি, কম দামের চাল","label":"shopping"}}
