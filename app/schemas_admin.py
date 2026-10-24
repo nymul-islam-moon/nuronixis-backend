@@ -298,9 +298,8 @@ def _check_hours(v):
 class OpsTokenCreate(BaseModel):
     """A Bot Tester token: a name, how long it lives (hours) and an optional call limit."""
     name: str = Field(min_length=1, max_length=100)
-    scope: str = "tester"
+    scope: str = "qa"
     expires_in_hours: int = 6
-    max_calls: int | None = Field(default=None, ge=1, le=1000)
     page_id: uuid.UUID                      # the one Page this token may test
 
     _name = field_validator("name")(_clean)
@@ -308,8 +307,8 @@ class OpsTokenCreate(BaseModel):
     @field_validator("scope")
     @classmethod
     def _scope(cls, v: str) -> str:
-        if v not in ("tester", "qa"):
-            raise ValueError("must be 'tester' or 'qa'")
+        if v != "qa":
+            raise ValueError("must be 'qa'")
         return v
 
     _hours = field_validator("expires_in_hours")(lambda cls, v: _check_hours(v))
