@@ -1,7 +1,8 @@
 """Access tokens for the Bot Tester API.
 
-A token has one scope, **tester**, a **lifetime in hours** and an optional
-**call limit**. It can call /api/ops/tester/* and nothing else.
+A token has one scope, a **lifetime in hours** and an optional **call limit**, and is
+bound to one Page. **tester** can call /api/ops/tester/* and nothing else. **qa** can also
+read the admin and page panel API and change test data only (see qa_access).
 
 Format: `nxops_<43 url-safe chars>`. Only the SHA-256 is stored, so a
 database leak does not leak usable tokens; the plain token is returned once
@@ -23,7 +24,7 @@ from app.modules.ops.repositories import ops_repo
 
 TOKEN_PREFIX = "nxops_"
 ALLOWED_EXPIRY_HOURS = (1, 3, 6, 12, 24)
-SCOPES = ("tester",)
+SCOPES = ("tester", "qa")
 ACCESS_LOG_RETENTION_DAYS = 30
 
 

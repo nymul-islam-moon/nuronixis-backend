@@ -64,6 +64,10 @@ def prune_errors(db: Session, before: datetime) -> int:
 
 # ── Access tokens ──────────────────────────────────────────────────────────
 
+def first_admin(db: Session) -> Optional[models.Admin]:
+    return db.query(models.Admin).order_by(models.Admin.created_at).first()
+
+
 def add_token(db: Session, token: models.OpsToken) -> models.OpsToken:
     db.add(token)
     db.commit()
