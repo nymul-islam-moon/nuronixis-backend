@@ -153,8 +153,10 @@ async def execute(*, db, page, session_row, psid: str, page_id: str, access_toke
 
     if action == "small_talk":
         kind = decision.kind or "chitchat"
-        if kind == "chitchat":     # how are you, what are you doing, jokes: the same clean business message
-            return await send(clean_block(), "(small talk: chitchat)")
+        if kind == "chitchat":     # how are you, what are you doing, jokes: the clean business message once,
+            if is_new_session:     # then the short follow-up, so repeated chit-chat does not repeat the whole block
+                return await send(clean_block(), "(small talk: chitchat)")
+            return await send(msg.get("greeting.followup"), "(small talk: chitchat)", next_step=True)
         return await send(msg.get(f"smalltalk.{kind}"), f"(small talk: {kind})", next_step=True)
 
     # ask_clarify (and anything unexpected): the AI's own question, or a neutral prompt.
