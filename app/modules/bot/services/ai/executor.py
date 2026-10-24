@@ -122,7 +122,7 @@ async def execute(*, db, page, session_row, psid: str, page_id: str, access_toke
         facts = {
             "discounts": {"products_with_a_discount": discounted, "products_in_total": total,
                           "note": "Every product shows its current discounted price when it has one."},
-            "not_set_up": "return and refund policy, exchange, warranty, authenticity guarantee, order cancellation",
+            "not_set_up": "opening hours, return and refund policy, exchange, warranty, authenticity guarantee, order cancellation",
             "contact_phone": page.business_profile.contact_phone if page.business_profile else None,
         }
         reply = await _answer_business_info_query(page, text, facts)
