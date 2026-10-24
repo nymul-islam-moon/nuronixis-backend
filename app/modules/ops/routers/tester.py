@@ -21,7 +21,6 @@ from sqlalchemy.orm import Session
 
 from app.core.api_response import ok
 from app.core.database import get_db
-from app.core.rate_limiting import limiter
 from app.modules.bot.services import tester_service
 from app.modules.ops.repositories import ops_repo
 from app.modules.pages.services import page_service
@@ -30,8 +29,6 @@ from app.modules.ops.services import test_lab, token_service, tester_budget
 
 router = APIRouter(prefix="/api/ops/tester", tags=["ops:tester"])
 
-TESTER_RATE_LIMIT = os.getenv("TESTER_RATE_LIMIT", "20/minute")
-TESTER_DAILY_COST_USD = tester_budget.TESTER_DAILY_COST_USD
 _MAX_MESSAGE_CHARS = 500
 _spent_today = tester_budget.spent_today
 _add_cost = tester_budget.add_cost
@@ -127,16 +124,11 @@ class ApproveBody(BaseModel):
 
 
 @router.post("/approve")
-@limiter.limit(TESTER_RATE_LIMIT)
 def approve_test_order(request: Request, body: ApproveBody, caller: OpsCaller = Depends(tester_caller),
                        db: Session = Depends(get_db)):
     """Confirm a TEST customer's order as the Page owner would, and return the exact message the
     customer would receive. Only orders of test customers can be approved; nothing goes to Meta."""
     page = resolve_page(db, caller, body.page_id)
-    if caller.kind == "token" and caller.token_id is not None:
-        if not token_service.use_call(db, caller.token_id):
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
-                                detail="This token has used all of its calls. Create a new one.")
     result = tester_service.approve_test_order(db, page, body.order_code)
     if result is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No test order with that code on this page.")
@@ -160,12 +152,10 @@ class ScenarioBody(BaseModel):
 
 
 @router.post("/scenario")
-@limiter.limit("6/minute")
 async def run_scenario(request: Request, body: ScenarioBody, caller: OpsCaller = Depends(tester_caller),
                        db: Session = Depends(get_db)):
     """Run several customer messages in one conversation, in order, and return the whole transcript
-    (reply, steps and cost per message). Each message uses one call of the token and counts against the
-    daily AI budget; the run stops cleanly when either runs out."""
+    (reply, steps and cost per message)."""
     page = resolve_page(db, caller, body.page_id)
     conversation = body.conversation_id or f"scn{uuid.uuid4().hex[:8]}"
     if body.background:
@@ -177,12 +167,6 @@ async def run_scenario(request: Request, body: ScenarioBody, caller: OpsCaller =
     turns, stopped, total = [], None, 0.0
     started = time.perf_counter()
     for i, text in enumerate(body.messages):
-        if _spent_today() >= TESTER_DAILY_COST_USD:
-            stopped = "The Bot Tester's daily AI budget is used up."
-            break
-        if caller.kind == "token" and caller.token_id is not None and not token_service.use_call(db, caller.token_id):
-            stopped = "This token has used all of its calls."
-            break
         result = await tester_service.run_message(page.id, text, conversation, body.reset and i == 0)
         cost = float(result.get("cost_usd") or 0.0)
         _add_cost(cost); total += cost
@@ -198,18 +182,9 @@ async def run_scenario(request: Request, body: ScenarioBody, caller: OpsCaller =
 
 
 @router.post("/ask")
-@limiter.limit(TESTER_RATE_LIMIT)
 async def ask(request: Request, body: AskBody, caller: OpsCaller = Depends(tester_caller),
               db: Session = Depends(get_db)):
     page = resolve_page(db, caller, body.page_id)
-    if _spent_today() >= TESTER_DAILY_COST_USD:
-        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                            detail="The Bot Tester's daily AI budget is used up. Try again tomorrow.")
-    if caller.kind == "token" and caller.token_id is not None:
-        if not token_service.use_call(db, caller.token_id):
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
-                                detail="This token has used all of its calls. Create a new one.")
-
     result = await tester_service.run_message(page.id, body.message, body.conversation_id, body.reset)
     _add_cost(float(result.get("cost_usd") or 0.0))
     result["page"] = {"id": str(page.id), "name": page.page_name or page.page_username}

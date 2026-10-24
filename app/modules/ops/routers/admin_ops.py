@@ -37,7 +37,7 @@ def list_tokens(admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get
 def create_token(body: OpsTokenCreate, admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
     if page_service.get_page(db, body.page_id) is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found.")
-    token, raw = token_service.create(db, body.name, body.scope, body.expires_in_hours, body.max_calls, body.page_id)
+    token, raw = token_service.create(db, body.name, body.scope, body.expires_in_hours, None, body.page_id)
     return ok({**token_service.to_dict(token), "token": raw},
               "Access token created. Copy it now — it will not be shown again.")
 
