@@ -79,7 +79,11 @@
     },
     "invalid_phone": "{fields} ফিল্ডে ফোন নম্বরটি ঠিক নেই। 🙏\nপ্রতিটি ফোন নম্বর ঠিক ১১ সংখ্যার হতে হবে (যেমন: 01712345678)।\n\n{template}",
     "invalid_post_code": "পোস্ট কোডটি ঠিক নেই। 🙏\nপোস্ট কোড ঠিক ৪ সংখ্যার হতে হবে (যেমন: 1341)।\n\n{template}",
-    "missing_fields": "ধন্যবাদ! ফরমটিতে কিছু তথ্য মিসিং আছে।\nদয়া করে এই ফিল্ডগুলো পূরণ করে আবার পাঠান: {fields}\n\n{template}"
+    "missing_fields": "ধন্যবাদ! ফরমটিতে কিছু তথ্য মিসিং আছে।\nদয়া করে এই ফিল্ডগুলো পূরণ করে আবার পাঠান: {fields}\n\n{template}",
+    "invalid_payment_method": "এই পেজে এই পেমেন্ট মেথড নেওয়া হয় না। 🙏\nদয়া করে পেজের গ্রহণযোগ্য মেথড (যেমন: bkash, nagad) লিখে আবার পাঠান।\n\n{template}",
+    "invalid_transaction_id": "Transaction ID টি ঠিক নেই। 🙏\nপেমেন্টের সঠিক Transaction ID দিয়ে আবার পাঠান।\n\n{template}",
+    "invalid_district": "জেলার নামটি ঠিক নেই। 🙏\nদয়া করে সঠিক জেলার নাম লিখে আবার পাঠান (যেমন: Dhaka)।\n\n{template}",
+    "transaction_used": "এই Transaction ID আগে ব্যবহার করা হয়েছে। 🙏\nআপনার নিজের পেমেন্টের সঠিক Transaction ID দিয়ে আবার পাঠান।\n\n{template}"
   },
   "order": {
     "status_labels": {

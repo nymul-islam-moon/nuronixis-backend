@@ -118,6 +118,22 @@ def find_group_by_txn(
     )
 
 
+def txn_used_by_other(
+    db: Session, page_id: uuid.UUID, psid: str, transaction_id: str,
+) -> bool:
+    """True if another customer of this page already used the transaction id."""
+    return (
+        db.query(models.OrderGroup.id)
+        .filter(
+            models.OrderGroup.page_id == page_id,
+            models.OrderGroup.psid != psid,
+            func.lower(models.OrderGroup.transaction_id) == transaction_id.lower(),
+        )
+        .first()
+        is not None
+    )
+
+
 def _primary_section(group: Optional[models.OrderGroup]) -> Optional[models.Order]:
     """Pick the section a customer's status-lookup should surface: the
     `normal` section if present, otherwise the `preorder` section."""
