@@ -38,10 +38,10 @@ _add_cost = tester_budget.add_cost
 
 
 def tester_caller(caller: OpsCaller = Depends(ops_reader)) -> OpsCaller:
-    """The admin, or an access token with scope "tester"."""
-    if caller.kind == "token" and caller.scope != "tester":
+    """The admin, or an access token with scope "tester" or "qa"."""
+    if caller.kind == "token" and caller.scope not in ("tester", "qa"):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
-                            detail=f"This access token has the '{caller.scope}' scope. Use a Tester token.")
+                            detail=f"This access token has the '{caller.scope}' scope. Use a Tester or QA token.")
     return caller
 
 
@@ -98,10 +98,12 @@ class OrdersSwitch(BaseModel):
 
 
 @router.put("/pages/{page_id}/orders")
-def switch_test_orders(page_id: uuid.UUID, body: OrdersSwitch, caller: OpsCaller = Depends(admin_only),
+def switch_test_orders(page_id: uuid.UUID, body: OrdersSwitch, caller: OpsCaller = Depends(tester_caller),
                        db: Session = Depends(get_db)):
-    """Admin only: allow or forbid test customers to create orders on this Page. Keep it off
-    for every real Page; switch it on only for your own test Page."""
+    """Allow or forbid test customers to create orders on this Page. The admin may do it for any Page;
+    a QA token only for the Page it is bound to. Keep it off for every real Page."""
+    if caller.kind == "token" and (caller.scope != "qa" or caller.page_id != page_id):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only a QA token for this Page, or the admin.")
     page = page_service.set_tester_orders_allowed(db, page_id, body.allowed)
     if page is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found.")

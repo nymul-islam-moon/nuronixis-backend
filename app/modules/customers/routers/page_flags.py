@@ -9,7 +9,7 @@ import uuid
 from datetime import datetime
 from math import ceil
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -19,6 +19,7 @@ from app.core.api_response import ok
 from app.core.database import get_db
 from app.integrations import customer_behavior
 from app.modules.customers.services import flag_service
+from app.modules.ops.services import qa_access
 
 router = APIRouter(prefix="/api/page/flags", tags=["page-flags"])
 
@@ -47,7 +48,8 @@ def _serialize(row: models.FlaggedCustomer) -> dict:
 
 
 @router.post("")
-def flag_customer(body: FlagBody, page: models.Page = Depends(auth.get_current_page), db: Session = Depends(get_db)):
+def flag_customer(body: FlagBody, request: Request, page: models.Page = Depends(auth.get_current_page), db: Session = Depends(get_db)):
+    qa_access.guard_test_target(request, db, page_id=page.id, order_id=body.order_id, psid=body.psid)
     try:
         row = flag_service.flag(db, page.id, days=body.days, note=body.note, order_id=body.order_id, psid=body.psid)
     except flag_service.FlagError as exc:
@@ -63,7 +65,8 @@ def list_flags(page: models.Page = Depends(auth.get_current_page), db: Session =
 
 
 @router.delete("/{flag_id}")
-def unflag_customer(flag_id: uuid.UUID, page: models.Page = Depends(auth.get_current_page), db: Session = Depends(get_db)):
+def unflag_customer(flag_id: uuid.UUID, request: Request, page: models.Page = Depends(auth.get_current_page), db: Session = Depends(get_db)):
+    qa_access.guard_test_target(request, db, page_id=page.id, flag_id=flag_id)
     if not flag_service.unflag(db, page.id, flag_id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Flag not found.")
     return ok(None, "Flag removed. The bot will reply to this customer again.")

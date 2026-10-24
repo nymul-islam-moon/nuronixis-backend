@@ -27,6 +27,12 @@ MIN_DAYS, MAX_DAYS = 1, 365
 _DIGITS = re.compile(r"\D")
 
 
+def psid_of_flag(db: Session, flag_id: uuid.UUID, page_id: uuid.UUID) -> str | None:
+    """Messenger id of the flagged customer, or None."""
+    row = flagged_customer_repo.get(db, flag_id, page_id)
+    return row.psid if row is not None else None
+
+
 class FlagError(ValueError):
     pass
 

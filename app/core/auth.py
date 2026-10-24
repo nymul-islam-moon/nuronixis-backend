@@ -4,7 +4,7 @@ import logging
 from datetime import datetime, timedelta
 import bcrypt
 from jose import JWTError, jwt
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.orm import Session
 from app.core.database import get_db
@@ -202,15 +202,35 @@ def page_from_query_token(db: Session, token: str | None) -> models.Page:
     return _page_from_payload(db, _access_payload(token, "page"))
 
 
+def _qa_token(request: Request, credentials, db: Session):
+    """The QA access token (nxops_…) in this request, or None for a normal login. Lazy import: the ops
+    module imports this one."""
+    from app.modules.ops.services import qa_access
+    raw = credentials.credentials if credentials is not None else None
+    if not qa_access.is_qa_credential(raw):
+        return None
+    return qa_access.authenticate(db, request, raw)
+
+
 def get_current_admin(
+    request: Request,
     credentials: HTTPAuthorizationCredentials = Depends(admin_scheme),
     db: Session = Depends(get_db),
 ) -> models.Admin:
+    token = _qa_token(request, credentials, db)
+    if token is not None:
+        from app.modules.ops.services import qa_access
+        return qa_access.first_admin(db)
     return _admin_from_payload(db, _payload_from_credentials(credentials, "admin"))
 
 
 def get_current_page(
+    request: Request,
     token: HTTPAuthorizationCredentials = Depends(page_scheme),
     db: Session = Depends(get_db),
 ) -> models.Page:
+    qa = _qa_token(request, token, db)
+    if qa is not None:
+        from app.modules.ops.services import qa_access
+        return qa_access.bound_page(db, qa)
     return _page_from_payload(db, _payload_from_credentials(token, "page"))

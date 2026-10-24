@@ -308,8 +308,8 @@ class OpsTokenCreate(BaseModel):
     @field_validator("scope")
     @classmethod
     def _scope(cls, v: str) -> str:
-        if v != "tester":
-            raise ValueError("must be 'tester'")
+        if v not in ("tester", "qa"):
+            raise ValueError("must be 'tester' or 'qa'")
         return v
 
     _hours = field_validator("expires_in_hours")(lambda cls, v: _check_hours(v))
