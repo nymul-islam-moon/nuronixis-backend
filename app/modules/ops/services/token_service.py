@@ -24,7 +24,7 @@ from app.modules.ops.repositories import ops_repo
 
 TOKEN_PREFIX = "nxops_"
 ALLOWED_EXPIRY_HOURS = (1, 3, 6, 12, 24)
-SCOPES = ("tester", "qa")
+SCOPES = ("tester", "qa")   # "tester" only exists on old tokens; new tokens are "qa"
 ACCESS_LOG_RETENTION_DAYS = 30
 
 
@@ -135,17 +135,13 @@ def authenticate(db: Session, raw: str, ip: str | None) -> models.OpsToken | Non
     return token
 
 
-def use_call(db: Session, token_id: uuid.UUID) -> bool:
-    """Count one tester call against the token's limit. False = limit reached
-    (the call must not run). Tokens without a limit always succeed."""
+def use_call(db: Session, token_id: uuid.UUID) -> None:
+    """Count one call in the token's usage. A token has no call limit; only its expiry time ends it."""
     token = ops_repo.get_token(db, token_id)
     if token is None:
-        return False
-    if token.max_calls is not None and (token.calls_used or 0) >= token.max_calls:
-        return False
+        return
     token.calls_used = (token.calls_used or 0) + 1
     ops_repo.save(db, token)
-    return True
 
 
 def log_access(db: Session, token_id: uuid.UUID, path: str, ip: str | None) -> None:

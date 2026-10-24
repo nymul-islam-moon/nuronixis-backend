@@ -28,7 +28,6 @@ from app.core import log_portal
 from app.core.database import SessionLocal
 from app.modules.bot.services import tester_service
 from app.modules.ops.repositories import ops_repo, tester_run_repo
-from app.modules.ops.services import tester_budget
 from app.shared import llm_cost_tracker
 
 logger = logging.getLogger(__name__)
@@ -281,18 +280,12 @@ async def _execute_scenario(run_id, page_id, token_id, messages, conversation_id
             if str(run_id) in _cancel_flags:
                 stopped = "stopped by the admin"
                 break
-            if spent_fn() >= tester_budget.TESTER_DAILY_COST_USD:
-                stopped = "the daily test budget is used up"
-                break
             if token_id is not None:
                 db = SessionLocal()
                 try:
-                    allowed = token_service.use_call(db, token_id)
+                    token_service.use_call(db, token_id)      # counts the call, never refuses it
                 finally:
                     db.close()
-                if not allowed:
-                    stopped = "this token has used all of its calls"
-                    break
             result = await tester_service.run_message(page_id, text, conversation_id, reset and i == 0)
             add_fn(float(result.get("cost_usd") or 0.0))
             records.append(make_record(0, i, text, result))
@@ -393,10 +386,8 @@ async def _execute_load(run_id: uuid.UUID, page_id: uuid.UUID, customers: int, c
         def should_stop() -> str | None:
             if str(run_id) in _cancel_flags:
                 return "stopped by the admin"
-            if state["cost"] >= max_cost_usd:
+            if max_cost_usd is not None and state["cost"] >= max_cost_usd:
                 return f"the cost limit of ${max_cost_usd:g} was reached"
-            if spent_fn() >= tester_budget.TESTER_DAILY_COST_USD:
-                return "the daily test budget is used up"
             errs = sum(1 for r in records if r.get("error"))
             if len(records) >= ERROR_STOP_MIN_MESSAGES and errs / len(records) > ERROR_STOP_RATE:
                 return "more than half of the messages failed"

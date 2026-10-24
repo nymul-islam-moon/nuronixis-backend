@@ -14,7 +14,6 @@ from sqlalchemy.orm import Session
 
 from app.core.api_response import ok
 from app.core.database import get_db
-from app.core.rate_limiting import limiter
 from app.modules.ops.repositories import tester_run_repo
 from app.modules.ops.routers.ops import OpsCaller
 from app.modules.ops.routers.tester import resolve_page, tester_caller
@@ -55,30 +54,23 @@ def _own_run(db: Session, caller: OpsCaller, run_id: uuid.UUID):
 
 
 @router.post("/load")
-@limiter.limit("10/hour")
 async def start_load(request: Request, body: LoadBody, caller: OpsCaller = Depends(tester_caller),
                      db: Session = Depends(get_db)):
     """Simulate many customers at once on the test Page. The first call (confirm=false) only returns the
-    estimated AI price; send the same body with confirm=true to start. The run stops by itself at its cost
-    limit, when errors climb, or when the daily test budget is used up. Poll GET /runs/{id} for the report."""
+    estimated AI price; send the same body with confirm=true to start. The run stops by itself only when
+    more than half of the messages fail, or at `max_cost_usd` if you send one. Poll GET /runs/{id} for the report."""
     page = resolve_page(db, caller, body.page_id)
     script = body.script or test_lab.DEFAULT_SCRIPT
     if body.customers * len(script) > test_lab.MAX_TOTAL_MESSAGES:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                             detail=f"At most {test_lab.MAX_TOTAL_MESSAGES} messages per run (customers × script).")
     est = test_lab.estimate(db, page.id, body.customers, script)
-    max_cost = body.max_cost_usd or est["suggested_max_cost_usd"]
+    max_cost = body.max_cost_usd            # None: no cost stop
     plan = {**est, "script": script, "concurrency": body.concurrency, "ramp_seconds": body.ramp_seconds,
-            "max_cost_usd": max_cost, "daily_budget_left_usd": round(tester_budget.remaining(), 4)}
+            "max_cost_usd": max_cost}
     if not body.confirm:
         return ok({"confirmed": False, "plan": plan},
                   "Nothing started. Check the plan and price, then send the same request with confirm=true.")
-    if tester_budget.remaining() <= 0:
-        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                            detail="The Bot Tester's daily AI budget is used up. Try again tomorrow.")
-    if caller.kind == "token" and caller.token_id is not None and not token_service.use_call(db, caller.token_id):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
-                            detail="This token has used all of its calls. Create a new one.")
     run = test_lab.start_load(db, page, caller.token_id if caller.kind == "token" else None,
                               customers=body.customers, concurrency=body.concurrency, ramp_seconds=body.ramp_seconds,
                               script=script, max_cost_usd=max_cost,
