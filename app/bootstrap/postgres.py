@@ -244,6 +244,7 @@ def add_missing_columns(engine: Engine) -> None:
         # conversation logs were removed: customer messages are no longer kept anywhere
         "ALTER TABLE pages DROP COLUMN IF EXISTS conversation_log_enabled",
         # customer message and reply text are no longer stored in the webhook audit rows
+        "ALTER TABLE tester_runs ADD COLUMN IF NOT EXISTS messages JSONB",
         "ALTER TABLE webhook_events DROP COLUMN IF EXISTS message_text",
         "ALTER TABLE webhook_events DROP COLUMN IF EXISTS response_text",
         # Selling switch (continue / hold) replaces availability_state.

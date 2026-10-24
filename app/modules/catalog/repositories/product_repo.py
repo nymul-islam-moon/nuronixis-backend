@@ -180,6 +180,14 @@ def get_by_name_for_page(
     return q.first()
 
 
+def discount_summary(db: Session, page_id: uuid.UUID) -> tuple[int, int]:
+    """(sellable products, of which with a discount price lower than the price)."""
+    rows = db.query(models.Product.price, models.Product.discount_price).filter(
+        models.Product.page_id == page_id, *_sellable()).all()
+    discounted = sum(1 for pr, dp in rows if dp is not None and pr is not None and float(dp) < float(pr))
+    return len(rows), discounted
+
+
 def get_sellable_by_ids(db: Session, page_id: uuid.UUID, ids: list[str]) -> list[models.Product]:
     """Sellable products (live, not on hold) of a page by id, in the order given.
     Unknown, other-page or unsellable ids are simply absent from the result."""

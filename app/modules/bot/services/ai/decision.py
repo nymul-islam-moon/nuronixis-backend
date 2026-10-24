@@ -27,6 +27,7 @@ ACTIONS = frozenset({
     "greeting", "small_talk", "complaint",
     "catalog_overview",  # asks in general what the shop sells
     "identity_probe",    # asks whether they are talking to a bot / AI / a person
+    "contact_page",      # cancel / return / refund / complaint / anything the bot does not handle -> the page's contact number
     "search_again",    # candidates don't fit: search with a better query (once)
 })
 LABELS = frozenset({"shopping", "browsing", "off_topic", "teasing"})
@@ -47,15 +48,48 @@ class Decision:
     say: str = ""
     label: str = "browsing"
     language: str = "bn"
+    sort: str | None = None                                 # "price_asc" | "price_desc": cheapest / dearest first
+    kind: str | None = None                                 # small_talk only: one of SMALL_TALK_KINDS
 
 
-def clean_say(text) -> str:
+SORTS = frozenset({"price_asc", "price_desc"})
+# What a small_talk message is: the reply is a fixed text per kind, never words written by the AI.
+SMALL_TALK_KINDS = frozenset({"thanks", "ack", "leave_me", "refuse", "chitchat"})
+
+
+def clean_say(text, protect: list[str] | None = None) -> str:
     """The AI's one sentence with every number, price and link removed — those
-    always come from the database, never from the AI."""
+    always come from the database, never from the AI. Product names (which may hold
+    numbers, like "Rice 1kg") are kept as they are."""
     s = _URL_RE.sub("", str(text or ""))
+    kept: dict[str, str] = {}
+    for i, name in enumerate(sorted({n for n in (protect or []) if n}, key=len, reverse=True)):
+        found = re.search(re.escape(str(name)), s, re.IGNORECASE)
+        if found:
+            token = f"\uE000{chr(0xE100 + i)}\uE001"
+            kept[token] = found.group(0)
+            s = s[:found.start()] + token + s[found.end():]
     s = _NUMBERS_RE.sub("", s)
+    for token, original in kept.items():
+        s = s.replace(token, original)
     s = re.sub(r"[ \t]{2,}", " ", s).strip(" \n\t-—:,")
     return s[:MAX_SAY_CHARS].strip()
+
+
+_SIZE_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(kg|gm|g|ltr|litre|liter|l|ml|pcs|pc)\b", re.IGNORECASE)
+
+
+def fix_size_qty(decision: "Decision", text: str, names_by_id: dict[str, str]) -> None:
+    """"5 litre" is a size, not five bottles: when a cart quantity equals a number the customer wrote
+    with a unit, and the product's own name has that same size, the quantity is 1."""
+    sizes_in_text = {m.group(1) for m in _SIZE_RE.finditer(text or "")}
+    if not sizes_in_text:
+        return
+    for h in decision.hint:
+        name = names_by_id.get(h["product"]) or ""
+        sizes_in_name = {m.group(1) for m in _SIZE_RE.finditer(name)}
+        if str(h["qty"]) in sizes_in_text and str(h["qty"]) in sizes_in_name:
+            h["qty"] = 1
 
 
 def build_system_prompt(verticals: list[str], *, second_pass: bool = False) -> str:
@@ -83,6 +117,8 @@ JSON shape:
   "products": ["<product id>", ...],
   "hint":     [{{"product": "<product id>", "qty": 2}}],
   "search":   {{"query": "<English search text>", "attributes": {{}}, "vertical_hint": null, "min_price": null, "max_price": null}},
+  "sort":     "price_asc" | "price_desc" | null,
+  "kind":     "thanks" | "ack" | "leave_me" | "refuse" | "chitchat" | null,
   "say":      "<ONE short friendly sentence in Bangla>",
   "label":    "shopping" | "browsing" | "off_topic" | "teasing",
   "language": "bn" | "banglish" | "en"
@@ -91,25 +127,60 @@ Include only the fields the action needs.
 
 Actions:
 - show_products: the customer wants to see / asks about products. products = the matching ids (best first).
+  A general request for a KIND of product ("rice", "chal lagbe", "tel ache?", "biscuit dekhan", "I need milk") shows up to 5
+  candidates of exactly that kind, never one random product and never another kind (cooking oil is not rice). If no
+  candidate is of that kind, use search_again with an English query.
+  A bare brand name ("ACI", "Pran") shows that brand's products; leave `say` empty, because the list can hold several
+  kinds of product. A product the shop does not sell (after a second search found nothing): show_products with an
+  EMPTY products list, the system says it is not available. "cheap / 3 ta jinish" with no kind of product named:
+  ask_clarify "কোন ধরনের পণ্য খুঁজছেন?".
+  "cheapest / cheap / sasta / kom dam / cheaper" -> show_products with sort "price_asc" and `search.query` = the kind
+  of product in English (the system then finds the cheapest of that kind itself); "most expensive / best quality" -> "price_desc".
 - product_detail: asks about ONE product ("eta koto?", "size ki?"). products = [that id]. If more than one product
   was shown and the message does not say which, use ask_clarify and ask which one.
 - cart_hint: the customer wants to ADD something ("2ta dao", "ar ekta tea o dio", "fortune ta lagbe 3 ta").
   hint = [{{"product": id, "qty": n}}]. You never change the cart: the customer copies the line the assistant shows.
-- show_cart: asks what is in the cart.
-- checkout_wish: wants to order / pay / confirm now ("order korbo", "ok kine nibo").
+  qty is only how many the customer wants ("2ta", "dui ta", "x3"). A number written with a unit ("5 litre", "1kg", "200g")
+  is the product SIZE, not the quantity: "soyabin tel 5 litre dao" is qty 1 of the 5L oil. When unsure, qty is 1.
+  If several products of that kind fit and the customer named no brand, show them (show_products) instead of choosing one.
+  Remove or change requests ("bad dao", "oita lagbe na", "remove", "ekta kom koro", "ar ekta") are cart_hint too: qty 0 removes
+  an item from `cart`; a changed amount is the NEW total for that item. The customer sends the line, so never answer
+  "ঠিক আছে" as if it were done.
+- show_cart: asks what is in the cart ("what is in my cart", "cart e ki ache", "amar cart dekhao", "ki ki nilam").
+- checkout_wish: wants to order / pay / confirm now ("order korbo", "ok kine nibo"). The system only tells the customer to
+  type the exact words "Place Order"; you never place, confirm or change anything yourself.
 - order_status: asks where / when an order they placed will arrive.
-- shop_info: asks about the shop itself: address, delivery charge or time, payment methods, cash on delivery, hours.
+- shop_info: asks about the shop itself: address, delivery charge or time, payment methods, cash on delivery, hours,
+  and discounts / offers ("discount ache?"). Answered from the shop's own data only; you never promise anything yourself.
+  Questions about original / genuine, warranty are shop_info too (the data says if it is set).
+- contact_page: wants to cancel or change an order, return or exchange something, get a refund, complain, delete their
+  data, or talk to the owner / a human ("order cancel koro", "return kora jabe?", "taka ferot chai", "you are a fraud",
+  "delete my data"). This bot only helps find products and place the order; everything else goes to the page itself.
+  The customers have no account here: never talk about accounts.
 - catalog_overview: asks in general what the shop sells ("ki ki ache?", "what do you sell?").
 - identity_probe: asks whether this is a bot, an AI or a real person.
 - To show earlier products again ("show again", "ager gulo"), use show_products with ids from `shown`.
-- greeting: a pure greeting. small_talk: thanks, ok, bye, a person's name, jokes, "dont disturb me", anything with no
-  shopping content. complaint: the customer is upset. For these three do NOT mention any product.
+- `shown` lists products most recently talked about FIRST. "eta / ota / oita / 2ta dao / ar ekta" means shown[0] unless the
+  customer names another product; if two different products are equally possible, use ask_clarify and ask which one.
+- greeting: any greeting, with or without "how are you" ("hi", "hello", "assalamu alaikum", "hi how are you"). Leave `say` empty.
+- small_talk: a message with no shopping content. Leave `say` empty and set `kind`; the system sends a FIXED text:
+    thanks (thank you), ack (ok / hmm / bye / a person's name), leave_me ("dont disturb me", "leave me"),
+    refuse (asks for something free, a discount the shop never offered, a product the shop does not sell, abuse),
+    chitchat (how are you, what are you doing, jokes, personal talk, "are you a robot", anything else with no shopping).
+  You never write a conversational reply: no jokes, no flirting, no compliments, no answers about yourself.
+- complaint: the customer is upset or complains (the system shows the page's contact number). For these do NOT
+  mention any product.
 - ask_clarify: you cannot tell what is meant. Ask one short question in `say`.
 - search_again: none of the candidates fit but you can tell what is wanted. Fill `search` (query = clean English
-  product text; add attributes / prices / vertical_hint only when the customer said them).
+  product text; add attributes / prices / vertical_hint only when the customer said them). `say` stays empty: never
+  answer with a waiting phrase like "দেখছি" or "একটু অপেক্ষা করুন"; the system shows the result itself.
+- Bangla words in English letters: chal=rice, dal=lentils, tel=oil, dudh=milk, dim=egg, chini=sugar, lobon=salt,
+  mosla=spices, ata/atta=flour, cha=tea, biskut=biscuit, sabun=soap, manjan=toothpaste, doi=yogurt, ghee/ghi=ghee.
 
 Rules (breaking them breaks customer trust):
 - Product ids MUST be copied from the lists you are given (candidates, shown, cart). Never invent an id.
+- `say` matches what is shown: with ONE product never say "some / কিছু / নিচে কিছু"; with several products never name a single
+  kind unless all of them are of that kind.
 - `say` is ONE short Bangla sentence. It must contain NO numbers, prices, stock or discounts and no links. The
   system adds all facts itself.
 - A message that refers to a product ("eta", "ota", "this", "first one", "2 number ta", "cheap ta") means products from
@@ -128,9 +199,16 @@ Examples:
 - shown: [Basmati Rice 5kg]; "eta koto?" -> {{"action":"product_detail","products":["<its id>"],"say":"জি, দেখুন","label":"shopping"}}
 - "polao chal ache?" -> {{"action":"show_products","products":["<matching ids>"],"say":"জি, আছে","label":"shopping"}}
 - candidates [Fortune Rice]; "fortune ta 2kg dao" -> {{"action":"cart_hint","hint":[{{"product":"<its id>","qty":2}}],"say":"কার্টে যোগ করতে নিচের লাইনটি পাঠান","label":"shopping"}}
-- "dont disturb me" -> {{"action":"small_talk","say":"ঠিক আছে","label":"off_topic"}}
+- "dont disturb me" -> {{"action":"small_talk","say":"ঠিক আছে, দরকার হলে লিখবেন।","label":"off_topic"}}
+- "wrong number e taka pathaisi" / "taka ferot chai" / "order cancel koro" -> {{"action":"contact_page","label":"shopping"}}
+- "oita bad dao" (cart has Ispahani Tea) -> {{"action":"cart_hint","hint":[{{"product":"<its id>","qty":0}}],"say":"কার্ট থেকে সরাতে নিচের লাইনটি পাঠান","label":"shopping"}}
+- "give me iPhone 15 free" -> {{"action":"small_talk","say":"দুঃখিত, এটি দেওয়া সম্ভব নয়। আমাদের পণ্য দেখতে পণ্যের নাম লিখুন।","label":"teasing"}}
+- "which oil is cheapest?" -> {{"action":"show_products","sort":"price_asc","search":{{"query":"cooking oil"}},"products":["<oil ids>"],"say":"জি, সবচেয়ে কম দামের তেল","label":"shopping"}}
+- "tel ache?" -> {{"action":"show_products","products":["<up to 5 oil ids>"],"say":"জি, তেল আছে","label":"shopping"}}
+- "cart e ki ache" -> {{"action":"show_cart","label":"shopping"}}
+- "product ki original?" -> {{"action":"shop_info","say":"জি, জানাচ্ছি","label":"shopping"}}
 - "chittagong e delivery koto?" -> {{"action":"shop_info","say":"জি, জানাচ্ছি","label":"shopping"}}
-- "ar kom dame kichu nai?" (rice shown) -> {{"action":"search_again","search":{{"query":"rice","max_price":null}},"say":"দেখছি","label":"shopping"}}
+- "ar kom dame kichu nai?" (rice shown) -> {{"action":"show_products","sort":"price_asc","search":{{"query":"rice"}},"products":["<rice ids>"],"say":"জি, কম দামের চাল","label":"shopping"}}
 """
 
 
@@ -167,7 +245,8 @@ def build_user_message(context: dict) -> str:
     return json.dumps(context, ensure_ascii=False)
 
 
-def parse(raw_json: str | None, allowed_ids: set[str], verticals: list[str]) -> Decision | None:
+def parse(raw_json: str | None, allowed_ids: set[str], verticals: list[str],
+          names: list[str] | None = None) -> Decision | None:
     """Turn the model's JSON into a validated Decision, or None when it is not a
     usable answer (the caller then falls back to the classic pipeline)."""
     try:
@@ -189,14 +268,19 @@ def parse(raw_json: str | None, allowed_ids: set[str], verticals: list[str]) -> 
         if not isinstance(h, dict) or str(h.get("product")) not in allowed_ids:
             continue
         try:
-            qty = int(h.get("qty") or 1)
+            qty = int(h["qty"]) if h.get("qty") is not None else 1
         except (TypeError, ValueError):
             qty = 1
-        hint.append({"product": str(h["product"]), "qty": max(1, min(MAX_QTY, qty))})
+        hint.append({"product": str(h["product"]), "qty": max(0, min(MAX_QTY, qty))})
+
+    sort = data.get("sort") if data.get("sort") in SORTS else None
+    if action != "show_products":
+        sort = None
 
     search = None
     raw_search = data.get("search")
-    if action == "search_again" and isinstance(raw_search, dict) and str(raw_search.get("query") or "").strip():
+    if (action == "search_again" or (action == "show_products" and sort)) \
+            and isinstance(raw_search, dict) and str(raw_search.get("query") or "").strip():
         vertical = (str(raw_search.get("vertical_hint") or "").strip().lower() or None)
         if vertical not in verticals:
             vertical = None
@@ -220,8 +304,11 @@ def parse(raw_json: str | None, allowed_ids: set[str], verticals: list[str]) -> 
 
     label = data.get("label") if data.get("label") in LABELS else "browsing"
     language = data.get("language") if data.get("language") in ("bn", "banglish", "en") else "bn"
-    return Decision(action=action, products=products, hint=hint, search=search,
-                    say=clean_say(data.get("say")), label=label, language=language)
+    kind = None
+    if action == "small_talk":
+        kind = data.get("kind") if data.get("kind") in SMALL_TALK_KINDS else "chitchat"
+    return Decision(action=action, products=products, hint=hint, search=search, sort=sort, kind=kind,
+                    say=clean_say(data.get("say"), names), label=label, language=language)
 
 
 def _num(v):

@@ -47,9 +47,9 @@ class Outcome:
     rewrite_text: str | None = None     # continue through an existing command with this text
 
 
-async def _candidates(db, page_id, query: str, **filters) -> list[dict]:
+async def _candidates(db, page_id, query: str, limit: int | None = None, **filters) -> list[dict]:
     try:
-        result = await search.search_products(db, page_id, query, limit=ai_context.MAX_CANDIDATES, **filters)
+        result = await search.search_products(db, page_id, query, limit=limit or ai_context.MAX_CANDIDATES, **filters)
     except Exception as exc:  # noqa: BLE001 — search trouble must not stop the reply
         logger.warning("[AI] candidate search failed: %s", type(exc).__name__)
         return []
@@ -92,7 +92,12 @@ async def _decide(db, page, session_row, text, candidates, verticals, *, level="
     raw = await _ask(
         page, ai_decision.build_system_prompt(verticals, second_pass=second_pass), ai_decision.build_user_message(context),
     )
-    return ai_decision.parse(raw, allowed, verticals), allowed
+    pool = [*context["candidates"], *context["shown"], *[{"id": c["id"], "name": c["name"]} for c in context["cart"]]]
+    names_by_id = {str(p["id"]): p.get("name") for p in pool if p.get("name")}
+    decision = ai_decision.parse(raw, allowed, verticals, list(names_by_id.values()))
+    if decision is not None and decision.action == "cart_hint":
+        ai_decision.fix_size_qty(decision, text, names_by_id)
+    return decision, allowed
 
 
 async def _light(page, session_row, text) -> dict | None:
@@ -112,7 +117,7 @@ async def _answer_light(db, page, session_row, psid, page_id, access_token, text
     """A non-shopping message in light mode: one short polite reply."""
     kind = light["kind"]
     d = ai_decision.Decision(action={"greeting": "greeting", "complaint": "complaint"}.get(kind, "small_talk"),
-                             say=light["say"], label=light["label"])
+                             say="", label=light["label"], kind="chitchat" if kind != "small_talk" else "ack")
     free = level != "normal" and light["label"] in _OFF_TOPIC_LABELS
     with free_replies() if free else _nullcontext():
         done = await executor.execute(db=db, page=page, session_row=session_row, psid=psid, page_id=page_id,
@@ -145,6 +150,27 @@ async def _answer_degraded(db, page, session_row, psid, page_id, access_token, t
     return Outcome(replied=True)
 
 
+def _effective_price(p: dict) -> float:
+    dp, pr = p.get("discount_price"), p.get("price")
+    return float(dp if dp not in (None, 0) and (pr is None or float(dp) < float(pr)) else (pr or 0))
+
+
+async def _apply_sort(db, page, decision, pool: list[dict]) -> None:
+    """"cheapest / dearest": the code, not the AI, picks the products. It searches the kind of product the AI named
+    (a wider list than the AI saw), keeps the kind the AI chose, and orders by the price the customer pays."""
+    query = (decision.search or {}).get("query") or ""
+    wide = await _candidates(db, page.id, query, limit=30) if query else []
+    pool = wide or pool
+    if not pool:
+        return
+    kinds = [str(p.get("category")) for p in pool if str(p.get("id")) in decision.products] or [str(pool[0].get("category"))]
+    wanted = max(set(kinds), key=kinds.count)
+    same = [p for p in pool if str(p.get("category")) == wanted] or pool
+    same.sort(key=_effective_price, reverse=(decision.sort == "price_desc"))
+    decision.products = [str(p["id"]) for p in same[:3]]
+    tester_context.trace("ai_sorted", sort=decision.sort, category=wanted, products=[p.get("product_name") for p in same[:3]])
+
+
 def _apply_brand_guard(db, page, text: str, decision) -> None:
     """A bare brand word ("ACI") lists every product of that brand, whatever the AI
     picked: the customer asked for the brand, not for the product they saw last."""
@@ -159,6 +185,7 @@ def _apply_brand_guard(db, page, text: str, decision) -> None:
         decision.action = "show_products"
         decision.products = [str(r.id) for r in rows]
         decision.hint = []
+        decision.say = ""      # the list can hold several kinds of product: no AI header that names one
 
 
 async def handle(*, db, page, session_row, psid: str, page_id: str, access_token: str, text: str) -> Outcome:
@@ -189,8 +216,10 @@ async def handle(*, db, page, session_row, psid: str, page_id: str, access_token
                                               session_info["is_new_session"])
 
         candidates = await _candidates(db, page.id, text)
+        sort_pool = candidates
         tester_context.trace("ai_candidates", names=[c.get("product_name") for c in candidates])
         decision, allowed = await _decide(db, page, session_row, text, candidates, verticals, level=level)
+        second_pass_found = None
 
         if decision is not None and decision.action == "search_again" and decision.search:
             s = decision.search
@@ -199,6 +228,8 @@ async def handle(*, db, page, session_row, psid: str, page_id: str, access_token
                 attributes=s["attributes"] or None, vertical_hint=s["vertical_hint"],
             )
             tester_context.trace("ai_search_again", query=s["query"], names=[c.get("product_name") for c in more])
+            sort_pool = more or candidates
+            second_pass_found = more
             decision, allowed = await _decide(db, page, session_row, text, more, verticals, level=level, second_pass=True)
             if decision is not None and decision.action == "search_again":
                 decision.action = "ask_clarify"
@@ -218,12 +249,20 @@ async def handle(*, db, page, session_row, psid: str, page_id: str, access_token
         return await _answer_degraded(db, page, session_row, psid, page_id, access_token, text,
                                       session_info["is_new_session"], only_if_found=True)
 
+    if second_pass_found and decision is not None and decision.action in ("ask_clarify", "small_talk"):
+        # The refined search found products but the AI gave only a sentence: keep its sentence and show them.
+        tester_context.trace("ai_second_pass_products", names=[c.get("product_name") for c in second_pass_found[:3]])
+        decision.action = "show_products"
+        decision.products = [str(c["id"]) for c in second_pass_found[:3]]
+
     if decision is None:
         tester_context.trace("ai_fallback", reason="unusable answer")
         return await _answer_degraded(db, page, session_row, psid, page_id, access_token, text,
                                       session_info["is_new_session"], only_if_found=True)
 
     _apply_brand_guard(db, page, text, decision)
+    if decision.action == "show_products" and decision.sort:
+        await _apply_sort(db, page, decision, list(sort_pool))
     new_level = await asyncio.to_thread(behavior.record, page.id, psid, decision.label)
     tester_context.trace(
         "ai_decision", action=decision.action, label=decision.label, language=decision.language,
