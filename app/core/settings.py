@@ -78,7 +78,7 @@ class Settings(BaseSettings):
     # (see app/modules/bot/services/ai).
     # Quiet time (seconds) before the bot answers a batch of rapid free-text
     # messages together; the AI engine only. 0 turns combining off.
-    BOT_COMBINE_QUIET_SECONDS: float = 3.0
+    BOT_COMBINE_QUIET_SECONDS: float = 6.0
     # Daily AI spend per Page (USD). Past it the bot answers in light mode (cheap
     # AI call + plain product search) for the rest of the day. 0 = no cap.
     BOT_DAILY_AI_CAP_USD: float = 1.0
