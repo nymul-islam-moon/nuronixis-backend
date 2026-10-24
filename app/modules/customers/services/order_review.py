@@ -50,6 +50,12 @@ def _get_scoped(db: Session, order_id: uuid.UUID, page_id: uuid.UUID) -> Optiona
     return order
 
 
+def psid_of_order(db: Session, order_id: uuid.UUID) -> Optional[str]:
+    """Messenger id of the customer who placed this order section, or None."""
+    order = orders_repo.get_order_by_id(db, order_id)
+    return order.group.psid if order is not None and order.group is not None else None
+
+
 def approve_for_page(db: Session, order_id: uuid.UUID, page_id: uuid.UUID) -> Optional[models.Order]:
     """Approve a single section (normal or preorder). Sibling sections
     on the same group are unaffected. The `sold` count is bumped per

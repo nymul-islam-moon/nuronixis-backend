@@ -1,8 +1,8 @@
 """System Monitor read API — /api/ops/* (N50).
 
 Every endpoint is GET-only and needs the admin login (the System Monitor in the
-admin panel). Access tokens (`Authorization: Bearer nxops_…`, scope "tester") are
-for the Bot Tester only (/api/ops/tester/*) and cannot read anything here.
+admin panel) or a QA access token. Tester tokens (`Authorization: Bearer nxops_…`, scope
+"tester") are for the Bot Tester only (/api/ops/tester/*) and cannot read anything here.
 Every token call is audited; failed attempts count against the per-IP
 LOGIN_RATE_LIMIT.
 """
@@ -81,10 +81,10 @@ def ops_reader(request: Request,
 
 
 def system_reader(caller: OpsCaller = Depends(ops_reader)) -> OpsCaller:
-    """System endpoints: the admin login only. Access tokens are for the Bot Tester."""
-    if caller.kind == "token":
+    """System endpoints: the admin login, or a QA access token (read-only, redacted logs). A tester token is for the Bot Tester only."""
+    if caller.kind == "token" and caller.scope != "qa":
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
-                            detail="Access tokens are for the Bot Tester only. The System Monitor needs the admin login.")
+                            detail="A tester token is for the Bot Tester only. The System Monitor needs the admin login or a QA token.")
     return caller
 
 
