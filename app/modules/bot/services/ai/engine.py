@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import logging
 from dataclasses import dataclass
 
@@ -82,7 +83,8 @@ def _call_llm(system_prompt: str, user_message: str, max_tokens: int = 500) -> t
 
 async def _ask(page, system_prompt: str, user_message: str, max_tokens: int = 500) -> str:
     raw, pt, ct = await asyncio.to_thread(_call_llm, system_prompt, user_message, max_tokens)
-    await asyncio.to_thread(behavior.add_cost, page.id, behavior.cost_of(pt, ct))   # daily budget
+    if not tester_context.active():   # Test Lab spend has its own budget; it must not use up the page's cap
+        await asyncio.to_thread(behavior.add_cost, page.id, behavior.cost_of(pt, ct))   # daily budget
     return raw
 
 
@@ -188,6 +190,18 @@ def _apply_brand_guard(db, page, text: str, decision) -> None:
         decision.say = ""      # the list can hold several kinds of product: no AI header that names one
 
 
+_CART_WORD = re.compile(r"cart|কার্ট", re.IGNORECASE)
+_CART_VIEW = re.compile(r"\bki\b|কি|কী|ache|আছে|dekh|দেখ|show|what|koto|কত|list|total", re.IGNORECASE)
+_CART_CHANGE = re.compile(
+    r"add|dao\b|dio\b|দাও|দিন|bad|remove|delete|clear|koro|kor\b|করো|যোগ|বাদ|lagbe|লাগবে|\d", re.IGNORECASE)
+
+
+def _is_cart_view_question(text: str) -> bool:
+    """"cart e ki ache", "amar cart dekhao": a question about the cart, never a change to it."""
+    t = text or ""
+    return bool(_CART_WORD.search(t) and _CART_VIEW.search(t) and not _CART_CHANGE.search(t))
+
+
 async def handle(*, db, page, session_row, psid: str, page_id: str, access_token: str, text: str) -> Outcome:
     session_info = intent.get_or_update_session(db, psid, page.id, "product_search")
     session_row = conversation_session_repo.get_for_psid(db, psid, page.id)
@@ -198,6 +212,16 @@ async def handle(*, db, page, session_row, psid: str, page_id: str, access_token
 
     if not await asyncio.to_thread(behavior.reply_allowed, page.id, psid, level):
         tester_context.trace("ai_rate_limited", note="abusive level: at most one reply per minute")
+        return Outcome(replied=True)
+
+    if _is_cart_view_question(text):
+        # Reading the cart is a plain fact: show it directly, whatever the AI level or daily cap.
+        tester_context.trace("ai_cart_view", note="cart question answered without the AI")
+        await executor.execute(
+            db=db, page=page, session_row=session_row, psid=psid, page_id=page_id, access_token=access_token,
+            decision=ai_decision.Decision(action="show_cart", label="shopping"), products={}, text=text,
+            is_new_session=session_info["is_new_session"],
+        )
         return Outcome(replied=True)
 
     try:
