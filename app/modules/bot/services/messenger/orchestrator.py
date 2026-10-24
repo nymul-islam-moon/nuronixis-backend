@@ -279,12 +279,26 @@ async def process_messaging_event(event: dict, page_id: str):
                 missing = [k for k in _required if not _parsed_form.get(k)]
                 bad_phones = orders.invalid_phone_fields(_parsed_form)
                 bad_post_code = orders.invalid_post_code(_parsed_form)
+                _bad_form_key = None
+                if orders.invalid_payment_method(_parsed_form, _bp.accepted_payment_methods if _bp else None):
+                    _bad_form_key = "form.invalid_payment_method"
+                elif orders.short_transaction_id(_parsed_form):
+                    _bad_form_key = "form.invalid_transaction_id"
+                elif orders.invalid_district(_parsed_form):
+                    _bad_form_key = "form.invalid_district"
+                elif _parsed_form.get("transaction_id") and orders_repo.txn_used_by_other(
+                    db, page.id, sender_psid, _parsed_form["transaction_id"],
+                ):
+                    _bad_form_key = "form.transaction_used"
                 if bad_phones:
                     bad_str = ", ".join(_labels[k] for k in bad_phones)
                     reply = msg.get("form.invalid_phone", fields=bad_str, template=_template)
                     print(f"[S8.M10] Form invalid phones={bad_phones} psid={mask_psid(sender_psid)}", flush=True)
                 elif bad_post_code:
                     reply = msg.get("form.invalid_post_code", template=_template)
+                elif _bad_form_key:
+                    reply = msg.get(_bad_form_key, template=_template)
+                    print(f"[S8.M10] Form rejected {_bad_form_key} psid={mask_psid(sender_psid)}", flush=True)
                     print(f"[S8.M10] Form invalid post_code psid={mask_psid(sender_psid)}", flush=True)
                 elif missing:
                     missing_str = ", ".join(_labels.get(k, k) for k in missing)
