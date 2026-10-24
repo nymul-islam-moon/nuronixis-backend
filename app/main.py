@@ -123,7 +123,7 @@ app.include_router(admin_customers.router)      # /api/admin/customers, /api/adm
 app.include_router(page_flags.router)           # /api/page/flags/* — owner's fake-order flags
 app.include_router(bot_webhook.router)          # /webhook, /webhook/test-message, /webhook/messages, /admin/webhook/events
 app.include_router(meta_public.router)          # /api/meta/oauth/callback, /deauthorize, /data-deletion (public)
-app.include_router(site_routes.router)          # /api/site/branding (public), /api/admin/site/branding/logo
+app.include_router(site_routes.router)          # /api/site/branding (public company details)
 app.include_router(ops_routes.router)           # /api/ops/* — System Monitor (admin JWT or read-only token)
 app.include_router(admin_ops.router)            # /api/admin/ops/* — tokens, log budget, cleanup
 app.include_router(tester_lab_routes.router)     # /api/ops/tester/load, /runs — Test Lab
