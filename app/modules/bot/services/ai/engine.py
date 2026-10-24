@@ -204,8 +204,10 @@ async def handle(*, db, page, session_row, psid: str, page_id: str, access_token
         if level != "normal" or capped:
             light = await _light(page, session_row, text)
             if light is None:
+                # The cheap classification gave nothing usable (a customer who writes abuse often gets this):
+                # the fixed business message, never the error text.
                 tester_context.trace("ai_fallback", reason="unusable light answer")
-                return Outcome(replied=False)
+                light = {"kind": "off_topic", "say": "", "label": "off_topic"}
             await asyncio.to_thread(behavior.record, page.id, psid, light["label"])
             tester_context.trace("ai_light", kind=light["kind"], label=light["label"])
             if light["kind"] != "shopping":
@@ -221,7 +223,8 @@ async def handle(*, db, page, session_row, psid: str, page_id: str, access_token
         decision, allowed = await _decide(db, page, session_row, text, candidates, verticals, level=level)
         second_pass_found = None
 
-        if decision is not None and decision.action == "search_again" and decision.search:
+        if decision is not None and decision.search and decision.sort is None and (
+                decision.action == "search_again" or (decision.action == "show_products" and not decision.products)):
             s = decision.search
             more = await _candidates(
                 db, page.id, s["query"], min_price=s["min_price"], max_price=s["max_price"],
