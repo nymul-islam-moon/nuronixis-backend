@@ -8,7 +8,7 @@ import redis
 
 from app.core.settings import settings
 
-TESTER_DAILY_COST_USD = float(os.getenv("TESTER_DAILY_COST_USD", "2.0"))
+TESTER_DAILY_COST_USD = float(os.getenv("TESTER_DAILY_COST_USD", "100.0"))
 
 _redis_client: redis.Redis | None = None
 
