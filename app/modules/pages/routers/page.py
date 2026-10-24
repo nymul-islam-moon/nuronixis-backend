@@ -31,6 +31,7 @@ from app.modules.pages.repositories import page_operator_repo
 from app.modules.pages.services import order_notice
 from app.modules.pages.services import address_fields as _addr_fields
 from app.modules.pages.services import page_service
+from app.modules.ops.services import qa_access
 from app.modules.pages.services import profile_picture_service
 from app.modules.bot.messages import msg as bot_msg
 
@@ -457,6 +458,7 @@ async def _notify_customer(db, page: models.Page, group: models.OrderGroup, mess
 
 @router.post("/orders/{order_id}/approve", response_model=ApiResponse)
 async def approve_section(
+    request: Request,
     order_id: uuid.UUID,
     page: models.Page = Depends(auth.get_current_page),
     db: Session = Depends(get_db),
@@ -465,6 +467,7 @@ async def approve_section(
     `confirmed` (with its products and quantities) so the owner can still
     view the order; the 24h cleanup sweep removes the whole group later."""
     from app.modules.customers.services import order_review
+    qa_access.guard_test_target(request, db, page_id=page.id, order_id=order_id)
     order = order_review.approve_for_page(db, order_id, page.id)
     if order is None:
         raise HTTPException(
@@ -482,6 +485,7 @@ async def approve_section(
 
 @router.post("/orders/{order_id}/mark-payment-correction", response_model=ApiResponse)
 async def mark_payment_correction(
+    request: Request,
     order_id: uuid.UUID,
     page: models.Page = Depends(auth.get_current_page),
     db: Session = Depends(get_db),
@@ -491,6 +495,7 @@ async def mark_payment_correction(
     form. Refuses (409) if the Meta 24h window is closed."""
     from app.modules.customers.services import order_review
     from app.modules.bot.services.messenger.replies import _payment_form_lines
+    qa_access.guard_test_target(request, db, page_id=page.id, order_id=order_id)
     try:
         order = order_review.mark_payment_correction_needed(db, order_id, page.id)
     except order_review.MetaWindowClosed:
