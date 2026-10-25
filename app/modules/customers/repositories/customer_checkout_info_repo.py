@@ -78,12 +78,6 @@ def trim_to(db: Session, page_id: uuid.UUID, keep: int) -> int:
     return db.query(C).filter(C.id.in_(stale)).delete(synchronize_session=False)
 
 
-def get_for_page(db: Session, page_id: uuid.UUID, customer_id: uuid.UUID) -> Optional[models.CustomerCheckoutInfo]:
-    return db.query(models.CustomerCheckoutInfo).filter(
-        models.CustomerCheckoutInfo.id == customer_id,
-        models.CustomerCheckoutInfo.page_id == page_id).first()
-
-
 def delete_by_order_id(db: Session, order_id: uuid.UUID) -> int:
     """Remove the customer_checkout_info row whose order_id == this order.
     Called by the owner "Delete Order" flow so that the customer identity
@@ -102,6 +96,16 @@ def list_all(
     if page_id is not None:
         q = q.filter(models.CustomerCheckoutInfo.page_id == page_id)
     return q.order_by(models.CustomerCheckoutInfo.updated_at.desc()).all()
+
+
+def delete_by_id(db: Session, customer_id: uuid.UUID) -> bool:
+    row = db.query(models.CustomerCheckoutInfo).filter(
+        models.CustomerCheckoutInfo.id == customer_id,
+    ).first()
+    if row is None:
+        return False
+    db.delete(row)
+    return True
 
 
 def delete_all_for_page(db: Session, page_id: uuid.UUID) -> int:
