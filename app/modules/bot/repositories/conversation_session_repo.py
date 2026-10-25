@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from sqlalchemy import func, null, or_
+from sqlalchemy import null
 from sqlalchemy.orm import Session
 
 from app import models
