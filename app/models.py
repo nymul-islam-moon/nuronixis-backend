@@ -522,11 +522,6 @@ class ConversationSession(Base):
     last_intent = Column(Text, nullable=True)
     last_search_results = Column(JSONB, nullable=True)  # products shown in the most recent reply; the AI
                                                           # engine reads them as context ("this one", "show again")
-    # B1 — short rolling turn history for the query rewriter. List of
-    # {"role":"user"|"bot", "text": <=400 chars, "ts": ISO8601}. Capped at
-    # the last 5 turns on append. NULL for legacy rows — rewriter treats
-    # NULL / empty as "no history to resolve against" and skips.
-    recent_turns = Column(JSONB, default=list, nullable=True)
     phase = Column(
         SAEnum("discovery", "product_search", "checkout", name="conversation_phase_enum"),
         default="discovery",
