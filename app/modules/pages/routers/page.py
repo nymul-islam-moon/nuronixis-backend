@@ -127,6 +127,17 @@ def meta_disconnect(page: models.Page = Depends(auth.get_current_page), db: Sess
     return ok(result, result.get("message", "Facebook Page disconnected."))
 
 
+@router.post("/me/delete-account")
+@rate_limiting.limiter.limit(rate_limiting.LOGIN_RATE_LIMIT)
+def delete_my_account(request: Request, data: schemas.PageAccountDelete,
+                      page: models.Page = Depends(auth.get_current_page), db: Session = Depends(get_db)):
+    """Owner deletes their own account and ALL of its data (products, orders, customers,
+    business profile, subscription, Meta connection). Needs the password and the Page name."""
+    qa_access.guard_test_target(request, db, page_id=page.id)     # a QA token can never delete a Page
+    page_service.delete_own_account(db, page, data.password, data.confirm_name)
+    return ok(None, "Your account and all of its data were deleted.")
+
+
 # ==================== MY ACCOUNT ====================
 @router.get("/me/account", response_model=ApiResponse)
 def my_account(page: models.Page = Depends(auth.get_current_page),
