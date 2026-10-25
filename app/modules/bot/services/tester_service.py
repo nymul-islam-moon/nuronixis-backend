@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 
 from sqlalchemy.orm import Session
 
-from app.integrations import wishlist_cache
+from app.integrations import chat_memory, wishlist_cache
 from app.modules.bot.repositories import conversation_session_repo
 from app.modules.bot.services import tester_context
 from app.modules.customers.services import checkout_info_service, order_cleanup
@@ -95,6 +95,7 @@ def purge_psid(db: Session, page_id: uuid.UUID, psid: str) -> int:
     db.commit()
     order_cleanup.delete_test_orders(db, psid, exact=True)   # its orders too, stock given back
     wishlist_cache.invalidate(page_id, psid)
+    chat_memory.clear(page_id, psid)
     return n
 
 

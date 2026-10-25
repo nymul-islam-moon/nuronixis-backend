@@ -137,6 +137,8 @@ def add_missing_columns(engine: Engine) -> None:
         "DROP TYPE IF EXISTS order_cancelled_by_enum",
         "ALTER TABLE conversation_sessions "
         "DROP COLUMN IF EXISTS awaiting_cancel_confirmation",
+        # Customer message text now lives only in memory (integrations/chat_memory.py).
+        "ALTER TABLE conversation_sessions DROP COLUMN IF EXISTS recent_turns",
         "ALTER TABLE page_accounts DROP COLUMN IF EXISTS retention_delivery_days",
         "DELETE FROM global_config WHERE key IN ("
         "'default_retention_delivery_days','order_pending_review_days',"

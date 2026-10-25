@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from sqlalchemy import func, null, or_
+from sqlalchemy import null
 from sqlalchemy.orm import Session
 
 from app import models
@@ -23,26 +23,10 @@ def get_for_psid(
     )
 
 
-MAX_TURNS = 6
-_USER_TURN_CHARS = 400
-_BOT_TURN_CHARS = 200
-
-
-def append_turns(db: Session, session_row: models.ConversationSession, turns: list[tuple[str, str]]) -> None:
-    """Add (role, text) turns — role is "user" or "bot" — keeping the last
-    MAX_TURNS of both sides. Same 7-day retention as the rest of recent_turns."""
-    kept = list(session_row.recent_turns or [])
-    for role, text in turns:
-        limit = _USER_TURN_CHARS if role == "user" else _BOT_TURN_CHARS
-        kept.append({"role": role, "text": (text or "")[:limit]})
-    session_row.recent_turns = kept[-MAX_TURNS:]
-    db.commit()
-
-
 def clear_context(db: Session, session_row: models.ConversationSession) -> None:
-    """Forget the products shown and the recent messages, so the next message
-    is not read as a follow-up to them (used once an order is placed)."""
-    session_row.recent_turns = []
+    """Forget the products shown, so the next message is not read as a
+    follow-up to them (used once an order is placed). The caller also clears
+    the recent messages in chat_memory."""
     session_row.last_search_results = None
     db.commit()
 
@@ -51,17 +35,14 @@ def add(db: Session, session_row: models.ConversationSession) -> None:
     db.add(session_row)
 
 
-def clear_message_text_idle_since(db: Session, cutoff) -> int:
-    """Drop the stored conversation text (recent_turns) and the last shown
-    search results from sessions idle since before `cutoff`. The row itself,
-    language and cart stay. Returns rows changed; caller commits."""
+def clear_search_results_idle_since(db: Session, cutoff) -> int:
+    """Drop the last shown search results from sessions idle since before
+    `cutoff`. The row itself, language and cart stay. Caller commits."""
     S = models.ConversationSession
     return (
         db.query(S)
-        .filter(S.last_message_at < cutoff)
-        .filter(or_(S.last_search_results.isnot(None),
-                    func.coalesce(func.jsonb_array_length(S.recent_turns), 0) > 0))
-        .update({S.recent_turns: [], S.last_search_results: null()}, synchronize_session=False)
+        .filter(S.last_message_at < cutoff, S.last_search_results.isnot(None))
+        .update({S.last_search_results: null()}, synchronize_session=False)
     )
 
 

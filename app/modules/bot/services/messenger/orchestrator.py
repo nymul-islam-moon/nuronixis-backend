@@ -17,7 +17,7 @@ from app.modules.bot.services import tester_context
 from app.constants import OrderStatus
 from app.modules.customers.repositories import orders_repo
 from app.modules.pages.repositories import business_profile_repo
-from app.integrations import order_lookup_cache
+from app.integrations import chat_memory, order_lookup_cache
 from app.shared import order_code as order_code_util
 from app.modules.bot.messages import msg
 
@@ -592,6 +592,7 @@ async def process_messaging_event(event: dict, page_id: str):
                             _clear_cart(db, _session_row_for_order)
                             if _session_row_for_order is not None:
                                 conversation_session_repo.clear_context(db, _session_row_for_order)
+                                chat_memory.clear(page.id, sender_psid)
                             order_lookup_cache.invalidate_for_psid(page.id, sender_psid)
                             print(
                                 f"[S8.M10] OrderGroup created id={group.id} psid={mask_psid(sender_psid)} "
@@ -677,13 +678,7 @@ async def process_messaging_event(event: dict, page_id: str):
             # AI has the chat so far on the next message (last MAX_TURNS turns of
             # both sides). Messages the AI answers are recorded by the engine.
             if session_row is not None:
-                _turns = list(session_row.recent_turns or [])[-(conversation_session_repo.MAX_TURNS - 1):]
-                _turns.append({"role": "user", "text": (text or "")[:400]})
-                session_row.recent_turns = _turns
-                try:
-                    db.commit()
-                except Exception:  # noqa: BLE001
-                    db.rollback()
+                chat_memory.append_turns(page.id, sender_psid, [("user", text)])
 
             # "Place Order" — the only explicit trigger for the payment/order form.
             # The `ProductName (N)` syntax is now the only way to mutate the cart
