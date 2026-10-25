@@ -104,16 +104,6 @@ def list_all(
     return q.order_by(models.CustomerCheckoutInfo.updated_at.desc()).all()
 
 
-def delete_by_id(db: Session, customer_id: uuid.UUID) -> bool:
-    row = db.query(models.CustomerCheckoutInfo).filter(
-        models.CustomerCheckoutInfo.id == customer_id,
-    ).first()
-    if row is None:
-        return False
-    db.delete(row)
-    return True
-
-
 def delete_all_for_page(db: Session, page_id: uuid.UUID) -> int:
     return db.query(models.CustomerCheckoutInfo).filter(
         models.CustomerCheckoutInfo.page_id == page_id,
