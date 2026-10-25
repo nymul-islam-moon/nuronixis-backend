@@ -30,7 +30,7 @@ from app.modules.customers.repositories import (
     customer_checkout_info_repo,
     orders_repo,
 )
-from app.modules.customers.services import inventory
+from app.modules.customers.services import checkout_info_service, inventory
 
 
 META_MESSAGING_WINDOW = timedelta(hours=24)
@@ -77,6 +77,7 @@ def approve_for_page(db: Session, order_id: uuid.UUID, page_id: uuid.UUID) -> Op
     if order.section == "normal" and order.group is not None:
         order.group.normal_confirmed_at = now
     psid = order.group.psid
+    checkout_info_service.remember_approved(db, order.group, order.id)
     db.commit()
     db.refresh(order)
     order_lookup_cache.invalidate_for_psid(page_id, psid)

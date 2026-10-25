@@ -266,6 +266,7 @@ class BusinessInfoUpdate(BaseModel):
     business_types: Optional[list] = None
     backorder_enabled: Optional[bool] = None
     backorder_extra_days: Optional[int] = None
+    remember_customers: Optional[bool] = None
     # [{"key": <address_key>, "enabled": bool, "required": bool}, ...]
     address_field_config: Optional[list] = None
     # Terms & Conditions acceptance. Must be True for save to succeed on a
@@ -286,6 +287,7 @@ class BusinessInfoResponse(BaseModel):
     accepted_payment_methods: list = []
     business_types: list = []
     address_field_config: list = []
+    remember_customers: bool = True
     terms_accepted: bool = False
     terms_accepted_at: Optional[datetime] = None
 
