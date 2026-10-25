@@ -67,6 +67,8 @@ def add_missing_columns(engine: Engine) -> None:
         "ADD COLUMN IF NOT EXISTS backorder_enabled BOOLEAN NOT NULL DEFAULT false",
         "ALTER TABLE business_profiles "
         "ADD COLUMN IF NOT EXISTS backorder_extra_days INTEGER NOT NULL DEFAULT 7",
+        "ALTER TABLE business_profiles "
+        "ADD COLUMN IF NOT EXISTS remember_customers BOOLEAN NOT NULL DEFAULT true",
         # Preorder becomes an Order status (not a line-item kind). Add the
         # enum value; add parent_order_id on orders. The item_kind column is
         # dropped further down after the backfill copies preorder line items
