@@ -38,3 +38,10 @@ def check_profile_completion_status(db: Session, page: models.Page) -> dict:
         "is_complete": _is_profile_complete(profile),
         "missing_fields": _get_missing_fields(profile),
     }
+
+
+def remembers_customers(db: Session, page_id) -> bool:
+    """Whether the Page keeps approved customers' details for faster checkout (default yes)."""
+    from app.modules.pages.repositories import business_profile_repo
+    profile = business_profile_repo.get_by_page_id(db, page_id)
+    return True if profile is None else bool(profile.remember_customers)
