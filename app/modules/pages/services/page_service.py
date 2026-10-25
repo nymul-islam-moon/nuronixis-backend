@@ -422,7 +422,22 @@ def webhook_health(db: Session, page_id: uuid.UUID) -> dict:
     }
 
 
-def delete_page(db: Session, page_id: uuid.UUID, admin: models.Admin) -> dict:
+def delete_own_account(db: Session, page: models.Page, password: str, confirm_name: str) -> dict:
+    """The Page owner deletes their own account and everything stored for it, immediately.
+    Needs the password and the Page's name typed exactly (case ignored). A paid
+    subscription that is still running is forfeited."""
+    from app.core import auth  # noqa: PLC0415
+
+    if not auth.verify_password(password or "", page.page_password_hash or ""):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="The password is not correct.")
+    expected = (page.page_name or page.page_username or "").strip().lower()
+    if not expected or (confirm_name or "").strip().lower() != expected:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="Type the Page name exactly as shown to confirm.")
+    return delete_page(db, page.id)
+
+
+def delete_page(db: Session, page_id: uuid.UUID, admin: models.Admin | None = None) -> dict:
     """Delete a page and ALL of its data.
 
     Order: leave Meta (best-effort webhook unsubscribe, stored token forgotten) →
@@ -465,7 +480,7 @@ def delete_page(db: Session, page_id: uuid.UUID, admin: models.Admin) -> dict:
     cascade = {"business_profile": bp_deleted, **wiped, **traces,
                "meta_webhook_unsubscribed": meta.get("webhook_unsubscribed", False)}
     logger.warning("[AUDIT] page deleted page_id=%s name=%r by=%s cascade=%s",
-                   page_id, page_name, getattr(admin, "email", None), cascade)
+                   page_id, page_name, getattr(admin, "email", None) or "page owner", cascade)
     return {
         "status": "success",
         "message": f"Page '{page_name}' and all of its data deleted",
