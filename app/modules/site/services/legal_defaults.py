@@ -7,6 +7,7 @@ them everywhere, and they describe what the system actually does:
   - message text is deleted automatically after MESSAGE_RETENTION_DAYS (7);
   - order records are deleted automatically 24 hours after they are placed;
   - saved checkout details are kept for returning customers until deleted;
+  - technical server logs are kept for 12 hours (no per-Page conversation logs);
   - Page access tokens are stored encrypted;
   - data is processed by Meta (Messenger), the hosting provider, Cloudflare and
     an AI service provider;
@@ -18,9 +19,9 @@ from __future__ import annotations
 
 from html import escape
 
-EFFECTIVE_DATE = "October 23, 2026"
+EFFECTIVE_DATE = "October 25, 2026"
 _ORDER_RETENTION_HOURS = 24
-_LOG_RETENTION = "the current and the previous day"
+_LOG_RETENTION_HOURS = 12
 
 
 def _contact(company: dict) -> str:
@@ -88,7 +89,7 @@ def privacy_policy(company: dict, retention_days: int) -> str:
 <li>Order records are deleted automatically {_ORDER_RETENTION_HOURS} hours after the order is placed. Page owners should review and confirm orders within that time and keep their own records.</li>
 <li>Saved checkout details (name, phone number and delivery address) are kept so a returning customer does not need to type them again, until the customer or the Page owner asks us to delete them or the Page's data is deleted.</li>
 <li>If a Page owner flags a customer for repeatedly placing fake orders, we keep that customer's Messenger ID, name, phone numbers (phone numbers only in scrambled form, for matching), delivery address and the owner's note for that Page only, for the number of days the owner chose, and then delete them. The owner can remove the flag at any time. While it lasts, the assistant does not reply to that customer.</li>
-<li>If diagnostic conversation logging is switched on for a Page, the logs are kept for {_LOG_RETENTION} only and can be deleted earlier.</li>
+<li>Technical server logs (errors and request records, with tokens and long numbers masked) are kept for {_LOG_RETENTION_HOURS} hours and then deleted automatically.</li>
 <li>When a Page is deleted from {p}, all of its data is deleted: products, orders, customer data, logs and cached data. When a subscription ends we keep the data for a limited grace period and then delete it.</li>
 <li>If a Page owner removes {p} in Facebook Settings (Business Integrations), we disconnect the Page and delete the stored Facebook connection data (the Page access token and the link to the Facebook account).</li>
 </ul>
