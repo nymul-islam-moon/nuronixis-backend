@@ -61,3 +61,9 @@ def test_clear_and_page_purge():
     assert chat_memory.get_turns("p1", "u1") == []
     assert chat_memory.purge_page("p1") == 1
     assert chat_memory.get_turns("p2", "u1") != []
+
+
+def test_policy_states_saved_customer_limit():
+    from app.modules.customers.services import checkout_info_service
+    assert legal._MAX_SAVED_CUSTOMERS == checkout_info_service.MAX_SAVED_PER_PAGE
+    assert f"at most {checkout_info_service.MAX_SAVED_PER_PAGE} saved customers" in _policy()

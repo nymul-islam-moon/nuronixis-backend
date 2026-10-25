@@ -569,11 +569,6 @@ async def process_messaging_event(event: dict, page_id: str):
                                     quantity=_qty,
                                 ))
 
-                        from app.modules.customers.repositories import (  # noqa: PLC0415
-                            customer_checkout_info_repo as _cci_repo,
-                        )
-                        _cci_repo.insert_if_absent_from_group(db, group, primary_order.id)
-
                         try:
                             db.commit()
                         except IntegrityError:
