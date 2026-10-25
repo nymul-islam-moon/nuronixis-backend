@@ -66,6 +66,7 @@ def _business_info_payload(bp: models.BusinessProfile) -> dict:
         "address_field_config": _addr_fields.normalize_config(bp.address_field_config),
         "backorder_enabled": bp.backorder_enabled,
         "backorder_extra_days": bp.backorder_extra_days,
+        "remember_customers": bp.remember_customers,
         "terms_accepted": bp.terms_accepted,
         "terms_accepted_at": bp.terms_accepted_at,
     }

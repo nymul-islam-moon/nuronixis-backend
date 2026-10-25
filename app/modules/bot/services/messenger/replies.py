@@ -117,7 +117,8 @@ def _payment_form_lines(db, page_id, sender_psid: str) -> tuple[str, str]:
     profile = business_profile_repo.get_by_page_id(db, page_id)
     address_config = profile.address_field_config if profile else None
 
-    saved = customer_checkout_info_repo.get_for_psid(db, page_id, sender_psid)
+    saved = (customer_checkout_info_repo.get_for_psid(db, page_id, sender_psid)
+             if profile is None or profile.remember_customers else None)
     if saved is None:
         return msg.get("form.copy_header"), build_form_body(address_config)
 
