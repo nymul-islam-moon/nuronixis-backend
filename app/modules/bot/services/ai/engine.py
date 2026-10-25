@@ -21,7 +21,7 @@ import re
 import logging
 from dataclasses import dataclass
 
-from app.integrations import customer_behavior as behavior
+from app.integrations import chat_memory, customer_behavior as behavior
 from app.integrations.openai_client import CircuitOpenError, call_openai, get_client_with_timeout
 from app.modules.bot.messages import msg
 from app.modules.bot.repositories import conversation_session_repo
@@ -103,16 +103,14 @@ async def _decide(db, page, session_row, text, candidates, verticals, *, level="
 
 
 async def _light(page, session_row, text) -> dict | None:
-    turns = [{"who": t.get("role"), "text": t.get("text")} for t in ((session_row.recent_turns or [])[-2:] if session_row else [])]
+    turns = [{"who": t.get("role"), "text": t.get("text")} for t in (chat_memory.get_turns(page.id, session_row.psid)[-2:] if session_row else [])]
     raw = await _ask(page, ai_decision.build_light_prompt(),
                      json.dumps({"recent_turns": turns, "message": text}, ensure_ascii=False), max_tokens=120)
     return ai_decision.parse_light(raw)
 
 
 async def _remember(db, page, psid, text, bot_turn) -> None:
-    row = conversation_session_repo.get_for_psid(db, psid, page.id)
-    if row is not None:
-        conversation_session_repo.append_turns(db, row, [("user", text), ("bot", bot_turn)])
+    chat_memory.append_turns(page.id, psid, [("user", text), ("bot", bot_turn)])
 
 
 async def _answer_light(db, page, session_row, psid, page_id, access_token, text, light, level, is_new_session) -> Outcome:

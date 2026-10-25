@@ -120,8 +120,7 @@ async def _order_cleanup_loop():
 
 
 async def _message_retention_loop():
-    """Every 6 h: delete stored customer message text older than
-    MESSAGE_RETENTION_DAYS (see services/retention.py)."""
+    """Every 6 h: delete old webhook audit rows (see services/retention.py)."""
     from app.modules.bot.services import retention
 
     while True:

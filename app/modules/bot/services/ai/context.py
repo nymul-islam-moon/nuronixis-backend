@@ -6,6 +6,7 @@ the AI cannot repeat it to a customer.
 """
 from __future__ import annotations
 
+from app.integrations import chat_memory
 from app.modules.bot.messages import msg  # noqa: F401  (kept for symmetry with other bot modules)
 from app.modules.bot.services.messenger.cart import _get_cart
 from app.modules.catalog.services import product_service, stock_service
@@ -78,7 +79,7 @@ def build(db, page, session_row, text: str, candidates: list[dict], backorder_on
         },
         "recent_turns": [
             {"who": t.get("role"), "text": t.get("text")}
-            for t in (session_row.recent_turns or [])[-6:]
+            for t in chat_memory.get_turns(page.id, session_row.psid)[-6:]
         ] if session_row else [],
         "cart": cart,
         "shown": shown,

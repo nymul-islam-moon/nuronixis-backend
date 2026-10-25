@@ -197,9 +197,6 @@ META_WEBHOOK_VERIFY_TOKEN=...   # verifies Meta's webhook subscription handshake
 Optional variables:
 
 ```
-# Days to keep customer message text (webhook_events + conversation context). Default 7.
-MESSAGE_RETENTION_DAYS=7
-
 # Fernet key encrypting pages.meta_page_access_token / meta_app_secret at rest.
 # Without it, Meta credentials are stored as plain text (a warning is logged).
 # Generate with: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"

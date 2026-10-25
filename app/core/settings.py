@@ -57,6 +57,8 @@ class Settings(BaseSettings):
 
     # --- Redis / ARQ (S7.M1 — async enrichment queue) ---
     REDIS_URL: str = "redis://redis:6379/0"
+    # Separate Redis for the bot's conversation memory: memory only, no disk (integrations/chat_memory.py).
+    CHAT_REDIS_URL: str = "redis://redis-chat:6379/0"
 
     # --- Search / tuning ---
     HNSW_EF_SEARCH: int = 100
