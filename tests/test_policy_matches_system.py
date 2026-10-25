@@ -66,3 +66,8 @@ def test_clear_and_page_purge():
 def test_policy_states_saved_customers_are_optional_and_not_permanent():
     p = _policy()
     assert "chosen to store customers" in p and "not kept permanently" in p
+
+
+def test_policy_and_terms_state_self_service_delete():
+    assert "Privacy &amp; data" in _policy()
+    assert "delete your account and all of its data yourself" in legal.terms_of_service(COMPANY, chat_memory.TTL_HOURS)

@@ -13,7 +13,8 @@ them everywhere, and they describe what the system actually does:
   - Page access tokens are stored encrypted;
   - data is processed by Meta (Messenger), the hosting provider, Cloudflare and
     an AI service provider;
-  - deleting a Page deletes all of its data.
+  - deleting a Page deletes all of its data; the owner can do it themselves in the app
+    (Privacy & data -> Delete my account), immediately, no refund of a running period.
 
 If any of that changes, change this file with it.
 """
@@ -21,7 +22,7 @@ from __future__ import annotations
 
 from html import escape
 
-EFFECTIVE_DATE = "October 25, 2026"
+EFFECTIVE_DATE = "October 26, 2026"
 _ORDER_RETENTION_HOURS = 24
 _LOG_RETENTION_HOURS = 12
 
@@ -97,7 +98,7 @@ def privacy_policy(company: dict, retention_hours: int) -> str:
 </ul>
 
 <h2>7. Your choices and rights</h2>
-<p><strong>Page owners</strong> can remove {p} from Facebook or ask for their Page and all of its data to be deleted, as described on the <a href="/data-deletion">Data Deletion</a> page. You can ask what we hold about you, and ask us to correct it: {reach}.</p>
+<p><strong>Page owners</strong> can disconnect their Page, delete their account and all of its data themselves at any time (in {p}, under <em>Privacy &amp; data</em>), or remove {p} from Facebook, as described on the <a href="/data-deletion">Data Deletion</a> page. If you cannot sign in, you can ask us to delete it. You can also ask what we hold about you, and ask us to correct it: {reach}.</p>
 <p><strong>Customers</strong> who messaged a Page should contact that Page: the Page owner decides about its customers' information, and it is deleted with the Page's data or automatically as described above. Your messages stay in the Page's Messenger inbox, which {p} does not control.</p>
 
 <h2>8. Security</h2>
@@ -145,7 +146,7 @@ def terms_of_service(company: dict, retention_hours: int) -> str:
 <p>We work to keep {p} running but cannot promise it will always be available or error-free. The service depends on Meta's platform and other providers, and may be interrupted by their outages or by maintenance.</p>
 
 <h2>8. Ending your use</h2>
-<p>You can stop using {p} at any time and ask us to delete your account and data ({reach}). We may end or suspend access if these terms are broken. When your Page is deleted its data is deleted as described in the Privacy Policy.</p>
+<p>You can stop using {p} at any time and delete your account and all of its data yourself in the app (<em>Privacy &amp; data</em>), or ask us to do it ({reach}). Deleting is immediate and cannot be undone, and a paid period that is still running is not refunded. We may end or suspend access if these terms are broken. When your Page is deleted its data is deleted as described in the Privacy Policy.</p>
 
 <h2>9. Ownership</h2>
 <p>{n} owns {p} and its software. You keep ownership of your products, content and customer relationships, and you allow us to use them only to run the service for you.</p>
