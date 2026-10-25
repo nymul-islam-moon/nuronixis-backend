@@ -329,6 +329,12 @@ class ProductUploadRejectRequest(BaseModel):
     rejection_reason: str
 
 
+class PageAccountDelete(BaseModel):
+    """Owner deletes their own account and all of its data (POST /api/page/me/delete-account)."""
+    password: str
+    confirm_name: str
+
+
 class MetaPageSelect(BaseModel):
     """Owner picks one Facebook Page after Facebook Login (POST /api/page/meta/oauth/select)."""
     selection_id: str
