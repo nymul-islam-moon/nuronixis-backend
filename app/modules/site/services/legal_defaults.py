@@ -7,8 +7,8 @@ them everywhere, and they describe what the system actually does:
   - the last few messages of a conversation are kept in memory only (never in a
     database or on disk) and expire after chat_memory.TTL_HOURS (24);
   - order records are deleted automatically 24 hours after they are placed;
-  - approved orders save the customer's name, phone and address (newest 1000 per
-    Page, owner can switch off / remove / clean up); kept until deleted;
+  - approved orders save the customer's name, phone and address only if the Page
+    keeps the setting on; admin can clean them up any time; at most 1000 per Page;
   - technical server logs are kept for 12 hours (no per-Page conversation logs);
   - Page access tokens are stored encrypted;
   - data is processed by Meta (Messenger), the hosting provider, Cloudflare and
@@ -23,7 +23,6 @@ from html import escape
 
 EFFECTIVE_DATE = "October 25, 2026"
 _ORDER_RETENTION_HOURS = 24
-_MAX_SAVED_CUSTOMERS = 1000
 _LOG_RETENTION_HOURS = 12
 
 
@@ -90,7 +89,7 @@ def privacy_policy(company: dict, retention_hours: int) -> str:
 <ul>
 <li>The last few messages of a customer's conversation are kept in memory only, never written to a database or disk, for at most {retention_hours} hours after the last message so the assistant can follow the conversation. They are then deleted automatically.</li>
 <li>Order records are deleted automatically {_ORDER_RETENTION_HOURS} hours after the order is placed. Page owners should review and confirm orders within that time and keep their own records.</li>
-<li>When a Page owner approves an order, the customer's name, phone number and delivery address are saved for that Page so a returning customer does not need to type them again. Each Page keeps at most {_MAX_SAVED_CUSTOMERS} saved customers (the oldest are removed first). The Page owner can switch this off in the business settings, remove a customer, or clean up all saved customers at any time; otherwise they are kept until the Page's data is deleted.</li>
+<li>If the Page owner has chosen to store customers (a setting in the business settings, which they can switch off at any time), then when they approve an order the customer's name, phone number and delivery address are saved for that Page so a returning customer does not need to type them again. These details are not kept permanently: we may delete them at any time for system purposes, and they are deleted with the Page's data.</li>
 <li>If a Page owner flags a customer for repeatedly placing fake orders, we keep that customer's Messenger ID, name, phone numbers (phone numbers only in scrambled form, for matching), delivery address and the owner's note for that Page only, for the number of days the owner chose, and then delete them. The owner can remove the flag at any time. While it lasts, the assistant does not reply to that customer.</li>
 <li>Technical server logs (errors and request records, with tokens and long numbers masked) are kept for {_LOG_RETENTION_HOURS} hours and then deleted automatically.</li>
 <li>When a Page is deleted from {p}, all of its data is deleted: products, orders, customer data, logs and cached data. When a subscription ends we keep the data for a limited grace period and then delete it.</li>
