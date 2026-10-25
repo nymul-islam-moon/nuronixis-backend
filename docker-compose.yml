@@ -31,6 +31,7 @@ services:
     depends_on:
       - postgres
       - redis
+      - redis-chat
     networks:
       - nuronixis-network
 
@@ -56,6 +57,7 @@ services:
     depends_on:
       - postgres
       - redis
+      - redis-chat
     networks:
       - nuronixis-network
 
@@ -67,6 +69,17 @@ services:
     volumes:
       - redis_data:/data
     command: ["redis-server", "--appendonly", "yes"]
+    networks:
+      - nuronixis-network
+
+  # The bot's short conversation memory (integrations/chat_memory.py): memory only,
+  # nothing is written to disk, oldest keys are dropped if the cap is reached.
+  redis-chat:
+    image: redis:7-alpine
+    container_name: nuronixis-redis-chat
+    logging: *capped-logs
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
     networks:
       - nuronixis-network
 

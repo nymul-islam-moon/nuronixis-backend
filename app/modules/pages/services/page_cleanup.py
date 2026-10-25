@@ -12,7 +12,7 @@ import uuid
 
 from sqlalchemy.orm import Session
 
-from app.integrations import page_data_purge
+from app.integrations import chat_memory, page_data_purge
 from app.modules.bot.services import retention
 
 
@@ -22,6 +22,10 @@ def purge_page_traces(db: Session, *, page_id: uuid.UUID, meta_page_id: str | No
     events = retention.purge_page_events(db, meta_page_id)
     db.commit()
     cache = page_data_purge.purge(page_id, meta_page_id)
+    try:
+        chat_memory.purge_page(page_id)
+    except Exception as exc:  # noqa: BLE001
+        cache["redis_error"] = cache["redis_error"] or type(exc).__name__
     return {
         "webhook_events": events,
         "redis_keys": cache["redis_keys"],

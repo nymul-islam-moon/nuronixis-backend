@@ -4,7 +4,8 @@ Shown until the admin saves their own text. They are rendered from the company
 profile (name, address, phone, email, website), so changing the profile updates
 them everywhere, and they describe what the system actually does:
 
-  - message text is deleted automatically after MESSAGE_RETENTION_DAYS (7);
+  - the last few messages of a conversation are kept in memory only (never in a
+    database or on disk) and expire after chat_memory.TTL_HOURS (24);
   - order records are deleted automatically 24 hours after they are placed;
   - saved checkout details are kept for returning customers until deleted;
   - technical server logs are kept for 12 hours (no per-Page conversation logs);
@@ -48,7 +49,7 @@ def _how_to_reach(company: dict) -> str:
     return "contact us using the details at the end of this page"
 
 
-def privacy_policy(company: dict, retention_days: int) -> str:
+def privacy_policy(company: dict, retention_hours: int) -> str:
     n, p = escape(company["name"]), escape(company["product_name"])
     reach = _how_to_reach(company)
     return f"""
@@ -85,7 +86,7 @@ def privacy_policy(company: dict, retention_days: int) -> str:
 
 <h2>6. How long we keep it</h2>
 <ul>
-<li>The text of customers' messages is kept for at most {retention_days} days after the last message so the assistant can follow the conversation, and is then deleted automatically.</li>
+<li>The last few messages of a customer's conversation are kept in memory only, never written to a database or disk, for at most {retention_hours} hours after the last message so the assistant can follow the conversation. They are then deleted automatically.</li>
 <li>Order records are deleted automatically {_ORDER_RETENTION_HOURS} hours after the order is placed. Page owners should review and confirm orders within that time and keep their own records.</li>
 <li>Saved checkout details (name, phone number and delivery address) are kept so a returning customer does not need to type them again, until the customer or the Page owner asks us to delete them or the Page's data is deleted.</li>
 <li>If a Page owner flags a customer for repeatedly placing fake orders, we keep that customer's Messenger ID, name, phone numbers (phone numbers only in scrambled form, for matching), delivery address and the owner's note for that Page only, for the number of days the owner chose, and then delete them. The owner can remove the flag at any time. While it lasts, the assistant does not reply to that customer.</li>
@@ -112,7 +113,7 @@ def privacy_policy(company: dict, retention_days: int) -> str:
 """
 
 
-def terms_of_service(company: dict, retention_days: int) -> str:
+def terms_of_service(company: dict, retention_hours: int) -> str:
     n, p = escape(company["name"]), escape(company["product_name"])
     reach = _how_to_reach(company)
     return f"""
@@ -137,7 +138,7 @@ def terms_of_service(company: dict, retention_days: int) -> str:
 <p>{p} is sold as packages with a number of messages, product slots and days of service, as shown when you buy. Access lasts for the period you paid for. When it ends the assistant stops replying; we keep your data for a limited grace period and then delete it, as described in the <a href="/privacy-policy">Privacy Policy</a>.</p>
 
 <h2>6. Customer data</h2>
-<p>You are responsible for using your customers' information lawfully. We process it on your behalf to run the assistant, as described in the <a href="/privacy-policy">Privacy Policy</a>. Customers' message text is deleted automatically after {retention_days} days and order records after {_ORDER_RETENTION_HOURS} hours.</p>
+<p>You are responsible for using your customers' information lawfully. We process it on your behalf to run the assistant, as described in the <a href="/privacy-policy">Privacy Policy</a>. Customers' recent message text is deleted automatically after {retention_hours} hours and order records after {_ORDER_RETENTION_HOURS} hours.</p>
 
 <h2>7. Availability</h2>
 <p>We work to keep {p} running but cannot promise it will always be available or error-free. The service depends on Meta's platform and other providers, and may be interrupted by their outages or by maintenance.</p>
