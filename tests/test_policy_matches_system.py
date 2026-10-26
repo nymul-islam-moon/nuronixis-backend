@@ -71,3 +71,16 @@ def test_policy_states_saved_customers_are_optional_and_not_permanent():
 def test_policy_and_terms_state_self_service_delete():
     assert "Privacy &amp; data" in _policy()
     assert "delete your account and all of its data yourself" in legal.terms_of_service(COMPANY, chat_memory.TTL_HOURS)
+
+
+def test_business_named_like_the_product_is_described_as_operator():
+    same = {"name": "Nuronixis", "product_name": "Nuronixis", "email": "a@b.co"}
+    p = legal.privacy_policy(same, chat_memory.TTL_HOURS)
+    assert "operated by <strong>Nuronixis</strong>" in p and "product of" not in p
+    other = {"name": "Acme", "product_name": "Nuronixis", "email": "a@b.co"}
+    assert "a product of <strong>Acme</strong>" in legal.terms_of_service(other, chat_memory.TTL_HOURS)
+
+
+def test_default_company_is_the_licensed_business():
+    from app.modules.site.services import company_service as c
+    assert c.DEFAULTS["name"] == "Nuronixis" and "Pallabi" in c.DEFAULTS["address"] and "1216" in c.DEFAULTS["address"]
