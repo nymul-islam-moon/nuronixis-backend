@@ -1,4 +1,4 @@
-"""The company behind the product (MAAZ NEURAL) and how to reach it.
+"""The business behind the product (Nuronixis, trade licence of Dhaka North City Corporation) and how to reach it.
 
 Shown on the public website (footer, contact section, legal pages, Data Deletion
 page) and used by the built-in Privacy Policy and Terms. The admin fills it in
@@ -15,9 +15,9 @@ from app.modules.site.repositories import site_setting_repo
 PRODUCT_NAME = "Nuronixis"
 FIELDS = ("name", "website", "address", "phone", "email", "support_url")
 DEFAULTS = {
-    "name": "MAAZ NEURAL",
-    "website": "https://maazneural.com",
-    "address": "",
+    "name": "Nuronixis",
+    "website": "https://nuronixis.com",
+    "address": "H12, Road 1, Pallabi, Mirpur 12, Dhaka-1216, Bangladesh",
     "phone": "",
     "email": "",
     "support_url": "https://www.facebook.com/profile.php?id=61595458403534",

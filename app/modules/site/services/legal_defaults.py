@@ -51,12 +51,21 @@ def _how_to_reach(company: dict) -> str:
     return "contact us using the details at the end of this page"
 
 
+def _operator(company: dict) -> str:
+    """"operated by X" when the business and the product have the same name, "a product of X" otherwise."""
+    n, p = escape(company["name"]), escape(company["product_name"])
+    if company["name"].strip().lower() == company["product_name"].strip().lower():
+        return f"operated by <strong>{n}</strong>, a business licensed by the Dhaka North City Corporation, Bangladesh"
+    return f"a product of <strong>{n}</strong>"
+
+
 def privacy_policy(company: dict, retention_hours: int) -> str:
     n, p = escape(company["name"]), escape(company["product_name"])
+    who_we_are = _operator(company)
     reach = _how_to_reach(company)
     return f"""
 <h2>1. Who we are</h2>
-<p>{p} is an AI sales assistant for Facebook Pages in Bangladesh. It is a product of <strong>{n}</strong> ("we", "us"). It answers customers' messages on a Page's Messenger inbox, helps them find products and collects their orders for the Page owner to review.</p>
+<p>{p} is an AI sales assistant for Facebook Pages in Bangladesh. {who_we_are} ("we", "us"). It answers customers' messages on a Page's Messenger inbox, helps them find products and collects their orders for the Page owner to review.</p>
 <p>Two kinds of people use {p}: a <strong>Page owner</strong> is a business that connects its Facebook Page to {p}; a <strong>customer</strong> is a person who sends a message to that Page. For what customers tell a Page, the Page owner decides why and how it is used, and {n} processes it on the Page owner's behalf to run the assistant. For the Page owner's own account information, {n} is responsible.</p>
 
 <h2>2. Information we handle</h2>
@@ -117,10 +126,11 @@ def privacy_policy(company: dict, retention_hours: int) -> str:
 
 def terms_of_service(company: dict, retention_hours: int) -> str:
     n, p = escape(company["name"]), escape(company["product_name"])
+    who_we_are = _operator(company)
     reach = _how_to_reach(company)
     return f"""
 <h2>1. About these terms</h2>
-<p>{p} is an AI sales assistant for Facebook Pages, a product of <strong>{n}</strong> ("we", "us"). By connecting a Page to {p} or using it, you agree to these terms. If you do not agree, do not use the service.</p>
+<p>{p} is an AI sales assistant for Facebook Pages, {who_we_are} ("we", "us"). By connecting a Page to {p} or using it, you agree to these terms. If you do not agree, do not use the service.</p>
 
 <h2>2. Your account</h2>
 <p>Give accurate information, keep your login private, and connect only a Page you are allowed to manage. You are responsible for what happens under your account.</p>
@@ -149,7 +159,7 @@ def terms_of_service(company: dict, retention_hours: int) -> str:
 <p>You can stop using {p} at any time and delete your account and all of its data yourself in the app (<em>Privacy &amp; data</em>), or ask us to do it ({reach}). Deleting is immediate and cannot be undone, and a paid period that is still running is not refunded. We may end or suspend access if these terms are broken. When your Page is deleted its data is deleted as described in the Privacy Policy.</p>
 
 <h2>9. Ownership</h2>
-<p>{n} owns {p} and its software. You keep ownership of your products, content and customer relationships, and you allow us to use them only to run the service for you.</p>
+<p>{n} owns the {p} service and its software. You keep ownership of your products, content and customer relationships, and you allow us to use them only to run the service for you.</p>
 
 <h2>10. Limits of liability</h2>
 <p>{p} is provided "as is". To the extent the law allows, {n} is not liable for lost sales, lost profit or indirect loss, or for mistakes in replies you did not review. Nothing in these terms limits liability that cannot be limited by law.</p>
