@@ -84,3 +84,11 @@ def test_business_named_like_the_product_is_described_as_operator():
 def test_default_company_is_the_licensed_business():
     from app.modules.site.services import company_service as c
     assert c.DEFAULTS["name"] == "Nuronixis" and "Pallabi" in c.DEFAULTS["address"] and "1216" in c.DEFAULTS["address"]
+
+
+def test_policy_names_the_proprietor_when_set():
+    from app.modules.site.services import company_service as c
+    company = {"name": "Nuronixis", "product_name": "Nuronixis", "owner": c.DEFAULTS["owner"], "email": "a@b.co"}
+    assert c.DEFAULTS["owner"] == "Nymul Islam Moon"
+    for html in (legal.privacy_policy(company, 24), legal.terms_of_service(company, 24)):
+        assert "proprietor: Nymul Islam Moon" in html and "Proprietor: Nymul Islam Moon" in html
