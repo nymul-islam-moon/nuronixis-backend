@@ -13,9 +13,10 @@ from sqlalchemy.orm import Session
 from app.modules.site.repositories import site_setting_repo
 
 PRODUCT_NAME = "Nuronixis"
-FIELDS = ("name", "website", "address", "phone", "email", "support_url")
+FIELDS = ("name", "owner", "website", "address", "phone", "email", "support_url")
 DEFAULTS = {
     "name": "Nuronixis",
+    "owner": "Nymul Islam Moon",
     "website": "https://nuronixis.com",
     "address": "H12, Road 1, Pallabi, Mirpur 12, Dhaka-1216, Bangladesh",
     "phone": "",
@@ -23,7 +24,7 @@ DEFAULTS = {
     "support_url": "https://www.facebook.com/profile.php?id=61595458403534",
 }
 _LABELS = {
-    "name": "Company name", "website": "Company website", "address": "Company address",
+    "name": "Company name", "owner": "Proprietor", "website": "Company website", "address": "Company address",
     "phone": "Company phone", "email": "Company email", "support_url": "Support link",
 }
 
