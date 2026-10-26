@@ -30,6 +30,8 @@ _LOG_RETENTION_HOURS = 12
 def _contact(company: dict) -> str:
     """Contact lines for the company: only the fields that are filled in."""
     rows = [f"<strong>{escape(company['name'])}</strong>"]
+    if company.get("owner"):
+        rows.append(f"Proprietor: {escape(company['owner'])}")
     if company.get("address"):
         rows.append(escape(company["address"]))
     if company.get("phone"):
@@ -55,7 +57,8 @@ def _operator(company: dict) -> str:
     """"operated by X" when the business and the product have the same name, "a product of X" otherwise."""
     n, p = escape(company["name"]), escape(company["product_name"])
     if company["name"].strip().lower() == company["product_name"].strip().lower():
-        return f"operated by <strong>{n}</strong>, a business licensed by the Dhaka North City Corporation, Bangladesh"
+        owner = f" (proprietor: {escape(company['owner'])})" if company.get("owner") else ""
+        return f"operated by <strong>{n}</strong>{owner}, a business licensed by the Dhaka North City Corporation, Bangladesh"
     return f"a product of <strong>{n}</strong>"
 
 
