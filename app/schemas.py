@@ -30,6 +30,10 @@ class PageCreate(BaseModel):
         return v.strip()
 
 
+class MetaReviewUnlock(BaseModel):
+    password: str
+
+
 def _normalize_contact_phone(v):
     """Strip non-digits and require exactly 11. Shared across every schema
     that accepts a contact_phone so the rule lives in one place."""
