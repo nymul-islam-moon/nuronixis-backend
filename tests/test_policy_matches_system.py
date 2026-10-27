@@ -99,3 +99,8 @@ def test_delete_flow_needs_approval_and_policy_says_so():
     p = _policy()
     assert "usually within 2 business days and always within 30 days" in p
     assert d.APPROVAL_DAYS == 7
+
+
+def test_policy_mentions_sales_team_access():
+    p = _policy()
+    assert "sales team" in p and "cannot see customers, messages or orders" in p

@@ -96,6 +96,7 @@ def privacy_policy(company: dict, retention_hours: int) -> str:
 <li><strong>Cloudflare</strong>, which protects the network and provides the human check on login.</li>
 <li><strong>Our AI service provider</strong>, as described above.</li>
 <li><strong>The Page owner</strong>, who sees their own customers' messages and orders.</li>
+<li><strong>Our sales team</strong>, who register Pages for Page owners. A sales team member can see only the Pages they registered: the Page's name, its Facebook connection and subscription status, and its product list. They cannot see customers, messages or orders.</li>
 </ul>
 <p>We share data only as needed to run the service.</p>
 
