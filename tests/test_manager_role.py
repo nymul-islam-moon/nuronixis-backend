@@ -165,3 +165,22 @@ def test_manager_sees_the_page_photo_field(world):
     row = c.get("/api/manager/pages", headers=w["m1"]).json()["data"]["items"][0]
     assert "profile_picture_url" in row                                             # None until the Page is connected
     assert "profile_picture_url" in c.get(f"/api/manager/pages/{pid}", headers=w["m1"]).json()["data"]
+
+
+def test_qa_token_can_read_the_manager_panel_but_not_write(world):
+    from app.modules.ops.services import token_service
+    w, c, db = world, world["c"], world["db"]
+    pid = _register(w, "m1", "q")
+    page_no_mgr = models.Page(page_username=f"nm{w['tag']}", page_password_hash="x", is_meta_connected=False)
+    db.add(page_no_mgr); db.commit(); w["made"]["pages"].append(page_no_mgr.id)
+    tok, raw = token_service.create(db, "t", "qa", 1, page_id=pid)
+    tok2, raw2 = token_service.create(db, "t2", "qa", 1, page_id=page_no_mgr.id)
+    h = {"Authorization": f"Bearer {raw}"}
+    r = c.get("/api/manager/pages", headers=h)
+    assert r.status_code == 200 and [p["id"] for p in r.json()["data"]["items"]] == [str(pid)]    # the owning manager's view
+    assert c.get(f"/api/manager/pages/{pid}", headers=h).status_code == 200
+    assert c.post("/api/manager/pages", json={"page_username": "zz", "page_password": "pw12345678"}, headers=h).status_code == 403
+    assert c.post(f"/api/manager/pages/{pid}/requests", json={"kind": "page_delete", "data": {}}, headers=h).status_code == 403
+    assert c.get("/api/manager/pages", headers={"Authorization": f"Bearer {raw2}"}).status_code == 403   # a Page with no manager
+    db.query(models.OpsToken).filter(models.OpsToken.id.in_([tok.id, tok2.id])).delete(synchronize_session=False)
+    db.commit()

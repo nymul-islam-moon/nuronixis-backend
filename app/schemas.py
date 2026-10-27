@@ -349,14 +349,13 @@ class CompanyUpdate(BaseModel):
     every field is optional (an empty value clears it)."""
     model_config = ConfigDict(extra="forbid")
     name: Optional[str] = Field(default=None, max_length=120)
-    owner: Optional[str] = Field(default=None, max_length=120)
     website: Optional[str] = Field(default=None, max_length=200)
     address: Optional[str] = Field(default=None, max_length=300)
     phone: Optional[str] = Field(default=None, max_length=30)
     email: Optional[str] = Field(default=None, max_length=120)
     support_url: Optional[str] = Field(default=None, max_length=300)
 
-    @field_validator("name", "owner", "website", "address", "phone", "email", "support_url", mode="before")
+    @field_validator("name", "website", "address", "phone", "email", "support_url", mode="before")
     @classmethod
     def _plain(cls, v):
         if v is None:

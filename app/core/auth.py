@@ -233,10 +233,23 @@ def get_current_admin(
 
 
 def get_current_manager(
+    request: Request,
     credentials: HTTPAuthorizationCredentials = Depends(admin_scheme),
     db: Session = Depends(get_db),
 ) -> models.Admin:
-    """/api/manager/*: only an active manager account. The super admin has the whole admin panel instead."""
+    """/api/manager/*: only an active manager account. The super admin has the whole admin panel instead.
+
+    A QA access token may READ the manager panel as the manager who owns its bound Page (writes are refused
+    by qa_access.authenticate), so the manager screens can be checked without sharing a manager's password."""
+    qa = _qa_token(request, credentials, db)
+    if qa is not None:
+        from app.modules.ops.services import qa_access
+        from app.modules.admin.services import admin_service
+        page = qa_access.bound_page(db, qa)
+        manager = admin_service.get_admin_by_id(db, page.manager_id) if page.manager_id else None
+        if manager is None or manager.role != "manager" or not manager.is_active:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This Page has no active manager.")
+        return manager
     admin = _admin_from_payload(db, _payload_from_credentials(credentials, "admin"))
     if admin.role != "manager":
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not allowed for this account.")
