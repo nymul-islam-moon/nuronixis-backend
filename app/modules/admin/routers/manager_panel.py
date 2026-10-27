@@ -1,0 +1,98 @@
+"""The manager panel API — /api/manager/*.
+
+Every route needs an active manager account (auth.get_current_manager) and only ever touches the manager's own
+Pages, looked up by manager_id on the server. A manager never calls /api/admin/*: those routes answer 403.
+Deleting, money and top-ups are requests the super admin approves.
+"""
+from __future__ import annotations
+
+import uuid
+from typing import Optional
+
+from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from app import models, schemas
+from app.core import auth
+from app.core.api_response import ok
+from app.core.database import get_db
+from app.modules.admin.services import manager_request_service, manager_service, manager_view_service
+from app.modules.pages.services import page_service
+
+router = APIRouter(prefix="/api/manager", tags=["manager"])
+_M = auth.get_current_manager
+
+
+class ProfileBody(BaseModel):
+    full_name: Optional[str] = Field(default=None, max_length=120)
+    phone: Optional[str] = Field(default=None, max_length=30)
+
+
+class PasswordBody(BaseModel):
+    current_password: str
+    new_password: str = Field(max_length=128)
+
+
+class RequestBody(BaseModel):
+    kind: str
+    data: dict = Field(default_factory=dict)
+
+
+@router.get("/me")
+def me(manager: models.Admin = Depends(_M)):
+    return ok(manager_service.serialize(manager), "Profile retrieved.")
+
+
+@router.put("/me")
+def update_me(body: ProfileBody, manager: models.Admin = Depends(_M), db: Session = Depends(get_db)):
+    return ok(manager_service.update_profile(db, manager, body.full_name, body.phone), "Profile updated.")
+
+
+@router.post("/me/password")
+def change_password(body: PasswordBody, manager: models.Admin = Depends(_M), db: Session = Depends(get_db)):
+    manager_service.change_password(db, manager, body.current_password, body.new_password)
+    return ok(None, "Password changed.")
+
+
+@router.get("/pages")
+def list_pages(manager: models.Admin = Depends(_M), db: Session = Depends(get_db)):
+    rows = [manager_view_service.page_row(db, p) for p in page_service.list_manager_pages(db, manager.id)]
+    return ok({"items": rows, "count": len(rows)}, "Pages retrieved.")
+
+
+@router.post("/pages")
+def register_page(data: schemas.PageCreate, manager: models.Admin = Depends(_M), db: Session = Depends(get_db)):
+    result = page_service.register_page(db, data, manager, manager_id=manager.id)
+    return ok({"page_id": str(result["page_id"]), "page_username": result["page_username"]},
+              "Page registered. Give the owner the username and password; they connect their Facebook Page themselves.")
+
+
+@router.get("/pages/{page_id}")
+def page_detail(page_id: uuid.UUID, manager: models.Admin = Depends(_M), db: Session = Depends(get_db)):
+    page = page_service.get_manager_page_or_404(db, page_id, manager.id)
+    return ok(manager_view_service.page_detail(db, page), "Page retrieved.")
+
+
+@router.get("/pages/{page_id}/products")
+def page_products(page_id: uuid.UUID, offset: int = Query(0, ge=0), limit: int = Query(20, ge=1, le=100),
+                  manager: models.Admin = Depends(_M), db: Session = Depends(get_db)):
+    page_service.get_manager_page_or_404(db, page_id, manager.id)
+    return ok(manager_view_service.products(db, page_id, offset, limit), "Products retrieved.")
+
+
+@router.get("/packages")
+def packages(manager: models.Admin = Depends(_M), db: Session = Depends(get_db)):
+    return ok(manager_view_service.packages(db), "Packages retrieved.")
+
+
+@router.get("/requests")
+def my_requests(manager: models.Admin = Depends(_M), db: Session = Depends(get_db)):
+    return ok(manager_request_service.list_for_manager(db, manager.id), "Requests retrieved.")
+
+
+@router.post("/pages/{page_id}/requests")
+def create_request(page_id: uuid.UUID, body: RequestBody, manager: models.Admin = Depends(_M),
+                   db: Session = Depends(get_db)):
+    row = manager_request_service.create(db, manager, page_id, body.kind, body.data)
+    return ok(row, "Request sent. The super admin will review it.")

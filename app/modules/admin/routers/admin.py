@@ -65,7 +65,9 @@ Register a Facebook page. Creates the Page and seeds its BusinessProfile.
 def register_page(data: schemas.PageCreate,
                   admin: models.Admin = Depends(_ADMIN),
                   db: Session = Depends(get_db)):
-    result = page_service.register_page(db, data, admin)
+    from app.modules.admin.services import manager_service
+    manager = manager_service.require_active_manager(db, data.manager_id)
+    result = page_service.register_page(db, data, admin, manager_id=manager.id)
     return ok(result, result.get("message", "Page registered."))
 
 
@@ -81,6 +83,8 @@ def disconnect_page_meta(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMI
 @router.get("/pages")
 def list_pages(admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
     from app.modules.billing.services import page_account_service
+    from app.modules.admin.services import manager_service
+    manager_names = manager_service.names(db)
     pages = page_service.list_pages(db)
     items = []
     for p in pages:
@@ -94,6 +98,8 @@ def list_pages(admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_
             "page_url": p.page_url,
             "is_meta_connected": p.is_meta_connected,
             "llm_enabled": p.llm_enabled,
+            "manager_id": str(p.manager_id) if p.manager_id else None,
+            "manager_name": manager_names.get(p.manager_id) if p.manager_id else None,
             "created_at": p.created_at,
             "subscription_state": acc.subscription_state if acc else None,
             "server_paid_until": acc.server_paid_until if acc else None,
@@ -252,6 +258,7 @@ async def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db
             "page_username": p.page_username,
             "meta_page_id": p.meta_page_id,
             "page_url": p.page_url,
+            "manager_id": str(p.manager_id) if p.manager_id else None,
             "is_meta_connected": p.is_meta_connected,
             "meta_business": {
                 "id": p.meta_business_id,
