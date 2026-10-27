@@ -31,6 +31,14 @@ def set_tester_orders_allowed(db: Session, page_id: uuid.UUID, allowed: bool) ->
     return page_repo.update_meta(db, page, {"tester_orders_allowed": bool(allowed)})
 
 
+def set_protected(db: Session, page_id: uuid.UUID, protected: bool) -> Optional[models.Page]:
+    """Admin switch: a protected Page cannot be deleted by its own owner."""
+    page = page_repo.get_by_id(db, page_id)
+    if page is None:
+        return None
+    return page_repo.update_meta(db, page, {"is_protected": bool(protected)})
+
+
 def get_page_or_404(db: Session, page_id: uuid.UUID) -> models.Page:
     p = page_repo.get_by_id(db, page_id)
     if not p:
@@ -428,6 +436,9 @@ def delete_own_account(db: Session, page: models.Page, password: str, confirm_na
     subscription that is still running is forfeited."""
     from app.core import auth  # noqa: PLC0415
 
+    if page.is_protected:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail="This account is protected and cannot be deleted from the app. Contact support.")
     if not auth.verify_password(password or "", page.page_password_hash or ""):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="The password is not correct.")
     expected = (page.page_name or page.page_username or "").strip().lower()
