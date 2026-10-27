@@ -157,3 +157,11 @@ def test_manager_password_and_profile(world):
     assert c.post("/api/manager/me/password", json={"current_password": "pw12345678", "new_password": "short"}, headers=w["m1"]).status_code == 400
     assert c.post("/api/manager/me/password", json={"current_password": "pw12345678", "new_password": "newpass123"}, headers=w["m1"]).status_code == 200
     assert c.put("/api/manager/me", json={"full_name": "New Name", "phone": "01711111111"}, headers=w["m1"]).json()["data"]["full_name"] == "New Name"
+
+
+def test_manager_sees_the_page_photo_field(world):
+    w, c = world, world["c"]
+    pid = _register(w, "m1", "p")
+    row = c.get("/api/manager/pages", headers=w["m1"]).json()["data"]["items"][0]
+    assert "profile_picture_url" in row                                             # None until the Page is connected
+    assert "profile_picture_url" in c.get(f"/api/manager/pages/{pid}", headers=w["m1"]).json()["data"]
