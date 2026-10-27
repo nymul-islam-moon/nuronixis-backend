@@ -24,7 +24,7 @@ from app import models, schemas, schemas_admin
 from app.constants import UploadJobStatus
 from app.core import auth
 from app.core.database import get_db
-from app.integrations.meta_graph import fetch_meta_page, debug_token as meta_debug_token
+from app.integrations.meta_graph import debug_token as meta_debug_token
 from app.modules.auth.services import auth_service
 from app.modules.pages.services import page_service
 from app.modules.catalog.services import product_service
@@ -149,33 +149,6 @@ def bulk_product_action(payload: schemas.BulkProductAction,
     from app.modules.catalog.services.search import search_cache
     search_cache.clear_all()
     return ok(result, f"{result['succeeded_count']} succeeded, {result['failed_count']} failed.")
-
-
-@router.get("/pages/{page_id}/verify-meta")
-def verify_page_meta(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
-                    db: Session = Depends(get_db)):
-    """Diagnostic — call Meta Graph with this page's stored credentials to check
-    whether its connection is still healthy. Used when a customer reports their
-    page isn't responding. Read-only, does not update the page row."""
-    p = page_service.get_page(db, page_id)
-    if not p:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
-    if not p.is_meta_connected or not p.meta_page_access_token:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
-                            detail="Meta not connected yet. The page owner connects it from their dashboard.")
-    try:
-        page_info = fetch_meta_page(p.meta_page_access_token, p.meta_page_id)
-        return ok(
-            {"page_id": p.id, "meta_page_id": p.meta_page_id,
-             "stored_page_name": p.page_name, "page_info": page_info},
-            "Meta connection verified.",
-        )
-    except HTTPException as e:
-        return ok(
-            {"page_id": p.id, "meta_page_id": p.meta_page_id,
-             "stored_page_name": p.page_name, "error": e.detail},
-            "Meta connection check failed.",
-        )
 
 
 @router.get("/pages/{page_id}/token-info")
