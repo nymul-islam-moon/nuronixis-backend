@@ -184,3 +184,13 @@ def test_qa_token_can_read_the_manager_panel_but_not_write(world):
     assert c.get("/api/manager/pages", headers={"Authorization": f"Bearer {raw2}"}).status_code == 403   # a Page with no manager
     db.query(models.OpsToken).filter(models.OpsToken.id.in_([tok.id, tok2.id])).delete(synchronize_session=False)
     db.commit()
+
+
+def test_manager_can_check_the_connection_of_own_page_only(world):
+    w, c = world, world["c"]
+    pid = _register(w, "m1", "c")
+    r = c.get(f"/api/manager/pages/{pid}/connection", headers=w["m1"])
+    assert r.status_code == 200 and r.json()["data"]["status"] == "not_connected"      # no Meta call for an unconnected Page
+    assert set(r.json()["data"]) == {"status", "message"}                              # no token details
+    assert c.get(f"/api/manager/pages/{pid}/connection", headers=w["m2"]).status_code == 404
+    assert c.get(f"/api/admin/pages/{pid}/verify-meta", headers=w["sa"]).status_code in (404, 405)   # the old check is gone
