@@ -136,36 +136,6 @@ def valid_webhook_signature(raw: bytes, signature_header: str, app_secret: str) 
     return hmac.compare_digest(expected, provided)
 
 
-def fetch_meta_page(access_token: str, page_id: str = None) -> dict:
-    """Verify the page connection and return its info (id, name, ...).
-
-    Uses the given page id, or '/me' if blank.
-    Raises HTTPException on failure with human-readable error message.
-    """
-    if not access_token:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="The Meta page access token is required to connect the page."
-        )
-    target = page_id if page_id else "me"
-    url = _graph_url(target)
-    params = {"fields": "id,name,link", "access_token": access_token}
-    try:
-        with httpx.Client(timeout=15) as client:
-            resp = client.get(url, params=params)
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Could not reach Meta (Facebook). Please check the connection and try again. ({e})"
-        )
-    if resp.status_code != 200:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Meta connection failed — the Facebook page credentials may be invalid or expired. ({_meta_error_message(resp)})"
-        )
-    return resp.json()
-
-
 def debug_token(access_token: str, app_id: str, app_secret: str) -> dict:
     """Call Meta's debug_token API and return a normalised token info dict.
 
