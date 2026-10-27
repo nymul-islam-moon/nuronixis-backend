@@ -33,7 +33,7 @@ from app.modules.catalog.routers import (
 from app.modules.customers.routers import admin_inventory, admin_customers, page_flags
 from app.modules.bot.routers import webhook as bot_webhook
 from app.modules.pages.routers import meta_public
-from app.modules.admin.routers import admin_deletion_requests
+from app.modules.admin.routers import admin_deletion_requests, admin_managers, manager_panel
 from app.modules.site.routers import site as site_routes
 from app.modules.ops.routers import ops as ops_routes, admin_ops, tester as tester_routes, tester_lab as tester_lab_routes
 from app.modules.bot.services import schedulers
@@ -123,6 +123,8 @@ app.include_router(admin_inventory.router)      # /api/inventory/adjust/*
 app.include_router(admin_customers.router)      # /api/admin/customers, /api/admin/pages/{id}/customers
 app.include_router(page_flags.router)           # /api/page/flags/* — owner's fake-order flags
 app.include_router(bot_webhook.router)          # /webhook, /webhook/test-message, /webhook/messages, /admin/webhook/events
+app.include_router(admin_managers.router)             # /api/admin/managers, /api/admin/manager-requests
+app.include_router(manager_panel.router)             # /api/manager/* (manager accounts only)
 app.include_router(admin_deletion_requests.router)  # /api/admin/deletion-requests
 app.include_router(meta_public.router)          # /api/meta/oauth/callback, /deauthorize, /data-deletion (public)
 app.include_router(site_routes.router)          # /api/site/branding (public company details)

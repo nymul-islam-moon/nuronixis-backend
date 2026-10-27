@@ -24,7 +24,9 @@ def sync_admin_from_env(db: Session) -> None:
         print("[bootstrap.admin] ADMIN_EMAIL/ADMIN_PASSWORD not set — skipping admin sync")
         return
 
-    existing = db.query(models.Admin).first()
+    # Only the super admin is synced from .env; manager accounts are never touched here.
+    existing = (db.query(models.Admin).filter(models.Admin.role == "super_admin")
+                .order_by(models.Admin.created_at).first())
     if existing:
         existing.email = admin_email
         existing.password = auth.hash_password(admin_password)
@@ -37,6 +39,7 @@ def sync_admin_from_env(db: Session) -> None:
             email=admin_email,
             password=auth.hash_password(admin_password),
             full_name=admin_name,
+            role="super_admin",
         ))
         db.commit()
         print(f"[bootstrap.admin] admin created from .env — email={admin_email}")

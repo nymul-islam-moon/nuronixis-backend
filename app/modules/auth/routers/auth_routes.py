@@ -34,6 +34,7 @@ def admin_login(request: Request, credentials: schemas.AdminLogin, db: Session =
     human_check.require_human(request, credentials.turnstile_token)
     admin = auth_service.admin_login(db, credentials.email, credentials.password)
     tokens = _issue_token_pair({"email": admin.email, "type": "admin"})
+    tokens["role"] = admin.role                  # the panel picks the admin or the manager screens from this
     return ok(tokens, "Login successful.")
 
 

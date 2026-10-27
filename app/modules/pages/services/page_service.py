@@ -187,8 +187,29 @@ def admin_reset_page_password(db: Session, page_id: uuid.UUID) -> dict:
 
 # ── Bulk admin actions (S3.M1) ────────────────────────────────────────────
 
+def list_manager_pages(db: Session, manager_id: uuid.UUID) -> list[models.Page]:
+    return page_repo.list_for_manager(db, manager_id)
+
+
+def get_manager_page_or_404(db: Session, page_id: uuid.UUID, manager_id: uuid.UUID) -> models.Page:
+    """A manager's own Page, or 404 (never 403: another manager's Page must look like it does not exist)."""
+    page = page_repo.get_for_manager(db, page_id, manager_id)
+    if page is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
+    return page
+
+
+def set_manager(db: Session, page_id: uuid.UUID, manager_id: Optional[uuid.UUID]) -> models.Page:
+    page = get_page_or_404(db, page_id)
+    return page_repo.update_meta(db, page, {"manager_id": manager_id})
+
+
+def pages_per_manager(db: Session) -> dict:
+    return page_repo.count_by_manager(db)
+
+
 def register_page(db: Session, data: schemas.PageCreate,
-                  admin: models.Admin) -> dict:
+                  admin: models.Admin, manager_id: Optional[uuid.UUID] = None) -> dict:
     """Register a page without Meta or business profile. Meta is connected by the page owner via Facebook Login (meta_oauth_service).
     Business profile is set by page owner after login. Page starts with empty BusinessProfile."""
     if page_repo.get_by_username(db, data.page_username):
@@ -201,6 +222,7 @@ def register_page(db: Session, data: schemas.PageCreate,
         page_username=data.page_username,
         page_password_hash=auth.hash_password(data.page_password),
         is_meta_connected=False,
+        manager_id=manager_id,
     )
     page = page_repo.create(db, page)
 

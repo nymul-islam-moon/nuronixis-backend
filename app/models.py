@@ -20,6 +20,11 @@ class Admin(Base):
     email = Column(String, unique=True, index=True)
     password = Column(String)
     full_name = Column(String, nullable=True)
+    # super_admin: everything. manager: a sales account that registers Pages and sells subscriptions;
+    # it only reaches /api/manager/* (see core/auth.get_current_admin / get_current_manager).
+    role = Column(String(16), nullable=False, default="super_admin", server_default="super_admin")
+    phone = Column(String(30), nullable=True)
+    is_active = Column(Boolean, nullable=False, default=True, server_default="true")
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -34,6 +39,8 @@ class Page(Base):
     # Bot Tester: may test customers create (real, removable) orders on this Page?
     # Off by default; only an admin switches it on, for the admin's own test Page.
     tester_orders_allowed = Column(Boolean, default=False, nullable=False, server_default="false")
+    # The manager who registered this Page (null = registered by the super admin).
+    manager_id = Column(UUID(as_uuid=True), ForeignKey("admins.id", ondelete="SET NULL"), nullable=True, index=True)
     # N61 — the page's Facebook profile photo, copied to our storage on connect
     # (file name under media/page-photos/); Meta's own link expires.
     profile_picture = Column(String, nullable=True)
@@ -1031,3 +1038,20 @@ class AccountDeletionRequest(Base):
     decided_by = Column(String, nullable=True)                          # admin email
     expires_at = Column(DateTime, nullable=True)                        # approved requests only
     note = Column(Text, nullable=True)                                  # the admin's reason when rejected
+
+
+class ManagerRequest(Base):
+    """What a manager asks the super admin to do: assign a subscription, top up messages, or delete a Page.
+    Nothing happens until the super admin approves (core: services/manager_request_service)."""
+    __tablename__ = "manager_requests"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    manager_id = Column(UUID(as_uuid=True), ForeignKey("admins.id", ondelete="CASCADE"), nullable=False, index=True)
+    page_id = Column(UUID(as_uuid=True), ForeignKey("pages.id", ondelete="CASCADE"), nullable=False, index=True)
+    kind = Column(String(24), nullable=False)               # subscription_assign | subscription_topup | page_delete
+    data = Column(JSONB, nullable=False, default=dict)      # pack code, products, messages, payment method/ref/amount, note
+    status = Column(String(16), nullable=False, default="pending", index=True)   # pending | approved | rejected
+    note = Column(Text, nullable=True)                      # the super admin's reason when rejected
+    decided_by = Column(String, nullable=True)
+    decided_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
