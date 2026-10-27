@@ -3,7 +3,9 @@ import hmac
 
 from fastapi import HTTPException, status
 
-from app.core.settings import settings
+
+# Password of the /meta-review guide; shown in the review video and in the reviewer instructions.
+GUIDE_PASSWORD = "Nx-Meta-Review-2026"
 
 # Throwaway accounts made for Meta's reviewers; the super admin creates them (see the guide's setup notes).
 REVIEW_LOGINS = {
@@ -13,9 +15,6 @@ REVIEW_LOGINS = {
 
 
 def unlock(password: str) -> dict:
-    expected = settings.META_REVIEW_PASSWORD
-    if not expected:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found.")
-    if not hmac.compare_digest((password or "").encode(), expected.encode()):
+    if not hmac.compare_digest((password or "").encode(), GUIDE_PASSWORD.encode()):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Wrong password.")
     return REVIEW_LOGINS
