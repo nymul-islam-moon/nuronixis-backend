@@ -86,12 +86,12 @@ def test_default_company_is_the_licensed_business():
     assert c.DEFAULTS["name"] == "Nuronixis" and "Pallabi" in c.DEFAULTS["address"] and "1216" in c.DEFAULTS["address"]
 
 
-def test_policy_names_the_proprietor_when_set():
+def test_no_personal_name_option_on_the_site():
     from app.modules.site.services import company_service as c
-    company = {"name": "Nuronixis", "product_name": "Nuronixis", "owner": c.DEFAULTS["owner"], "email": "a@b.co"}
-    assert c.DEFAULTS["owner"] == "Nymul Islam Moon"
+    assert "owner" not in c.FIELDS and "owner" not in c.DEFAULTS
+    company = {"name": "Nuronixis", "product_name": "Nuronixis", "email": "a@b.co", "owner": "Somebody"}
     for html in (legal.privacy_policy(company, 24), legal.terms_of_service(company, 24)):
-        assert "proprietor: Nymul Islam Moon" in html and "Proprietor: Nymul Islam Moon" in html
+        assert "Somebody" not in html and "roprietor" not in html
 
 
 def test_delete_flow_needs_approval_and_policy_says_so():
