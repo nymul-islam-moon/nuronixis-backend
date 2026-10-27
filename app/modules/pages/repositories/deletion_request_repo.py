@@ -1,0 +1,33 @@
+"""Repository for AccountDeletionRequest (one row per Page)."""
+from __future__ import annotations
+
+import uuid
+from typing import Optional
+
+from sqlalchemy.orm import Session
+
+from app import models
+
+R = models.AccountDeletionRequest
+
+
+def get_by_page(db: Session, page_id: uuid.UUID) -> Optional[R]:
+    return db.query(R).filter(R.page_id == page_id).first()
+
+
+def get_by_id(db: Session, request_id: uuid.UUID) -> Optional[R]:
+    return db.query(R).filter(R.id == request_id).first()
+
+
+def add(db: Session, row: R) -> None:
+    db.add(row)
+
+
+def delete(db: Session, row: R) -> None:
+    db.delete(row)
+
+
+def list_with_pages(db: Session) -> list[tuple]:
+    return (db.query(R, models.Page.page_name, models.Page.page_username)
+            .join(models.Page, models.Page.id == R.page_id)
+            .order_by(R.requested_at.desc()).all())

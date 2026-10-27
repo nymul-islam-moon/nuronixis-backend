@@ -34,9 +34,6 @@ class Page(Base):
     # Bot Tester: may test customers create (real, removable) orders on this Page?
     # Off by default; only an admin switches it on, for the admin's own test Page.
     tester_orders_allowed = Column(Boolean, default=False, nullable=False, server_default="false")
-    # Protected Page (e.g. the demo account Meta's reviewers log into): its owner cannot delete the
-    # account from the app. Only an admin switches it.
-    is_protected = Column(Boolean, default=False, nullable=False, server_default="false")
     # N61 — the page's Facebook profile photo, copied to our storage on connect
     # (file name under media/page-photos/); Meta's own link expires.
     profile_picture = Column(String, nullable=True)
@@ -1017,3 +1014,20 @@ class OpsAccessLog(Base):
     path = Column(String(300), nullable=False)
     ip = Column(String(64), nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+
+
+class AccountDeletionRequest(Base):
+    """A Page owner's request to delete their own account. The admin approves or rejects it; only an
+    approved, unexpired request lets the owner use "Delete my account" (see
+    pages/services/deletion_request_service). One row per Page; it goes with the Page."""
+    __tablename__ = "account_deletion_requests"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    page_id = Column(UUID(as_uuid=True), ForeignKey("pages.id", ondelete="CASCADE"),
+                     nullable=False, unique=True, index=True)
+    status = Column(String(16), nullable=False, default="pending")      # pending | approved | rejected
+    requested_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    decided_at = Column(DateTime, nullable=True)
+    decided_by = Column(String, nullable=True)                          # admin email
+    expires_at = Column(DateTime, nullable=True)                        # approved requests only
+    note = Column(Text, nullable=True)                                  # the admin's reason when rejected

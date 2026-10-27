@@ -15,7 +15,6 @@ import io
 import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, BackgroundTasks
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -260,7 +259,6 @@ async def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db
                 "verification_status": p.meta_business_verification_status,
                 "primary_page_id": p.meta_business_primary_page_id,
             } if p.meta_business_id else None,
-            "is_protected": bool(p.is_protected),
             "llm_enabled": p.llm_enabled,
             "delete_button_enabled": acc.delete_button_enabled if acc else False,
             "created_at": p.created_at,
@@ -364,21 +362,6 @@ async def admin_upload_products(
 #   - page_account_repo.decrement_message (auto-disable on halted)
 #   - messenger._llm_gate_check (auto-disable on inline grace flip)
 #   - subscription_lifecycle_service.sweep_lifecycle (auto-disable on sweep)
-
-
-class _ProtectedSwitch(BaseModel):
-    protected: bool
-
-
-@router.put("/pages/{page_id:uuid}/protected")
-def set_page_protected(page_id: uuid.UUID, body: _ProtectedSwitch, admin: models.Admin = Depends(_ADMIN),
-                       db: Session = Depends(get_db)):
-    """Protect a Page (the Meta reviewers' demo account) from being deleted by its own owner."""
-    p = page_service.set_protected(db, page_id, body.protected)
-    if p is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
-    return ok({"page_id": str(p.id), "is_protected": bool(p.is_protected)},
-              "Page is now protected from deletion by its owner." if p.is_protected else "Protection removed.")
 
 
 @router.post("/pages/{page_id}/llm/toggle")
