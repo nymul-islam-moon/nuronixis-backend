@@ -92,3 +92,14 @@ def test_policy_names_the_proprietor_when_set():
     assert c.DEFAULTS["owner"] == "Nymul Islam Moon"
     for html in (legal.privacy_policy(company, 24), legal.terms_of_service(company, 24)):
         assert "proprietor: Nymul Islam Moon" in html and "Proprietor: Nymul Islam Moon" in html
+
+
+def test_protected_page_cannot_delete_itself():
+    import pytest
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from app.modules.pages.services import page_service
+    page = SimpleNamespace(is_protected=True, page_password_hash="x", page_name="Demo", page_username="demo", id="1")
+    with pytest.raises(HTTPException) as e:
+        page_service.delete_own_account(None, page, "x", "Demo")
+    assert e.value.status_code == 403
