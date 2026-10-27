@@ -56,11 +56,9 @@ def create(db: Session, manager: models.Admin, page_id: uuid.UUID, kind: str, da
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This Page already has a pending request of this type.")
     if kind == "subscription_assign":
         code = str(data.get("bundle_pack_code") or "").strip()
-        try:
-            n = int(data.get("selected_products"))
-        except (TypeError, ValueError):
-            raise _bad("Enter how many products the plan is for.")
-        subscription_service.validate_assignable(db, code, n)
+        # The package decides the products: a Page gets the full allowance and may use all of it or none.
+        pack = subscription_service.validate_assignable(db, code, 0)
+        n = pack.max_products
         body = {"bundle_pack_code": code, "selected_products": n, **_payment(data, db)}
     elif kind == "subscription_topup":
         try:

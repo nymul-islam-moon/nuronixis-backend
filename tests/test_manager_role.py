@@ -115,7 +115,7 @@ def test_requests_need_approval(world, monkeypatch):
     bad = {"kind": "subscription_assign", "data": {"bundle_pack_code": "nope", "selected_products": 10,
            "payment_method": "bkash", "payment_ref": "TX123456", "amount_paid_bdt": 500}}
     assert c.post(url, json=bad, headers=w["m1"]).status_code == 400              # unknown plan
-    good = {"kind": "subscription_assign", "data": {"bundle_pack_code": code, "selected_products": 10,
+    good = {"kind": "subscription_assign", "data": {"bundle_pack_code": code,
             "payment_method": "bkash", "payment_ref": f"TX{w['tag']}", "amount_paid_bdt": 500}}
     assert c.post(url, json={**good, "data": {**good["data"], "payment_ref": ""}}, headers=w["m1"]).status_code == 400
     assert c.post(url, json=good, headers=w["m2"]).status_code == 404              # not their Page
@@ -130,6 +130,7 @@ def test_requests_need_approval(world, monkeypatch):
     assert ok.status_code == 200, ok.text
     page = c.get(f"/api/manager/pages/{pid}", headers=w["m1"]).json()["data"]
     assert page["subscription"]["days_left"] >= 29 and page["subscription"]["pack"] == "Test"
+    assert page["subscription"]["products_total"] == 50                             # the whole package allowance, no count asked
     assert c.post(f"/api/admin/manager-requests/{rid}/approve", headers=w["sa"]).status_code == 409
 
 
