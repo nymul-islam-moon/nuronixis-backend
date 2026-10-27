@@ -34,6 +34,9 @@ class Page(Base):
     # Bot Tester: may test customers create (real, removable) orders on this Page?
     # Off by default; only an admin switches it on, for the admin's own test Page.
     tester_orders_allowed = Column(Boolean, default=False, nullable=False, server_default="false")
+    # Protected Page (e.g. the demo account Meta's reviewers log into): its owner cannot delete the
+    # account from the app. Only an admin switches it.
+    is_protected = Column(Boolean, default=False, nullable=False, server_default="false")
     # N61 — the page's Facebook profile photo, copied to our storage on connect
     # (file name under media/page-photos/); Meta's own link expires.
     profile_picture = Column(String, nullable=True)
