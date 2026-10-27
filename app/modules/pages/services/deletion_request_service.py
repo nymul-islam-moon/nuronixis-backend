@@ -14,15 +14,16 @@ from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
 from app import models
+from app.modules.pages.repositories import deletion_request_repo as repo
 
 APPROVAL_DAYS = 7
 R = models.AccountDeletionRequest
 
 
 def get_for_page(db: Session, page_id: uuid.UUID) -> Optional[R]:
-    row = db.query(R).filter(R.page_id == page_id).first()
+    row = repo.get_by_page(db, page_id)
     if row and row.status == "approved" and row.expires_at and row.expires_at <= datetime.utcnow():
-        db.delete(row)               # an approval nobody used lapses
+        repo.delete(db, row)         # an approval nobody used lapses
         db.commit()
         return None
     return row
@@ -46,7 +47,7 @@ def request(db: Session, page_id: uuid.UUID) -> R:
         return row
     if row is None:
         row = R(page_id=page_id)
-        db.add(row)
+        repo.add(db, row)
     row.status, row.requested_at = "pending", datetime.utcnow()
     row.decided_at = row.decided_by = row.expires_at = row.note = None
     db.commit()
@@ -57,7 +58,7 @@ def request(db: Session, page_id: uuid.UUID) -> R:
 def cancel(db: Session, page_id: uuid.UUID) -> None:
     row = get_for_page(db, page_id)
     if row is not None:
-        db.delete(row)
+        repo.delete(db, row)
         db.commit()
 
 
@@ -67,15 +68,13 @@ def is_approved(db: Session, page_id: uuid.UUID) -> bool:
 
 
 def list_for_admin(db: Session) -> list[dict]:
-    rows = (db.query(R, models.Page.page_name, models.Page.page_username)
-            .join(models.Page, models.Page.id == R.page_id)
-            .order_by(R.requested_at.desc()).all())
+    rows = repo.list_with_pages(db)
     return [{"id": str(r.id), "page_id": str(r.page_id), "page_name": name or username, **payload(r)}
             for r, name, username in rows]
 
 
 def _pending(db: Session, request_id: uuid.UUID) -> R:
-    row = db.query(R).filter(R.id == request_id).first()
+    row = repo.get_by_id(db, request_id)
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Request not found.")
     if row.status != "pending":
