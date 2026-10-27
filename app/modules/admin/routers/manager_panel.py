@@ -74,6 +74,15 @@ def page_detail(page_id: uuid.UUID, manager: models.Admin = Depends(_M), db: Ses
     return ok(manager_view_service.page_detail(db, page), "Page retrieved.")
 
 
+@router.get("/pages/{page_id}/connection")
+def page_connection(page_id: uuid.UUID, manager: models.Admin = Depends(_M), db: Session = Depends(get_db)):
+    """Live check that the Page is connected to Meta (the same check as the admin's "Check Status", without
+    the token details): status is healthy, not_connected, token_invalid or error."""
+    page_service.get_manager_page_or_404(db, page_id, manager.id)
+    h = page_service.webhook_health(db, page_id)
+    return ok({"status": h["status"], "message": h["message"]}, "Connection checked.")
+
+
 @router.get("/pages/{page_id}/products")
 def page_products(page_id: uuid.UUID, offset: int = Query(0, ge=0), limit: int = Query(20, ge=1, le=100),
                   manager: models.Admin = Depends(_M), db: Session = Depends(get_db)):
