@@ -164,8 +164,16 @@ def _admin_from_payload(db: Session, payload: dict) -> models.Admin:
     # that themselves import core.auth for their route dependencies.
     from app.modules.admin.services import admin_service
     admin = admin_service.get_admin_by_email(db, payload.get("email"))
-    if not admin:
+    if not admin or not admin.is_active:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Admin not found")
+    return admin
+
+
+def _super_admin_from_payload(db: Session, payload: dict) -> models.Admin:
+    """Every /api/admin/* route: a manager account is refused (403) however it got a valid token."""
+    admin = _admin_from_payload(db, payload)
+    if admin.role != "super_admin":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not allowed for this account.")
     return admin
 
 
@@ -193,7 +201,7 @@ def _page_from_payload(db: Session, payload: dict) -> models.Page:
 def admin_from_query_token(db: Session, token: str | None) -> models.Admin:
     """Same checks as get_current_admin, for routes that take the token as a
     query parameter (EventSource cannot send headers)."""
-    return _admin_from_payload(db, _access_payload(token, "admin"))
+    return _super_admin_from_payload(db, _access_payload(token, "admin"))
 
 
 def page_from_query_token(db: Session, token: str | None) -> models.Page:
@@ -221,7 +229,18 @@ def get_current_admin(
     if token is not None:
         from app.modules.ops.services import qa_access
         return qa_access.first_admin(db)
-    return _admin_from_payload(db, _payload_from_credentials(credentials, "admin"))
+    return _super_admin_from_payload(db, _payload_from_credentials(credentials, "admin"))
+
+
+def get_current_manager(
+    credentials: HTTPAuthorizationCredentials = Depends(admin_scheme),
+    db: Session = Depends(get_db),
+) -> models.Admin:
+    """/api/manager/*: only an active manager account. The super admin has the whole admin panel instead."""
+    admin = _admin_from_payload(db, _payload_from_credentials(credentials, "admin"))
+    if admin.role != "manager":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not allowed for this account.")
+    return admin
 
 
 def get_current_page(

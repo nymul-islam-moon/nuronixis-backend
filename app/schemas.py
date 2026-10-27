@@ -19,6 +19,8 @@ class PageCreate(BaseModel):
     page_name is auto-populated from Meta on connection."""
     page_username: str
     page_password: str
+    # The super admin must say which manager the Page belongs to; a manager's own registration ignores it.
+    manager_id: Optional[uuid.UUID] = None
 
     @field_validator("page_username", "page_password")
     @classmethod
