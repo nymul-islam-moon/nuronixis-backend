@@ -1,14 +1,15 @@
 """Website content endpoints: company details and the editable legal pages (the logo is a static frontend file).
 Public reads for the website; admin-only writes (Admin → Settings)."""
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from sqlalchemy.orm import Session
 
 from app import models
 from app.core import auth
 from app.core.api_response import ok
 from app.core.database import get_db
-from app.modules.site.services import company_service, legal_service
-from app.schemas import CompanyUpdate, LegalPageUpdate
+from app.core.rate_limiting import LOGIN_RATE_LIMIT, limiter
+from app.modules.site.services import company_service, legal_service, meta_review_service
+from app.schemas import CompanyUpdate, LegalPageUpdate, MetaReviewUnlock
 
 router = APIRouter(tags=["site"])
 _ADMIN = auth.get_current_admin
@@ -17,6 +18,12 @@ _ADMIN = auth.get_current_admin
 @router.get("/api/site/branding", summary="Public website company details")
 def get_branding(db: Session = Depends(get_db)):
     return ok({"company": company_service.get_company(db)}, "Branding retrieved.")
+
+
+@router.post("/api/site/meta-review", summary="Unlock the Meta review guide (demo sign-ins)")
+@limiter.limit(LOGIN_RATE_LIMIT)
+def unlock_meta_review(request: Request, data: MetaReviewUnlock):
+    return ok(meta_review_service.unlock(data.password), "Guide unlocked.")
 
 
 @router.put("/api/admin/site/company", summary="Update the company details shown on the website")
