@@ -36,6 +36,7 @@ def add_missing_columns(engine: Engine) -> None:
         # N52 "can open conversations" flag; conversations are granted with a
         # second token. Old tokens keep working as their closest scope.
         "ALTER TABLE pages ADD COLUMN IF NOT EXISTS tester_orders_allowed BOOLEAN NOT NULL DEFAULT false",
+        "ALTER TABLE pages ADD COLUMN IF NOT EXISTS is_protected BOOLEAN NOT NULL DEFAULT false",
         "ALTER TABLE ops_tokens ADD COLUMN IF NOT EXISTS scope TEXT NOT NULL DEFAULT 'system'",
         "ALTER TABLE ops_tokens ADD COLUMN IF NOT EXISTS ttl_hours INTEGER NOT NULL DEFAULT 24",
         "DO $$ BEGIN IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='ops_tokens' "
