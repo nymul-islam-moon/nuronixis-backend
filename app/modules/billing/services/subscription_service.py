@@ -47,6 +47,14 @@ def _get_pack_or_400(db: Session, code: str) -> models.BundlePack:
     return pack
 
 
+def validate_assignable(db: Session, code: str, selected_products: int) -> models.BundlePack:
+    """Refuse early (400) a plan that does not exist, is inactive, or whose product count is out of range.
+    Used when a manager files a request, so the super admin only ever sees requests that can be approved."""
+    pack = _get_pack_or_400(db, code)
+    bundle_pack_service.compute_grant(pack, selected_products)
+    return pack
+
+
 def assign_to_page(
     db: Session,
     page_id: uuid.UUID,

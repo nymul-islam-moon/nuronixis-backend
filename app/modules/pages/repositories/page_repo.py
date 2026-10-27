@@ -86,3 +86,20 @@ def reset_password_and_bump_epoch(
     db.commit()
     db.refresh(page)
     return page
+
+
+def list_for_manager(db: Session, manager_id: uuid.UUID) -> List[models.Page]:
+    return (db.query(models.Page).filter(models.Page.manager_id == manager_id)
+            .order_by(models.Page.created_at.desc()).all())
+
+
+def get_for_manager(db: Session, page_id: uuid.UUID, manager_id: uuid.UUID) -> Optional[models.Page]:
+    return (db.query(models.Page)
+            .filter(models.Page.id == page_id, models.Page.manager_id == manager_id).first())
+
+
+def count_by_manager(db: Session) -> dict:
+    from sqlalchemy import func
+    rows = (db.query(models.Page.manager_id, func.count(models.Page.id))
+            .filter(models.Page.manager_id.isnot(None)).group_by(models.Page.manager_id).all())
+    return {mid: n for mid, n in rows}

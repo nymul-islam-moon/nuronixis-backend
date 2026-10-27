@@ -1,0 +1,159 @@
+"""Manager role: who can reach what, and what a request does.
+
+Runs against the local test database (DATABASE_URL); skipped when there is none."""
+import uuid
+
+import pytest
+
+try:
+    from fastapi.testclient import TestClient
+    import app.main as main
+    from app import models
+    from app.core import auth
+    from app.core.database import SessionLocal
+    with SessionLocal() as _db:
+        _db.execute(models.Admin.__table__.select().limit(1))
+    DB_OK = True
+except Exception:  # noqa: BLE001
+    DB_OK = False
+
+pytestmark = pytest.mark.skipif(not DB_OK, reason="needs the local test database")
+
+
+def _tok(email):
+    return {"Authorization": "Bearer " + auth.create_access_token({"email": email, "type": "admin"})}
+
+
+@pytest.fixture()
+def world():
+    db = SessionLocal()
+    tag = uuid.uuid4().hex[:8]
+    mk = lambda role, n: models.Admin(email=f"{n}-{tag}@t.local", password=auth.hash_password("pw12345678"),
+                                      full_name=f"{n} {tag}", role=role, is_active=True)
+    sa, m1, m2 = mk("super_admin", "sa"), mk("manager", "m1"), mk("manager", "m2")
+    db.add_all([sa, m1, m2])
+    db.commit()
+    made = {"admins": [sa.id, m1.id, m2.id], "pages": [], "packs": []}
+    ctx = dict(db=db, tag=tag, sa=_tok(sa.email), m1=_tok(m1.email), m2=_tok(m2.email),
+               m1_id=m1.id, m2_id=m2.id, made=made, c=TestClient(main.app))
+    yield ctx
+    db.rollback()
+    for pid in made["pages"]:
+        db.query(models.BusinessProfile).filter_by(page_id=pid).delete()
+        db.query(models.ManagerRequest).filter_by(page_id=pid).delete()
+        db.query(models.PageAccount).filter_by(page_id=pid).delete()
+        pg = db.get(models.Page, pid)
+        if pg:
+            db.delete(pg)
+    db.commit()
+    for k in made["packs"]:
+        db.query(models.BundlePack).filter_by(code=k).delete()
+    db.query(models.Admin).filter(models.Admin.id.in_(made["admins"])).delete(synchronize_session=False)
+    db.commit()
+    db.close()
+
+
+def _register(w, who, name):
+    r = w["c"].post("/api/manager/pages", json={"page_username": f"u{name}{w['tag']}", "page_password": "pw12345678"},
+                    headers=w[who])
+    assert r.status_code == 200, r.text
+    pid = uuid.UUID(r.json()["data"]["page_id"])
+    w["made"]["pages"].append(pid)
+    return pid
+
+
+def test_roles_are_walled_off(world):
+    w, c = world, world["c"]
+    assert c.get("/api/admin/pages", headers=w["m1"]).status_code == 403          # manager cannot use the admin API
+    assert c.get("/api/admin/managers", headers=w["m1"]).status_code == 403
+    assert c.get("/api/manager/pages", headers=w["sa"]).status_code == 403        # super admin has the admin panel
+    assert c.get("/api/admin/pages", headers=w["sa"]).status_code == 200
+    assert c.get("/api/manager/pages").status_code in (401, 403)
+
+
+def test_manager_sees_only_own_pages(world):
+    w, c = world, world["c"]
+    pid = _register(w, "m1", "a")
+    assert [p["id"] for p in c.get("/api/manager/pages", headers=w["m1"]).json()["data"]["items"]] == [str(pid)]
+    assert c.get("/api/manager/pages", headers=w["m2"]).json()["data"]["count"] == 0
+    for path in (f"/api/manager/pages/{pid}", f"/api/manager/pages/{pid}/products"):
+        assert c.get(path, headers=w["m2"]).status_code == 404                     # looks like it does not exist
+        assert c.get(path, headers=w["m1"]).status_code == 200
+    detail = c.get(f"/api/manager/pages/{pid}", headers=w["m1"]).json()["data"]
+    assert not {"meta_page_access_token", "page_password_hash", "cost", "profit"} & set(detail)
+
+
+def test_admin_registration_needs_a_manager(world):
+    w, c = world, world["c"]
+    body = {"page_username": f"adm{w['tag']}", "page_password": "pw12345678"}
+    assert c.post("/api/admin/pages", json=body, headers=w["sa"]).status_code == 400
+    r = c.post("/api/admin/pages", json={**body, "manager_id": str(w["m1_id"])}, headers=w["sa"])
+    assert r.status_code == 200, r.text
+    w["made"]["pages"].append(uuid.UUID(str(r.json()["data"]["page_id"])))
+    row = [p for p in c.get("/api/admin/pages", headers=w["sa"]).json()["data"]["items"] if p["page_username"] == body["page_username"]][0]
+    assert row["manager_id"] == str(w["m1_id"])
+
+
+def test_disabled_manager_is_locked_out(world):
+    w, c = world, world["c"]
+    assert c.put(f"/api/admin/managers/{w['m1_id']}", json={"is_active": False}, headers=w["sa"]).status_code == 200
+    assert c.get("/api/manager/me", headers=w["m1"]).status_code == 401
+
+
+def test_requests_need_approval(world, monkeypatch):
+    from app.core.settings import settings
+    for k, v in (("SERVER_CORES", 8), ("SERVER_SIZE_GB", 64.0), ("SERVER_PRICE_BDT", 5000), ("SERVER_DURATION_DAYS", 30)):
+        monkeypatch.setattr(settings, k, v)          # the plan-capacity gate needs a configured server
+    w, c, db = world, world["c"], world["db"]
+    pid = _register(w, "m1", "r")
+    code = f"t{w['tag']}"
+    db.add(models.BundlePack(code=code, name="Test", price_bdt=500, duration_days=30, base_messages=1000,
+                             max_products=50, msg_per_skipped_product=0, is_active=True, show_on_home=False))
+    db.commit()
+    w["made"]["packs"].append(code)
+    url = f"/api/manager/pages/{pid}/requests"
+    bad = {"kind": "subscription_assign", "data": {"bundle_pack_code": "nope", "selected_products": 10,
+           "payment_method": "bkash", "payment_ref": "TX123456", "amount_paid_bdt": 500}}
+    assert c.post(url, json=bad, headers=w["m1"]).status_code == 400              # unknown plan
+    good = {"kind": "subscription_assign", "data": {"bundle_pack_code": code, "selected_products": 10,
+            "payment_method": "bkash", "payment_ref": f"TX{w['tag']}", "amount_paid_bdt": 500}}
+    assert c.post(url, json={**good, "data": {**good["data"], "payment_ref": ""}}, headers=w["m1"]).status_code == 400
+    assert c.post(url, json=good, headers=w["m2"]).status_code == 404              # not their Page
+    r = c.post(url, json=good, headers=w["m1"])
+    assert r.status_code == 200, r.text
+    rid = r.json()["data"]["id"]
+    assert c.post(url, json=good, headers=w["m1"]).status_code in (400, 409)       # duplicate id / pending
+    assert c.post(f"/api/admin/manager-requests/{rid}/approve", headers=w["m1"]).status_code == 403
+    page = c.get(f"/api/manager/pages/{pid}", headers=w["m1"]).json()["data"]
+    assert page["subscription"]["days_left"] == 0                                  # nothing happened yet
+    ok = c.post(f"/api/admin/manager-requests/{rid}/approve", headers=w["sa"])
+    assert ok.status_code == 200, ok.text
+    page = c.get(f"/api/manager/pages/{pid}", headers=w["m1"]).json()["data"]
+    assert page["subscription"]["days_left"] >= 29 and page["subscription"]["pack"] == "Test"
+    assert c.post(f"/api/admin/manager-requests/{rid}/approve", headers=w["sa"]).status_code == 409
+
+
+def test_delete_is_a_request(world):
+    w, c, db = world, world["c"], world["db"]
+    pid = _register(w, "m1", "d")
+    assert c.delete(f"/api/manager/pages/{pid}", headers=w["m1"]).status_code in (404, 405)   # there is no delete route
+    r = c.post(f"/api/manager/pages/{pid}/requests", json={"kind": "page_delete", "data": {"note": "left us"}},
+               headers=w["m1"])
+    assert r.status_code == 200
+    rid = r.json()["data"]["id"]
+    assert c.post(f"/api/admin/manager-requests/{rid}/reject", json={"note": "keep it"}, headers=w["sa"]).status_code == 200
+    mine = c.get("/api/manager/requests", headers=w["m1"]).json()["data"]
+    assert mine[0]["status"] == "rejected" and mine[0]["note"] == "keep it"
+    assert db.get(models.Page, pid) is not None
+    r = c.post(f"/api/manager/pages/{pid}/requests", json={"kind": "page_delete", "data": {}}, headers=w["m1"])
+    assert c.post(f"/api/admin/manager-requests/{r.json()['data']['id']}/approve", headers=w["sa"]).status_code == 200
+    db.expire_all()
+    assert db.get(models.Page, pid) is None                                        # only now is it gone
+
+
+def test_manager_password_and_profile(world):
+    w, c = world, world["c"]
+    assert c.post("/api/manager/me/password", json={"current_password": "wrong", "new_password": "newpass123"}, headers=w["m1"]).status_code == 403
+    assert c.post("/api/manager/me/password", json={"current_password": "pw12345678", "new_password": "short"}, headers=w["m1"]).status_code == 400
+    assert c.post("/api/manager/me/password", json={"current_password": "pw12345678", "new_password": "newpass123"}, headers=w["m1"]).status_code == 200
+    assert c.put("/api/manager/me", json={"full_name": "New Name", "phone": "01711111111"}, headers=w["m1"]).json()["data"]["full_name"] == "New Name"
