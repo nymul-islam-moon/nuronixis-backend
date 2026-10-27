@@ -127,6 +127,29 @@ def meta_disconnect(page: models.Page = Depends(auth.get_current_page), db: Sess
     return ok(result, result.get("message", "Facebook Page disconnected."))
 
 
+@router.get("/me/delete-request")
+def my_delete_request(page: models.Page = Depends(auth.get_current_page), db: Session = Depends(get_db)):
+    from app.modules.pages.services import deletion_request_service as svc
+    return ok(svc.payload(svc.get_for_page(db, page.id)), "Deletion request status.")
+
+
+@router.post("/me/delete-request")
+def create_delete_request(request: Request, page: models.Page = Depends(auth.get_current_page),
+                          db: Session = Depends(get_db)):
+    from app.modules.pages.services import deletion_request_service as svc
+    qa_access.guard_test_target(request, db, page_id=page.id)
+    return ok(svc.payload(svc.request(db, page.id)), "Your deletion request was sent. We will review it.")
+
+
+@router.delete("/me/delete-request")
+def cancel_delete_request(request: Request, page: models.Page = Depends(auth.get_current_page),
+                          db: Session = Depends(get_db)):
+    from app.modules.pages.services import deletion_request_service as svc
+    qa_access.guard_test_target(request, db, page_id=page.id)
+    svc.cancel(db, page.id)
+    return ok({"status": "none"}, "Deletion request cancelled.")
+
+
 @router.post("/me/delete-account")
 @rate_limiting.limiter.limit(rate_limiting.LOGIN_RATE_LIMIT)
 def delete_my_account(request: Request, data: schemas.PageAccountDelete,

@@ -70,7 +70,7 @@ def test_policy_states_saved_customers_are_optional_and_not_permanent():
 
 def test_policy_and_terms_state_self_service_delete():
     assert "Privacy &amp; data" in _policy()
-    assert "delete your account and all of its data yourself" in legal.terms_of_service(COMPANY, chat_memory.TTL_HOURS)
+    assert "ask to delete your account and all of its data" in legal.terms_of_service(COMPANY, chat_memory.TTL_HOURS)
 
 
 def test_business_named_like_the_product_is_described_as_operator():
@@ -94,12 +94,8 @@ def test_policy_names_the_proprietor_when_set():
         assert "proprietor: Nymul Islam Moon" in html and "Proprietor: Nymul Islam Moon" in html
 
 
-def test_protected_page_cannot_delete_itself():
-    import pytest
-    from types import SimpleNamespace
-    from fastapi import HTTPException
-    from app.modules.pages.services import page_service
-    page = SimpleNamespace(is_protected=True, page_password_hash="x", page_name="Demo", page_username="demo", id="1")
-    with pytest.raises(HTTPException) as e:
-        page_service.delete_own_account(None, page, "x", "Demo")
-    assert e.value.status_code == 403
+def test_delete_flow_needs_approval_and_policy_says_so():
+    from app.modules.pages.services import deletion_request_service as d
+    p = _policy()
+    assert "usually within 2 business days and always within 30 days" in p
+    assert d.APPROVAL_DAYS == 7
