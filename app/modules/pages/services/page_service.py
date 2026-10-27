@@ -425,9 +425,13 @@ def webhook_health(db: Session, page_id: uuid.UUID) -> dict:
 def delete_own_account(db: Session, page: models.Page, password: str, confirm_name: str) -> dict:
     """The Page owner deletes their own account and everything stored for it, immediately.
     Needs the password and the Page's name typed exactly (case ignored). A paid
-    subscription that is still running is forfeited."""
+    subscription that is still running is forfeited. Only after the admin approved the owner's request."""
     from app.core import auth  # noqa: PLC0415
+    from app.modules.pages.services import deletion_request_service  # noqa: PLC0415
 
+    if not deletion_request_service.is_approved(db, page.id):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail="Deleting the account needs approval first. Send a deletion request in Privacy & data.")
     if not auth.verify_password(password or "", page.page_password_hash or ""):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="The password is not correct.")
     expected = (page.page_name or page.page_username or "").strip().lower()
