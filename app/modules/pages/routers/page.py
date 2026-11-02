@@ -609,9 +609,12 @@ def list_products(
     from app.modules.catalog.repositories import product_repo
     items = page_operator_repo.list_products_for_page(db, page.id, offset=skip, limit=limit)
     pending_map = product_repo.pending_quantity_map(db, page.id)
+    from app.modules.catalog.services import variant_service
+    codes = variant_service.codes_for(db, page.id, [p.group_key for p in items])
     items_out = []
     for p in items:
         row = schemas.ProductResponse.model_validate(p).model_dump(mode="json")
+        row["code"] = codes.get(p.group_key)
         row["pending_order_qty"] = int(pending_map.get(p.id, 0))
         if row["pending_order_qty"] > 0:
             nxt = product_repo.next_preorder_line(db, p.id)

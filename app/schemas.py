@@ -121,6 +121,10 @@ class ProductResponse(BaseModel):
     id: uuid.UUID
     page_id: uuid.UUID
     product_name: str
+    base_name: Optional[str] = None          # the shared name when the product has variants
+    group_key: Optional[str] = None
+    variant_attrs: Optional[dict] = None     # this variant's values, e.g. {"size": "1kg"}
+    code: Optional[int] = None               # the product's short code (set by the list endpoints)
     category: Optional[str] = None
     price: Optional[Decimal] = None
     discount_price: Optional[Decimal] = None
