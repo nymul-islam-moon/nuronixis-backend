@@ -75,7 +75,7 @@ async def execute(*, db, page, session_row, psid: str, page_id: str, access_toke
         names = "\n".join(
             f"- {group_line(g)}" + (f"\n  🔗 {g['post_link']}" if g.get("post_link") else "") for g in groups
         )
-        reply = f"{say or msg.get('header.available_cheap')}\n{names}" + _hint_choose(groups[0]["product_name"])
+        reply = f"{say or msg.get('header.available_cheap')}\n{names}" + _choose_hint(groups[0])
         intent.set_last_search_results(db, psid, page.id, chosen)
         return await send(reply, f"{say} " + ", ".join(p["product_name"] for p in chosen))
 

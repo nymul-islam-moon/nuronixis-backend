@@ -23,6 +23,42 @@ ORDER_CODE_RE = re.compile(r"\b(\d{11})\b")
 _DIGITS_ONLY_RE = re.compile(r"^\s*\d+\s*$")
 
 
+_BANGLA_DIGITS = str.maketrans("০১২৩৪৫৬৭৮৯", "0123456789")
+# `104`, `#104 1kg`, `104 1kg 2`, `104 1kg 0`: a 3-5 digit product code, then an option and/or a quantity.
+_CODE_RE = re.compile(r"^#?(\d{3,5})(?:\s+(\S.*))?$")
+_REMOVE_RE = re.compile(r"^(?:remove|delete|বাদ\s+দাও|বাদ|মুছে\s+দাও)\s+(\S.*)$", re.IGNORECASE)
+
+
+def parse_code_command(text: str | None) -> tuple[int, str | None, int | None] | None:
+    """(code, option, quantity) for a one-line message in the product-code shape, else None.
+
+    A lone number after the code is ambiguous (an option number, or a quantity when the product has no
+    options), so it is returned as the option and the caller decides. Order forms span several lines and
+    phone numbers are longer than 5 digits, so neither can match."""
+    t = (text or "").strip().translate(_BANGLA_DIGITS)
+    if not t or "\n" in t or len(t) > 60:
+        return None
+    m = _CODE_RE.match(t)
+    if not m:
+        return None
+    rest = (m.group(2) or "").strip()
+    if not rest:
+        return int(m.group(1)), None, None
+    tokens = rest.split()
+    if len(tokens) >= 2 and tokens[-1].isdigit():
+        return int(m.group(1)), " ".join(tokens[:-1]), int(tokens[-1])
+    return int(m.group(1)), rest, None
+
+
+def parse_remove_by_name(text: str | None) -> str | None:
+    """`remove rice` -> "rice"."""
+    t = (text or "").strip()
+    if "\n" in t or len(t) > 80:
+        return None
+    m = _REMOVE_RE.match(t)
+    return m.group(1).strip() if m else None
+
+
 def system_command(text: str | None) -> str | None:
     """Name of the system command `text` is, or None when it is free text."""
     t = text or ""

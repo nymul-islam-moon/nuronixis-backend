@@ -296,3 +296,75 @@ def test_search_hits_collapse_to_one_line_per_product_with_code_and_options(worl
     assert [v["name"] for v in rice["variants"]] == ["Miniket Rice (1kg)", "Miniket Rice (2kg)", "Miniket Rice (5kg)"]  # held 9kg hidden
     assert group_line(rice) == "#101 Miniket Rice - ৳75-370 (1kg, 2kg · স্টক আউট, 5kg)"
     assert group_line(groups[1]) == "#102 Sugar (৳100)"
+
+
+def test_code_command_parser():
+    from app.modules.bot.services.ai.command_gate import parse_code_command, parse_remove_by_name
+    assert parse_code_command("104") == (104, None, None)
+    assert parse_code_command("#104 1kg") == (104, "1kg", None)
+    assert parse_code_command("104 1kg 2") == (104, "1kg", 2)
+    assert parse_code_command("104 5kg red 0") == (104, "5kg red", 0)
+    assert parse_code_command("১০৪ ২") == (104, "2", None)                      # Bangla digits
+    for not_a_code in ("01712345678", "12", "123456", "104 1kg\n2", "Rice (2)", "hello"):
+        assert parse_code_command(not_a_code) is None, not_a_code
+    assert parse_remove_by_name("remove rice") == "rice" and parse_remove_by_name("rice") is None
+
+
+def _live_world(w):
+    from app.constants import ReviewStatus
+    c = w["c"]
+    size = _attr(w, f"Size {w['tag']}")
+    variants = [{"attrs": {size: "1kg"}, "price": 75, "stock": 10}, {"attrs": {size: "2kg"}, "price": 150, "stock": 4}]
+    assert c.post("/api/page/uploads", json=_body(w, "Miniket Rice", variants), headers=w["pg"]).status_code == 200
+    assert c.post("/api/page/uploads", json=_body(w, "Sugar"), headers=w["pg"]).status_code == 200
+    w["db"].query(models.Product).filter_by(page_id=w["page_id"]).update({"review_status": ReviewStatus.LIVE})
+    w["db"].commit()
+    session = models.ConversationSession(psid=f"ps{w['tag']}", page_id=w["page_id"],
+                                         last_search_results=[{"id": "x", "product_name": "Miniket Rice"}])
+    w["db"].add(session)
+    w["db"].commit()
+    w["session_id"] = session.id
+    return session
+
+
+def test_cart_by_code_asks_for_the_option_adds_updates_and_removes(world):
+    from app.modules.bot.services.messenger import cart_codes
+    from app.modules.bot.services.messenger.cart import _get_cart, _save_cart
+    w = world
+    session = _live_world(w)
+    page = w["db"].get(models.Page, w["page_id"])
+
+    def run(text):
+        w["db"].refresh(session)
+        return cart_codes.resolve(w["db"], page, session, text)
+
+    # product with options and none given: the bot asks which, naming the product
+    r = run("101")
+    assert "Miniket Rice" in r.reply and "1) 1kg" in r.reply and "2) 2kg" in r.reply
+    # the customer answers with the option number -> the normal `Name (qty)` line
+    assert run("2").rewrite == "Miniket Rice (2kg) (1)"
+    # a typed option value and a quantity in one message
+    assert run("101 1kg 3").rewrite == "Miniket Rice (1kg) (3)"
+    assert run("101 2").rewrite == "Miniket Rice (2kg) (1)"                      # option number
+    # a plain product: a lone number is the quantity
+    assert run("102 4").rewrite == "Sugar (4)"
+    # an option that does not exist asks again instead of guessing
+    assert "Miniket Rice" in run("101 9kg").reply
+    # unknown code and a bare number without a list fall through to the normal flow
+    assert run("999") is None
+    session.last_search_results = None
+    w["db"].commit()
+    assert run("101") is None and run("101 1kg").rewrite == "Miniket Rice (1kg) (1)"
+
+    # removal: qty 0 by code, and "remove <name>" when the name is unique in the cart
+    rows = {p.product_name: p for p in w["db"].query(models.Product).filter_by(page_id=w["page_id"])}
+    item = lambda n, q: {"id": str(rows[n].id), "product_name": n, "price": float(rows[n].price), "discount_price": None, "qty": q}
+    _save_cart(w["db"], session, [item("Miniket Rice (1kg)", 3), item("Sugar", 2)], psid=session.psid, page_id=w["page_id"])
+    w["db"].refresh(session)
+    r = run("101 1kg 0")
+    assert "Miniket Rice (1kg)" in r.reply and "Sugar" in r.reply and len(_get_cart(session)) == 1
+    assert "Miniket Rice (1kg)" in run("101 1kg 0").reply and "নেই" in run("101 1kg 0").reply   # not in the cart any more
+    assert run("remove oil") is None                                              # no such item in the cart
+    r = run("remove sugar")
+    assert "Sugar" in r.reply and "sugar" in r.reply and _get_cart(session) == []
+    assert run("remove sugar") is None                                            # nothing left to match -> normal flow

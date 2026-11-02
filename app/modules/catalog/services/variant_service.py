@@ -228,3 +228,13 @@ def group_for_display(db: Session, page_id: uuid.UUID, products: list[dict]) -> 
 
 def _hit_price(hit: dict) -> float:
     return float(hit.get("discount_price") or hit.get("price") or 0)
+
+
+def group_key_for_code(db: Session, page_id: uuid.UUID, code: int) -> str | None:
+    row = product_code_repo.get_by_code(db, page_id, code)
+    return row.group_key if row is not None else None
+
+
+def sellable_variants(db: Session, page_id: uuid.UUID, group_key: str) -> list:
+    """The variants a customer can order from a product group (live, not on hold), in creation order."""
+    return product_repo.sellable_in_groups(db, page_id, [group_key])
