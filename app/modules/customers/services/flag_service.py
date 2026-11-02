@@ -24,6 +24,12 @@ from app.core.settings import settings
 from app.modules.customers.repositories import flagged_customer_repo, orders_repo
 
 MIN_DAYS, MAX_DAYS = 1, 365
+
+# Automatic restriction of customers who waste AI tokens.
+WASTE_LIMIT = 5                        # pointless messages (in a 3-day window) before a customer is restricted
+AUTO_LIMIT = 20                        # restricted customers a Page can hold; none are added when it is full
+NOTICE_GAP = timedelta(hours=6)        # at most one static message to a restricted customer per 6 hours
+NO_END = datetime(9999, 12, 31)        # an automatic restriction ends only when the owner deletes the row
 _DIGITS = re.compile(r"\D")
 
 
@@ -126,6 +132,35 @@ def block_order_form(db: Session, page_id: uuid.UUID, psid: str, phones: list[st
             note="Same phone number as a flagged customer", flagged_at=_now(), ends_at=source.ends_at,
             blocked_attempts=1, last_blocked_at=_now(),
         ))
+    return True
+
+
+def auto_count(db: Session, page_id: uuid.UUID) -> int:
+    return flagged_customer_repo.count_auto(db, page_id, _now())
+
+
+def auto_restrict(db: Session, page_id: uuid.UUID, psid: str, customer_name: str | None = None) -> bool:
+    """Restrict a customer who sent too many pointless messages: the bot stays silent for them until the owner
+    deletes the row. Does nothing (False) when the Page's list is full or the customer is already restricted."""
+    if flagged_customer_repo.get_active_for_psid(db, page_id, psid, _now()) is not None:
+        return False
+    if auto_count(db, page_id) >= AUTO_LIMIT:
+        return False
+    flagged_customer_repo.add(db, models.FlaggedCustomer(
+        page_id=page_id, psid=psid, customer_name=customer_name, flagged_at=_now(), ends_at=NO_END,
+        note=f"{WASTE_LIMIT} pointless messages", source="auto"))
+    return True
+
+
+def notice_due(db: Session, page_id: uuid.UUID, psid: str) -> bool:
+    """True when this restricted customer may get the static message now (never for an owner flag);
+    stamps the time so it is sent at most once per NOTICE_GAP."""
+    row = flagged_customer_repo.get_active_for_psid(db, page_id, psid, _now())
+    if row is None or row.source != "auto":
+        return False
+    if row.last_notice_at is not None and _now() - row.last_notice_at < NOTICE_GAP:
+        return False
+    flagged_customer_repo.mark_notice(db, row, _now())
     return True
 
 

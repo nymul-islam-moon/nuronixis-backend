@@ -128,6 +128,9 @@ async def process_messaging_event(event: dict, page_id: str):
             tester_context.trace("flag_gate", note="customer is flagged by the owner: no reply")
             print(f"[FLAG] dropped message from flagged customer psid={mask_psid(sender_psid)} page={page_id}", flush=True)
             llm_cost_tracker.set_path("gated:flagged")
+            # A restricted customer gets one short static message, at most once per 6 hours (no AI).
+            if flag_service.notice_due(db, page.id, sender_psid):
+                await send_text_message(sender_psid, msg.get("restricted.notice"), page_id, access_token)
             return
 
         # LLM pre-flight gate: check if LLM is enabled + subscription active.
