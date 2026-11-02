@@ -24,6 +24,14 @@ def count_slot_occupying_products(db: Session, page_id: uuid.UUID) -> int:
     return product_repo.count_slot_occupying_for_page(db, page_id)
 
 
+def group_exists(db: Session, page_id: uuid.UUID, group_key: str) -> bool:
+    return product_repo.group_exists(db, page_id, group_key)
+
+
+def variant_count(db: Session, page_id: uuid.UUID, group_key: str) -> int:
+    return product_repo.variant_count(db, page_id, group_key)
+
+
 def existing_product_names(db: Session, page_id: uuid.UUID, names: list[str]) -> set[str]:
     return product_repo.existing_names_for_page(db, page_id, names)
 
