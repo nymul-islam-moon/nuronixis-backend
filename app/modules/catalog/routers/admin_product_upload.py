@@ -6,6 +6,7 @@ Admin rejects → page owner sees rejection_reason and can fix+resubmit.
 import uuid
 import logging
 from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.auth import get_current_admin
@@ -26,6 +27,9 @@ def _serialize(product: models.Product) -> dict:
         "id": str(product.id),
         "page_id": str(product.page_id),
         "product_name": product.product_name,
+        "base_name": product.base_name or product.product_name,
+        "group_key": product.group_key,
+        "variant_attrs": product.variant_attrs or {},
         "category": product.category,
         "description": product.description,
         "price": float(product.price) if product.price is not None else None,
@@ -57,6 +61,77 @@ def list_pending_submissions(offset: int = 0, limit: int = 20,
         [_serialize(p) for p in products],
         f"Found {len(products)} submissions pending review.",
     )
+
+
+@router.get("/pending-groups")
+def list_pending_groups(offset: int = 0, limit: int = 20,
+                        admin: models.Admin = Depends(get_current_admin),
+                        db: Session = Depends(get_db)):
+    """Products awaiting review, one entry per product with its variants and short code."""
+    from app.modules.catalog.services import variant_service
+    groups = variant_service.review_groups(db)
+    page = groups[offset:offset + limit]
+    return ok(
+        [{"page_id": str(g["page_id"]), "group_key": g["group_key"], "base_name": g["base_name"],
+          "code": g["code"], "variant_count": len(g["items"]),
+          "items": [_serialize(p) for p in g["items"]]} for g in page],
+        f"Found {len(groups)} products pending review.",
+    )
+
+
+class GroupRef(BaseModel):
+    page_id: uuid.UUID
+    group_key: str
+
+
+class GroupReject(GroupRef):
+    rejection_reason: str = ""
+
+
+def _group_rows(db: Session, ref: GroupRef) -> list[models.Product]:
+    from app.modules.catalog.services import variant_service
+    rows = variant_service.submitted_variants(db, ref.page_id, ref.group_key)
+    if not rows:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
+                            detail="No variants of this product are awaiting review.")
+    return rows
+
+
+@router.post("/groups/approve")
+async def approve_group(ref: GroupRef,
+                        admin: models.Admin = Depends(get_current_admin),
+                        db: Session = Depends(get_db)):
+    """Approve every variant of one product that is awaiting review, in a single job."""
+    rows = _group_rows(db, ref)
+    ids = [p.id for p in rows]
+    for p in rows:
+        p.review_status = ReviewStatus.PROCESSING
+    job = job_tracker_service.create_job(db, "admin_approve", ref.page_id, ids, admin.id)
+    db.commit()
+
+    pool = await get_arq_pool()
+    await pool.enqueue_job("enrich_bulk_task", [str(i) for i in ids], str(job.id), str(admin.id))
+    logger.info(f"[GROUP APPROVE] enqueued enrich_bulk_task job={job.id} variants={len(ids)}")
+    search_cache.invalidate_page(str(ref.page_id))
+    return ok({"job_id": str(job.id), "approved_count": len(ids)},
+              f"✅ Approval queued for {len(ids)} variant(s). Track progress at /api/admin/jobs/{job.id}/stream")
+
+
+@router.post("/groups/reject")
+def reject_group(ref: GroupReject,
+                 admin: models.Admin = Depends(get_current_admin),
+                 db: Session = Depends(get_db)):
+    """Reject every variant of one product that is awaiting review. The owner can fix and resubmit."""
+    reason = (ref.rejection_reason or "").strip()
+    if not reason:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="rejection_reason is required")
+    rows = _group_rows(db, ref)
+    for p in rows:
+        p.review_status = ReviewStatus.REJECTED
+        p.rejection_reason = reason
+    db.commit()
+    search_cache.invalidate_page(str(ref.page_id))
+    return ok({"rejected_count": len(rows)}, f"✗ Rejected {len(rows)} variant(s). Page owner can now edit and resubmit.")
 
 
 @router.get("/{upload_id}")

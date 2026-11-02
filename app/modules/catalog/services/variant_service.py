@@ -152,3 +152,31 @@ def plan_csv_rows(db: Session, page_id: uuid.UUID, rows: list[dict]) -> tuple[li
                       if not product_service.group_exists(db, page_id, a["group_key"])})
     rejected.sort(key=lambda item: item["row"])
     return accepted, rejected, new_groups
+
+
+def review_groups(db: Session) -> list[dict]:
+    """Products awaiting review, one entry per product group (a plain product is a group of one).
+
+    [{page_id, group_key, base_name, code, items: [Product, ...]}], newest activity first."""
+    groups: dict[tuple, dict] = {}
+    for p in product_repo.list_submitted(db):
+        key = p.group_key or f"id:{p.id}"
+        g = groups.setdefault((p.page_id, key), {"page_id": p.page_id, "group_key": key,
+                                                 "base_name": p.base_name or p.product_name, "items": []})
+        g["items"].append(p)
+    out = list(groups.values())
+    for g in out:
+        g["items"].sort(key=lambda p: p.created_at)
+        g["code"] = next(iter(codes_for(db, g["page_id"], [g["group_key"]]).values()), None)
+    return out
+
+
+def submitted_variants(db: Session, page_id: uuid.UUID, group_key: str) -> list:
+    """The rows of a product group that are awaiting review (a single plain product is addressed as `id:<id>`)."""
+    if group_key.startswith("id:"):
+        try:
+            row = product_repo.get_by_id_for_page(db, uuid.UUID(group_key[3:]), page_id)
+        except ValueError:
+            return []
+        return [row] if row is not None and row.review_status == "submitted" else []
+    return product_repo.submitted_in_group(db, page_id, group_key)
