@@ -1,0 +1,169 @@
+"""Cart commands typed with a product code, and "remove <name>" — no AI call.
+
+    104            the product with code 104 (only right after a list was shown)
+    104 1kg        its 1kg variant, quantity 1
+    104 1kg 2      two of them
+    104 1kg 0      remove it from the cart
+    remove rice    removes the one cart item whose name has "rice" in it
+
+An add or a new quantity is turned into the existing `Product name (qty)` line, so stock, pre-order
+and price rules stay in one place. Removals and the "which option?" question are answered here, and
+every reply names the product."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+from sqlalchemy.orm.attributes import flag_modified
+
+from app.modules.bot.messages import msg
+from app.modules.bot.services.ai import command_gate
+from app.modules.catalog.services import variant_service
+
+from .cart import _format_wishlist_summary, _get_cart, _save_cart
+from .formatting import format_currency
+
+PENDING_MINUTES = 30
+
+
+@dataclass
+class Resolution:
+    reply: str | None = None      # answer the customer now
+    rewrite: str | None = None    # continue as this `Product name (qty)` line
+
+
+def _norm(text: str) -> str:
+    return (text or "").strip().translate(command_gate._BANGLA_DIGITS).lower()
+
+
+def _option_label(v) -> str:
+    return ", ".join((v.variant_attrs or {}).values()) or v.product_name
+
+
+def _price(v) -> str:
+    return f"৳{format_currency(v.discount_price if v.discount_price else v.price)}"
+
+
+def _options_text(variants: list) -> str:
+    return "\n".join(f"{i}) {_option_label(v)} - {_price(v)}" for i, v in enumerate(variants, 1))
+
+
+def _set_pending(db, session_row, pending: dict | None) -> None:
+    if session_row is None:
+        return
+    ctx = dict(session_row.session_context or {})
+    if pending is None:
+        if "pending_variant" not in ctx:
+            return
+        ctx.pop("pending_variant")
+    else:
+        ctx["pending_variant"] = pending
+    session_row.session_context = ctx or None
+    flag_modified(session_row, "session_context")
+    db.commit()
+
+
+def _pick(variants: list, answer: str, allow_number: bool = True):
+    """The variant an answer names: an option number, the full option label, or one of its values."""
+    a = _norm(answer)
+    if not a:
+        return None
+    if allow_number and a.isdigit():
+        i = int(a)
+        return variants[i - 1] if 1 <= i <= len(variants) else None
+    matches = [v for v in variants
+               if a == _norm(_option_label(v)) or a in [_norm(x) for x in (v.variant_attrs or {}).values()]]
+    if len(matches) == 1:
+        return matches[0]
+    words = a.replace(",", " ").split()
+    matches = [v for v in variants
+               if all(w in [_norm(x) for x in (v.variant_attrs or {}).values()] for w in words)]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _rest_of_cart(cart: list[dict]) -> str:
+    if not cart:
+        return msg.get("cart.empty_after_remove")
+    return msg.get("cart.remaining", count=len(cart), summary=_format_wishlist_summary(cart))
+
+
+def _remove(db, session_row, psid, page_id, item: dict, typed: str | None = None) -> str:
+    cart = [c for c in _get_cart(session_row) if c.get("id") != item.get("id")]
+    _save_cart(db, session_row, cart, psid=psid, page_id=page_id)
+    key = "cart.removed_by_name" if typed else "cart.removed_named"
+    return msg.get(key, product=item.get("product_name"), typed=typed or "", rest=_rest_of_cart(cart))
+
+
+def _apply(db, session_row, psid, page_id, variant, qty: int) -> Resolution:
+    if qty == 0:
+        item = next((c for c in _get_cart(session_row) if c.get("id") == str(variant.id)), None)
+        if item is None:
+            return Resolution(reply=msg.get("cart.not_in_cart_named", product=variant.product_name))
+        return Resolution(reply=_remove(db, session_row, psid, page_id, item))
+    return Resolution(rewrite=f"{variant.product_name} ({qty})")
+
+
+def _remove_by_name(db, session_row, psid, page_id, typed: str) -> Resolution | None:
+    words = _norm(typed).replace(",", " ").split()
+    cart = _get_cart(session_row)
+    hits = [c for c in cart if words and all(w in _norm(c.get("product_name") or "") for w in words)]
+    if not hits:
+        return None
+    if len(hits) == 1:
+        return Resolution(reply=_remove(db, session_row, psid, page_id, hits[0], typed=typed))
+    options = "\n".join(f"{c['product_name']} (0)" for c in hits)
+    return Resolution(reply=msg.get("cart.remove_which", typed=typed, options=options))
+
+
+def resolve(db, page, session_row, text: str) -> Resolution | None:
+    """None when the message is none of these commands (it then goes on as before)."""
+    psid = getattr(session_row, "psid", None)
+    ctx = (session_row.session_context if session_row is not None else None) or {}
+
+    pending = ctx.get("pending_variant")
+    if pending:
+        _set_pending(db, session_row, None)
+        try:
+            fresh = datetime.utcnow() - datetime.fromisoformat(pending["at"]) < timedelta(minutes=PENDING_MINUTES)
+        except (KeyError, ValueError):
+            fresh = False
+        if fresh:
+            variants = variant_service.sellable_variants(db, page.id, pending["group_key"])
+            chosen = _pick(variants, text)
+            if chosen is not None:
+                return _apply(db, session_row, psid, page.id, chosen, int(pending.get("qty") or 1))
+
+    typed = command_gate.parse_remove_by_name(text)
+    if typed and session_row is not None:
+        return _remove_by_name(db, session_row, psid, page.id, typed)
+
+    parsed = command_gate.parse_code_command(text)
+    if parsed is None:
+        return None
+    code, option, qty = parsed
+    if option is None and qty is None and not (session_row is not None and session_row.last_search_results):
+        return None                      # a bare number is a code only right after a list
+    key = variant_service.group_key_for_code(db, page.id, code)
+    variants = variant_service.sellable_variants(db, page.id, key) if key else []
+    if not variants:
+        return None
+    psid = psid or ""
+
+    if len(variants) == 1:
+        if option is not None and qty is None and option.isdigit():
+            option, qty = None, int(option)   # `102 3`: three of the plain product
+        elif option is not None and _pick(variants, option, allow_number=False) is None:
+            return None
+        return _apply(db, session_row, psid, page.id, variants[0], 1 if qty is None else qty)
+
+    base = variants[0].base_name or variants[0].product_name
+    if option is None:
+        _set_pending(db, session_row, {"group_key": key, "qty": 1 if qty is None else qty,
+                                       "at": datetime.utcnow().isoformat()})
+        return Resolution(reply=msg.get("variant.ask", product=base, options=_options_text(variants)))
+    chosen = _pick(variants, option)
+    if chosen is None:
+        _set_pending(db, session_row, {"group_key": key, "qty": 1 if qty is None else qty,
+                                       "at": datetime.utcnow().isoformat()})
+        return Resolution(reply=msg.get("variant.ask_again", product=base, options=_options_text(variants)))
+    return _apply(db, session_row, psid, page.id, chosen, 1 if qty is None else qty)

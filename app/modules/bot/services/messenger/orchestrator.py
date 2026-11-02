@@ -28,6 +28,7 @@ from .cart import (
     _fuzzy_match_cart_item,
     _format_wishlist_summary,
 )
+from . import cart_codes
 from .catalog import _collect_urls, _load_business_settings
 from app.modules.bot.services.ai import command_gate, engine as ai_engine
 from .form_builder import build_form_body
@@ -650,6 +651,15 @@ async def process_messaging_event(event: dict, page_id: str):
             # System commands (Place Order, an order code, `Product name (qty)` lines)
             # are handled by the code below with no AI at all. Every other message
             # gets ONE AI decision (see bot/services/ai).
+            # Product-code commands ("104 1kg 2", "remove rice") are answered without the AI too.
+            _code_cmd = cart_codes.resolve(db, page, session_row, text)
+            if _code_cmd is not None and _code_cmd.reply is not None:
+                llm_cost_tracker.set_path("intent:cart_code")
+                print(f"[REPLY] to={mask_psid(sender_psid)} query={summarize_text(text)} intent=cart_code reply={summarize_text(_code_cmd.reply)}", flush=True)
+                await send_text_message(sender_psid, _code_cmd.reply, page_id, access_token)
+                return
+            if _code_cmd is not None and _code_cmd.rewrite is not None:
+                text = _code_cmd.rewrite
             _command = command_gate.system_command(text)
             tester_context.trace("command_gate", command=_command)
             _ai_tried = False
