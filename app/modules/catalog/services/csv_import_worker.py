@@ -80,6 +80,8 @@ async def import_csv_rows_task(ctx: dict, job_id: str, page_id: str,
                     discount_price=payload.get("discount_price"),
                     stock=payload.get("stock"),
                     post_link=payload.get("post_link"),
+                    base_name=payload.get("product_name"),
+                    group_key=(payload.get("product_name") or "").strip().lower() or None,
                     review_status=ReviewStatus.PENDING,
                 )
                 db.add(product)

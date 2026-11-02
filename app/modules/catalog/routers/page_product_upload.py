@@ -64,7 +64,15 @@ def _top_reasons(reasons: list[str], n: int = 3) -> str:
     return "; ".join(f"{text} (x{count})" for text, count in Counter(_log_kind(r) for r in reasons).most_common(n))
 
 
+class VariantIn(BaseModel):
+    attrs: dict[str, str]          # {attribute key: the value the owner typed}
+    price: Optional[float] = None
+    discount_price: Optional[float] = None
+    stock: Optional[int] = None
+
+
 class ProductCreate(BaseModel):
+    """product_name is the base name when `variants` is given: each variant becomes its own row."""
     product_name: str
     post_link: str
     category: Optional[str] = None
@@ -72,6 +80,8 @@ class ProductCreate(BaseModel):
     price: Optional[float] = None
     discount_price: Optional[float] = None
     stock: Optional[int] = None
+    variants: Optional[list[VariantIn]] = None
+    variant_attrs: Optional[dict[str, str]] = None      # edit only: change one variant's values
 
 
 class ProductUploadResponse(BaseModel):
@@ -98,11 +108,15 @@ class ProductUploadResponse(BaseModel):
             object.__setattr__(self, "updated_at", str(self.updated_at))
 
 
-def _serialize(product: models.Product) -> dict:
+def _serialize(product: models.Product, code: int | None = None) -> dict:
     return {
         "id": str(product.id),
         "page_id": str(product.page_id),
         "product_name": product.product_name,
+        "base_name": product.base_name or product.product_name,
+        "group_key": product.group_key,
+        "variant_attrs": product.variant_attrs or {},
+        "code": code,
         "category": product.category,
         "description": product.description,
         "price": float(product.price) if product.price is not None else None,
@@ -126,7 +140,7 @@ def _count_occupied_slots(db: Session, page_id: uuid.UUID) -> int:
 def create_product(data: ProductCreate,
                    page: models.Page = Depends(get_current_page),
                    db: Session = Depends(get_db)):
-    """Upload a product. Lands as review_status='pending'.
+    """Upload a product, or a product with several variants. Every row lands as review_status='pending'.
 
     Field lengths + total LLM-input-token budget are enforced here, at
     creation time — not just at submit-for-review — so an oversized product
@@ -134,22 +148,33 @@ def create_product(data: ProductCreate,
     this was previously only checked at submit-for-review, so create/edit
     let unbounded text straight through).
 
-    Plan slot cap is checked: pending + requested + live must be < product_slots_purchased.
+    Plan slot cap: a product group takes one slot, however many variants it has.
     """
-    is_valid, errors = validate_product_upload({
-        "product_name": data.product_name,
-        "post_link": data.post_link,
-        "category": data.category,
-        "description": data.description,
-        "price": data.price,
-        "discount_price": data.discount_price,
-        "stock": data.stock,
-    })
-    if not is_valid:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Product has validation errors: {'; '.join(e.get('error','') for e in errors)}",
-        )
+    from app.modules.catalog.services import product_service, variant_service
+
+    base = data.product_name.strip()
+    key = variant_service.group_key(base)
+    if data.variants:
+        rows_in = variant_service.plan_variants(db, base, [v.model_dump() for v in data.variants])
+    else:
+        rows_in = [{"name": base, "attrs": {}, "price": data.price,
+                    "discount_price": data.discount_price, "stock": data.stock}]
+
+    for r in rows_in:
+        is_valid, errors = validate_product_upload({
+            "product_name": r["name"],
+            "post_link": data.post_link,
+            "category": data.category,
+            "description": data.description,
+            "price": r.get("price"),
+            "discount_price": r.get("discount_price"),
+            "stock": r.get("stock"),
+        })
+        if not is_valid:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Product has validation errors: {'; '.join(e.get('error','') for e in errors)}",
+            )
 
     from app.modules.billing.services import page_account_service
     acc = page_account_service.get_for_page(db, page.id)
@@ -158,8 +183,16 @@ def create_product(data: ProductCreate,
             status_code=status.HTTP_402_PAYMENT_REQUIRED,
             detail="No active subscription. Ask admin to attach a plan before uploading products.",
         )
+    new_group = not product_service.group_exists(db, page.id, key)
+    if not data.variants and not new_group:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail="A product with this name already exists. Add variants to it, or use another name.")
+    if data.variants and not new_group and \
+            product_service.variant_count(db, page.id, key) + len(rows_in) > variant_service.MAX_VARIANTS:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail=f"A product can have at most {variant_service.MAX_VARIANTS} variants.")
     occupied = _count_occupied_slots(db, page.id)
-    if occupied >= acc.product_slots_purchased:
+    if new_group and occupied >= acc.product_slots_purchased:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=(
@@ -168,35 +201,46 @@ def create_product(data: ProductCreate,
             ),
         )
 
-    from app.modules.catalog.services import product_service
-    name = data.product_name.strip()
-    existing = product_service.find_product_by_name(db, page.id, name)
-    if existing is not None:
-        raise _duplicate_name_error(existing)
+    for r in rows_in:
+        existing = product_service.find_product_by_name(db, page.id, r["name"])
+        if existing is not None:
+            raise _duplicate_name_error(existing)
 
-    product = models.Product(
-        page_id=page.id,
-        product_name=name,
-        category=data.category,
-        description=data.description,
-        price=data.price,
-        discount_price=data.discount_price,
-        stock=data.stock,
-        post_link=data.post_link,
-        review_status=ReviewStatus.PENDING,
-    )
-    db.add(product)
+    products = [
+        models.Product(
+            page_id=page.id,
+            product_name=r["name"],
+            base_name=base,
+            group_key=key,
+            variant_attrs=r["attrs"],
+            category=data.category,
+            description=data.description,
+            price=r.get("price"),
+            discount_price=r.get("discount_price"),
+            stock=r.get("stock"),
+            post_link=data.post_link,
+            review_status=ReviewStatus.PENDING,
+        )
+        for r in rows_in
+    ]
+    db.add_all(products)
     try:
+        code = variant_service.ensure_code(db, page.id, key)
         db.commit()
     except IntegrityError:
         # Lost a race with a concurrent request for the same name.
         db.rollback()
-        existing = product_service.find_product_by_name(db, page.id, name)
+        existing = product_service.find_product_by_name(db, page.id, rows_in[0]["name"])
         if existing is None:
             raise
         raise _duplicate_name_error(existing)
-    db.refresh(product)
-    return ok(_serialize(product), "Product saved. Send for review when ready.")
+    for p in products:
+        db.refresh(p)
+    out = _serialize(products[0], code)
+    if data.variants:
+        out["items"] = [_serialize(p, code) for p in products]
+    return ok(out, "Product saved. Send for review when ready." if not data.variants
+              else f"{len(products)} variants saved. Send for review when ready.")
 
 
 @router.patch("/{product_id}")
@@ -232,8 +276,23 @@ def edit_product(product_id: uuid.UUID, data: ProductCreate,
             detail=f"Product has validation errors: {'; '.join(e.get('error','') for e in errors)}",
         )
 
-    from app.modules.catalog.services import product_service
-    name = data.product_name.strip()
+    from app.modules.catalog.services import product_service, variant_service
+    if product.variant_attrs or data.variant_attrs is not None:
+        # A variant keeps its shared base name; its own name follows its values.
+        base = product.base_name or product.product_name
+        attrs = (variant_service.clean_attrs(db, data.variant_attrs) if data.variant_attrs is not None
+                 else product.variant_attrs)
+        if not attrs:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                                detail="A variant needs at least one attribute value.")
+        name = variant_service.display_name(base, attrs)
+        product.base_name = base
+        product.group_key = product.group_key or variant_service.group_key(base)
+        product.variant_attrs = attrs
+    else:
+        name = data.product_name.strip()
+        product.base_name = name
+        product.group_key = variant_service.group_key(name)
     existing = product_service.find_product_by_name(db, page.id, name, exclude_id=product.id)
     if existing is not None:
         raise _duplicate_name_error(existing)
@@ -382,7 +441,9 @@ def list_products(offset: int = 0, limit: int = 20,
         .limit(limit)
         .all()
     )
-    return ok([_serialize(p) for p in products], f"Found {len(products)} products.")
+    from app.modules.catalog.services import variant_service
+    codes = variant_service.codes_for(db, page.id, [p.group_key for p in products])
+    return ok([_serialize(p, codes.get(p.group_key)) for p in products], f"Found {len(products)} products.")
 
 
 @router.get("/{product_id}")

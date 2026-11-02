@@ -27,7 +27,7 @@ from app.modules.billing.routers import (
     admin_server_config, public_pricing,
 )
 from app.modules.catalog.routers import (
-    admin_failed_products, admin_adaptive, page_product_upload,
+    admin_failed_products, admin_adaptive, page_product_upload, admin_attributes, page_attributes,
     admin_product_upload, admin_product_costs, page_products, job_tracking,
 )
 from app.modules.customers.routers import admin_inventory, admin_customers, page_flags
@@ -115,6 +115,8 @@ app.include_router(admin_adaptive.router)       # /api/admin/adaptive/*
 app.include_router(page.router)                 # /api/page/*
 app.include_router(page_business_profile.router)  # /api/page/business-info/*
 app.include_router(page_product_upload.router)  # /api/page/uploads/*
+app.include_router(admin_attributes.router)    # /api/admin/attributes
+app.include_router(page_attributes.router)     # /api/page/attributes
 app.include_router(admin_product_upload.router) # /api/admin/product-uploads/*
 app.include_router(admin_product_costs.router)  # /api/admin/pages/{id}/products/*
 app.include_router(page_products.router)        # /api/page/products/*

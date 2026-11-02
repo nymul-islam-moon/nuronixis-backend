@@ -43,14 +43,36 @@ SLOT_OCCUPYING_STATUSES = (
 def count_slot_occupying_for_page(db: Session, page_id: uuid.UUID) -> int:
     """Products that occupy a plan slot — the single source for both the
     upload cap and the "slots used" shown on the subscription page."""
+    from sqlalchemy import Text, cast, func
+    # A slot is a product group, not each variant: rows without a group count on their own.
     return (
-        db.query(models.Product)
+        db.query(func.count(func.distinct(func.coalesce(models.Product.group_key, cast(models.Product.id, Text)))))
         .filter(
             models.Product.page_id == page_id,
             models.Product.review_status.in_(SLOT_OCCUPYING_STATUSES),
         )
-        .count()
+        .scalar()
+        or 0
     )
+
+
+def group_exists(db: Session, page_id: uuid.UUID, group_key: str) -> bool:
+    """Is there already a product group with this key on the Page (any status that holds a slot)?"""
+    return (
+        db.query(models.Product.id)
+        .filter(
+            models.Product.page_id == page_id,
+            models.Product.group_key == group_key,
+            models.Product.review_status.in_(SLOT_OCCUPYING_STATUSES),
+        )
+        .first()
+        is not None
+    )
+
+
+def variant_count(db: Session, page_id: uuid.UUID, group_key: str) -> int:
+    return db.query(models.Product).filter(
+        models.Product.page_id == page_id, models.Product.group_key == group_key).count()
 
 
 def count_live_for_page(db: Session, page_id: uuid.UUID) -> int:
