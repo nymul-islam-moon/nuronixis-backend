@@ -211,3 +211,57 @@ def test_csv_unknown_attribute_columns_are_ignored_and_over_30_variants_rejected
     # a second upload may not push the product past 30 variants either
     r2, _ = _upload_csv(w, monkeypatch, f"product_name,post_link,stock,{size}\nRice,https://example.com/p1,5,99kg\n", expect=400)
     assert "at most 30" in r2.json()["message"]
+
+
+def _submit_all(w):
+    ids = [str(p.id) for p in w["db"].query(models.Product).filter_by(page_id=w["page_id"])]
+    r = w["c"].post("/api/page/uploads/bulk-submit", json={"upload_ids": ids}, headers=w["pg"])
+    assert r.status_code == 200, r.text
+
+
+def test_admin_reviews_a_products_variants_as_one_group(world, monkeypatch):
+    w, c = world, world["c"]
+    size = _attr(w, f"Size {w['tag']}")
+    variants = [{"attrs": {size: "1kg"}, "price": 75, "stock": 10}, {"attrs": {size: "2kg"}, "price": 150, "stock": 4}]
+    assert c.post("/api/page/uploads", json=_body(w, "Miniket Rice", variants), headers=w["pg"]).status_code == 200
+    assert c.post("/api/page/uploads", json=_body(w, "Sugar"), headers=w["pg"]).status_code == 200
+    _submit_all(w)
+
+    groups = [g for g in c.get("/api/admin/product-uploads/pending-groups?limit=200", headers=w["sa"]).json()["data"]
+              if g["page_id"] == str(w["page_id"])]
+    by_name = {g["base_name"]: g for g in groups}
+    assert set(by_name) == {"Miniket Rice", "Sugar"}
+    rice = by_name["Miniket Rice"]
+    assert rice["variant_count"] == 2 and rice["code"] == 101 and by_name["Sugar"]["code"] == 102
+    assert [i["variant_attrs"] for i in rice["items"]] == [{size: "1kg"}, {size: "2kg"}]
+
+    # reject the whole group at once; a reason is required
+    ref = {"page_id": rice["page_id"], "group_key": rice["group_key"]}
+    assert c.post("/api/admin/product-uploads/groups/reject", json=ref, headers=w["sa"]).status_code == 400
+    r = c.post("/api/admin/product-uploads/groups/reject", json={**ref, "rejection_reason": "Wrong photo"}, headers=w["sa"])
+    assert r.status_code == 200 and r.json()["data"]["rejected_count"] == 2
+    w["db"].expire_all()
+    rows = w["db"].query(models.Product).filter_by(page_id=w["page_id"]).all()
+    assert {p.product_name: p.review_status for p in rows} == {
+        "Miniket Rice (1kg)": "rejected", "Miniket Rice (2kg)": "rejected", "Sugar": "submitted"}
+    # nothing left to review in that group
+    assert c.post("/api/admin/product-uploads/groups/reject", json={**ref, "rejection_reason": "x"}, headers=w["sa"]).status_code == 404
+
+    # approve the group (one job for all its variants); the single product is untouched
+    queued = []
+
+    class _Pool:
+        async def enqueue_job(self, name, *args):
+            queued.append((name, args))
+
+    async def _pool():
+        return _Pool()
+
+    monkeypatch.setattr("app.modules.catalog.routers.admin_product_upload.get_arq_pool", _pool)
+    sugar = by_name["Sugar"]
+    r = c.post("/api/admin/product-uploads/groups/approve",
+               json={"page_id": sugar["page_id"], "group_key": sugar["group_key"]}, headers=w["sa"])
+    assert r.status_code == 200 and r.json()["data"]["approved_count"] == 1
+    assert queued[0][0] == "enrich_bulk_task" and len(queued[0][1][0]) == 1
+    w["db"].expire_all()
+    assert w["db"].query(models.Product).filter_by(page_id=w["page_id"], product_name="Sugar").one().review_status == "processing"
