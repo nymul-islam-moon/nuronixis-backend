@@ -180,3 +180,51 @@ def submitted_variants(db: Session, page_id: uuid.UUID, group_key: str) -> list:
             return []
         return [row] if row is not None and row.review_status == "submitted" else []
     return product_repo.submitted_in_group(db, page_id, group_key)
+
+
+def _effective_price(p) -> float:
+    return float(p.discount_price if p.discount_price else (p.price or 0))
+
+
+def group_for_display(db: Session, page_id: uuid.UUID, products: list[dict]) -> list[dict]:
+    """Collapse search hits into one entry per product group, in the order the hits first appear.
+
+    Each entry: {code, group_key, product_name (the base name), post_link, min_price, max_price,
+    variants: [{id, name, attrs, price, discount_price, stock}]}. Only sellable variants are listed, so a
+    held variant stays hidden. A hit without a group (older rows) is its own entry with code None."""
+    rows = {str(r.id): r for r in product_repo.get_sellable_by_ids(db, page_id, [str(p.get("id") or "") for p in products])}
+    keys = list(dict.fromkeys(r.group_key for r in rows.values() if r.group_key))
+    members: dict[str, list] = {}
+    for r in product_repo.sellable_in_groups(db, page_id, keys):
+        members.setdefault(r.group_key, []).append(r)
+    codes = codes_for(db, page_id, keys)
+
+    out: list[dict] = []
+    seen: set[str] = set()
+    for hit in products:
+        row = rows.get(str(hit.get("id") or ""))
+        key = row.group_key if row is not None else None
+        if key is None:
+            out.append({"code": None, "group_key": None, "product_name": hit["product_name"],
+                        "post_link": hit.get("post_link"),
+                        "min_price": _hit_price(hit), "max_price": _hit_price(hit),
+                        "variants": [{"id": hit.get("id"), "name": hit["product_name"], "attrs": {},
+                                      "price": hit.get("price"), "discount_price": hit.get("discount_price"),
+                                      "stock": hit.get("stock") or 0}]})
+            continue
+        if key in seen:
+            continue
+        seen.add(key)
+        group = members.get(key) or [row]
+        prices = [_effective_price(m) for m in group]
+        out.append({"code": codes.get(key), "group_key": key, "product_name": row.base_name or row.product_name,
+                    "post_link": group[0].post_link, "min_price": min(prices), "max_price": max(prices),
+                    "variants": [{"id": str(m.id), "name": m.product_name, "attrs": m.variant_attrs or {},
+                                  "price": float(m.price) if m.price is not None else None,
+                                  "discount_price": float(m.discount_price) if m.discount_price is not None else None,
+                                  "stock": m.stock or 0} for m in group]})
+    return out
+
+
+def _hit_price(hit: dict) -> float:
+    return float(hit.get("discount_price") or hit.get("price") or 0)

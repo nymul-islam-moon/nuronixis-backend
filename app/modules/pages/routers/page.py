@@ -781,6 +781,8 @@ async def search_products(
         category=category,
         limit=limit,
     )
+    from app.modules.catalog.services import variant_service
+    result = {**result, "groups": variant_service.group_for_display(db, page.id, list(result.get("results") or []))}
     return ok(result, "Search results retrieved.")
 
 

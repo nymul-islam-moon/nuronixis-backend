@@ -47,6 +47,19 @@ def _price_line(p: dict) -> str:
     return f"৳{format_currency(p['price'])}{_stock_tag(p)}"
 
 
+def group_line(g: dict) -> str:
+    """One line for a product group: `#101 Miniket Rice - ৳75-370 (1kg, 2kg · stock out, 5kg)`.
+    A product with no variants shows its price like any other list line."""
+    code = f"#{g['code']} " if g.get("code") else ""
+    variants = g["variants"]
+    if len(variants) == 1 and not variants[0].get("attrs"):
+        return f"{code}{g['product_name']} ({_price_line(variants[0])})"
+    lo, hi = g["min_price"], g["max_price"]
+    price = f"৳{format_currency(lo)}" if lo == hi else f"৳{format_currency(lo)}-{format_currency(hi)}"
+    options = ", ".join(", ".join(v["attrs"].values()) + _stock_tag(v) for v in variants)
+    return f"{code}{g['product_name']} - {price} ({options})"
+
+
 def _product_link_line(product) -> str:
     """Indented 🔗 suffix for a product listed in a bot reply, or empty string."""
     link = product.get("post_link") if isinstance(product, dict) else getattr(product, "post_link", None)
