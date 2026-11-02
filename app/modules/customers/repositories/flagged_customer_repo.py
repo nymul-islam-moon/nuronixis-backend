@@ -41,6 +41,15 @@ def list_active(db: Session, page_id: uuid.UUID, now: datetime) -> list[F]:
     return db.query(F).filter(F.page_id == page_id, F.ends_at > now).order_by(F.flagged_at.desc()).all()
 
 
+def count_auto(db: Session, page_id: uuid.UUID, now: datetime) -> int:
+    return db.query(F).filter(F.page_id == page_id, F.source == "auto", F.ends_at > now).count()
+
+
+def mark_notice(db: Session, row: F, now: datetime) -> None:
+    row.last_notice_at = now
+    db.commit()
+
+
 def add(db: Session, row: F) -> F:
     db.add(row)
     db.commit()

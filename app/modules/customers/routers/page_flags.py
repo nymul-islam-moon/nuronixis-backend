@@ -32,7 +32,8 @@ class FlagBody(BaseModel):
 
 
 def _serialize(row: models.FlaggedCustomer) -> dict:
-    left = max(0, ceil((row.ends_at - datetime.utcnow()).total_seconds() / 86400))
+    auto = row.source == "auto"
+    left = None if auto else max(0, ceil((row.ends_at - datetime.utcnow()).total_seconds() / 86400))
     return {
         "id": str(row.id),
         "customer_name": row.customer_name,
@@ -40,9 +41,10 @@ def _serialize(row: models.FlaggedCustomer) -> dict:
         "customer_id_tail": row.psid[-6:],
         "address": row.address,
         "note": row.note,
+        "source": row.source,
         "days_left": left,
         "flagged_at": row.flagged_at.isoformat() + "Z",
-        "ends_at": row.ends_at.isoformat() + "Z",
+        "ends_at": None if auto else row.ends_at.isoformat() + "Z",
         "blocked_attempts": row.blocked_attempts or 0,
     }
 
@@ -61,14 +63,19 @@ def flag_customer(body: FlagBody, request: Request, page: models.Page = Depends(
 @router.get("")
 def list_flags(page: models.Page = Depends(auth.get_current_page), db: Session = Depends(get_db)):
     rows = flag_service.list_active(db, page.id)
-    return ok({"items": [_serialize(r) for r in rows], "count": len(rows)}, "Flagged customers retrieved.")
+    restricted = flag_service.auto_count(db, page.id)
+    return ok({"items": [_serialize(r) for r in rows], "count": len(rows),
+               "restricted_count": restricted, "restricted_limit": flag_service.AUTO_LIMIT,
+               "restricted_full": restricted >= flag_service.AUTO_LIMIT}, "Flagged customers retrieved.")
 
 
 @router.delete("/{flag_id}")
 def unflag_customer(flag_id: uuid.UUID, request: Request, page: models.Page = Depends(auth.get_current_page), db: Session = Depends(get_db)):
     qa_access.guard_test_target(request, db, page_id=page.id, flag_id=flag_id)
+    psid = flag_service.psid_of_flag(db, flag_id, page.id)
     if not flag_service.unflag(db, page.id, flag_id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Flag not found.")
+    customer_behavior.forget(page.id, psid)   # the owner cleared them: the pointless-message count starts over
     return ok(None, "Flag removed. The bot will reply to this customer again.")
 
 

@@ -33,6 +33,7 @@ from app.modules.bot.services.messenger.formatting import backorder_context
 from app.modules.bot.services.messenger.replies import _serialize_product
 from app.modules.bot.services.messenger.send import free_replies, send_text_message
 from app.modules.catalog.services import product_service
+from app.modules.customers.services import flag_service
 from app.modules.catalog.services.search import cascade as search
 from app.shared import llm_cost_tracker
 
@@ -107,6 +108,13 @@ async def _light(page, session_row, text) -> dict | None:
     raw = await _ask(page, ai_decision.build_light_prompt(),
                      json.dumps({"recent_turns": turns, "message": text}, ensure_ascii=False), max_tokens=120)
     return ai_decision.parse_light(raw)
+
+
+async def _note_waste(db, page, psid, label) -> None:
+    """The 5th pointless message in 3 days restricts the customer: the bot stops answering them."""
+    n = await asyncio.to_thread(behavior.note_waste, page.id, psid, label)
+    if n >= flag_service.WASTE_LIMIT:
+        await asyncio.to_thread(flag_service.auto_restrict, db, page.id, psid)
 
 
 async def _remember(db, page, psid, text, bot_turn) -> None:
@@ -231,6 +239,7 @@ async def handle(*, db, page, session_row, psid: str, page_id: str, access_token
                 tester_context.trace("ai_fallback", reason="unusable light answer")
                 light = {"kind": "off_topic", "say": "", "label": "off_topic"}
             await asyncio.to_thread(behavior.record, page.id, psid, light["label"])
+            await _note_waste(db, page, psid, light["label"])
             tester_context.trace("ai_light", kind=light["kind"], label=light["label"])
             if light["kind"] != "shopping":
                 return await _answer_light(db, page, session_row, psid, page_id, access_token, text, light, level,
@@ -289,6 +298,7 @@ async def handle(*, db, page, session_row, psid: str, page_id: str, access_token
     if decision.action == "show_products" and decision.sort:
         await _apply_sort(db, page, decision, list(sort_pool))
     new_level = await asyncio.to_thread(behavior.record, page.id, psid, decision.label)
+    await _note_waste(db, page, psid, decision.label)
     tester_context.trace(
         "ai_decision", action=decision.action, label=decision.label, language=decision.language,
         products=decision.products, hint=decision.hint, say=decision.say, level_after=new_level,

@@ -774,6 +774,8 @@ class FlaggedCustomer(Base):
     ends_at = Column(DateTime, nullable=False, index=True)
     blocked_attempts = Column(Integer, default=0, nullable=False)
     last_blocked_at = Column(DateTime, nullable=True)
+    source = Column(String(10), default="owner", nullable=False)   # "owner" (flagged by hand) | "auto" (5 pointless messages)
+    last_notice_at = Column(DateTime, nullable=True)               # last static "our team will check" message sent
 
 
 class UploadJob(Base):
