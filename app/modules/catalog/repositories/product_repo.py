@@ -75,6 +75,24 @@ def variant_count(db: Session, page_id: uuid.UUID, group_key: str) -> int:
         models.Product.page_id == page_id, models.Product.group_key == group_key).count()
 
 
+def list_submitted(db: Session) -> list[models.Product]:
+    """Every product awaiting admin review, newest first."""
+    return (db.query(models.Product)
+            .filter(models.Product.review_status == ReviewStatus.SUBMITTED)
+            .order_by(models.Product.updated_at.desc())
+            .all())
+
+
+def submitted_in_group(db: Session, page_id: uuid.UUID, group_key: str) -> list[models.Product]:
+    """The variants of one product group that are awaiting review."""
+    return (db.query(models.Product)
+            .filter(models.Product.page_id == page_id,
+                    models.Product.group_key == group_key,
+                    models.Product.review_status == ReviewStatus.SUBMITTED)
+            .order_by(models.Product.created_at)
+            .all())
+
+
 def count_live_for_page(db: Session, page_id: uuid.UUID) -> int:
     """Products the bot will actually serve — review_status = 'live'."""
     return (
