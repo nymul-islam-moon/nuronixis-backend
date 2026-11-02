@@ -81,3 +81,74 @@ def ensure_code(db: Session, page_id: uuid.UUID, key: str) -> int:
 
 def codes_for(db: Session, page_id: uuid.UUID, keys: list[str]) -> dict[str, int]:
     return product_code_repo.codes_for_groups(db, page_id, list({k for k in keys if k}))
+
+
+def attribute_columns(db: Session, header: list[str]) -> list[str]:
+    """The active attribute keys that appear as columns in a CSV header, in the admin's order."""
+    present = set(header)
+    return [a.key for a in attribute_service.list_active(db) if a.key in present]
+
+
+def plan_csv_rows(db: Session, page_id: uuid.UUID, rows: list[dict]) -> tuple[list[dict], list[dict], int]:
+    """Turn parsed CSV rows into product rows; rows with the same product name become variants of one product.
+
+    Each input row has `_row_num`, `product_name` (the base name) and `attrs` ({attribute key: typed value}).
+    Returns (accepted rows ready for the import job, rejected [{row, product_name, reasons}], new product groups).
+    A group either has attribute values on every row (variants) or is a single plain row."""
+    from app.modules.catalog.services import product_service
+
+    rejected: list[dict] = []
+
+    def reject(row: dict, reason: str) -> None:
+        rejected.append({"row": row["_row_num"], "product_name": row["product_name"] or None, "reasons": [reason]})
+
+    groups: dict[str, list[dict]] = {}
+    for row in rows:
+        try:
+            attrs = clean_attrs(db, row.get("attrs"))
+        except HTTPException as exc:
+            reject(row, str(exc.detail))
+            continue
+        groups.setdefault(group_key(row["product_name"]), []).append({**row, "attrs": attrs})
+
+    candidates: list[dict] = []
+    for key, members in groups.items():
+        base = members[0]["product_name"]
+        if any(m["attrs"] for m in members):
+            for m in members:
+                if not m["attrs"]:
+                    reject(m, "This product has variants, so every row needs at least one attribute value")
+        else:
+            for m in members[1:]:
+                reject(m, f"Duplicate of row {members[0]['_row_num']} in this file (product names must be unique)")
+            members = members[:1]
+        for m in members:
+            if m["attrs"] or m is members[0]:
+                candidates.append({**m, "base_name": base, "group_key": key,
+                                   "product_name": display_name(base, m["attrs"])})
+
+    taken = product_service.existing_product_names(db, page_id, [c["product_name"] for c in candidates])
+    seen: dict[str, int] = {}
+    accepted: list[dict] = []
+    per_group: dict[str, int] = {}
+    for c in sorted(candidates, key=lambda c: c["_row_num"]):
+        name_key = product_service.name_key(c["product_name"])
+        if name_key in taken:
+            reject(c, f'A product named "{c["product_name"]}" already exists on this page')
+        elif name_key in seen:
+            reject(c, f"Duplicate of row {seen[name_key]} in this file (product names must be unique)")
+        elif (not c["attrs"] and product_service.group_exists(db, page_id, c["group_key"])):
+            reject(c, f'A product named "{c["base_name"]}" already exists on this page')
+        else:
+            used = per_group.get(c["group_key"], 0) + product_service.variant_count(db, page_id, c["group_key"])
+            if used >= MAX_VARIANTS:
+                reject(c, f"A product can have at most {MAX_VARIANTS} variants")
+                continue
+            per_group[c["group_key"]] = per_group.get(c["group_key"], 0) + 1
+            seen[name_key] = c["_row_num"]
+            accepted.append(c)
+
+    new_groups = len({a["group_key"] for a in accepted
+                      if not product_service.group_exists(db, page_id, a["group_key"])})
+    rejected.sort(key=lambda item: item["row"])
+    return accepted, rejected, new_groups
