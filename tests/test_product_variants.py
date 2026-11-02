@@ -123,3 +123,91 @@ def test_editing_a_variant_renames_it_from_its_values(world):
     e = c.patch(f"/api/page/uploads/{pid}", json=_body(w, "ignored", variant_attrs={size: "2kg"}, price=180), headers=w["pg"])
     assert e.status_code == 200, e.text
     assert e.json()["data"]["product_name"] == "Basmati (2kg)" and e.json()["data"]["base_name"] == "Basmati"
+
+
+def _upload_csv(w, monkeypatch, text, expect=200):
+    """POST a CSV, run the queued import job inline, return (response, products of the page by name)."""
+    import asyncio
+    from app.modules.catalog.services import csv_import_worker
+    queued = []
+
+    class _Pool:
+        async def enqueue_job(self, name, *args):
+            queued.append(args)
+
+    async def _pool():
+        return _Pool()
+
+    monkeypatch.setattr("app.integrations.arq_queue.get_arq_pool", _pool)
+    r = w["c"].post("/api/page/uploads/csv", headers=w["pg"], files={"file": ("p.csv", text.encode(), "text/csv")})
+    assert r.status_code == expect, r.text
+    if queued:
+        async def _run():
+            await csv_import_worker.import_csv_rows_task({}, *queued[0])
+        asyncio.run(_run())
+        w["db"].expire_all()
+    rows = w["db"].query(models.Product).filter_by(page_id=w["page_id"]).all()
+    return r, {p.product_name: p for p in rows}
+
+
+def test_demo_csv_has_one_column_per_chosen_attribute(world):
+    w, c = world, world["c"]
+    size, colour = _attr(w, f"Size {w['tag']}"), _attr(w, f"Colour {w['tag']}")
+    r = c.get(f"/api/page/uploads/csv-template?attributes={size},{colour}", headers=w["pg"])
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/csv")
+    header = r.text.splitlines()[0].split(",")
+    assert header == ["product_name", "post_link", "category", "description", size, colour,
+                      "price", "discount_price", "stock"]
+    assert c.get("/api/page/uploads/csv-template?attributes=nope", headers=w["pg"]).status_code == 400
+    plain = c.get("/api/page/uploads/csv-template", headers=w["pg"]).text.splitlines()[0]
+    assert plain == "product_name,post_link,category,description,price,discount_price,stock"
+
+
+def test_csv_rows_with_one_name_become_variants_of_one_product(world, monkeypatch):
+    w = world
+    size = _attr(w, f"Size {w['tag']}")
+    csv_text = (f"product_name,post_link,category,price,stock,{size}\n"
+                "Miniket Rice,https://example.com/p1,grocery,75,10,1kg\n"
+                "Miniket Rice,https://example.com/p1,grocery,150,4,2kg\n"
+                "Sugar,https://example.com/p2,grocery,120,9,\n")
+    r, products = _upload_csv(w, monkeypatch, csv_text)
+    assert r.json()["data"]["rejected_count"] == 0
+    assert sorted(products) == ["Miniket Rice (1kg)", "Miniket Rice (2kg)", "Sugar"]
+    rice = products["Miniket Rice (2kg)"]
+    assert rice.base_name == "Miniket Rice" and rice.variant_attrs == {size: "2kg"} and float(rice.price) == 150
+    assert products["Miniket Rice (1kg)"].group_key == rice.group_key
+    # two product groups -> exactly the plan's two slots, one code each
+    codes = {c.group_key: c.code for c in w["db"].query(models.ProductCode).filter_by(page_id=w["page_id"])}
+    assert len(codes) == 2 and codes[rice.group_key] != codes[products["Sugar"].group_key]
+
+
+def test_csv_variant_rules_are_reported_per_row(world, monkeypatch):
+    w = world
+    size = _attr(w, f"Size {w['tag']}")
+    w["db"].query(models.PageAccount).filter_by(page_id=w["page_id"]).update({"product_slots_purchased": 5})
+    w["db"].commit()
+    csv_text = (f"product_name,post_link,stock,{size}\n"
+                "Rice,https://example.com/p1,5,1kg\n"
+                "Rice,https://example.com/p1,5,1kg\n"        # same values twice
+                "Rice,https://example.com/p1,5,\n"            # variant row without a value
+                "Oil,https://example.com/p2,5,\n"
+                "Oil,https://example.com/p2,5,\n")            # plain name twice
+    r, products = _upload_csv(w, monkeypatch, csv_text)
+    data = r.json()["data"]
+    assert sorted(products) == ["Oil", "Rice (1kg)"]
+    reasons = {item["row"]: item["reasons"][0] for item in data["rejected_rows"]}
+    assert reasons[3].startswith("Duplicate of row 2")
+    assert "every row needs" in reasons[4]
+    assert reasons[6].startswith("Duplicate of row 5")
+
+
+def test_csv_unknown_attribute_columns_are_ignored_and_over_30_variants_rejected(world, monkeypatch):
+    w = world
+    size = _attr(w, f"Size {w['tag']}")
+    lines = [f"product_name,post_link,stock,{size},not_an_attribute"]
+    lines += [f"Rice,https://example.com/p1,5,{i}kg,x" for i in range(32)]
+    r, products = _upload_csv(w, monkeypatch, "\n".join(lines) + "\n")
+    assert len(products) == 30 and r.json()["data"]["rejected_count"] == 2
+    # a second upload may not push the product past 30 variants either
+    r2, _ = _upload_csv(w, monkeypatch, f"product_name,post_link,stock,{size}\nRice,https://example.com/p1,5,99kg\n", expect=400)
+    assert "at most 30" in r2.json()["message"]

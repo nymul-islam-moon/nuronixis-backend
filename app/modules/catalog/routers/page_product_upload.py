@@ -14,7 +14,7 @@ import io
 import csv
 import logging
 from collections import Counter
-from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, BackgroundTasks, Response
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.core.database import get_db, SessionLocal
@@ -428,6 +428,36 @@ def bulk_request_review(payload: dict,
     )
 
 
+@router.get("/csv-template", summary="Demo CSV for the chosen attribute names")
+def csv_template(attributes: str = "",
+                 page: models.Page = Depends(get_current_page),
+                 db: Session = Depends(get_db)):
+    """A CSV to fill in: product name, link, category, description, one column per chosen attribute, then
+    price, discount price and stock. Rows with the same product name are variants of one product."""
+    from app.modules.catalog.services import attribute_service
+    active = {a.key: a for a in attribute_service.list_active(db)}
+    keys = [k.strip().lower() for k in attributes.split(",") if k.strip()]
+    unknown = [k for k in keys if k not in active]
+    if unknown:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail=f"Unknown attribute(s): {', '.join(unknown)}.")
+    keys = list(dict.fromkeys(keys))
+    link = "https://www.facebook.com/yourpage/posts/123456789"
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(["product_name", "post_link", "category", "description", *keys,
+                     "price", "discount_price", "stock"])
+    if keys:
+        samples = [("Red", "M"), ("Red", "L"), ("Blue", "M")]
+        for i, sample in enumerate(samples):
+            values = [(sample[j % 2] if j < 2 else f"Value {j + 1}") for j in range(len(keys))]
+            writer.writerow(["Cotton T-Shirt", link, "Clothing", "Soft cotton t-shirt", *values,
+                             500 + i * 20, "", 10 + i * 5])
+    writer.writerow(["Water Bottle 1L", link, "Home", "Steel water bottle", *[""] * len(keys), 350, 320, 25])
+    return Response(content=out.getvalue(), media_type="text/csv",
+                    headers={"Content-Disposition": 'attachment; filename="products-demo.csv"'})
+
+
 @router.get("")
 def list_products(offset: int = 0, limit: int = 20,
                   page: models.Page = Depends(get_current_page),
@@ -493,7 +523,8 @@ async def upload_products_csv(
     """Bulk upload products from CSV. Each row lands as pending.
 
     CSV columns: product_name, post_link, category, description, price, discount_price, stock.
-    Plan slot cap is enforced: rows that would exceed the cap are skipped.
+    Attribute columns (see GET /csv-template) turn rows with the same product name into variants of
+    one product. Plan slot cap is enforced per product, not per variant.
     """
     if not file.filename.endswith(".csv"):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="File must be CSV format")
@@ -540,6 +571,9 @@ async def upload_products_csv(
                 ),
             )
 
+        from app.modules.catalog.services import product_service, variant_service
+        attr_columns = variant_service.attribute_columns(db, csv_reader.fieldnames)
+
         total_rows = 0
         rows: list[dict] = []
         parse_errors: list[dict] = []
@@ -569,29 +603,14 @@ async def upload_products_csv(
                     "reasons": [_clean_reason(e.get("error", "")) for e in errors],
                 })
                 continue
-            rows.append({**payload, "_row_num": row_num})
+            rows.append({**payload, "_row_num": row_num,
+                         "attrs": {k: (row.get(k) or "").strip() for k in attr_columns}})
 
-        # Names are unique per page (uq_products_page_product_name). Catch a
-        # re-uploaded file, or a repeated name inside this file, here with a
-        # clear reason instead of as a row-level database error in the job.
-        from app.modules.catalog.services import product_service
-        taken = product_service.existing_product_names(db, page.id, [r["product_name"] for r in rows])
-        first_seen: dict[str, int] = {}
-        unique_rows: list[dict] = []
-        for r in rows:
-            name = r["product_name"]
-            key = product_service.name_key(name)
-            if key in taken:
-                reason = f'A product named "{name}" already exists on this page'
-            elif key in first_seen:
-                reason = f'Duplicate of row {first_seen[key]} in this file (product names must be unique)'
-            else:
-                first_seen[key] = r["_row_num"]
-                unique_rows.append(r)
-                continue
-            rejected.append({"row": r["_row_num"], "product_name": name, "reasons": [reason]})
-        rows = unique_rows
-        rejected.sort(key=lambda item: item["row"])
+        # Rows with the same product name become variants of one product. Names are unique per page
+        # (uq_products_page_product_name): a re-uploaded file, or a repeated name inside this file,
+        # is reported here with a clear reason instead of as a row-level database error in the job.
+        rows, plan_rejected, new_groups = variant_service.plan_csv_rows(db, page.id, rows)
+        rejected = sorted(rejected + plan_rejected, key=lambda item: item["row"])
 
         bad_reasons = [r for item in rejected for r in item["reasons"]] + [e["message"] for e in parse_errors]
         if bad_reasons:
@@ -617,11 +636,11 @@ async def upload_products_csv(
         # Reject the whole file if it would exceed the slot cap.
         # Partial imports are confusing — the owner should know upfront that
         # their plan is too small rather than discovering only some rows landed.
-        if len(rows) > available:
+        if new_groups > available:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=(
-                    f"CSV has {len(rows)} valid row(s) but only {available} slot(s) remaining "
+                    f"CSV has {new_groups} new product(s) but only {available} slot(s) remaining "
                     f"({acc.product_slots_purchased} purchased, {occupied} in use). "
                     f"Remove some existing products first, or ask admin to upgrade your plan."
                 ),
