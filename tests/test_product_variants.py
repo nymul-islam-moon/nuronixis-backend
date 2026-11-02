@@ -368,3 +368,17 @@ def test_cart_by_code_asks_for_the_option_adds_updates_and_removes(world):
     r = run("remove sugar")
     assert "Sugar" in r.reply and "sugar" in r.reply and _get_cart(session) == []
     assert run("remove sugar") is None                                            # nothing left to match -> normal flow
+
+
+def test_product_lists_carry_the_code_and_variant_values(world):
+    from app.modules.admin.services import manager_view_service
+    w, c = world, world["c"]
+    session = _live_world(w)
+    listed = c.get("/api/page/products", headers=w["pg"]).json()["data"]
+    rows = listed["items"] if isinstance(listed, dict) else listed
+    by_name = {r["product_name"]: r for r in rows}
+    assert {r["code"] for r in rows if r["base_name"] == "Miniket Rice"} == {101} and by_name["Sugar"]["code"] == 102
+    assert by_name["Miniket Rice (2kg)"]["variant_attrs"] and by_name["Sugar"]["variant_attrs"] in ({}, None)
+    seen = manager_view_service.products(w["db"], w["page_id"], 0, 50)["items"]
+    one = next(i for i in seen if i["name"] == "Miniket Rice (1kg)")
+    assert one["code"] == 101 and one["base_name"] == "Miniket Rice" and one["variant_attrs"]
