@@ -432,6 +432,14 @@ class Product(Base):
     stock = Column(Integer, nullable=False, default=0, server_default="0")
     description = Column(Text)
     post_link = Column(Text)                             # social media post link (mandatory)
+    # Variants: one row per sellable variant. product_name is the display name
+    # ("Miniket Rice (1kg)"), base_name the shared product name ("Miniket Rice"),
+    # group_key the normalised base_name that ties the variants together, and
+    # variant_attrs the values the owner typed ({"size": "1kg"}). A plain product
+    # is a group of one: variant_attrs empty, group_key = its own name.
+    base_name = Column(Text, nullable=True)
+    group_key = Column(Text, nullable=True, index=True)
+    variant_attrs = Column(JSONB, nullable=False, default=dict, server_default="{}")
     # Structured LLM enrichment (synonyms/translations/keywords/etc.) —
     # the JSON produced by app.services.adaptive.normalizer.
     enriched_metadata = Column(JSONB, default=dict)
@@ -1055,3 +1063,33 @@ class ManagerRequest(Base):
     decided_by = Column(String, nullable=True)
     decided_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class AttributeType(Base):
+    """An attribute name the admin offers to every shop (Size, Colour, Fabric...).
+    The values are typed by each shop owner per variant; only the names live here."""
+    __tablename__ = "attribute_types"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    key = Column(String(40), nullable=False, unique=True, index=True)       # slug used in variant_attrs and CSV headers
+    name = Column(String(60), nullable=False)                               # shown in the panels
+    sort_order = Column(Integer, nullable=False, default=0, server_default="0")
+    is_active = Column(Boolean, nullable=False, default=True, server_default="true")
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class ProductCode(Base):
+    """The short number a customer types for one product group of a Page. Allocated once,
+    never reused (rows stay when the products are deleted), and goes with the Page."""
+    __tablename__ = "product_codes"
+    __table_args__ = (
+        UniqueConstraint("page_id", "group_key", name="uq_product_codes_page_group"),
+        UniqueConstraint("page_id", "code", name="uq_product_codes_page_code"),
+    )
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    page_id = Column(UUID(as_uuid=True), ForeignKey("pages.id", ondelete="CASCADE"), nullable=False, index=True)
+    group_key = Column(Text, nullable=False)
+    code = Column(Integer, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
