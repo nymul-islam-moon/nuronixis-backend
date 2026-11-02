@@ -265,3 +265,34 @@ def test_admin_reviews_a_products_variants_as_one_group(world, monkeypatch):
     assert queued[0][0] == "enrich_bulk_task" and len(queued[0][1][0]) == 1
     w["db"].expire_all()
     assert w["db"].query(models.Product).filter_by(page_id=w["page_id"], product_name="Sugar").one().review_status == "processing"
+
+
+def test_search_hits_collapse_to_one_line_per_product_with_code_and_options(world):
+    from app.constants import ReviewStatus, SaleStatus
+    from app.modules.bot.services.messenger.formatting import group_line
+    from app.modules.catalog.services import variant_service
+    w, c = world, world["c"]
+    size = _attr(w, f"Size {w['tag']}")
+    variants = [{"attrs": {size: "1kg"}, "price": 75, "stock": 10}, {"attrs": {size: "2kg"}, "price": 150, "stock": 0},
+                {"attrs": {size: "5kg"}, "price": 370, "stock": 2}, {"attrs": {size: "9kg"}, "price": 900, "stock": 2}]
+    assert c.post("/api/page/uploads", json=_body(w, "Miniket Rice", variants), headers=w["pg"]).status_code == 200
+    assert c.post("/api/page/uploads", json=_body(w, "Sugar"), headers=w["pg"]).status_code == 200
+    db = w["db"]
+    rows = db.query(models.Product).filter_by(page_id=w["page_id"]).all()
+    for r in rows:
+        r.review_status = ReviewStatus.LIVE
+    next(r for r in rows if r.product_name.endswith("(9kg)")).sale_status = SaleStatus.HOLD
+    db.commit()
+
+    def hit(r):
+        return {"id": str(r.id), "product_name": r.product_name, "price": float(r.price), "discount_price": None,
+                "stock": r.stock, "post_link": r.post_link}
+    by = {r.product_name: r for r in rows}
+    hits = [hit(by["Miniket Rice (2kg)"]), hit(by["Sugar"]), hit(by["Miniket Rice (1kg)"]), hit(by["Miniket Rice (5kg)"])]
+    groups = variant_service.group_for_display(db, w["page_id"], hits)
+    assert [g["product_name"] for g in groups] == ["Miniket Rice", "Sugar"]       # one entry per product
+    rice = groups[0]
+    assert rice["code"] == 101 and (rice["min_price"], rice["max_price"]) == (75, 370)
+    assert [v["name"] for v in rice["variants"]] == ["Miniket Rice (1kg)", "Miniket Rice (2kg)", "Miniket Rice (5kg)"]  # held 9kg hidden
+    assert group_line(rice) == "#101 Miniket Rice - ৳75-370 (1kg, 2kg · স্টক আউট, 5kg)"
+    assert group_line(groups[1]) == "#102 Sugar (৳100)"

@@ -228,6 +228,16 @@ def discount_summary(db: Session, page_id: uuid.UUID) -> tuple[int, int]:
     return len(rows), discounted
 
 
+def sellable_in_groups(db: Session, page_id: uuid.UUID, group_keys: list[str]) -> list[models.Product]:
+    """Sellable variants (live, not on hold) of the given product groups, in creation order."""
+    if not group_keys:
+        return []
+    return (db.query(models.Product)
+            .filter(models.Product.page_id == page_id, models.Product.group_key.in_(group_keys), *_sellable())
+            .order_by(models.Product.created_at, models.Product.product_name)
+            .all())
+
+
 def get_sellable_by_ids(db: Session, page_id: uuid.UUID, ids: list[str]) -> list[models.Product]:
     """Sellable products (live, not on hold) of a page by id, in the order given.
     Unknown, other-page or unsellable ids are simply absent from the result."""

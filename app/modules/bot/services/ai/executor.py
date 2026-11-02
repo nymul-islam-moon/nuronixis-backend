@@ -17,7 +17,7 @@ from app.modules.bot.services import intent
 from app.modules.bot.services.ai.decision import Decision
 from app.modules.bot.services.messenger.cart import _format_wishlist_summary, _get_cart
 from app.modules.bot.services.messenger.catalog import _get_catalog_summary
-from app.modules.bot.services.messenger.formatting import _price_line, backorder_context
+from app.modules.bot.services.messenger.formatting import _price_line, backorder_context, group_line
 from app.modules.bot.services.messenger.gates import _answer_business_info_query
 from app.modules.bot.services.messenger.replies import (
     _format_order_status_reply,
@@ -27,7 +27,7 @@ from app.modules.bot.services.messenger.replies import (
 )
 from app.modules.bot.services.messenger.send import send_text_message
 from app.modules.bot.services import tester_context
-from app.modules.catalog.services import product_service, stock_service
+from app.modules.catalog.services import product_service, stock_service, variant_service
 from app.modules.customers.services import order_lookup
 from app.shared import llm_cost_tracker
 
@@ -65,17 +65,17 @@ async def execute(*, db, page, session_row, psid: str, page_id: str, access_toke
         if not chosen:
             return await send(msg.get("product.not_found_catalog", catalog_summary=_get_catalog_summary(db, page.id)),
                               "(product not found)", next_step=True)
-        if len(chosen) == 1:
+        groups = variant_service.group_for_display(db, page.id, chosen)
+        if len(chosen) == 1 and len(groups[0]["variants"]) == 1:
             await _reply_with_direct_product(
                 db, page, psid, page_id, access_token, chosen[0],
                 header=say or msg.get("header.found_yes"), log_tag="ai",
             )
             return Executed(bot_turn=f"{say} {chosen[0]['product_name']}".strip())
         names = "\n".join(
-            f"- {p['product_name']} ({_price_line(p)})" + (f"\n  🔗 {p['post_link']}" if p.get("post_link") else "")
-            for p in chosen
+            f"- {group_line(g)}" + (f"\n  🔗 {g['post_link']}" if g.get("post_link") else "") for g in groups
         )
-        reply = f"{say or msg.get('header.available_cheap')}\n{names}" + _hint_choose(chosen[0]["product_name"])
+        reply = f"{say or msg.get('header.available_cheap')}\n{names}" + _hint_choose(groups[0]["product_name"])
         intent.set_last_search_results(db, psid, page.id, chosen)
         return await send(reply, f"{say} " + ", ".join(p["product_name"] for p in chosen))
 
