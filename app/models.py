@@ -776,6 +776,21 @@ class FlaggedCustomer(Base):
     last_blocked_at = Column(DateTime, nullable=True)
     source = Column(String(10), default="owner", nullable=False)   # "owner" (flagged by hand) | "auto" (5 pointless messages)
     last_notice_at = Column(DateTime, nullable=True)               # last static "our team will check" message sent
+    # source "handoff": the customer waits for an expert; `note` holds the reason, these the last thing they wrote.
+    last_message = Column(Text, nullable=True)
+    last_message_at = Column(DateTime, nullable=True)
+
+
+class HandoffLog(Base):
+    """One question the bot could not answer and handed to an expert. Kept 30 days so the bot and the
+    catalogue can be improved. No names or phone numbers."""
+    __tablename__ = "handoff_log"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
+    page_id = Column(UUID(as_uuid=True), ForeignKey("pages.id", ondelete="CASCADE"), nullable=False, index=True)
+    reason = Column(String(40), nullable=False)
+    question = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
 
 
 class UploadJob(Base):

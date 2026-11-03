@@ -30,7 +30,7 @@ from app.modules.catalog.routers import (
     admin_failed_products, admin_adaptive, page_product_upload, admin_attributes, page_attributes,
     admin_product_upload, admin_product_costs, page_products, job_tracking,
 )
-from app.modules.customers.routers import admin_inventory, admin_customers, page_flags
+from app.modules.customers.routers import admin_inventory, admin_customers, page_flags, page_handoffs, admin_handoff_log
 from app.modules.bot.routers import webhook as bot_webhook
 from app.modules.pages.routers import meta_public
 from app.modules.admin.routers import admin_deletion_requests, admin_managers, manager_panel
@@ -123,6 +123,8 @@ app.include_router(page_products.router)        # /api/page/products/*
 app.include_router(job_tracking.router)         # /api/page/jobs/*, /api/admin/jobs/*
 app.include_router(admin_inventory.router)      # /api/inventory/adjust/*
 app.include_router(admin_customers.router)      # /api/admin/customers, /api/admin/pages/{id}/customers
+app.include_router(page_handoffs.router)        # /api/page/handoffs — customers waiting for an expert
+app.include_router(admin_handoff_log.router)    # /api/admin/handoff-log
 app.include_router(page_flags.router)           # /api/page/flags/* — owner's fake-order flags
 app.include_router(bot_webhook.router)          # /webhook, /webhook/test-message, /webhook/messages, /admin/webhook/events
 app.include_router(admin_managers.router)             # /api/admin/managers, /api/admin/manager-requests

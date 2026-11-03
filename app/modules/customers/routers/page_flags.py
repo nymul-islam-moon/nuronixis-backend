@@ -62,7 +62,7 @@ def flag_customer(body: FlagBody, request: Request, page: models.Page = Depends(
 
 @router.get("")
 def list_flags(page: models.Page = Depends(auth.get_current_page), db: Session = Depends(get_db)):
-    rows = flag_service.list_active(db, page.id)
+    rows = [r for r in flag_service.list_active(db, page.id) if r.source != "handoff"]
     restricted = flag_service.auto_count(db, page.id)
     return ok({"items": [_serialize(r) for r in rows], "count": len(rows),
                "restricted_count": restricted, "restricted_limit": flag_service.AUTO_LIMIT,
