@@ -93,3 +93,85 @@ def test_list_done_end_and_log(world):
            if i["page_id"] == str(page.id)]
     assert {i["question"] for i in log} == {"first question", "second question"}
     assert all("psid" not in i for i in log)
+
+
+# ── detection: bad pairs, the "fit" field, and what the customer is told ──────────────────────
+
+def _sent(monkeypatch):
+    sent = []
+
+    async def fake(psid, text, page_id, token):
+        sent.append(text)
+    monkeypatch.setattr("app.modules.bot.services.ai.handoff.send_text_message", fake)
+    monkeypatch.setattr("app.modules.bot.services.ai.executor.send_text_message", fake)
+    return sent
+
+
+def test_bad_pair_counter():
+    from app.integrations import customer_behavior as b
+    pid = uuid.uuid4()
+    assert b.pair(pid, "x", True, "price?") == (1, 1)
+    assert b.pair(pid, "x", False, "ok thanks") == (1, 0)           # a good turn ends the streak, not the total
+    assert b.pair(pid, "x", True, "size?") == (2, 1)
+    assert b.pair(pid, "x", False, "size?") == (3, 2)               # the same message again counts as bad
+    assert b.pairs_limit_reached(5, 0) and b.pairs_limit_reached(2, 3) and not b.pairs_limit_reached(4, 2)
+    b.forget(pid, "x")
+    assert b.pair(pid, "x", False, "hello") == (0, 0)
+    b.forget(pid, "x")
+
+
+def test_the_ai_fit_field_is_read():
+    from app.modules.bot.services.ai import decision as d
+    ok = d.parse('{"action":"ask_clarify","say":"কোনটি?"}', set(), [])
+    poor = d.parse('{"action":"ask_clarify","say":"কোনটি?","fit":"poor"}', set(), [])
+    assert ok.fit is True and poor.fit is False
+
+
+def test_bad_pairs_hand_the_customer_to_an_expert(world, monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    from app.modules.bot.services.ai import engine
+    db, page, *_ = world
+    sent = _sent(monkeypatch)
+
+    async def run(bad, text):
+        return await engine._count_pair(db, page, "talker", "meta-page", "token", text, bad)
+
+    # three bad pairs in a row already hand over; the count then starts over (the 4th is the first of a new count)
+    results = [asyncio.run(run(True, f"question {i}")) for i in range(1, 5)]
+    assert results == [False, False, True, False]
+    handed = flag_service.handoff_active(db, page.id, "talker")
+    assert handed and len(sent) == 1 and "বিশেষজ্ঞ" in sent[0]
+    row = db.query(models.FlaggedCustomer).filter_by(page_id=page.id, psid="talker").one()
+    assert row.note == "bad_pairs" and row.source == "handoff"
+    # the customer's message the bot could not answer is in the failed-question log
+    assert db.query(models.HandoffLog).filter_by(page_id=page.id, reason="bad_pairs").count() == 1
+
+
+def test_contact_complaint_and_identity_questions(world, monkeypatch):
+    import asyncio
+    from app.modules.bot.services.ai import executor
+    from app.modules.bot.services.ai.decision import Decision
+    db, page, *_ = world
+    sent = _sent(monkeypatch)
+    page.business_profile = None
+
+    def run(action, text, psid):
+        return asyncio.run(executor.execute(db=db, page=page, session_row=None, psid=psid, page_id="m", access_token="t",
+                                            decision=Decision(action=action), products={}, text=text, is_new_session=False))
+
+    run("identity_probe", "tumi ki robot?", "p-identity")
+    assert flag_service.handoff_active(db, page.id, "p-identity")
+    assert "অর্ডারে সাহায্য" in sent[-1] and "বট" not in sent[-1] and "AI" not in sent[-1]
+    run("complaint", "taka ferot chai", "p-nophone")                  # no contact number: an expert follows
+    assert flag_service.handoff_active(db, page.id, "p-nophone") and "বিশেষজ্ঞ" in sent[-1]
+    # with a contact number the customer is asked to call it, in the expert's words, and no handoff starts
+    profile = models.BusinessProfile(page_id=page.id, contact_phone="01712345678")
+    db.add(profile)
+    db.commit()
+    db.refresh(page)
+    run("contact_page", "order cancel koro", "p-phone")
+    assert "01712345678" in sent[-1] and "বিশেষজ্ঞ" in sent[-1] and "বট" not in sent[-1]
+    assert not flag_service.handoff_active(db, page.id, "p-phone")
+    db.query(models.BusinessProfile).filter_by(page_id=page.id).delete()
+    db.commit()

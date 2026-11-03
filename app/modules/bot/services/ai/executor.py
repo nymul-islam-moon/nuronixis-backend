@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from app.modules.bot.messages import msg
 from app.modules.bot.repositories import conversation_session_repo
 from app.modules.bot.services import intent
+from app.modules.bot.services.ai import handoff
 from app.modules.bot.services.ai.decision import Decision
 from app.modules.bot.services.messenger.cart import _format_wishlist_summary, _get_cart
 from app.modules.bot.services.messenger.catalog import _get_catalog_summary
@@ -131,8 +132,11 @@ async def execute(*, db, page, session_row, psid: str, page_id: str, access_toke
         # The bot only helps find products and place the order: cancel, return, refund, complaints and
         # anything else go to the page itself, by its contact number.
         phone = page.business_profile.contact_phone if page.business_profile else None
-        reply = (msg.get("contact.page_with_phone", contact_phone=phone) if phone else msg.get("contact.page_no_phone"))
-        return await send(reply, "(sent the page's contact number)", next_step=True)
+        if not phone:      # no number to call: an expert answers in the inbox instead
+            await handoff.hand_over(db, page, psid, page_id, access_token, action, text)
+            return Executed(bot_turn="(handed to an expert)")
+        return await send(msg.get("contact.page_with_phone", contact_phone=phone), "(sent the page's contact number)",
+                          next_step=True)
 
     def clean_block() -> str:
         """The clean business message: greeting, what the shop sells (from the business setup page, so the page
@@ -149,7 +153,9 @@ async def execute(*, db, page, session_row, psid: str, page_id: str, access_toke
         return await send(_get_catalog_summary(db, page.id) + msg.get("catalog.overview_suffix"), "(what the shop sells)")
 
     if action == "identity_probe":
-        return await send(msg.get("identity.fallback"), "(identity answer)", next_step=True)
+        # Neither "I am a person" nor "I am a bot": the customer is told we are here for the order, and an expert follows.
+        await handoff.hand_over(db, page, psid, page_id, access_token, "identity_probe", text, "handoff.who")
+        return Executed(bot_turn="(handed to an expert)")
 
     if action == "small_talk":
         kind = decision.kind or "chitchat"
