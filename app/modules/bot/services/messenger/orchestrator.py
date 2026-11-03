@@ -621,6 +621,17 @@ async def process_messaging_event(event: dict, page_id: str):
                 await send_text_message(sender_psid, reply, page_id, access_token)
                 return
 
+            # A customer waiting for an expert: no AI answers and no product replies, only system commands
+            # (checkout, cart lines, order code). They get one short static message every 6 hours.
+            if flag_service.handoff_active(db, page.id, sender_psid) and not (
+                command_gate.system_command(text) or command_gate.parse_code_command(text)
+                or command_gate.parse_remove_by_name(text)
+            ):
+                llm_cost_tracker.set_path("gated:handoff")
+                if flag_service.handoff_message_seen(db, page.id, sender_psid, text):
+                    await send_text_message(sender_psid, msg.get("handoff.still_waiting"), page_id, access_token)
+                return
+
             # B0 — direct exact-name resolver on the RAW customer text,
             # before the query analyzer ever touches it. Fixes a real bug:
             # the analyzer's job is to "clean up" vague queries (e.g. "red
