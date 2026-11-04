@@ -90,20 +90,10 @@ def find_duplicate_for_page(
 ) -> dict | None:
     """Return a product with the same name on this page, if one exists.
     Returns None if no duplicate."""
-    from sqlalchemy import func
     needle = (product_name or "").strip()
     if not needle:
         return None
-    q = (
-        db.query(models.Product)
-        .filter(
-            models.Product.page_id == page_id,
-            func.lower(models.Product.product_name) == needle.lower(),
-        )
-    )
-    if exclude_product_id:
-        q = q.filter(models.Product.id != exclude_product_id)
-    existing = q.first()
+    existing = product_repo.find_by_lower_name(db, page_id, needle, exclude_product_id)
     if existing is not None:
         return {"match_type": "product", "record": existing}
     return None
