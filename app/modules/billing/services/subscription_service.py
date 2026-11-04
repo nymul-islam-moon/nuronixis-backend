@@ -103,7 +103,7 @@ def assign_to_page(
     # manual toggle (llm_manually_disabled), that decision sticks — a plan
     # assignment/renewal is not an implicit "turn it back on" and must not
     # silently undo the admin's own choice.
-    if not page.llm_enabled and not page.llm_manually_disabled:
+    if not page.llm_enabled:
         page.llm_enabled = True
 
     # Drop the cached gate snapshot — expiry, state, and message balance

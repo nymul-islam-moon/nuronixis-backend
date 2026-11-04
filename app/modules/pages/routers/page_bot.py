@@ -1,7 +1,7 @@
-"""Page panel: pause or resume the bot for the whole page — /api/page/bot.
+"""Page panel: the page owner turns the bot off or on — /api/page/bot.
 
-The admin's switch (llm_enabled, also switched off by the subscription state) is separate: the bot answers only
-when that is on AND the owner has not paused it.
+The owner's entry in `pages.bot_off_by` is separate from the admin's and the manager's (see
+pages/services/bot_switch_service): the owner can only remove their own entry.
 """
 from __future__ import annotations
 
@@ -13,27 +13,23 @@ from app import models
 from app.core import auth
 from app.core.api_response import ok
 from app.core.database import get_db
-from app.modules.pages.services import page_service
+from app.modules.pages.services import bot_switch_service
 
 router = APIRouter(prefix="/api/page/bot", tags=["page-bot"])
 
 
-class BotPause(BaseModel):
-    paused: bool
-
-
-def _state(page: models.Page) -> dict:
-    return {"active": bool(page.llm_enabled and not page.bot_paused), "paused": bool(page.bot_paused),
-            "admin_enabled": bool(page.llm_enabled)}
+class BotOff(BaseModel):
+    off: bool
 
 
 @router.get("")
 def get_bot(page: models.Page = Depends(auth.get_current_page)):
-    return ok(_state(page), "Bot status retrieved.")
+    return ok(bot_switch_service.state(page), "Bot status retrieved.")
 
 
 @router.put("")
-def set_bot(body: BotPause, page: models.Page = Depends(auth.get_current_page), db: Session = Depends(get_db)):
-    page = page_service.set_bot_paused(db, page.id, body.paused)
-    return ok(_state(page), "Bot paused. Customers get a short \"please wait\" message." if body.paused
-              else "Bot is answering your customers again.")
+def set_bot(body: BotOff, page: models.Page = Depends(auth.get_current_page), db: Session = Depends(get_db)):
+    page = (bot_switch_service.turn_off if body.off else bot_switch_service.turn_on)(db, page.id, "page")
+    return ok(bot_switch_service.state(page),
+              "Bot turned off. You answer your customers by hand in the inbox." if body.off
+              else "Bot turned on.")

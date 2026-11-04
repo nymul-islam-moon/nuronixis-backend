@@ -18,7 +18,7 @@ from app.core import auth
 from app.core.api_response import ok
 from app.core.database import get_db
 from app.modules.admin.services import manager_request_service, manager_service, manager_view_service
-from app.modules.pages.services import page_service
+from app.modules.pages.services import bot_switch_service, page_service
 
 router = APIRouter(prefix="/api/manager", tags=["manager"])
 _M = auth.get_current_manager
@@ -88,6 +88,19 @@ def page_products(page_id: uuid.UUID, offset: int = Query(0, ge=0), limit: int =
                   manager: models.Admin = Depends(_M), db: Session = Depends(get_db)):
     page_service.get_manager_page_or_404(db, page_id, manager.id)
     return ok(manager_view_service.products(db, page_id, offset, limit), "Products retrieved.")
+
+
+class BotOff(BaseModel):
+    off: bool
+
+
+@router.put("/pages/{page_id}/bot")
+def set_page_bot(page_id: uuid.UUID, body: BotOff, manager: models.Admin = Depends(_M), db: Session = Depends(get_db)):
+    """The manager's own entry in the bot off-list, for one of the manager's own pages."""
+    page_service.get_manager_page_or_404(db, page_id, manager.id)
+    p = (bot_switch_service.turn_off if body.off else bot_switch_service.turn_on)(db, page_id, "manager")
+    return ok(bot_switch_service.state(p, "manager"),
+              "The bot is off for this page." if body.off else "The manager's switch is on.")
 
 
 @router.get("/packages")

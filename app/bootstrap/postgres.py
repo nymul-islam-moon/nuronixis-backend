@@ -228,9 +228,13 @@ def add_missing_columns(engine: Engine) -> None:
         "ALTER TYPE order_status_enum_new RENAME TO order_status_enum; "
         "END IF; "
         "END $$",
-        # Manual-LLM-off sticks through assign/top-up (page_service.toggle_llm).
-        "ALTER TABLE pages "
-        "ADD COLUMN IF NOT EXISTS llm_manually_disabled BOOLEAN NOT NULL DEFAULT false",
+        # Who switched the bot off: ["admin", "manager", "page"]. The admin's old sticky off becomes ["admin"].
+        "ALTER TABLE pages ADD COLUMN IF NOT EXISTS bot_off_by JSONB NOT NULL DEFAULT '[]'::jsonb",
+        "DO $$ BEGIN IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='pages' "
+        "AND column_name='llm_manually_disabled') THEN "
+        "UPDATE pages SET bot_off_by = '[\"admin\"]'::jsonb WHERE llm_manually_disabled; "
+        "ALTER TABLE pages DROP COLUMN llm_manually_disabled; END IF; END $$",
+        "ALTER TABLE pages DROP COLUMN IF EXISTS bot_paused",
         # One shared worker pool (N49) — plans no longer carry a worker weight.
         "ALTER TABLE bundle_packs DROP COLUMN IF EXISTS worker_weight",
         # Home-page visibility is separate from "active" (assignable) — N56.

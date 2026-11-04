@@ -111,54 +111,6 @@ def get_business_profile(db: Session, page_id: uuid.UUID) -> Optional[models.Bus
     return page_operator_repo.get_business_profile(db, page_id)
 
 
-def set_bot_paused(db: Session, page_id: uuid.UUID, paused: bool) -> models.Page | None:
-    """The page owner pauses or resumes the bot for the whole page."""
-    page = page_repo.get_by_id(db, page_id)
-    if page is None:
-        return None
-    page.bot_paused = bool(paused)
-    db.commit()
-    db.refresh(page)
-    return page
-
-
-def toggle_llm(db: Session, page_id: uuid.UUID) -> models.Page:
-    """Flip llm_enabled on a page. Enabling requires Meta connected + active subscription.
-
-    LLM active rule: Meta must be connected AND subscription must be active.
-    Disabling is always allowed.
-    """
-    page = page_repo.get_by_id(db, page_id)
-    if not page:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
-
-    # Only allow enabling if conditions are met
-    if not page.llm_enabled:  # trying to enable
-        if not page.is_meta_connected:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="LLM cannot be enabled without Meta connection"
-            )
-        # Check subscription status
-        from app.modules.billing.services import page_account_service
-        acc = page_account_service.get_for_page(db, page_id)
-        if not acc or acc.subscription_state != SubscriptionState.ACTIVE:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="LLM cannot be enabled without active subscription"
-            )
-
-    turning_on = not page.llm_enabled
-    page_repo.set_llm_enabled(db, page, turning_on)
-    # Track WHY it's off: manual off must stick through the next assign/
-    # top-up (which otherwise auto-enable as "make this page live"). Any
-    # manual on clears the flag — it's back to normal auto-managed state.
-    page.llm_manually_disabled = not turning_on
-    db.commit()
-    db.refresh(page)
-    return page
-
-
 # ── Admin-triggered password reset (S2.M2 pivoted) ────────────────────────
 
 # 12-char alphanumeric, no ambiguous chars (0/O/1/l/I). Long enough to be
