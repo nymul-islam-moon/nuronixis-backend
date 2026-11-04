@@ -86,6 +86,9 @@ class Page(Base):
     # replies anyway when subscription is missing, but keeping the default
     # off keeps the admin UI honest.
     llm_enabled = Column(Boolean, default=False, nullable=False, index=True)
+    # The page OWNER's own pause: the bot answers only when llm_enabled (admin / subscription) is on
+    # AND the owner has not paused it. Kept apart so a pause never overrides what the admin decides.
+    bot_paused = Column(Boolean, default=False, nullable=False)
 
     # True only when the ADMIN explicitly turned llm_enabled off via the
     # manual toggle (page_service.toggle_llm) — distinct from llm_enabled

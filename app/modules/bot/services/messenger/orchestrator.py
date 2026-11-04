@@ -17,7 +17,7 @@ from app.modules.bot.services import tester_context
 from app.constants import OrderStatus
 from app.modules.customers.repositories import orders_repo
 from app.modules.pages.repositories import business_profile_repo
-from app.integrations import chat_memory, order_lookup_cache
+from app.integrations import chat_memory, customer_behavior, order_lookup_cache
 from app.shared import order_code as order_code_util
 from app.modules.bot.messages import msg
 
@@ -623,12 +623,16 @@ async def process_messaging_event(event: dict, page_id: str):
 
             # A customer waiting for an expert: no AI answers and no product replies, only system commands
             # (checkout, cart lines, order code). They get one short static message every 6 hours.
-            if flag_service.handoff_active(db, page.id, sender_psid) and not (
+            # The same happens for every customer while the page owner has paused the bot.
+            _waiting = flag_service.handoff_active(db, page.id, sender_psid)
+            if (_waiting or page.bot_paused) and not (
                 command_gate.system_command(text) or command_gate.parse_code_command(text)
                 or command_gate.parse_remove_by_name(text)
             ):
-                llm_cost_tracker.set_path("gated:handoff")
-                if flag_service.handoff_message_seen(db, page.id, sender_psid, text):
+                llm_cost_tracker.set_path("gated:handoff" if _waiting else "gated:owner_pause")
+                notice_due = (flag_service.handoff_message_seen(db, page.id, sender_psid, text) if _waiting
+                              else customer_behavior.paused_notice_due(page.id, sender_psid))
+                if notice_due:
                     await send_text_message(sender_psid, msg.get("handoff.still_waiting"), page_id, access_token)
                 return
 
