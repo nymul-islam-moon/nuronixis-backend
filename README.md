@@ -85,7 +85,7 @@ nuronixis-backend/
 ├── alembic/                      # Database migrations
 ├── app/
 │   ├── main.py                   # FastAPI app initialization
-│   ├── models.py                 # Shared SQLAlchemy ORM models
+│   ├── models/                   # SQLAlchemy ORM models, grouped by domain
 │   ├── schemas.py                # Shared Pydantic schemas
 │   ├── schemas_admin.py          # Admin-specific schemas
 │   ├── constants.py
