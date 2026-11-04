@@ -112,7 +112,6 @@ def validate_product_upload(data: dict) -> tuple[bool, List[Dict]]:
 
     for field, rules in VALIDATION_RULES.items():
         value = data.get(field)
-        value_str = str(value).strip() if isinstance(value, str) else str(value) if value is not None else ""
 
         # Check required
         if rules["required"] and (value is None or (isinstance(value, str) and not value.strip())):

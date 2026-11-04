@@ -3,7 +3,7 @@ import uuid
 from datetime import datetime
 from decimal import Decimal
 from pydantic import BaseModel, ConfigDict, field_validator, Field
-from typing import Optional, Any, List
+from typing import Optional, List
 
 
 class AdminLogin(BaseModel):

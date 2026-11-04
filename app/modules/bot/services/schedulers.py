@@ -9,7 +9,6 @@ import asyncio
 import os
 
 from app.core.database import SessionLocal
-from app.modules.bot.services import intent
 
 
 LIFECYCLE_SWEEP_INTERVAL_SECONDS = 24 * 60 * 60

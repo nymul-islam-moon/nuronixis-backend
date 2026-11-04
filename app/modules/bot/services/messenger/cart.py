@@ -1,6 +1,5 @@
 from datetime import datetime
 from decimal import Decimal
-from difflib import SequenceMatcher
 
 from sqlalchemy.orm.attributes import flag_modified
 

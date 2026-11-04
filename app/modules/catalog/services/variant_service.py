@@ -4,18 +4,15 @@ A variant's row is named "Base (value, value)", the values in the admin's attrib
 names stay unique per Page and the search and the cart keep working on plain rows."""
 import uuid
 
-from fastapi import HTTPException, status
+from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
+from app.core.http_errors import bad_request
 from app.modules.catalog.repositories import product_code_repo, product_repo
 from app.modules.catalog.services import attribute_service
 
 MAX_VARIANTS = 30
 MAX_VALUE_CHARS = 40
-
-
-def _bad(detail: str, code: int = status.HTTP_400_BAD_REQUEST) -> HTTPException:
-    return HTTPException(status_code=code, detail=detail)
 
 
 def group_key(base_name: str) -> str:
@@ -29,7 +26,7 @@ def clean_attrs(db: Session, attrs: dict | None) -> dict:
     known = {a.key for a in active}
     for key in attrs:
         if key not in known:
-            raise _bad(f"Unknown attribute '{key}'.")
+            raise bad_request(f"Unknown attribute '{key}'.")
     out: dict = {}
     for a in active:
         if a.key not in attrs:
@@ -38,7 +35,7 @@ def clean_attrs(db: Session, attrs: dict | None) -> dict:
         if not value:
             continue
         if len(value) > MAX_VALUE_CHARS:
-            raise _bad(f"A {a.name} value can have at most {MAX_VALUE_CHARS} characters.")
+            raise bad_request(f"A {a.name} value can have at most {MAX_VALUE_CHARS} characters.")
         out[a.key] = value
     return out
 
@@ -54,18 +51,18 @@ def display_name(base_name: str, attrs: dict) -> str:
 def plan_variants(db: Session, base_name: str, variants: list[dict]) -> list[dict]:
     """Validate the variants of a new upload; returns [{"name", "attrs", ...the row's own fields}]."""
     if not variants:
-        raise _bad("Add at least one variant.")
+        raise bad_request("Add at least one variant.")
     if len(variants) > MAX_VARIANTS:
-        raise _bad(f"A product can have at most {MAX_VARIANTS} variants.")
+        raise bad_request(f"A product can have at most {MAX_VARIANTS} variants.")
     planned, seen = [], set()
     for v in variants:
         attrs = clean_attrs(db, v.get("attrs"))
         if not attrs:
-            raise _bad("Every variant needs at least one attribute value, like a size or a colour.")
+            raise bad_request("Every variant needs at least one attribute value, like a size or a colour.")
         name = display_name(base_name, attrs)
         key = name.lower()
         if key in seen:
-            raise _bad(f"The variant '{label(attrs)}' is listed twice.")
+            raise bad_request(f"The variant '{label(attrs)}' is listed twice.")
         seen.add(key)
         planned.append({**v, "attrs": attrs, "name": name})
     return planned

@@ -3,7 +3,6 @@ cost summary. Purchase creation is now folded into subscription_service
 (bundle pack assignment); the legacy 3-SKU record_purchase surface was
 removed with S6.C1."""
 import uuid
-from typing import Optional
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import Response
 from sqlalchemy.orm import Session

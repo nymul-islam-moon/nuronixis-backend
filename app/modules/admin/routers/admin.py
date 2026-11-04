@@ -9,28 +9,21 @@ Auth is via the AdminBearer JWT scheme in `app.auth`.
 """
 import uuid
 import logging
-from datetime import datetime, timedelta
 
-import io
-import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, BackgroundTasks
-from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.modules.catalog.services import ingest
 
-from app import models, schemas, schemas_admin
-from app.constants import UploadJobStatus
+from app import models, schemas
 from app.core import auth
 from app.core.database import get_db
 from app.integrations.meta_graph import debug_token as meta_debug_token
-from app.modules.auth.services import auth_service
 from app.modules.pages.services import bot_switch_service, page_service
 from app.modules.catalog.services import product_service
 from app.modules.admin.services import ttfv_service
-from app.core.api_response import ApiResponse, ok, paginated
+from app.core.api_response import ok, paginated
 
 logger = logging.getLogger(__name__)
 
@@ -175,7 +168,7 @@ async def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db
     """Full admin snapshot of a page — basics, subscription + bundle pack,
     catalog counts + enrichment cost, order counts, business profile, and
     purchase history. Powers the admin Pages → View Details modal."""
-    from datetime import datetime, timezone
+    from datetime import datetime
     from app.modules.catalog.services import product_service
     from app.modules.billing.services import page_account_service
     from app.modules.billing.repositories import purchase_repo, bundle_pack_repo

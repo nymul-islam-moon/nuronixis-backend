@@ -387,7 +387,7 @@ def find_cheapest_for_page(
     limit: int = 5,
 ) -> list[models.Product]:
     """Return live products sorted by effective price ascending. Optionally capped at max_price."""
-    from sqlalchemy import case, func  # noqa: PLC0415
+    from sqlalchemy import case
     effective_price = case(
         (models.Product.discount_price.isnot(None), models.Product.discount_price),
         else_=models.Product.price,

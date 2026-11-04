@@ -14,7 +14,7 @@ from app.integrations.openai_client import get_client
 from app.integrations.redis_rate_limiter import acquire_llm_sync, acquire_embed_sync
 from sqlalchemy.orm import Session
 from app import models
-from app.modules.catalog.repositories import failed_product_repo, product_repo
+from app.modules.catalog.repositories import failed_product_repo
 from app.modules.catalog.services.cost_calculator import calculate_actual_costs
 from app.modules.catalog.services.attribute_schemas import schemas as _schemas
 from app.constants import ReviewStatus, NormalizationTier, NormalizationStatus, FailedProductErrorType
