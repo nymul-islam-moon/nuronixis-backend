@@ -442,14 +442,8 @@ def list_orders(
         for g in groups for sec in g.sections for oi in sec.items
         if sec.section == "preorder" and oi.product_id
     }
-    stock_by_pid: dict = {}
-    if pids:
-        rows = (
-            db.query(models.Product.id, models.Product.stock)
-            .filter(models.Product.id.in_(pids))
-            .all()
-        )
-        stock_by_pid = {pid: int(stock or 0) for pid, stock in rows}
+    from app.modules.catalog.services import product_service
+    stock_by_pid = product_service.stock_by_ids(db, pids)
 
     payload = []
     for g in groups:

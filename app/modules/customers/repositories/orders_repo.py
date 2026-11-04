@@ -211,3 +211,20 @@ def list_expired_groups(db: Session, limit: int = 500) -> list[models.OrderGroup
         .limit(limit)
         .all()
     )
+
+
+def count_sections(db: Session, group_id: uuid.UUID) -> int:
+    """How many order sections (normal / preorder) an order group still has."""
+    return db.query(models.Order).filter(models.Order.group_id == group_id).count()
+
+
+def count_for_page(db: Session, page_id: uuid.UUID) -> int:
+    return db.query(models.Order).filter(models.Order.page_id == page_id).count()
+
+
+def status_counts_for_page(db: Session, page_id: uuid.UUID) -> dict:
+    """{order status: how many} for one page."""
+    from sqlalchemy import func
+    rows = (db.query(models.Order.status, func.count(models.Order.id))
+            .filter(models.Order.page_id == page_id).group_by(models.Order.status).all())
+    return {status: cnt for status, cnt in rows}

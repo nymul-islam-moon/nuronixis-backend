@@ -1,4 +1,3 @@
-from app import models
 from app.shared import llm_cost_tracker
 from app.integrations import top_selling_cache
 from app.modules.bot.messages import msg
@@ -83,8 +82,8 @@ async def _reply_with_direct_product(
     # stock out and put them on the back-in-stock list. With backorder on the
     # card below shows it as pre-order. (Held products never reach here: the
     # direct resolvers only return sellable products.)
-    from app.modules.catalog.services import stock_service  # noqa: PLC0415
-    _prod_row = db.query(models.Product).filter(models.Product.id == p["id"]).one_or_none()
+    from app.modules.catalog.services import product_service, stock_service  # noqa: PLC0415
+    _prod_row = product_service.get_by_id(db, p["id"])
     if _prod_row is not None:
         _avail = stock_service.classify_availability(_prod_row, backorder_context())
         if _avail == "out_of_stock":

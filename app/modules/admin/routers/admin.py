@@ -12,7 +12,6 @@ import logging
 
 from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, BackgroundTasks
 from pydantic import BaseModel
-from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 
@@ -20,6 +19,7 @@ from app import models, schemas
 from app.core import auth
 from app.core.database import get_db
 from app.integrations.meta_graph import debug_token as meta_debug_token
+from app.modules.customers.services import order_stats
 from app.modules.pages.services import bot_switch_service, page_service
 from app.modules.catalog.services import product_service
 from app.modules.admin.services import ttfv_service
@@ -206,13 +206,8 @@ async def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db
         "currently_working": await count_busy_workers_for_page(str(p.id)),
     }
 
-    orders_q = db.query(models.Order).filter(models.Order.page_id == p.id)
-    orders_total = orders_q.count()
-    orders_by_status: dict[str, int] = {}
-    for status_val, cnt in db.query(models.Order.status, func.count(models.Order.id)).filter(
-        models.Order.page_id == p.id
-    ).group_by(models.Order.status).all():
-        orders_by_status[status_val] = cnt
+    orders_by_status = order_stats.status_counts(db, p.id)
+    orders_total = sum(orders_by_status.values())
 
     bp = p.business_profile
 

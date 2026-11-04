@@ -20,6 +20,26 @@ def count_products_for_page(db: Session, page_id: uuid.UUID) -> int:
     return product_repo.count_for_page(db, page_id)
 
 
+def increment_sold_count(db: Session, product_id, quantity) -> None:
+    product_repo.increment_sold_count(db, product_id, quantity)
+
+
+def status_breakdown(db: Session, page_id) -> dict:
+    return product_repo.product_status_breakdown(db, page_id)
+
+
+def get_by_id(db: Session, product_id) -> models.Product | None:
+    return product_repo.get_by_id(db, product_id)
+
+
+def get_product_name(db: Session, product_id) -> str | None:
+    return product_repo.get_name(db, product_id)
+
+
+def stock_by_ids(db: Session, product_ids) -> dict:
+    return product_repo.stock_by_ids(db, product_ids)
+
+
 def count_slot_occupying_products(db: Session, page_id: uuid.UUID) -> int:
     return product_repo.count_slot_occupying_for_page(db, page_id)
 

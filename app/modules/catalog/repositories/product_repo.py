@@ -537,6 +537,20 @@ def find_by_lower_name(db: Session, page_id: uuid.UUID, needle: str,
     return q.first()
 
 
+def get_name(db: Session, product_id: uuid.UUID) -> str | None:
+    row = db.query(models.Product.product_name).filter(models.Product.id == product_id).first()
+    return row[0] if row else None
+
+
+def stock_by_ids(db: Session, product_ids) -> dict:
+    """{product id: stock (0 when unset)} for the given ids."""
+    ids = list(product_ids)
+    if not ids:
+        return {}
+    rows = db.query(models.Product.id, models.Product.stock).filter(models.Product.id.in_(ids)).all()
+    return {pid: int(stock or 0) for pid, stock in rows}
+
+
 def first_created_at_by_page(db: Session, page_ids: list[uuid.UUID]) -> dict:
     """S3.M6 — returns {page_id: earliest_product_created_at} for the given
     pages. Pages with no products are omitted. One aggregation query."""
