@@ -17,7 +17,7 @@ from app.core.database import get_db
 from app.modules.ops.repositories import tester_run_repo
 from app.modules.ops.routers.ops import OpsCaller
 from app.modules.ops.routers.tester import resolve_page, tester_caller
-from app.modules.ops.services import test_lab, token_service, tester_budget
+from app.modules.ops.services import test_lab, tester_budget
 
 router = APIRouter(prefix="/api/ops/tester", tags=["ops:tester"])
 

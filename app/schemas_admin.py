@@ -6,7 +6,7 @@ See blueprint section 6 (SKU Catalog) for pricing spec.
 import uuid
 from datetime import datetime
 from typing import Optional
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, field_validator
 from app.constants import PaymentMethod
 
 

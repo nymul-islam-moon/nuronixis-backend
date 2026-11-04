@@ -5,10 +5,9 @@ from typing import Optional
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 from app import models, schemas
-from app.constants import SubscriptionState
 from app.core import auth
 from app.core.settings import settings
-from app.integrations.meta_graph import subscribe_page_to_webhook, get_subscribed_apps, unsubscribe_page_from_webhook, get_page_picture
+from app.integrations.meta_graph import subscribe_page_to_webhook, unsubscribe_page_from_webhook, get_page_picture
 from app.modules.pages.repositories import page_repo, page_operator_repo, business_profile_repo
 from app.modules.pages.services import profile_picture_service
 

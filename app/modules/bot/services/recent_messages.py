@@ -7,7 +7,6 @@ Housed inside the bot module because the messages come from Meta webhooks
 that only the bot subsystem knows how to interpret. Other modules
 (currently the /page/messages endpoint) read via list_for_meta_page().
 """
-from typing import Optional
 
 
 MAX_RECENT = 200

@@ -31,7 +31,6 @@ from typing import Optional
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
-from app import models
 from app.constants import (
     CatalogStatus,
     LedgerKind,

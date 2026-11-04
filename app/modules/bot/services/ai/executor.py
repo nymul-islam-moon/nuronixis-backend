@@ -12,13 +12,12 @@ import uuid
 from dataclasses import dataclass
 
 from app.modules.bot.messages import msg
-from app.modules.bot.repositories import conversation_session_repo
 from app.modules.bot.services import intent
 from app.modules.bot.services.ai import handoff
 from app.modules.bot.services.ai.decision import Decision
 from app.modules.bot.services.messenger.cart import _format_wishlist_summary, _get_cart
 from app.modules.bot.services.messenger.catalog import _get_catalog_summary
-from app.modules.bot.services.messenger.formatting import _price_line, backorder_context, group_line
+from app.modules.bot.services.messenger.formatting import backorder_context, group_line
 from app.modules.bot.services.messenger.gates import _answer_business_info_query
 from app.modules.bot.services.messenger.replies import (
     _format_order_status_reply,

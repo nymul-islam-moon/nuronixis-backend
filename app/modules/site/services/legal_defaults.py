@@ -54,7 +54,7 @@ def _how_to_reach(company: dict) -> str:
 
 def _operator(company: dict) -> str:
     """"operated by X" when the business and the product have the same name, "a product of X" otherwise."""
-    n, p = escape(company["name"]), escape(company["product_name"])
+    n = escape(company["name"])
     if company["name"].strip().lower() == company["product_name"].strip().lower():
         return f"operated by <strong>{n}</strong>, a business licensed by the Dhaka North City Corporation, Bangladesh"
     return f"a product of <strong>{n}</strong>"

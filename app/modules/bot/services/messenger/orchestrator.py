@@ -410,7 +410,6 @@ async def process_messaging_event(event: dict, page_id: str):
                             * int(ci.get("qty") or 1)
                             for ci in _order_cart
                         )
-                        total = _cart_subtotal + _delivery
 
                         # Stock reservation gate. When stock management is on,
                         # decrement Product.stock under a row lock inside the

@@ -11,7 +11,6 @@ The response holds the reply, the trace and the AI cost — never customer data.
 """
 from __future__ import annotations
 
-import os
 import time
 import uuid
 
@@ -25,7 +24,7 @@ from app.modules.bot.services import tester_service
 from app.modules.ops.repositories import ops_repo
 from app.modules.pages.services import page_service
 from app.modules.ops.routers.ops import OpsCaller, ops_reader
-from app.modules.ops.services import test_lab, token_service, tester_budget
+from app.modules.ops.services import test_lab, tester_budget
 
 router = APIRouter(prefix="/api/ops/tester", tags=["ops:tester"])
 

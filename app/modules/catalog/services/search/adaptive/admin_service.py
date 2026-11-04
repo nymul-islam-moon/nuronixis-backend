@@ -16,7 +16,6 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from app import models
 from app.modules.catalog.repositories import adaptive_repo
 from app.modules.catalog.services.search.adaptive import pipeline as adaptive_pipeline
 from app.modules.catalog.services.search.adaptive import query_expansion

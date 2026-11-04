@@ -9,11 +9,10 @@ import asyncio
 import uuid
 import time
 import random
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Query, status
-from sqlalchemy import func, case
 from sqlalchemy.orm import Session
 
 from app import models, schemas
@@ -22,10 +21,9 @@ from app.modules.catalog.services.search import cascade as search
 from app.modules.catalog.services.search import search_cache
 from app.modules.customers.services import inventory, orders
 from app.core.database import get_db
-from app.modules.bot.services.messenger import send_text_message
 from app.modules.bot.services import recent_messages
 from app.integrations.meta_graph import MetaTokenError, describe_token_error, send_text_from_page
-from app.constants import OrderStatus, ConversationPhase
+from app.constants import OrderStatus
 from app.core.api_response import ApiResponse, ok, paginated
 from app.modules.pages.repositories import page_operator_repo
 from app.modules.pages.services import order_notice

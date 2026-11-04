@@ -8,7 +8,7 @@ flow removed, admin now generates + hands the new password over manually.
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
-from app import models, schemas
+from app import schemas
 from app.core import auth, cache
 from app.core.database import get_db
 from app.core.rate_limiting import limiter, LOGIN_RATE_LIMIT, REFRESH_RATE_LIMIT

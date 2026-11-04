@@ -14,10 +14,10 @@ import io
 import csv
 import logging
 from collections import Counter
-from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, BackgroundTasks, Response
+from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, Response
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-from app.core.database import get_db, SessionLocal
+from app.core.database import get_db
 from app.core.auth import get_current_page
 from app import models
 from app.modules.catalog.services import job_tracker_service
@@ -25,7 +25,6 @@ from app.modules.catalog.services.product_upload_validation import validate_prod
 from app.core.api_response import ok
 from pydantic import BaseModel
 from typing import Optional
-from decimal import Decimal
 from app.constants import ReviewStatus
 
 logger = logging.getLogger(__name__)
@@ -571,7 +570,7 @@ async def upload_products_csv(
                 ),
             )
 
-        from app.modules.catalog.services import product_service, variant_service
+        from app.modules.catalog.services import variant_service
         attr_columns = variant_service.attribute_columns(db, csv_reader.fieldnames)
 
         total_rows = 0

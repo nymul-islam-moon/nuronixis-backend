@@ -10,7 +10,6 @@ from app import models
 from app.constants import WebhookEventStatus
 from app.core.logger import webhook_logger, error_logger, database_logger
 from app.modules.bot.repositories import webhook_event_repo
-from app.modules.bot.services.messenger import process_messaging_event
 from app.modules.pages.services import page_service
 
 

@@ -13,10 +13,11 @@ from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
 from app import models
+from app.core.http_errors import bad_request
 from app.modules.admin.repositories import manager_repo
 from app.modules.billing.services import subscription_service, topup_service
 from app.modules.pages.services import page_service
-from app.schemas_admin import SubscriptionAssignRequest, TopupRequest
+from app.schemas_admin import SubscriptionAssignRequest
 
 logger = logging.getLogger(__name__)
 
@@ -24,33 +25,29 @@ KINDS = ("subscription_assign", "subscription_topup", "page_delete")
 PAYMENT_METHODS = ("bkash", "nagad", "rocket", "bank", "cash")
 
 
-def _bad(detail: str):
-    return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail)
-
-
 def _payment(data: dict, db: Session) -> dict:
     method = str(data.get("payment_method") or "").lower()
     if method not in PAYMENT_METHODS:
-        raise _bad("Choose how the customer paid: " + ", ".join(PAYMENT_METHODS) + ".")
+        raise bad_request("Choose how the customer paid: " + ", ".join(PAYMENT_METHODS) + ".")
     ref = str(data.get("payment_ref") or "").strip()
     if method != "cash":
         if len(ref) < 6:
-            raise _bad("Enter the payment transaction ID (at least 6 characters).")
+            raise bad_request("Enter the payment transaction ID (at least 6 characters).")
         if manager_repo.payment_ref_used(db, ref):
-            raise _bad("This transaction ID is already used by another request.")
+            raise bad_request("This transaction ID is already used by another request.")
     try:
         amount = int(data.get("amount_paid_bdt"))
     except (TypeError, ValueError):
-        raise _bad("Enter the amount the customer paid, in BDT.")
+        raise bad_request("Enter the amount the customer paid, in BDT.")
     if amount <= 0:
-        raise _bad("Enter the amount the customer paid, in BDT.")
+        raise bad_request("Enter the amount the customer paid, in BDT.")
     return {"payment_method": method, "payment_ref": ref or None, "amount_paid_bdt": amount,
             "note": str(data.get("note") or "").strip()[:200] or None}
 
 
 def create(db: Session, manager: models.Admin, page_id: uuid.UUID, kind: str, data: dict) -> dict:
     if kind not in KINDS:
-        raise _bad("Unknown request type.")
+        raise bad_request("Unknown request type.")
     page_service.get_manager_page_or_404(db, page_id, manager.id)
     if manager_repo.pending_exists(db, page_id, kind):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This Page already has a pending request of this type.")
@@ -64,9 +61,9 @@ def create(db: Session, manager: models.Admin, page_id: uuid.UUID, kind: str, da
         try:
             msgs = int(data.get("messages"))
         except (TypeError, ValueError):
-            raise _bad("Enter how many messages to add.")
+            raise bad_request("Enter how many messages to add.")
         if msgs <= 0:
-            raise _bad("Enter how many messages to add.")
+            raise bad_request("Enter how many messages to add.")
         body = {"messages": msgs, **_payment(data, db)}
     else:
         body = {"note": str(data.get("note") or "").strip()[:200] or None}

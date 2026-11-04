@@ -12,10 +12,8 @@ app/services/adaptive/*. This module now handles only:
   - The upload orchestration loop (dedup, batching, cost logging, storage)
   - Query expansion (kept here for backward compat with app/search.py)
 """
-import os
 import json
 import re
-import time
 import uuid
 from decimal import Decimal
 
@@ -275,7 +273,6 @@ def process_upload(job_id: uuid.UUID, page_id, rows: list[dict], column_map: dic
     routed to `failed_products` and the pipeline continues. Same for embeddings.
     """
     # Lazy imports to avoid circular dependency: ingest ← search ← intent ← ingest
-    from app.modules.bot.services import intent
     from app.modules.catalog.repositories import product_repo, upload_job_repo
     from app.modules.billing.services import cost_log_service
     db = SessionLocal()
