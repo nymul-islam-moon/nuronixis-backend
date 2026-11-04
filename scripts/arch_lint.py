@@ -210,7 +210,6 @@ def check_main_wiring(path: Path) -> list[str]:
 SIZE_WARN_LINES = 600
 SIZE_FAIL_LINES = 900
 SIZE_ALLOWLIST = {
-    "app/modules/bot/services/messenger/orchestrator.py",   # one 900-line function; to become a chain of stages
 }
 
 
