@@ -382,3 +382,34 @@ def test_product_lists_carry_the_code_and_variant_values(world):
     seen = manager_view_service.products(w["db"], w["page_id"], 0, 50)["items"]
     one = next(i for i in seen if i["name"] == "Miniket Rice (1kg)")
     assert one["code"] == 101 and one["base_name"] == "Miniket Rice" and one["variant_attrs"]
+
+
+def test_a_list_of_products_tells_the_customer_to_type_the_code(world, monkeypatch):
+    """The reply for 2+ products (one line per product, then how to order) must not crash."""
+    import asyncio
+    from app.modules.bot.services.ai import executor
+    from app.modules.bot.services.ai.decision import Decision
+    w = world
+    session = _live_world(w)
+    page = w["db"].get(models.Page, w["page_id"])
+    rows = {r.product_name: r for r in w["db"].query(models.Product).filter_by(page_id=w["page_id"])}
+    products = {str(r.id): {"id": str(r.id), "product_name": r.product_name, "category": r.category, "price": float(r.price),
+                            "discount_price": None, "stock": r.stock, "post_link": r.post_link} for r in rows.values()}
+    sent = []
+
+    async def fake(psid, text, page_id, token):
+        sent.append(text)
+    monkeypatch.setattr(executor, "send_text_message", fake)
+    ids = [str(rows["Miniket Rice (1kg)"].id), str(rows["Sugar"].id)]
+    asyncio.run(executor.execute(db=w["db"], page=page, session_row=session, psid=session.psid, page_id="m",
+                                 access_token="t", decision=Decision(action="show_products", products=ids, label="shopping"),
+                                 products=products, text="rice", is_new_session=False))
+    reply = sent[-1]
+    assert "#101 Miniket Rice" in reply and "#102 Sugar" in reply        # one line per product, with its code
+    assert "101 1kg 2" in reply                                          # the hint shows how to order by code
+
+
+def test_choose_hint_without_a_code_falls_back_to_the_name():
+    from app.modules.bot.services.ai import executor
+    hint = executor._choose_hint({"code": None, "product_name": "Honey 500g", "variants": []})
+    assert "Honey 500g" in hint
