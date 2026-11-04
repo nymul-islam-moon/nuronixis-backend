@@ -10,6 +10,9 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core import secret_box
+import logging
+
+logger = logging.getLogger(__name__)
 
 _COLUMNS = ("meta_app_secret", "meta_page_access_token")
 
@@ -29,5 +32,5 @@ def encrypt_plaintext_meta_credentials(db: Session) -> int:
         converted += 1
     db.commit()
     if converted:
-        print(f"[bootstrap.credentials] encrypted Meta credentials for {converted} page(s)")
+        logger.info(f"[bootstrap.credentials] encrypted Meta credentials for {converted} page(s)")
     return converted

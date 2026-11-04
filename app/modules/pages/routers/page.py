@@ -32,6 +32,9 @@ from app.modules.pages.services import page_service
 from app.modules.ops.services import qa_access
 from app.modules.pages.services import profile_picture_service
 from app.modules.bot.messages import msg as bot_msg
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 router = APIRouter(prefix="/api/page", tags=["page"])
@@ -485,7 +488,7 @@ async def _notify_customer(db, page: models.Page, group: models.OrderGroup, mess
         )
         return True
     except Exception as exc:
-        print(f"[notify] send failed group={group.id} err={exc}", flush=True)
+        logger.warning(f"[notify] send failed group={group.id} err={exc}")
         return False
 
 
@@ -708,7 +711,7 @@ def update_product_price_stock(
             raise
         except Exception as e:
             db.rollback()
-            print(f"[PRICE_STOCK_UPDATE] Error: {e}", flush=True)
+            logger.error(f"[PRICE_STOCK_UPDATE] Error: {e}")
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail=f"Failed to update product: {str(e)}",

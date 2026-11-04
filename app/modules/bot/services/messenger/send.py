@@ -9,6 +9,9 @@ from app.integrations.meta_graph import _graph_url, describe_token_error, is_fat
 from app.modules.pages.services import page_service
 from app.modules.bot.services import tester_context
 from app.shared.log_redact import mask_psid
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 # Replies sent while this is set do not use a package credit (off-topic answers to
@@ -59,10 +62,10 @@ async def _post_with_retry(url: str, access_token: str, payload: dict):
             resp = await _get_client().post(url, params={"access_token": access_token}, json=payload)
         except (httpx.TransportError, httpx.TimeoutException) as exc:
             last_exc = exc
-            print(f"[SEND RETRY] attempt={attempt + 1} network error: {exc}", flush=True)
+            logger.warning(f"[SEND RETRY] attempt={attempt + 1} network error: {exc}")
             continue
         if resp.status_code in _RETRY_STATUSES and attempt < len(_RETRY_DELAYS):
-            print(f"[SEND RETRY] attempt={attempt + 1} status={resp.status_code}", flush=True)
+            logger.warning(f"[SEND RETRY] attempt={attempt + 1} status={resp.status_code}")
             continue
         return resp
     raise last_exc  # every attempt was a network error
@@ -78,8 +81,8 @@ async def send_typing_indicator(recipient_psid: str, meta_page_id: str, access_t
             _graph_url(f"{meta_page_id}/messages"), params={"access_token": access_token},
             json={"recipient": {"id": recipient_psid}, "sender_action": "typing_on"},
         )
-    except Exception as exc:  # noqa: BLE001
-        print(f"[TYPING] failed: {type(exc).__name__}", flush=True)
+    except Exception:  # noqa: BLE001 - the typing indicator is optional
+        pass
 
 
 def _split_message(text: str) -> list[str]:
@@ -129,18 +132,17 @@ async def send_text_message(recipient_psid: str, message_text: str, page_id: str
         try:
             resp = await _post_with_retry(url, access_token, payload)
         except Exception as e:
-            print(f"[SEND ERROR] to={mask_psid(recipient_psid)} exception={e}", flush=True)
+            logger.error(f"[SEND ERROR] to={mask_psid(recipient_psid)} exception={e}")
             return {"error": str(e)}
 
         if resp.status_code == 200:
             last_result = resp.json()
-            print(f"[SEND OK] to={mask_psid(recipient_psid)} message_id={last_result.get('message_id')}", flush=True)
             if not charged:
                 if not _free_reply.get():
                     _decrement_message_count(page_id)
                 charged = True
         else:
-            print(f"[SEND ERROR] to={mask_psid(recipient_psid)} status={resp.status_code} body={resp.text}", flush=True)
+            logger.error(f"[SEND ERROR] to={mask_psid(recipient_psid)} status={resp.status_code} body={resp.text}")
             info = meta_error_info(resp)
             if is_fatal_token_error(info["code"]):
                 page_service.mark_meta_disconnected(page_id, describe_token_error(info["code"], info["subcode"]))
@@ -162,6 +164,6 @@ def _decrement_message_count(meta_page_id: str) -> None:
     try:
         page_account_repo.decrement_message(db, page.id)
     except Exception as exc:
-        print(f"[MSG DECREMENT] failed page_id={meta_page_id}: {exc}", flush=True)
+        logger.error(f"[MSG DECREMENT] failed page_id={meta_page_id}: {exc}")
     finally:
         db.close()

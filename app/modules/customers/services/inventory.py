@@ -21,6 +21,9 @@ from sqlalchemy.orm import Session
 
 from app import models
 from app.modules.customers.repositories import inventory_repo
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 class ShortStockError(Exception):
@@ -318,7 +321,7 @@ def validate_and_deduct_stock_optimistic(
             if not product:
                 db.rollback()
                 msg = f"Product {product_id} not found"
-                print(f"[INVENTORY] {msg}", flush=True)
+                logger.warning(f"[INVENTORY] {msg}")
                 return False, msg, None
 
             current_stock = product.stock
@@ -331,7 +334,7 @@ def validate_and_deduct_stock_optimistic(
                     f"Insufficient stock for {product.product_name}. "
                     f"Available: {current_stock}, Requested: {order_quantity}"
                 )
-                print(f"[INVENTORY] Stock check FAILED (no retry): {msg}", flush=True)
+                logger.warning(f"[INVENTORY] Stock check FAILED (no retry): {msg}")
                 return False, msg, current_stock
 
             # Step 3: Attempt optimistic update with version check
@@ -350,12 +353,10 @@ def validate_and_deduct_stock_optimistic(
                     f"Stock deducted for {product.product_name}: "
                     f"{current_stock} → {current_stock - order_quantity} (v{current_version} → v{current_version + 1})"
                 )
-                print(f"[INVENTORY] Stock deduction SUCCESS: {msg}", flush=True)
                 return True, msg, current_stock - order_quantity
 
             # Step 5: Conflict detected (rows_updated == 0)
             # This means version was stale due to concurrent update
-            print(f"[INVENTORY] Conflict detected (v{current_version}), retry {attempt + 1}/{max_retries}", flush=True)
             db.rollback()
 
             # Randomized backoff: 10-50ms
@@ -366,7 +367,7 @@ def validate_and_deduct_stock_optimistic(
         except Exception as e:
             db.rollback()
             msg = f"Stock deduction transaction failed: {str(e)}"
-            print(f"[INVENTORY] ROLLBACK: {msg}", flush=True)
+            logger.warning(f"[INVENTORY] ROLLBACK: {msg}")
             return False, msg, None
 
     # All retries exhausted
@@ -374,7 +375,7 @@ def validate_and_deduct_stock_optimistic(
         f"Stock deduction failed after {max_retries} retries due to high contention. "
         f"Please retry your order."
     )
-    print(f"[INVENTORY] CONFLICT (retries exhausted): {msg}", flush=True)
+    logger.warning(f"[INVENTORY] CONFLICT (retries exhausted): {msg}")
     return False, msg, None
 
 
@@ -408,7 +409,7 @@ def validate_and_deduct_batch_optimistic(
                     db.rollback()
                     msg = f"[Item {product_id}] Product not found"
                     messages.append(msg)
-                    print(msg, flush=True)
+                    logger.warning(msg)
                     return False, messages, -1
 
                 product_data[product_id] = {
@@ -428,7 +429,7 @@ def validate_and_deduct_batch_optimistic(
                         f"insufficient stock ({data['current_stock']} < {qty})"
                     )
                     messages.append(msg)
-                    print(f"[INVENTORY] Validation FAILED (no retry): {msg}", flush=True)
+                    logger.warning(f"[INVENTORY] Validation FAILED (no retry): {msg}")
                     return False, messages, idx
 
             # Step 3: Attempt optimistic updates for ALL items
@@ -458,13 +459,10 @@ def validate_and_deduct_batch_optimistic(
                         f"(v{data['current_version']} → v{data['current_version'] + 1})"
                     )
                     messages.append(msg)
-                    print(f"[INVENTORY] {msg}", flush=True)
 
-                print(f"[INVENTORY] Batch deduction SUCCESS: {len(items)} items processed", flush=True)
                 return True, messages, -1
 
             # Step 5: Conflict detected on at least one item, retry
-            print(f"[INVENTORY] Conflict detected, retry {attempt + 1}/{max_retries}", flush=True)
             db.rollback()
 
             if attempt < max_retries - 1:
@@ -475,7 +473,7 @@ def validate_and_deduct_batch_optimistic(
             db.rollback()
             msg = f"Batch deduction transaction failed: {str(e)}"
             messages.append(msg)
-            print(f"[INVENTORY] ROLLBACK: {msg}", flush=True)
+            logger.warning(f"[INVENTORY] ROLLBACK: {msg}")
             return False, messages, -1
 
     # All retries exhausted
@@ -484,7 +482,7 @@ def validate_and_deduct_batch_optimistic(
         f"Please retry your order."
     )
     messages.append(msg)
-    print(f"[INVENTORY] CONFLICT (retries exhausted): {msg}", flush=True)
+    logger.warning(f"[INVENTORY] CONFLICT (retries exhausted): {msg}")
     return False, messages, -1
 
 
@@ -509,14 +507,13 @@ def validate_and_deduct_stock(
     """
     try:
         # Acquire exclusive row-level lock
-        print(f"[INVENTORY] Acquiring lock for product {product_id}", flush=True)
 
         locked_product = inventory_repo.get_product_for_update(db, product_id)
 
         if not locked_product:
             db.rollback()
             msg = f"Product {product_id} not found (lock acquisition failed)"
-            print(f"[INVENTORY] {msg}", flush=True)
+            logger.warning(f"[INVENTORY] {msg}")
             return False, msg, None
 
         current_stock = locked_product.stock
@@ -528,7 +525,7 @@ def validate_and_deduct_stock(
                 f"Insufficient stock for {locked_product.product_name}. "
                 f"Available: {current_stock}, Requested: {order_quantity}"
             )
-            print(f"[INVENTORY] Stock validation FAILED: {msg}", flush=True)
+            logger.warning(f"[INVENTORY] Stock validation FAILED: {msg}")
             return False, msg, current_stock
 
         # Deduct stock (atomic within lock scope)
@@ -540,14 +537,13 @@ def validate_and_deduct_stock(
             f"Stock deducted for {locked_product.product_name}: "
             f"{current_stock} → {locked_product.stock}"
         )
-        print(f"[INVENTORY] Stock deduction SUCCESS: {msg}", flush=True)
 
         return True, msg, locked_product.stock
 
     except Exception as e:
         db.rollback()
         msg = f"Stock deduction transaction failed: {str(e)}"
-        print(f"[INVENTORY] ROLLBACK: {msg}", flush=True)
+        logger.warning(f"[INVENTORY] ROLLBACK: {msg}")
         return False, msg, None
 
 
@@ -573,7 +569,6 @@ def validate_and_deduct_batch(
         # Acquire locks for ALL items first (ordered by product_id to prevent deadlock)
         sorted_items = sorted(items, key=lambda x: x[0])
 
-        print(f"[INVENTORY] Acquiring locks for {len(sorted_items)} items (batch mode)", flush=True)
 
         locked_products = {}
         for product_id, qty in sorted_items:
@@ -583,7 +578,7 @@ def validate_and_deduct_batch(
                 db.rollback()
                 msg = f"[Item {product_id}] Product not found"
                 messages.append(msg)
-                print(msg, flush=True)
+                logger.warning(msg)
                 return False, messages, -1
 
             locked_products[product_id] = (locked, qty)
@@ -599,7 +594,7 @@ def validate_and_deduct_batch(
                     f"insufficient stock ({product.stock} < {qty})"
                 )
                 messages.append(msg)
-                print(f"[INVENTORY] Validation FAILED: {msg}", flush=True)
+                logger.warning(f"[INVENTORY] Validation FAILED: {msg}")
                 return False, messages, idx
 
         # Deduct stock for ALL items
@@ -614,16 +609,14 @@ def validate_and_deduct_batch(
             product, _ = locked_products[product_id]
             msg = f"[{product.product_name}] Deducted {qty} units"
             messages.append(msg)
-            print(f"[INVENTORY] {msg}", flush=True)
 
-        print(f"[INVENTORY] Batch deduction SUCCESS: {len(items)} items processed", flush=True)
         return True, messages, -1
 
     except Exception as e:
         db.rollback()
         msg = f"Batch deduction transaction failed: {str(e)}"
         messages.append(msg)
-        print(f"[INVENTORY] ROLLBACK: {msg}", flush=True)
+        logger.warning(f"[INVENTORY] ROLLBACK: {msg}")
         return False, messages, -1
 
 
@@ -682,12 +675,12 @@ def update_stock_manually(
             f"{product.product_name}: stock adjusted {old_stock} → {new_stock} "
             f"(v{old_version} → v{product.version}, reason: {reason})"
         )
-        print(f"[INVENTORY] Manual adjustment: {msg}", flush=True)
+        logger.info(f"[INVENTORY] Manual adjustment: {msg}")
 
         return True, msg
 
     except Exception as e:
         db.rollback()
         msg = f"Manual stock update failed: {str(e)}"
-        print(f"[INVENTORY] ROLLBACK: {msg}", flush=True)
+        logger.warning(f"[INVENTORY] ROLLBACK: {msg}")
         return False, msg

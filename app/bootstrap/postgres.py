@@ -12,6 +12,9 @@ from __future__ import annotations
 
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 def enable_extensions(engine: Engine) -> None:
@@ -293,7 +296,7 @@ def add_missing_columns(engine: Engine) -> None:
             with engine.begin() as conn:
                 conn.execute(text(stmt))
         except Exception as exc:  # noqa: BLE001
-            print(f"[bootstrap.postgres] column/type skipped: {exc}")
+            logger.warning(f"[bootstrap.postgres] column/type skipped: {exc}")
 
 
 def create_indexes(engine: Engine) -> None:
@@ -339,7 +342,7 @@ def create_indexes(engine: Engine) -> None:
                 conn.execute(text(stmt))
             except Exception as exc:  # noqa: BLE001
                 # HNSW needs pgvector >= 0.5. Log but don't crash startup.
-                print(f"[bootstrap.postgres] index skipped: {exc}")
+                logger.warning(f"[bootstrap.postgres] index skipped: {exc}")
 
 
 def ensure_unique_meta_page_id(engine: Engine) -> None:
@@ -353,7 +356,7 @@ def ensure_unique_meta_page_id(engine: Engine) -> None:
         )).all()
         if dupes:
             listed = ", ".join(f"{d[0]} x{d[1]}" for d in dupes)
-            print(f"[bootstrap.postgres] NOT adding unique index on pages.meta_page_id — duplicates: {listed}")
+            logger.warning(f"[bootstrap.postgres] NOT adding unique index on pages.meta_page_id — duplicates: {listed}")
             return
         conn.execute(text(
             "CREATE UNIQUE INDEX IF NOT EXISTS uq_pages_meta_page_id "

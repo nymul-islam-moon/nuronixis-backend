@@ -30,7 +30,6 @@ WASTE_LIMIT = 5                        # pointless messages (in a 3-day window) 
 AUTO_LIMIT = 20                        # restricted customers a Page can hold; none are added when it is full
 NOTICE_GAP = timedelta(hours=6)        # at most one static message to a restricted customer per 6 hours
 HANDOFF_HOURS = 24                     # a customer waits for an expert at most this long (Meta's reply window)
-HANDOFF_LOG_DAYS = 30
 NO_END = datetime(9999, 12, 31)        # an automatic restriction ends only when the owner deletes the row
 _DIGITS = re.compile(r"\D")
 
@@ -188,7 +187,6 @@ def start_handoff(db: Session, page_id: uuid.UUID, psid: str, reason: str, last_
         page_id=page_id, psid=psid, flagged_at=now, ends_at=now + timedelta(hours=HANDOFF_HOURS),
         note=reason[:200], source="handoff", last_message=text, last_message_at=now,
         last_notice_at=now))     # the waiting message was just sent; the next static one comes after 6 hours
-    flagged_customer_repo.add_handoff_log(db, page_id, reason[:40], text, now)
     return True
 
 
@@ -224,10 +222,6 @@ def finish_handoff(db: Session, page_id: uuid.UUID, handoff_id: uuid.UUID) -> bo
     return True
 
 
-def handoff_log(db: Session, offset: int = 0, limit: int = 100) -> list:
-    return flagged_customer_repo.list_handoff_log(db, offset, limit)
-
-
 def list_active(db: Session, page_id: uuid.UUID) -> list[models.FlaggedCustomer]:
     return flagged_customer_repo.list_active(db, page_id, _now())
 
@@ -241,6 +235,5 @@ def unflag(db: Session, page_id: uuid.UUID, flag_id: uuid.UUID) -> bool:
 
 
 def purge_expired(db: Session) -> int:
-    flagged_customer_repo.delete_old_handoff_log(db, _now() - timedelta(days=HANDOFF_LOG_DAYS))
     return flagged_customer_repo.delete_expired(db, _now())
 

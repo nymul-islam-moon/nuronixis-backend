@@ -18,6 +18,9 @@ from app.constants import SaleStatus
 from app.integrations.meta_graph import MetaTokenError, describe_token_error, send_text_from_page
 from app.modules.bot.messages import msg
 from app.modules.catalog.repositories import stock_request_repo
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 def classify_availability(product: models.Product, backorder_on: bool) -> str:
@@ -93,11 +96,11 @@ def notify_if_back_in_stock(
             page_service.mark_meta_disconnected(page.meta_page_id, describe_token_error(exc.code, exc.subcode))
             return notified  # token is dead; keep the waiting list for after reconnect
         except Exception as exc:  # noqa: BLE001
-            print(f"[stock_service] notify failed psid={psid}: {exc}", flush=True)
+            logger.warning(f"[stock_service] notify failed psid={psid}: {exc}")
 
     if skipped:
-        print(f"[stock_service] product={product.id} skipped "
-              f"{skipped} customer(s) outside Meta's 24h window", flush=True)
+        logger.warning(f"[stock_service] product={product.id} skipped "
+              f"{skipped} customer(s) outside Meta's 24h window")
     stock_request_repo.mark_resolved(db, row)
     stock_request_repo.prune_resolved(db, page.id)
     return notified
