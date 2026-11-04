@@ -7,6 +7,9 @@ Enforces the four module-boundary rules (see `docs/runbooks/arch-lint.md`):
   2. No cross-module `app.modules.<other>.repositories.*` imports — reads
      across module boundaries go through the other module's service.
   3. No `openai` / `meta_graph.*` SDK imports outside `app/integrations/`.
+  5. File size: a file over 900 lines is a violation (split it by responsibility);
+     files over 600 lines are listed as a warning by `--list`. `SIZE_ALLOWLIST` holds files that are
+     over the limit today and are being split; it only ever shrinks.
   4. `app/main.py` only wires the app together — no business logic. Concretely:
      `main.py` may import `core.*`, `shared.*`, `integrations.*`,
      `modules.*.routers`, module `services.schedulers` files (currently
@@ -202,6 +205,32 @@ def check_main_wiring(path: Path) -> list[str]:
     return violations
 
 
+# ── Rule 5: file size ────────────────────────────────────────────────────
+
+SIZE_WARN_LINES = 600
+SIZE_FAIL_LINES = 900
+SIZE_ALLOWLIST = {
+    "app/modules/bot/services/messenger/orchestrator.py",   # one 900-line function; to become a chain of stages
+}
+
+
+def check_file_size(path: Path) -> list[str]:
+    name = rel(path)
+    lines = len(path.read_text(encoding="utf-8").splitlines())
+    if lines > SIZE_FAIL_LINES and name not in SIZE_ALLOWLIST:
+        return [f"{name}: {lines} lines — over {SIZE_FAIL_LINES}; split it by responsibility (rule 5)"]
+    return []
+
+
+def size_warnings() -> list[str]:
+    out = []
+    for path in iter_py_files():
+        lines = len(path.read_text(encoding="utf-8").splitlines())
+        if lines > SIZE_WARN_LINES:
+            out.append(f"{rel(path)}: {lines} lines")
+    return sorted(out)
+
+
 # ── Runner ───────────────────────────────────────────────────────────────
 
 CHECKS = [
@@ -209,6 +238,7 @@ CHECKS = [
     ("Rule 2 — cross-module .repositories. import", check_cross_module_repo),
     ("Rule 3 — openai/meta SDK outside integrations/", check_sdk_imports),
     ("Rule 4 — main.py wiring-only",              check_main_wiring),
+    ("Rule 5 — file size",                        check_file_size),
 ]
 
 
@@ -224,6 +254,10 @@ def main() -> int:
         for name, fn in CHECKS:
             all_violations[name].extend(fn(path))
 
+    if args.list:
+        warn = size_warnings()
+        if warn:
+            print(f"files over {SIZE_WARN_LINES} lines (warning):", *warn, sep="\n  ")
     total = sum(len(v) for v in all_violations.values())
     if total == 0:
         print("arch_lint: OK — 0 violations")
