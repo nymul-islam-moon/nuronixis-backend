@@ -374,22 +374,6 @@ def admin_upload_status(job_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN)
         status_code=status.HTTP_410_GONE,
         detail="Upload job status checking has been removed. Use the new workflow: GET /admin/product-uploads/pending to review pending submissions"
     )
-    if not job:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Upload job not found")
-    skipped_note = job.error if job.error and job.error.startswith("skipped:") else None
-    skipped = int(skipped_note.split(":")[1]) if skipped_note else (job.total - job.processed if job.status == UploadJobStatus.DONE else None)
-    return ok(
-        {
-            "id": job.id,
-            "page_id": job.page_id,
-            "status": job.status,
-            "total": job.total,
-            "inserted": job.processed,
-            "skipped": skipped,
-            "error": None if skipped_note else job.error,
-        },
-        "Upload job retrieved.",
-    )
 
 
 # ==================== TIME-TO-FIRST-VALUE (S3.M6) ====================

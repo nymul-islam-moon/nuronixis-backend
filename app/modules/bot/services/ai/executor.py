@@ -41,6 +41,14 @@ class Executed:
     rewrite_text: str | None = None    # set when the message must continue through an existing command path
 
 
+def _choose_hint(group: dict) -> str:
+    """How to order from the list: type the product's code (plus an option and a quantity)."""
+    if not group.get("code"):
+        return _hint_choose(group["product_name"])
+    option = ", ".join(group["variants"][0]["attrs"].values())
+    return msg.get("hint.choose_code", example=" ".join(p for p in (str(group["code"]), option, "2") if p))
+
+
 async def execute(*, db, page, session_row, psid: str, page_id: str, access_token: str,
                   decision: Decision, products: dict[str, dict], text: str,
                   is_new_session: bool) -> Executed:
