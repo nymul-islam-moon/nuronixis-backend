@@ -1,5 +1,4 @@
 import re
-import traceback
 import uuid
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -45,6 +44,9 @@ from .replies import (
 )
 from .send import send_text_message
 from app.shared.log_redact import mask_psid, mask_tail, summarize_text, summarize_event
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 # Phase 2 (subscription cost fix) — cap on inbound FREE-TEXT chat. This bot
@@ -90,7 +92,7 @@ async def process_messaging_event(event: dict, page_id: str):
     page_id — no .env fallback. A page_id with no matching Page row means the
     message came in on a page this platform doesn't have a customer for; it's
     logged and dropped rather than guessing which credentials to use."""
-    print(f"[WEBHOOK EVENT] {summarize_event(event)}", flush=True)
+    logger.info(f"[WEBHOOK EVENT] {summarize_event(event)}")
 
     sender_psid = (event.get("sender") or {}).get("id")
     if not sender_psid:
@@ -105,7 +107,7 @@ async def process_messaging_event(event: dict, page_id: str):
     try:
         page = page_service.get_page_by_meta_id(db, page_id)
         if not page:
-            print(f"[WEBHOOK] Unregistered page_id={page_id} — message dropped", flush=True)
+            logger.warning(f"[WEBHOOK] Unregistered page_id={page_id} — message dropped")
             return
         access_token = page.meta_page_access_token
         _err_access_token = access_token
@@ -124,7 +126,7 @@ async def process_messaging_event(event: dict, page_id: str):
         # The bot was turned off (admin, manager or page owner): it does nothing at all. The page owner
         # answers by hand in the inbox. A Bot Tester dry run is not stopped.
         if not tester_context.active() and (page.bot_off_by or []):
-            print(f"[BOT OFF] message dropped page={page_id} off_by={page.bot_off_by}", flush=True)
+            logger.warning(f"[BOT OFF] message dropped page={page_id} off_by={page.bot_off_by}")
             llm_cost_tracker.set_path("gated:bot_off")
             return
 
@@ -133,7 +135,7 @@ async def process_messaging_event(event: dict, page_id: str):
         # no credit. The owner answers by hand in the Page inbox.
         if flag_service.is_flagged(db, page.id, sender_psid):
             tester_context.trace("flag_gate", note="customer is flagged by the owner: no reply")
-            print(f"[FLAG] dropped message from flagged customer psid={mask_psid(sender_psid)} page={page_id}", flush=True)
+            logger.warning(f"[FLAG] dropped message from flagged customer psid={mask_psid(sender_psid)} page={page_id}")
             llm_cost_tracker.set_path("gated:flagged")
             # A restricted customer gets one short static message, at most once per 6 hours (no AI).
             if flag_service.notice_due(db, page.id, sender_psid):
@@ -148,7 +150,7 @@ async def process_messaging_event(event: dict, page_id: str):
         else:
             gate_ok, gate_reason = _llm_gate_check(db, page)
         if not gate_ok:
-            print(f"[GATE BLOCKED] page={page_id} psid={mask_psid(sender_psid)} reason={gate_reason}", flush=True)
+            logger.warning(f"[GATE BLOCKED] page={page_id} psid={mask_psid(sender_psid)} reason={gate_reason}")
             llm_cost_tracker.set_path(f"gated:{gate_reason}")
             if gate_reason == "meta_disconnected":
                 return  # no usable token — stay silent
@@ -161,7 +163,7 @@ async def process_messaging_event(event: dict, page_id: str):
         # nothing past this point does a single regex scan or DB write.
         raw_text = message.get("text") or ""
         if len(raw_text) > _MAX_INBOUND_HARD_CHARS:
-            print(f"[GATE BLOCKED] page={page_id} psid={mask_psid(sender_psid)} reason=message_too_long len={len(raw_text)}", flush=True)
+            logger.warning(f"[GATE BLOCKED] page={page_id} psid={mask_psid(sender_psid)} reason=message_too_long len={len(raw_text)}")
             llm_cost_tracker.set_path("gated:message_too_long")
             await send_text_message(sender_psid, msg.get("input.message_too_long"), page_id, access_token)
             return
@@ -201,7 +203,7 @@ async def process_messaging_event(event: dict, page_id: str):
             reply = msg.get("product.link_not_found_base")
             if _catalog_url:
                 reply += msg.get("product.link_not_found_catalog_suffix", url=_catalog_url)
-            print(f"[REPLY] to={mask_psid(sender_psid)} intent=post_link_no_match urls={len(_incoming_urls)} reply={summarize_text(reply)}", flush=True)
+            logger.info(f"[REPLY] to={mask_psid(sender_psid)} intent=post_link_no_match urls={len(_incoming_urls)} reply={summarize_text(reply)}")
             await send_text_message(sender_psid, reply, page_id, access_token)
             return
 
@@ -214,8 +216,7 @@ async def process_messaging_event(event: dict, page_id: str):
             reply = msg.get("attachment.redirect")
             for attachment in message["attachments"]:
                 att_type = attachment.get("type")
-                print(f"[ATTACHMENT IGNORED] type={att_type} from={mask_psid(sender_psid)} — politely redirected, not processed", flush=True)
-                print(f"[REPLY] to={mask_psid(sender_psid)} query={att_type!r} intent=attachment_redirect reply={summarize_text(reply)}", flush=True)
+                logger.info(f"[REPLY] to={mask_psid(sender_psid)} query={att_type!r} intent=attachment_redirect reply={summarize_text(reply)}")
                 await send_text_message(sender_psid, reply, page_id, access_token)
             return
 
@@ -242,7 +243,7 @@ async def process_messaging_event(event: dict, page_id: str):
             _has_form_signal = orders.has_form_signal(_parsed_form)
 
             if not _has_form_signal and len(text) > _MAX_INBOUND_MESSAGE_CHARS:
-                print(f"[GATE BLOCKED] page={page_id} psid={mask_psid(sender_psid)} reason=message_too_long len={len(text)}", flush=True)
+                logger.warning(f"[GATE BLOCKED] page={page_id} psid={mask_psid(sender_psid)} reason=message_too_long len={len(text)}")
                 llm_cost_tracker.set_path("gated:message_too_long")
                 await send_text_message(sender_psid, msg.get("input.message_too_long"), page_id, access_token)
                 return
@@ -264,7 +265,7 @@ async def process_messaging_event(event: dict, page_id: str):
             ):
                 # The form uses a phone number of a flagged customer: no order, no
                 # reply; this Messenger ID is flagged for the remaining days.
-                print(f"[FLAG] order form with a flagged phone dropped psid={mask_psid(sender_psid)} page={page_id}", flush=True)
+                logger.warning(f"[FLAG] order form with a flagged phone dropped psid={mask_psid(sender_psid)} page={page_id}")
                 llm_cost_tracker.set_path("gated:flagged_phone")
                 return
 
@@ -305,17 +306,17 @@ async def process_messaging_event(event: dict, page_id: str):
                 if bad_phones:
                     bad_str = ", ".join(_labels[k] for k in bad_phones)
                     reply = msg.get("form.invalid_phone", fields=bad_str, template=_template)
-                    print(f"[S8.M10] Form invalid phones={bad_phones} psid={mask_psid(sender_psid)}", flush=True)
+                    logger.warning(f"[S8.M10] Form invalid phones={bad_phones} psid={mask_psid(sender_psid)}")
                 elif bad_post_code:
                     reply = msg.get("form.invalid_post_code", template=_template)
                 elif _bad_form_key:
                     reply = msg.get(_bad_form_key, template=_template)
-                    print(f"[S8.M10] Form rejected {_bad_form_key} psid={mask_psid(sender_psid)}", flush=True)
-                    print(f"[S8.M10] Form invalid post_code psid={mask_psid(sender_psid)}", flush=True)
+                    logger.warning(f"[S8.M10] Form rejected {_bad_form_key} psid={mask_psid(sender_psid)}")
+                    logger.warning(f"[S8.M10] Form invalid post_code psid={mask_psid(sender_psid)}")
                 elif missing:
                     missing_str = ", ".join(_labels.get(k, k) for k in missing)
                     reply = msg.get("form.missing_fields", fields=missing_str, template=_template)
-                    print(f"[S8.M10] Form incomplete missing={missing} psid={mask_psid(sender_psid)}", flush=True)
+                    logger.warning(f"[S8.M10] Form incomplete missing={missing} psid={mask_psid(sender_psid)}")
                 else:
                     _txn = _parsed_form.get("transaction_id")
                     # ── Payment-correction resubmit path ────────────────
@@ -351,10 +352,9 @@ async def process_messaging_event(event: dict, page_id: str):
                             "payment.updated_confirmation",
                             order_code=_pending_group.order_code,
                         )
-                        print(
+                        logger.info(
                             f"[PAYMENT-CORR] Group id={_pending_group.id} psid={mask_psid(sender_psid)} "
                             f"page={page.id} txn={mask_tail(_txn)} — updated, sections→awaiting_admin_review",
-                            flush=True,
                         )
                         await send_text_message(sender_psid, reply, page_id, access_token)
                         return
@@ -372,11 +372,10 @@ async def process_messaging_event(event: dict, page_id: str):
                         .first()
                     )
                     if existing_group is not None:
-                        print(
+                        logger.info(
                             f"[S8.M1] Duplicate form reply group_id={existing_group.id} "
                             f"psid={mask_psid(sender_psid)} page={page.id} txn={mask_tail(_txn)} — "
                             f"acking as already-received",
-                            flush=True,
                         )
                         reply = msg.get("order.already_received")
                     else:
@@ -395,7 +394,7 @@ async def process_messaging_event(event: dict, page_id: str):
 
                         if not _order_cart:
                             reply = msg.get("cart.empty_on_form")
-                            print(f"[S8.M10] Form submitted with empty cart psid={mask_psid(sender_psid)} — rejected", flush=True)
+                            logger.warning(f"[S8.M10] Form submitted with empty cart psid={mask_psid(sender_psid)} — rejected")
                             await send_text_message(sender_psid, reply, page_id, access_token)
                             return
 
@@ -403,13 +402,6 @@ async def process_messaging_event(event: dict, page_id: str):
                         from app.modules.catalog.services import delivery_charge_service as _dcs  # noqa: PLC0415
                         _dc = _dcs.compute_delivery_charge(biz, _order_cart, _composed_addr)
                         charge = _dc["total"]
-                        _delivery = charge
-
-                        _cart_subtotal = sum(
-                            Decimal(str(ci.get("discount_price") or ci.get("price") or 0))
-                            * int(ci.get("qty") or 1)
-                            for ci in _order_cart
-                        )
 
                         # Stock reservation gate. When stock management is on,
                         # decrement Product.stock under a row lock inside the
@@ -434,7 +426,7 @@ async def process_messaging_event(event: dict, page_id: str):
                             )
                             if not _kept:
                                 reply += "\n\n" + msg.get("cart.empty_on_form")
-                            print(f"[STOCK] Dropped unorderable cart lines psid={sender_psid} page={page.id} n={len(_dropped)}", flush=True)
+                            logger.warning(f"[STOCK] Dropped unorderable cart lines psid={sender_psid} page={page.id} n={len(_dropped)}")
                             await send_text_message(sender_psid, reply, page_id, access_token)
                             return
 
@@ -458,7 +450,7 @@ async def process_messaging_event(event: dict, page_id: str):
                                 ),
                                 total=format_currency(_new_total),
                             )
-                            print(f"[S4] Cart repriced before order psid={sender_psid} page={page.id} n={len(_price_changes)}", flush=True)
+                            logger.info(f"[S4] Cart repriced before order psid={sender_psid} page={page.id} n={len(_price_changes)}")
                             await send_text_message(sender_psid, reply, page_id, access_token)
                             return
                         _normal_lines = []
@@ -481,11 +473,10 @@ async def process_messaging_event(event: dict, page_id: str):
                                     _preorder_lines.append((_pid, _pname, _ci_price, _p))
                         except _inv.ShortStockError as _sse:
                             db.rollback()
-                            print(
+                            logger.warning(
                                 f"[STOCK] Short-stock refuse psid={mask_psid(sender_psid)} page={page.id} "
                                 f"product={_sse.product_name!r} available={_sse.available} "
                                 f"requested={_sse.requested}",
-                                flush=True,
                             )
                             reply = short_stock_reply(_sse.product_name, _sse.available)
                             await send_text_message(sender_psid, reply, page_id, access_token)
@@ -586,10 +577,9 @@ async def process_messaging_event(event: dict, page_id: str):
                             # constraint on order_groups (page_id, psid,
                             # transaction_id) fires here.
                             db.rollback()
-                            print(
+                            logger.warning(
                                 f"[S8.M1] Race hit uq_order_groups_page_psid_txn "
                                 f"psid={mask_psid(sender_psid)} page={page.id} txn={mask_tail(_txn)}",
-                                flush=True,
                             )
                             reply = msg.get("order.already_received")
                         else:
@@ -599,12 +589,11 @@ async def process_messaging_event(event: dict, page_id: str):
                                 conversation_session_repo.clear_context(db, _session_row_for_order)
                                 chat_memory.clear(page.id, sender_psid)
                             order_lookup_cache.invalidate_for_psid(page.id, sender_psid)
-                            print(
+                            logger.info(
                                 f"[S8.M10] OrderGroup created id={group.id} psid={mask_psid(sender_psid)} "
                                 f"page={page.id} txn={mask_tail(_txn)} "
                                 f"payment_phone={mask_tail(_parsed_form.get('payment_phone'))} charge={charge} "
                                 f"normal={bool(_normal_lines)} preorder={_any_preorder}",
-                                flush=True,
                             )
                             _cancel_contact_line = (
                                 msg.get("order.cancel_contact_line", contact_phone=_bp.contact_phone)
@@ -677,7 +666,7 @@ async def process_messaging_event(event: dict, page_id: str):
             _code_cmd = cart_codes.resolve(db, page, session_row, text)
             if _code_cmd is not None and _code_cmd.reply is not None:
                 llm_cost_tracker.set_path("intent:cart_code")
-                print(f"[REPLY] to={mask_psid(sender_psid)} query={summarize_text(text)} intent=cart_code reply={summarize_text(_code_cmd.reply)}", flush=True)
+                logger.info(f"[REPLY] to={mask_psid(sender_psid)} query={summarize_text(text)} intent=cart_code reply={summarize_text(_code_cmd.reply)}")
                 await send_text_message(sender_psid, _code_cmd.reply, page_id, access_token)
                 return
             if _code_cmd is not None and _code_cmd.rewrite is not None:
@@ -719,7 +708,7 @@ async def process_messaging_event(event: dict, page_id: str):
                     # dead-end error, re-serve the last shown product with a
                     # copy-paste hint so the customer can add it in one tap.
                     reply = _empty_cart_reply_for(_po_row)
-                    print(f"[REPLY] to={mask_psid(sender_psid)} query={summarize_text(text)} intent=place_order:empty reply={summarize_text(reply)}", flush=True)
+                    logger.info(f"[REPLY] to={mask_psid(sender_psid)} query={summarize_text(text)} intent=place_order:empty reply={summarize_text(reply)}")
                     await send_text_message(sender_psid, reply, page_id, access_token)
                     return
                 # Build and send the payment form (same logic as checkout_intent below)
@@ -795,7 +784,7 @@ async def process_messaging_event(event: dict, page_id: str):
                         + f"{_form_header}\n\n"
                         + _form_body
                     )
-                print(f"[REPLY] to={mask_psid(sender_psid)} query={summarize_text(text)} intent=place_order reply={summarize_text(reply)}", flush=True)
+                logger.info(f"[REPLY] to={mask_psid(sender_psid)} query={summarize_text(text)} intent=place_order reply={summarize_text(reply)}")
                 await send_text_message(sender_psid, reply, page_id, access_token)
                 return
 
@@ -809,7 +798,7 @@ async def process_messaging_event(event: dict, page_id: str):
                 _cached_reply = order_lookup_cache.get(page.id, sender_psid, _candidate)
                 if _cached_reply is not None:
                     llm_cost_tracker.set_path("intent:order_status_lookup:cache_hit")
-                    print(f"[REPLY] to={mask_psid(sender_psid)} query={summarize_text(text)} intent=order_status_lookup(cache) token={_candidate}", flush=True)
+                    logger.info(f"[REPLY] to={mask_psid(sender_psid)} query={summarize_text(text)} intent=order_status_lookup(cache) token={_candidate}")
                     await send_text_message(sender_psid, _cached_reply, page_id, access_token)
                     return
                 _order = orders_repo.find_section_by_code_or_phone(db, page.id, sender_psid, _candidate)
@@ -817,7 +806,7 @@ async def process_messaging_event(event: dict, page_id: str):
                     llm_cost_tracker.set_path("intent:order_status_lookup")
                     reply = _format_order_status_reply(_order) + msg.get("order.status_lookup_suffix")
                     order_lookup_cache.set_reply(page.id, sender_psid, _candidate, reply)
-                    print(f"[REPLY] to={mask_psid(sender_psid)} query={summarize_text(text)} intent=order_status_lookup order={_order.group.order_code} reply={summarize_text(reply)}", flush=True)
+                    logger.info(f"[REPLY] to={mask_psid(sender_psid)} query={summarize_text(text)} intent=order_status_lookup order={_order.group.order_code} reply={summarize_text(reply)}")
                     await send_text_message(sender_psid, reply, page_id, access_token)
                     return
             # No 11-digit token matched an order or phone — fall through so
@@ -850,7 +839,7 @@ async def process_messaging_event(event: dict, page_id: str):
                 if not _wq_updates and not _wq_adds and _wq_lines_matched:
                     reply = msg.get("cart.not_in_cart")
                     llm_cost_tracker.set_path("intent:wishlist_update:not_in_cart")
-                    print(f"[REPLY] to={mask_psid(sender_psid)} query={summarize_text(text)} intent=wishlist_update:not_in_cart reply={summarize_text(reply)}", flush=True)
+                    logger.info(f"[REPLY] to={mask_psid(sender_psid)} query={summarize_text(text)} intent=wishlist_update:not_in_cart reply={summarize_text(reply)}")
                     await send_text_message(sender_psid, reply, page_id, access_token)
                     return
 
@@ -880,7 +869,7 @@ async def process_messaging_event(event: dict, page_id: str):
                         _wq_help = _hint_after_cart_update(_wq_cart[0]["product_name"]) if _wq_cart else ""
                         reply = msg.get("cart.not_found_hint", name=_wq_name, hint=_wq_help)
                         llm_cost_tracker.set_path("intent:wishlist_update:not_found")
-                        print(f"[REPLY] to={mask_psid(sender_psid)} query={summarize_text(text)} intent=wishlist_update:not_found reply={summarize_text(reply)}", flush=True)
+                        logger.info(f"[REPLY] to={mask_psid(sender_psid)} query={summarize_text(text)} intent=wishlist_update:not_found reply={summarize_text(reply)}")
                         await send_text_message(sender_psid, reply, page_id, access_token)
                         return
                     # N2 — stock 0 with backorder off never goes in the cart:
@@ -893,7 +882,7 @@ async def process_messaging_event(event: dict, page_id: str):
                             _stock.record_ask(db, page.id, _wq_found.id, sender_psid)
                         reply = _stock.out_of_stock_reply()
                         llm_cost_tracker.set_path(f"intent:wishlist_update:{_wq_state}")
-                        print(f"[REPLY] to={mask_psid(sender_psid)} query={summarize_text(text)} intent=wishlist_update:{_wq_state} reply={summarize_text(reply)}", flush=True)
+                        logger.info(f"[REPLY] to={mask_psid(sender_psid)} query={summarize_text(text)} intent=wishlist_update:{_wq_state} reply={summarize_text(reply)}")
                         await send_text_message(sender_psid, reply, page_id, access_token)
                         return
                     _existing_in_cart = next(
@@ -953,7 +942,7 @@ async def process_messaging_event(event: dict, page_id: str):
                     if _wq_refuse is not None:
                         reply = short_stock_reply(_wq_refuse[0], _wq_refuse[1])
                         llm_cost_tracker.set_path("intent:wishlist_update:refuse_short")
-                        print(f"[REPLY] to={mask_psid(sender_psid)} query={summarize_text(text)} intent=wishlist_update:refuse_short reply={summarize_text(reply)}", flush=True)
+                        logger.info(f"[REPLY] to={mask_psid(sender_psid)} query={summarize_text(text)} intent=wishlist_update:refuse_short reply={summarize_text(reply)}")
                         await send_text_message(sender_psid, reply, page_id, access_token)
                         return
                     session_row = _save_cart(
@@ -972,7 +961,7 @@ async def process_messaging_event(event: dict, page_id: str):
                     else:
                         reply = msg.get("cart.item_removed")
                     llm_cost_tracker.set_path("intent:wishlist_update")
-                    print(f"[REPLY] to={mask_psid(sender_psid)} query={summarize_text(text)} intent=wishlist_update reply={summarize_text(reply)}", flush=True)
+                    logger.info(f"[REPLY] to={mask_psid(sender_psid)} query={summarize_text(text)} intent=wishlist_update reply={summarize_text(reply)}")
                     await send_text_message(sender_psid, reply, page_id, access_token)
                     return
 
@@ -983,7 +972,7 @@ async def process_messaging_event(event: dict, page_id: str):
             if re.match(r'^\s*\d+\s*$', text or ""):
                 reply = msg.get("order.digits_not_found") if len(re.sub(r"\D", "", text or "")) >= 11 else msg.get("order.digits_short")
                 llm_cost_tracker.set_path("digits_only_guard")
-                print(f"[REPLY] to={mask_psid(sender_psid)} query={summarize_text(text)} intent=digits_only_guard reply={summarize_text(reply)}", flush=True)
+                logger.info(f"[REPLY] to={mask_psid(sender_psid)} query={summarize_text(text)} intent=digits_only_guard reply={summarize_text(reply)}")
                 await send_text_message(sender_psid, reply, page_id, access_token)
                 return
 
@@ -1005,7 +994,7 @@ async def process_messaging_event(event: dict, page_id: str):
             payload = event["postback"].get("payload")
             await send_text_message(sender_psid, f"Postback received: {payload}", page_id, access_token)
     except Exception as _exc:
-        print(f"[UNHANDLED ERROR] psid={mask_psid(sender_psid)} page={page_id} error={_exc}\n{traceback.format_exc()}", flush=True)
+        logger.error(f"[UNHANDLED ERROR] psid={mask_psid(sender_psid)} page={page_id} error={_exc}", exc_info=True)
         if sender_psid and _err_access_token:
             try:
                 await send_text_message(

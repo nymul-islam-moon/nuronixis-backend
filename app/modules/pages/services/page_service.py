@@ -328,7 +328,7 @@ def bind_meta_page_oauth(db: Session, page: models.Page, meta_page_id: str, name
     subscribed, note = subscribe_page_to_webhook(meta_page_id, page_token)
     result = {"status": "connected", "page_name": name}
     if not subscribed:
-        print(f"[META OAUTH] page={page.id} webhook subscribe failed: {note}", flush=True)
+        logger.warning(f"[META OAUTH] page={page.id} webhook subscribe failed: {note}")
         result["warning"] = "subscribe_failed"
     return result
 
@@ -355,7 +355,7 @@ def mark_meta_disconnected(meta_page_id: str, reason: str, *, erase_token: bool 
             changes["meta_page_access_token"] = None
         page_repo.update_meta(db, page, changes)
         invalidate_page_ref(meta_page_id)
-        print(f"[META] page={page.id} marked disconnected: {reason}", flush=True)
+        logger.warning(f"[META] page={page.id} marked disconnected: {reason}")
         return 1
     finally:
         if own:

@@ -13,6 +13,9 @@ from sqlalchemy.orm import Session
 
 from app import models
 from app.core import auth
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 def sync_admin_from_env(db: Session) -> None:
@@ -21,7 +24,7 @@ def sync_admin_from_env(db: Session) -> None:
     admin_name = os.getenv("ADMIN_NAME")
 
     if not admin_email or not admin_password:
-        print("[bootstrap.admin] ADMIN_EMAIL/ADMIN_PASSWORD not set — skipping admin sync")
+        logger.info("[bootstrap.admin] ADMIN_EMAIL/ADMIN_PASSWORD not set — skipping admin sync")
         return
 
     # Only the super admin is synced from .env; manager accounts are never touched here.
@@ -33,7 +36,7 @@ def sync_admin_from_env(db: Session) -> None:
         if admin_name:
             existing.full_name = admin_name
         db.commit()
-        print(f"[bootstrap.admin] admin updated from .env — email={admin_email}")
+        logger.info(f"[bootstrap.admin] admin updated from .env — email={admin_email}")
     else:
         db.add(models.Admin(
             email=admin_email,
@@ -42,4 +45,4 @@ def sync_admin_from_env(db: Session) -> None:
             role="super_admin",
         ))
         db.commit()
-        print(f"[bootstrap.admin] admin created from .env — email={admin_email}")
+        logger.info(f"[bootstrap.admin] admin created from .env — email={admin_email}")

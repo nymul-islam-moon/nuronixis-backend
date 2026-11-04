@@ -1,5 +1,5 @@
 """Customers waiting for an expert: one row each, the bot silent (checkout still works), the 6-hour static
-message, Done, the 24-hour end and the failed-question log. Needs the local test database."""
+message, Done and the 24-hour end. Needs the local test database."""
 import uuid
 from datetime import datetime, timedelta
 
@@ -13,7 +13,7 @@ try:
     from app.core.database import SessionLocal
     from app.modules.customers.services import flag_service
     with SessionLocal() as _db:
-        _db.execute(models.HandoffLog.__table__.select().limit(1))
+        _db.execute(models.FlaggedCustomer.__table__.select().limit(1))
     OK = True
 except Exception:  # noqa: BLE001
     OK = False
@@ -35,7 +35,6 @@ def world():
     adm = {"Authorization": "Bearer " + auth.create_access_token({"email": sa.email, "type": "admin"})}
     yield db, page, TestClient(main.app), hdr, adm
     db.rollback()
-    db.query(models.HandoffLog).filter_by(page_id=page.id).delete()
     db.query(models.FlaggedCustomer).filter_by(page_id=page.id).delete()
     db.query(models.Page).filter_by(id=page.id).delete()
     db.query(models.Admin).filter_by(id=sa.id).delete()
@@ -69,7 +68,7 @@ def test_owner_flag_and_restriction_are_left_alone(world):
     assert flag_service.is_flagged(db, page.id, "by-hand", count=False)
 
 
-def test_list_done_end_and_log(world):
+def test_list_done_and_end(world):
     db, page, c, hdr, adm = world
     flag_service.start_handoff(db, page.id, "cust-a", "bad_pairs", "first question")
     flag_service.start_handoff(db, page.id, "cust-b", "asked_person", "second question")
@@ -88,11 +87,7 @@ def test_list_done_end_and_log(world):
     db.commit()
     assert not flag_service.handoff_active(db, page.id, "cust-b")
     assert c.get("/api/page/handoffs", headers=hdr).json()["data"]["count"] == 0
-    # the failed-question log keeps the questions, without names or ids
-    log = [i for i in c.get("/api/admin/handoff-log?limit=500", headers=adm).json()["data"]["items"]
-           if i["page_id"] == str(page.id)]
-    assert {i["question"] for i in log} == {"first question", "second question"}
-    assert all("psid" not in i for i in log)
+
 
 
 # ── detection: bad pairs, the "fit" field, and what the customer is told ──────────────────────
@@ -144,8 +139,6 @@ def test_bad_pairs_hand_the_customer_to_an_expert(world, monkeypatch):
     assert handed and len(sent) == 1 and "বিশেষজ্ঞ" in sent[0]
     row = db.query(models.FlaggedCustomer).filter_by(page_id=page.id, psid="talker").one()
     assert row.note == "bad_pairs" and row.source == "handoff"
-    # the customer's message the bot could not answer is in the failed-question log
-    assert db.query(models.HandoffLog).filter_by(page_id=page.id, reason="bad_pairs").count() == 1
 
 
 def test_contact_complaint_and_identity_questions(world, monkeypatch):

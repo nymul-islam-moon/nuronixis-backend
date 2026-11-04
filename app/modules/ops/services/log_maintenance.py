@@ -3,13 +3,10 @@ worker (ARQ cron) and right after an admin presses "Clean up".
 
 Rules, in order:
   1. System logs keep a rolling 12-hour window (hour files older are deleted).
-  2. Page messages keep today + yesterday (local day); older day files are
-     deleted — this is the "reset at 12 AM".
-  3. Budget = log_budget_percent of total disk (min 200 MB); system logs may
-     use 30 % of it, page messages 70 %. Over the share → oldest go first
-     (for page messages only yesterday's files; today is never cut here).
-  4. Free-disk guard: below 15 % free, shrink further — yesterday's messages,
-     then system hours down to the last 2, then today's oldest message files.
+  2. Budget = log_budget_percent of total disk (min 200 MB). Over it → the
+     oldest system hours go first (the current hour is never cut here).
+  3. Free-disk guard: below 15 % free, shrink further — system hours down to
+     the last 2.
 Grouped errors (7 days) and the token audit trail (30 days) are pruned too.
 """
 from __future__ import annotations
@@ -28,8 +25,6 @@ from app.modules.ops.repositories import ops_repo
 SYSTEM_WINDOW_HOURS = 12
 DEFAULT_BUDGET_PERCENT = 5.0
 MIN_BUDGET_BYTES = 200 * 1024 * 1024
-SYSTEM_SHARE = 0.30
-PAGES_SHARE = 0.70
 FREE_DISK_GUARD_PCT = 15.0
 _NGINX_ERROR_LOG_MAX = 20 * 1024 * 1024
 BUDGET_KEY = "log_budget_percent"
@@ -72,15 +67,12 @@ def budget(db: Session) -> dict:
     disk = disk_usage()
     total = max(MIN_BUDGET_BYTES, int(disk["total"] * pct / 100))
     system_used = dir_size(log_portal.SYSTEM_DIR)
-    pages_used = dir_size(log_portal.PAGES_DIR)
     return {
         "percent": pct,
         "total_bytes": total,
-        "system_limit_bytes": int(total * SYSTEM_SHARE),
-        "pages_limit_bytes": int(total * PAGES_SHARE),
+        "system_limit_bytes": total,
         "system_used_bytes": system_used,
-        "pages_used_bytes": pages_used,
-        "used_bytes": system_used + pages_used,
+        "used_bytes": system_used,
         "system_window_hours": SYSTEM_WINDOW_HOURS,
         "min_bytes": MIN_BUDGET_BYTES,
         "free_disk_guard_pct": FREE_DISK_GUARD_PCT,
@@ -106,20 +98,6 @@ def _system_files() -> list[tuple[datetime, Path]]:
     return out
 
 
-def _page_files() -> list[tuple[str, float, Path]]:
-    """(day, mtime, path) of every page-message file, oldest first."""
-    out = []
-    if not log_portal.PAGES_DIR.is_dir():
-        return out
-    for p in log_portal.PAGES_DIR.glob("*/*/*.jsonl"):
-        try:
-            out.append((p.stem, p.stat().st_mtime, p))
-        except OSError:
-            pass
-    out.sort(key=lambda t: (t[0], t[1]))
-    return out
-
-
 def erase_legacy_page_logs() -> int:
     """Delete every per-page conversation file left by the removed Conversation
     Logs feature, so no old customer message stays on the server. Returns the
@@ -142,23 +120,12 @@ def _remove(path: Path) -> int:
         return 0
 
 
-def _remove_empty_dirs(root: Path) -> None:
-    if not root.is_dir():
-        return
-    for dirpath, _dirs, _files in sorted(os.walk(root), key=lambda t: len(t[0]), reverse=True):
-        if Path(dirpath) != root:
-            try:
-                os.rmdir(dirpath)
-            except OSError:
-                pass
-
-
 # ── The job ────────────────────────────────────────────────────────────────
 
 def run(db: Session) -> dict:
     log_portal.ensure_dirs()
     now = datetime.now(timezone.utc)
-    freed = {"system": 0, "pages": 0}
+    freed_system = 0
     warnings: list[str] = []
 
     # 1. rolling system window
@@ -166,23 +133,16 @@ def run(db: Session) -> dict:
     current_hour = now.replace(minute=0, second=0, microsecond=0)
     for hour, path in _system_files():
         if hour < cutoff.replace(minute=0, second=0, microsecond=0):
-            freed["system"] += _remove(path)
+            freed_system += _remove(path)
     nginx_err = log_portal.SYSTEM_DIR / "nginx" / "error.log"
     try:
         if nginx_err.stat().st_size > _NGINX_ERROR_LOG_MAX:
-            freed["system"] += nginx_err.stat().st_size
+            freed_system += nginx_err.stat().st_size
             os.truncate(nginx_err, 0)
     except OSError:
         pass
 
-    # 2. today + yesterday for page messages
-    yesterday = log_portal.local_day(-1)
-    today = log_portal.local_day(0)
-    for day, _mtime, path in _page_files():
-        if day < yesterday:
-            freed["pages"] += _remove(path)
-
-    # 3. budget shares
+    # 2. budget
     b = budget(db)
     if b["system_used_bytes"] > b["system_limit_bytes"]:
         over = b["system_used_bytes"] - b["system_limit_bytes"]
@@ -191,35 +151,15 @@ def run(db: Session) -> dict:
                 break
             got = _remove(path)
             over -= got
-            freed["system"] += got
-    if b["pages_used_bytes"] > b["pages_limit_bytes"]:
-        over = b["pages_used_bytes"] - b["pages_limit_bytes"]
-        for day, _mtime, path in _page_files():
-            if over <= 0 or day >= today:
-                break
-            got = _remove(path)
-            over -= got
-            freed["pages"] += got
-        if over > 0:
-            warnings.append("Log budget full: today's page messages alone exceed the page-message share. "
-                            "Consider raising the log budget %.")
+            freed_system += got
 
-    # 4. free-disk guard
+    # 3. free-disk guard
     if disk_usage()["free_pct"] < FREE_DISK_GUARD_PCT:
         warnings.append(f"Free disk below {FREE_DISK_GUARD_PCT:.0f}% — logs were shrunk to protect the server.")
-        for day, _mtime, path in _page_files():
-            if day < today:
-                freed["pages"] += _remove(path)
         keep_from = current_hour - timedelta(hours=1)
         for hour, path in _system_files():
             if hour < keep_from:
-                freed["system"] += _remove(path)
-        for day, _mtime, path in _page_files():
-            if disk_usage()["free_pct"] >= FREE_DISK_GUARD_PCT:
-                break
-            freed["pages"] += _remove(path)
-
-    _remove_empty_dirs(log_portal.PAGES_DIR)
+                freed_system += _remove(path)
 
     # retention of the small tables
     from app.modules.ops.services import error_tracker, token_service
@@ -228,9 +168,8 @@ def run(db: Session) -> dict:
 
     summary = {
         "ran_at": now.isoformat(),
-        "freed_bytes": freed["system"] + freed["pages"],
-        "freed_system_bytes": freed["system"],
-        "freed_pages_bytes": freed["pages"],
+        "freed_bytes": freed_system,
+        "freed_system_bytes": freed_system,
         "errors_pruned": errors_pruned,
         "access_logs_pruned": access_pruned,
         "warnings": warnings,

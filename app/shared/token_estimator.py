@@ -17,6 +17,9 @@ import json
 import os
 from dataclasses import dataclass
 from typing import Any
+import logging
+
+logger = logging.getLogger(__name__)
 
 # Lazy tiktoken load — cached at module level after first use. If tiktoken is
 # not installed for some reason, we fall back to a rough char/4 estimate so
@@ -26,7 +29,7 @@ try:
     _ENC = tiktoken.get_encoding("o200k_base")  # matches gpt-4o family
     _TIKTOKEN_OK = True
 except Exception as _exc:                                    # pragma: no cover
-    print(f"[TOKEN_ESTIMATOR] tiktoken unavailable ({_exc}); using char/4 fallback", flush=True)
+    logger.warning(f"[TOKEN_ESTIMATOR] tiktoken unavailable ({_exc}); using char/4 fallback")
     _ENC = None
     _TIKTOKEN_OK = False
 

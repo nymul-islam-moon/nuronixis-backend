@@ -30,6 +30,9 @@ from app.modules.bot.services import tester_context
 from app.modules.catalog.services import product_service, stock_service, variant_service
 from app.modules.customers.services import order_lookup
 from app.shared import llm_cost_tracker
+import logging
+
+logger = logging.getLogger(__name__)
 
 PLACE_ORDER_TEXT = "Place Order"
 
@@ -59,7 +62,7 @@ async def execute(*, db, page, session_row, psid: str, page_id: str, access_toke
     async def send(reply: str, turn: str | None = None, next_step: bool = False) -> Executed:
         if next_step:   # every reply that does not already carry a command ends with the next one to type
             reply += msg.get("next.with_cart" if _get_cart(session_row) else "next.no_cart")
-        print(f"[AI REPLY] to={psid[:6]}… action={action} reply_chars={len(reply)}", flush=True)
+        logger.info(f"[AI REPLY] to={psid[:6]}… action={action} reply_chars={len(reply)}")
         await send_text_message(psid, reply, page_id, access_token)
         return Executed(bot_turn=(turn or reply))
 

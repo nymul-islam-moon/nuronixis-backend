@@ -13,6 +13,9 @@ from .formatting import backorder_context, format_currency
 from .send import send_text_message
 from app.modules.pages.repositories import business_profile_repo
 from app.shared.log_redact import mask_psid, summarize_text
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 def _sort_choose_results(db, page_id, results: list[dict], limit: int = 5) -> tuple[list[dict], bool]:
@@ -104,7 +107,7 @@ async def _reply_with_direct_product(
         )
     else:
         reply = _product_card(p, header)
-    print(f"[REPLY] to={mask_psid(sender_psid)} intent=product_search:tier=found({log_tag}) reply={summarize_text(reply)}", flush=True)
+    logger.info(f"[REPLY] to={mask_psid(sender_psid)} intent=product_search:tier=found({log_tag}) reply={summarize_text(reply)}")
     await send_text_message(sender_psid, reply, page_id, access_token)
 
 

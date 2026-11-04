@@ -58,17 +58,15 @@ def update_item_status(db: Session, job_id: uuid.UUID, upload_id: str, status: s
     lock the later write silently discards the earlier one's counter and item
     status — the progress bar then stuck below 100% although every product was
     live."""
-    print(f"[UPDATE_ITEM_STATUS] Updating {upload_id} to {status}", flush=True)
     logger.info(f"[UPDATE_ITEM_STATUS] Updating {upload_id} to {status}")
 
     job = job_tracker_repo.get_by_id_for_update(db, job_id)
     if not job:
         db.rollback()
-        print(f"[UPDATE_ITEM_STATUS] Job {job_id} not found", flush=True)
+        logger.warning(f"[UPDATE_ITEM_STATUS] Job {job_id} not found")
         logger.warning(f"[UPDATE_ITEM_STATUS] Job {job_id} not found")
         return
 
-    print(f"[UPDATE_ITEM_STATUS] Found job, updating items_progress", flush=True)
     matched = False
     for item in job.items_progress:
         if item["upload_id"] == upload_id:
@@ -76,7 +74,6 @@ def update_item_status(db: Session, job_id: uuid.UUID, upload_id: str, status: s
             if message:
                 item["message"] = message
             matched = True
-            print(f"[UPDATE_ITEM_STATUS] Updated item: {item}", flush=True)
             break
 
     if matched:
@@ -87,12 +84,9 @@ def update_item_status(db: Session, job_id: uuid.UUID, upload_id: str, status: s
         job.failed_items += 1
 
     flag_modified(job, "items_progress")
-    print(f"[UPDATE_ITEM_STATUS] Committing to DB", flush=True)
     db.commit()
-    print(f"[UPDATE_ITEM_STATUS] Refreshing job", flush=True)
     db.refresh(job)
     job_progress_bus.publish_changed(job_id)
-    print(f"[UPDATE_ITEM_STATUS] Done. Job state: processed={job.processed_items}, failed={job.failed_items}", flush=True)
 
 
 def mark_job_processing(db: Session, job_id: uuid.UUID):

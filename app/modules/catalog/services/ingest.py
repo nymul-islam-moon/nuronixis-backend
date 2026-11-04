@@ -23,6 +23,9 @@ from app.core.database import SessionLocal
 from app import models
 from app.constants import UploadJobStatus
 from app.modules.catalog.services.cost_calculator import USD_TO_BDT
+import logging
+
+logger = logging.getLogger(__name__)
 
 REQUIRED_FIELDS = ["product_name", "category", "price", "stock", "description", "post_link"]
 
@@ -201,7 +204,7 @@ Return STRICT JSON only, no prose.""".format(query)
             "expanded_text": expanded_text
         }
     except Exception as e:
-        print(f"[QUERY EXPAND] failed (query_len={len(query or '')}): {type(e).__name__}", flush=True)
+        logger.warning(f"[QUERY EXPAND] failed (query_len={len(query or '')}): {type(e).__name__}")
         return {
             "original": query,
             "keywords": [],
@@ -260,7 +263,7 @@ def _record_failed(db, page_id, upload_job_id, prepared_row, original_row, stage
             llm_model_attempted=model,
         ))
     except Exception as exc:
-        print(f"[FAILED_PRODUCT] could not record failure ({stage}): {exc}", flush=True)
+        logger.warning(f"[FAILED_PRODUCT] could not record failure ({stage}): {exc}")
 
 
 def process_upload(job_id: uuid.UUID, page_id, rows: list[dict], column_map: dict):
@@ -457,6 +460,6 @@ def process_upload(job_id: uuid.UUID, page_id, rows: list[dict], column_map: dic
             job.status = UploadJobStatus.FAILED
             job.error = str(e)
             db.commit()
-        print(f"[UPLOAD ERROR] job={job_id} {e}", flush=True)
+        logger.error(f"[UPLOAD ERROR] job={job_id} {e}")
     finally:
         db.close()

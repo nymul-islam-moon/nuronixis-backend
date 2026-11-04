@@ -78,19 +78,3 @@ def list_handoffs(db: Session, page_id: uuid.UUID, now: datetime) -> list[F]:
     """Customers waiting for an expert on this Page, longest waiting first."""
     return (db.query(F).filter(F.page_id == page_id, F.source == "handoff", F.ends_at > now)
             .order_by(F.flagged_at.asc()).all())
-
-
-def add_handoff_log(db: Session, page_id: uuid.UUID, reason: str, question: str | None, now: datetime) -> None:
-    db.add(models.HandoffLog(page_id=page_id, reason=reason, question=question, created_at=now))
-    db.commit()
-
-
-def list_handoff_log(db: Session, offset: int, limit: int) -> list:
-    return (db.query(models.HandoffLog).order_by(models.HandoffLog.created_at.desc())
-            .offset(offset).limit(limit).all())
-
-
-def delete_old_handoff_log(db: Session, before: datetime) -> int:
-    n = db.query(models.HandoffLog).filter(models.HandoffLog.created_at < before).delete(synchronize_session=False)
-    db.commit()
-    return n
