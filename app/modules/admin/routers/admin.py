@@ -15,6 +15,7 @@ import io
 import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, BackgroundTasks
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -26,7 +27,7 @@ from app.core import auth
 from app.core.database import get_db
 from app.integrations.meta_graph import debug_token as meta_debug_token
 from app.modules.auth.services import auth_service
-from app.modules.pages.services import page_service
+from app.modules.pages.services import bot_switch_service, page_service
 from app.modules.catalog.services import product_service
 from app.modules.admin.services import ttfv_service
 from app.core.api_response import ApiResponse, ok, paginated
@@ -98,6 +99,7 @@ def list_pages(admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_
             "page_url": p.page_url,
             "is_meta_connected": p.is_meta_connected,
             "llm_enabled": p.llm_enabled,
+            **{f"bot_{k}": v for k, v in bot_switch_service.state(p, "admin").items()},
             "manager_id": str(p.manager_id) if p.manager_id else None,
             "manager_name": manager_names.get(p.manager_id) if p.manager_id else None,
             "created_at": p.created_at,
@@ -240,6 +242,7 @@ async def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db
                 "primary_page_id": p.meta_business_primary_page_id,
             } if p.meta_business_id else None,
             "llm_enabled": p.llm_enabled,
+            **{f"bot_{k}": v for k, v in bot_switch_service.state(p, "admin").items()},
             "delete_button_enabled": acc.delete_button_enabled if acc else False,
             "created_at": p.created_at,
 
@@ -344,20 +347,18 @@ async def admin_upload_products(
 #   - subscription_lifecycle_service.sweep_lifecycle (auto-disable on sweep)
 
 
-@router.post("/pages/{page_id}/llm/toggle")
-def toggle_llm(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
-               db: Session = Depends(get_db)):
-    """Manual on/off switch for a page's bot replies. Enabling requires Meta
-    connected + an active subscription (page_service.toggle_llm enforces
-    this); disabling is always allowed and takes effect immediately — the
-    next inbound message hits the gate and gets the canned gate reply
-    instead of an LLM-generated one."""
-    p = page_service.toggle_llm(db, page_id)
-    status_text = "enabled" if p.llm_enabled else "disabled"
-    return ok(
-        {"page_id": str(p.id), "llm_enabled": p.llm_enabled},
-        f"Nuronixis {status_text} for this page.",
-    )
+class BotOff(BaseModel):
+    off: bool
+
+
+@router.put("/pages/{page_id}/bot")
+def set_page_bot(page_id: uuid.UUID, body: BotOff, admin: models.Admin = Depends(_ADMIN),
+                 db: Session = Depends(get_db)):
+    """The admin's own entry in the bot off-list. Turning it off silences the bot for every customer of the
+    page (nothing is sent); turning it on removes only the admin's entry — a manager's or the owner's stays."""
+    p = (bot_switch_service.turn_off if body.off else bot_switch_service.turn_on)(db, page_id, "admin")
+    return ok({"page_id": str(p.id), **bot_switch_service.state(p, "admin")},
+              "The bot is off for this page." if body.off else "The admin's switch is on.")
 
 
 @router.get("/upload-status/{job_id}")

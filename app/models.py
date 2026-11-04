@@ -86,20 +86,10 @@ class Page(Base):
     # replies anyway when subscription is missing, but keeping the default
     # off keeps the admin UI honest.
     llm_enabled = Column(Boolean, default=False, nullable=False, index=True)
-    # The page OWNER's own pause: the bot answers only when llm_enabled (admin / subscription) is on
-    # AND the owner has not paused it. Kept apart so a pause never overrides what the admin decides.
-    bot_paused = Column(Boolean, default=False, nullable=False)
+    # Who switched the bot off: a list of "admin", "manager", "page" (each role manages only its own entry).
+    # The bot answers only when llm_enabled (subscription) is on AND this list is empty.
+    bot_off_by = Column(JSONB, default=list, nullable=False)
 
-    # True only when the ADMIN explicitly turned llm_enabled off via the
-    # manual toggle (page_service.toggle_llm) — distinct from llm_enabled
-    # being False for any other reason (never assigned yet, subscription
-    # lapsed). Assign-subscription and top-up-revive both auto-turn
-    # llm_enabled back on as part of "make this page live" — this flag lets
-    # them skip that auto-enable when the admin deliberately switched it
-    # off, so a manual off-switch sticks until the admin flips it back on
-    # themselves. Cleared whenever llm_enabled is turned back on for any
-    # reason.
-    llm_manually_disabled = Column(Boolean, default=False, nullable=False)
 
     # When true, every inbound customer message + outbound bot reply on this
     # page is appended to backend/logs/{page_username}/{psid}/conversation.log

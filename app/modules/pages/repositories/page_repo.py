@@ -44,6 +44,13 @@ def list_meta_connected(db: Session) -> List[models.Page]:
     return db.query(models.Page).filter(models.Page.is_meta_connected.is_(True)).all()
 
 
+def set_bot_off_by(db: Session, page: models.Page, roles: list[str]) -> models.Page:
+    page.bot_off_by = list(roles)
+    db.commit()
+    db.refresh(page)
+    return page
+
+
 def set_llm_enabled(db: Session, page: models.Page, enabled: bool) -> models.Page:
     page.llm_enabled = enabled
     db.commit()
