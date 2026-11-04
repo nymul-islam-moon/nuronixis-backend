@@ -81,10 +81,13 @@ def reserve_or_split(
     return 0, qty
 
 
+def get_product(db: Session, product_id):
+    """A product row (stock and price), or None."""
+    return inventory_repo.get_product(db, product_id)
+
+
 def _section_items_subtotal(db: Session, section_id) -> Decimal:
-    rows = db.query(models.OrderItem.price, models.OrderItem.quantity).filter(
-        models.OrderItem.order_id == section_id,
-    ).all()
+    rows = inventory_repo.section_item_rows(db, section_id)
     total = Decimal("0")
     for price, qty in rows:
         total += Decimal(str(price or 0)) * int(qty or 0)
@@ -96,14 +99,8 @@ def _recompute_group_totals(db: Session, group: "models.OrderGroup") -> None:
     Delivery lives on Normal when it exists; else on Preorder. Group's
     stored delivery_charge is the source of truth for the amount."""
     db.flush()
-    normal = db.query(models.Order).filter(
-        models.Order.group_id == group.id,
-        models.Order.section == "normal",
-    ).first()
-    preorder = db.query(models.Order).filter(
-        models.Order.group_id == group.id,
-        models.Order.section == "preorder",
-    ).first()
+    normal = inventory_repo.get_section(db, group.id, "normal")
+    preorder = inventory_repo.get_section(db, group.id, "preorder")
 
     group_delivery = Decimal(str(group.delivery_charge or 0))
     subtotal_total = Decimal("0")
@@ -136,10 +133,7 @@ def _merge_item_into_normal(
     delete the source item; otherwise reparent the source item's
     order_id."""
     if preorder_item.product_id is not None:
-        existing = db.query(models.OrderItem).filter(
-            models.OrderItem.order_id == normal_section.id,
-            models.OrderItem.product_id == preorder_item.product_id,
-        ).first()
+        existing = inventory_repo.find_item(db, normal_section.id, preorder_item.product_id)
         if existing is not None:
             existing.quantity = int(existing.quantity or 0) + int(preorder_item.quantity or 0)
             db.add(existing)
@@ -151,9 +145,7 @@ def _merge_item_into_normal(
 
 def _delete_section_if_empty(db: Session, section: "models.Order") -> None:
     db.flush()
-    remaining = db.query(models.OrderItem).filter(
-        models.OrderItem.order_id == section.id,
-    ).count()
+    remaining = inventory_repo.count_items(db, section.id)
     if remaining == 0:
         db.delete(section)
 
@@ -193,18 +185,7 @@ def promote_preorders(db: Session, product_id) -> int:
     if not locked:
         return 0
 
-    rows = (
-        db.query(models.Order, models.OrderItem, models.OrderGroup)
-        .join(models.OrderItem, models.OrderItem.order_id == models.Order.id)
-        .join(models.OrderGroup, models.OrderGroup.id == models.Order.group_id)
-        .filter(
-            models.Order.section == "preorder",
-            models.Order.status == "preorder",
-            models.OrderItem.product_id == product_id,
-        )
-        .order_by(models.OrderGroup.created_at.asc(), models.OrderItem.id.asc())
-        .all()
-    )
+    rows = inventory_repo.preorder_lines_for_product(db, product_id)
 
     promoted = 0
     for preorder_section, item, group in rows:
@@ -215,10 +196,7 @@ def promote_preorders(db: Session, product_id) -> int:
         if available < need:
             break
 
-        normal_section = db.query(models.Order).filter(
-            models.Order.group_id == group.id,
-            models.Order.section == "normal",
-        ).first()
+        normal_section = inventory_repo.get_section(db, group.id, "normal")
 
         merge_target = None
         if normal_section is not None and normal_section.status in (

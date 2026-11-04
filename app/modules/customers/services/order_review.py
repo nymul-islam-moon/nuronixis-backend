@@ -25,7 +25,8 @@ from sqlalchemy.orm import Session
 from app import models
 from app.constants import OrderStatus
 from app.integrations import customer_behavior, order_lookup_cache, top_selling_cache
-from app.modules.catalog.repositories import product_repo
+from app.modules.bot.services import intent
+from app.modules.catalog.services import product_service
 from app.modules.customers.repositories import (
     customer_checkout_info_repo,
     orders_repo,
@@ -73,7 +74,7 @@ def approve_for_page(db: Session, order_id: uuid.UUID, page_id: uuid.UUID) -> Op
     order.reviewed_at = now
     for item in order.items:
         if item.product_id is not None:
-            product_repo.increment_sold_count(db, item.product_id, item.quantity)
+            product_service.increment_sold_count(db, item.product_id, item.quantity)
     if order.section == "normal" and order.group is not None:
         order.group.normal_confirmed_at = now
     psid = order.group.psid
@@ -105,11 +106,7 @@ def delete_order(db: Session, order_id: uuid.UUID, page_id: uuid.UUID) -> bool:
     # If the group has no sections left, remove the group entirely (and
     # its customer_checkout_info row via the ON DELETE CASCADE on the
     # order_id FK will have been handled below).
-    remaining = (
-        db.query(models.Order)
-        .filter(models.Order.group_id == group.id)
-        .count()
-    )
+    remaining = orders_repo.count_sections(db, group.id)
     if remaining == 0:
         customer_checkout_info_repo.delete_by_order_id(db, order.id)
         db.delete(group)
@@ -138,17 +135,8 @@ def mark_payment_correction_needed(
     ):
         return None
     group = order.group
-    session = (
-        db.query(models.ConversationSession)
-        .filter(
-            models.ConversationSession.page_id == page_id,
-            models.ConversationSession.psid == group.psid,
-        )
-        .first()
-    )
-    if session is None or session.last_message_at is None:
-        raise MetaWindowClosed()
-    if datetime.utcnow() - session.last_message_at > META_MESSAGING_WINDOW:
+    # Meta only lets the page answer within 24 hours of the customer's last message.
+    if not intent.is_within_24h_window(db, group.psid, page_id):
         raise MetaWindowClosed()
 
     now = datetime.utcnow()

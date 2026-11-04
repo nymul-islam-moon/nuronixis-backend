@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.auth import get_current_page
 from app import models
+from app.modules.catalog.repositories import product_repo
 from app.modules.catalog.services import job_tracker_service
 from app.modules.catalog.services.product_upload_validation import validate_product_upload
 from app.core.api_response import ok
@@ -247,11 +248,7 @@ def edit_product(product_id: uuid.UUID, data: ProductCreate,
                  page: models.Page = Depends(get_current_page),
                  db: Session = Depends(get_db)):
     """Edit a pending or rejected product."""
-    product = (
-        db.query(models.Product)
-        .filter(models.Product.id == product_id, models.Product.page_id == page.id)
-        .first()
-    )
+    product = product_repo.get_by_id_for_page(db, product_id, page.id)
     if not product:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
     if product.review_status not in (ReviewStatus.PENDING, ReviewStatus.REJECTED, ReviewStatus.FAILED):
@@ -323,11 +320,7 @@ def request_review(product_id: uuid.UUID,
                    page: models.Page = Depends(get_current_page),
                    db: Session = Depends(get_db)):
     """Send a product for admin review (pending → requested)."""
-    product = (
-        db.query(models.Product)
-        .filter(models.Product.id == product_id, models.Product.page_id == page.id)
-        .first()
-    )
+    product = product_repo.get_by_id_for_page(db, product_id, page.id)
     if not product:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
     if product.review_status not in (ReviewStatus.PENDING,):
@@ -401,11 +394,7 @@ def bulk_request_review(payload: dict,
     submitted = []
     skipped = []
     for pid in product_ids:
-        product = (
-            db.query(models.Product)
-            .filter(models.Product.id == pid, models.Product.page_id == page.id)
-            .first()
-        )
+        product = product_repo.get_by_id_for_page(db, pid, page.id)
         if not product:
             skipped.append({"id": str(pid), "reason": "not_found"})
             continue
@@ -462,14 +451,7 @@ def list_products(offset: int = 0, limit: int = 20,
                   page: models.Page = Depends(get_current_page),
                   db: Session = Depends(get_db)):
     """List all products for this page (all statuses)."""
-    products = (
-        db.query(models.Product)
-        .filter(models.Product.page_id == page.id)
-        .order_by(models.Product.created_at.desc())
-        .offset(offset)
-        .limit(limit)
-        .all()
-    )
+    products = product_repo.list_for_page(db, page.id, offset, limit)
     from app.modules.catalog.services import variant_service
     codes = variant_service.codes_for(db, page.id, [p.group_key for p in products])
     return ok([_serialize(p, codes.get(p.group_key)) for p in products], f"Found {len(products)} products.")
@@ -480,11 +462,7 @@ def get_product(product_id: uuid.UUID,
                 page: models.Page = Depends(get_current_page),
                 db: Session = Depends(get_db)):
     """Get details of a product including review status and rejection reason."""
-    product = (
-        db.query(models.Product)
-        .filter(models.Product.id == product_id, models.Product.page_id == page.id)
-        .first()
-    )
+    product = product_repo.get_by_id_for_page(db, product_id, page.id)
     if not product:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
     return ok(_serialize(product), "Product details retrieved.")
@@ -495,11 +473,7 @@ def delete_product(product_id: uuid.UUID,
                    page: models.Page = Depends(get_current_page),
                    db: Session = Depends(get_db)):
     """Delete a pending or rejected product. Live or requested products cannot be deleted here."""
-    product = (
-        db.query(models.Product)
-        .filter(models.Product.id == product_id, models.Product.page_id == page.id)
-        .first()
-    )
+    product = product_repo.get_by_id_for_page(db, product_id, page.id)
     if not product:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
     if product.review_status not in (ReviewStatus.PENDING, ReviewStatus.SUBMITTED, ReviewStatus.REJECTED, ReviewStatus.FAILED):

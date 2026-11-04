@@ -442,14 +442,8 @@ def list_orders(
         for g in groups for sec in g.sections for oi in sec.items
         if sec.section == "preorder" and oi.product_id
     }
-    stock_by_pid: dict = {}
-    if pids:
-        rows = (
-            db.query(models.Product.id, models.Product.stock)
-            .filter(models.Product.id.in_(pids))
-            .all()
-        )
-        stock_by_pid = {pid: int(stock or 0) for pid, stock in rows}
+    from app.modules.catalog.services import product_service
+    stock_by_pid = product_service.stock_by_ids(db, pids)
 
     payload = []
     for g in groups:
@@ -607,9 +601,9 @@ def list_products(
     first load of a products page so the frontend gets totals + filters in a
     single call. Omit it on subsequent paginated scrolls to avoid recomputing
     the summary."""
-    from app.modules.catalog.repositories import product_repo
+    from app.modules.catalog.services import product_service  # noqa: PLC0415
     items = page_operator_repo.list_products_for_page(db, page.id, offset=skip, limit=limit)
-    pending_map = product_repo.pending_quantity_map(db, page.id)
+    pending_map = product_service.pending_quantity_map(db, page.id)
     from app.modules.catalog.services import variant_service
     codes = variant_service.codes_for(db, page.id, [p.group_key for p in items])
     items_out = []
@@ -618,7 +612,7 @@ def list_products(
         row["code"] = codes.get(p.group_key)
         row["pending_order_qty"] = int(pending_map.get(p.id, 0))
         if row["pending_order_qty"] > 0:
-            nxt = product_repo.next_preorder_line(db, p.id)
+            nxt = product_service.next_preorder_line(db, p.id)
             row["next_refill_qty"] = int(nxt.quantity) if nxt else None
         items_out.append(row)
     if include_summary:
@@ -682,7 +676,7 @@ def update_product_price_stock(
                 # Search results carry price + stock — drop this page's cache
                 # so the bot doesn't quote the old values for 10 minutes.
                 search_cache.invalidate_page(str(page.id))
-                from app.modules.catalog.repositories import product_repo
+                from app.modules.catalog.services import product_service  # noqa: PLC0415
                 updated_product = page_operator_repo.get_product_by_id(db, product_id)
                 promoted = 0
                 if update.stock is not None:
@@ -690,9 +684,9 @@ def update_product_price_stock(
                     if promoted:
                         updated_product = page_operator_repo.get_product_by_id(db, product_id)
                 payload = schemas.ProductResponse.model_validate(updated_product).model_dump(mode="json")
-                payload["pending_order_qty"] = int(product_repo.pending_quantity_map(db, page.id).get(product_id, 0))
+                payload["pending_order_qty"] = int(product_service.pending_quantity_map(db, page.id).get(product_id, 0))
                 if payload["pending_order_qty"] > 0:
-                    nxt = product_repo.next_preorder_line(db, product_id)
+                    nxt = product_service.next_preorder_line(db, product_id)
                     payload["next_refill_qty"] = int(nxt.quantity) if nxt else None
                 payload["promoted_preorders"] = promoted
                 # Restocked from 0 → tell customers waiting for it (after

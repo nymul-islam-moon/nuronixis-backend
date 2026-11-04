@@ -518,6 +518,39 @@ def get_by_id(db: Session, product_id: uuid.UUID) -> models.Product | None:
     return db.query(models.Product).filter(models.Product.id == product_id).first()
 
 
+def list_submitted_page(db: Session, offset: int = 0, limit: int = 20) -> list[models.Product]:
+    """Products awaiting admin review, newest activity first, one page of them."""
+    return (db.query(models.Product)
+            .filter(models.Product.review_status == ReviewStatus.SUBMITTED)
+            .order_by(models.Product.updated_at.desc())
+            .offset(offset).limit(limit).all())
+
+
+def find_by_lower_name(db: Session, page_id: uuid.UUID, needle: str,
+                       exclude_id: uuid.UUID | None = None) -> models.Product | None:
+    """A product of this page whose name equals `needle` ignoring case (any status)."""
+    from sqlalchemy import func
+    q = db.query(models.Product).filter(models.Product.page_id == page_id,
+                                        func.lower(models.Product.product_name) == needle.lower())
+    if exclude_id:
+        q = q.filter(models.Product.id != exclude_id)
+    return q.first()
+
+
+def get_name(db: Session, product_id: uuid.UUID) -> str | None:
+    row = db.query(models.Product.product_name).filter(models.Product.id == product_id).first()
+    return row[0] if row else None
+
+
+def stock_by_ids(db: Session, product_ids) -> dict:
+    """{product id: stock (0 when unset)} for the given ids."""
+    ids = list(product_ids)
+    if not ids:
+        return {}
+    rows = db.query(models.Product.id, models.Product.stock).filter(models.Product.id.in_(ids)).all()
+    return {pid: int(stock or 0) for pid, stock in rows}
+
+
 def first_created_at_by_page(db: Session, page_ids: list[uuid.UUID]) -> dict:
     """S3.M6 — returns {page_id: earliest_product_created_at} for the given
     pages. Pages with no products are omitted. One aggregation query."""

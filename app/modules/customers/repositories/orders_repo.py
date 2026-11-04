@@ -118,6 +118,23 @@ def find_group_by_txn(
     )
 
 
+def find_group_awaiting_payment_correction(
+    db: Session, page_id: uuid.UUID, psid: str,
+) -> Optional[models.OrderGroup]:
+    """The customer's newest order group that has a section waiting for a corrected payment."""
+    return (
+        db.query(models.OrderGroup)
+        .join(models.Order, models.Order.group_id == models.OrderGroup.id)
+        .filter(
+            models.OrderGroup.page_id == page_id,
+            models.OrderGroup.psid == psid,
+            models.Order.status == "awaiting_payment_correction",
+        )
+        .order_by(models.OrderGroup.created_at.desc())
+        .first()
+    )
+
+
 def txn_used_by_other(
     db: Session, page_id: uuid.UUID, psid: str, transaction_id: str,
 ) -> bool:
@@ -211,3 +228,20 @@ def list_expired_groups(db: Session, limit: int = 500) -> list[models.OrderGroup
         .limit(limit)
         .all()
     )
+
+
+def count_sections(db: Session, group_id: uuid.UUID) -> int:
+    """How many order sections (normal / preorder) an order group still has."""
+    return db.query(models.Order).filter(models.Order.group_id == group_id).count()
+
+
+def count_for_page(db: Session, page_id: uuid.UUID) -> int:
+    return db.query(models.Order).filter(models.Order.page_id == page_id).count()
+
+
+def status_counts_for_page(db: Session, page_id: uuid.UUID) -> dict:
+    """{order status: how many} for one page."""
+    from sqlalchemy import func
+    rows = (db.query(models.Order.status, func.count(models.Order.id))
+            .filter(models.Order.page_id == page_id).group_by(models.Order.status).all())
+    return {status: cnt for status, cnt in rows}

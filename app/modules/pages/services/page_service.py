@@ -30,6 +30,10 @@ def set_tester_orders_allowed(db: Session, page_id: uuid.UUID, allowed: bool) ->
     return page_repo.update_meta(db, page, {"tester_orders_allowed": bool(allowed)})
 
 
+def names_by_id(db: Session) -> dict:
+    return page_repo.names_by_id(db)
+
+
 def get_page_or_404(db: Session, page_id: uuid.UUID) -> models.Page:
     p = page_repo.get_by_id(db, page_id)
     if not p:

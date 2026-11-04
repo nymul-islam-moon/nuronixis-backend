@@ -12,6 +12,7 @@ from app.core.database import get_db
 from app.core.auth import get_current_admin
 from app import models
 from app.core.api_response import ok
+from app.modules.catalog.repositories import product_repo
 from app.modules.catalog.services import job_tracker_service
 from app.modules.catalog.services.search import search_cache
 from app.integrations.arq_queue import get_arq_pool
@@ -49,14 +50,7 @@ def list_pending_submissions(offset: int = 0, limit: int = 20,
                              admin: models.Admin = Depends(get_current_admin),
                              db: Session = Depends(get_db)):
     """List products awaiting admin review (review_status='requested')."""
-    products = (
-        db.query(models.Product)
-        .filter(models.Product.review_status == ReviewStatus.SUBMITTED)
-        .order_by(models.Product.updated_at.desc())
-        .offset(offset)
-        .limit(limit)
-        .all()
-    )
+    products = product_repo.list_submitted_page(db, offset, limit)
     return ok(
         [_serialize(p) for p in products],
         f"Found {len(products)} submissions pending review.",
@@ -139,7 +133,7 @@ def get_upload_details(upload_id: uuid.UUID,
                        admin: models.Admin = Depends(get_current_admin),
                        db: Session = Depends(get_db)):
     """View full details of a product pending review."""
-    product = db.query(models.Product).filter(models.Product.id == upload_id).first()
+    product = product_repo.get_by_id(db, upload_id)
     if not product:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
     return ok(_serialize(product), "Product details.")
@@ -152,7 +146,7 @@ async def approve_upload(upload_id: uuid.UUID,
     """Approve a product: enqueue enrichment → review_status goes live on completion."""
     logger.info(f"[APPROVE] product={upload_id} admin={admin.email}")
 
-    product = db.query(models.Product).filter(models.Product.id == upload_id).first()
+    product = product_repo.get_by_id(db, upload_id)
     if not product:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
 
@@ -193,7 +187,7 @@ def reject_upload(upload_id: uuid.UUID, req: dict,
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
                             detail="rejection_reason is required")
 
-    product = db.query(models.Product).filter(models.Product.id == upload_id).first()
+    product = product_repo.get_by_id(db, upload_id)
     if not product:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
 
@@ -233,7 +227,7 @@ async def bulk_approve_uploads(payload: dict,
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid product ID format")
 
     products = [
-        db.query(models.Product).filter(models.Product.id == pid).first()
+        product_repo.get_by_id(db, pid)
         for pid in product_ids
     ]
     invalid = [p for p in products if not p or p.review_status != ReviewStatus.SUBMITTED]

@@ -26,7 +26,8 @@ from sqlalchemy.orm import Session
 from app import models
 from app.constants import ReviewStatus, FailedProductErrorType
 from app.core.database import SessionLocal
-from app.modules.catalog.repositories import failed_product_repo
+from app.modules.catalog.repositories import product_repo
+from app.modules.catalog.services import failed_product_service
 from app.modules.catalog.services import job_tracker_service
 from app.modules.catalog.services.job_queue_manager import JobQueueManager
 from app.modules.catalog.services.product_upload_enrichment import enrich_product
@@ -69,9 +70,7 @@ def _mark_failed_isolated(upload: models.Product, job_id: uuid.UUID, reason: str
     db = SessionLocal()
     try:
         try:
-            product = db.query(models.Product).filter(
-                models.Product.id == upload.id
-            ).first()
+            product = product_repo.get_by_id(db, upload.id)
             if product and product.review_status == ReviewStatus.PROCESSING:
                 product.review_status = ReviewStatus.FAILED
                 db.commit()
@@ -79,7 +78,7 @@ def _mark_failed_isolated(upload: models.Product, job_id: uuid.UUID, reason: str
             pass
 
         try:
-            failed_product_repo.create(
+            failed_product_service.record(
                 db,
                 page_id=upload.page_id,
                 upload_id=upload.id,

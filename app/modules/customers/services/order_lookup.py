@@ -1,14 +1,24 @@
-"""Read-only order lookups for other modules (the bot) — go through here, not the repository."""
-from __future__ import annotations
-
-import uuid
-
+"""Finding a customer's orders: the lookups the Messenger flow needs, kept behind one service."""
 from sqlalchemy.orm import Session
 
-from app import models
 from app.modules.customers.repositories import orders_repo
 
 
-def latest_order_section(db: Session, page_id: uuid.UUID, psid: str) -> models.Order | None:
-    """Primary section of the customer's most recent order on this page, or None."""
+def txn_used_by_other(*args, **kwargs):
+    return orders_repo.txn_used_by_other(*args, **kwargs)
+
+
+def find_recent_section_by_psid(db: Session, page_id, psid: str):
     return orders_repo.find_recent_section_by_psid(db, page_id, psid)
+
+
+def find_section_by_code_or_phone(db: Session, page_id, psid: str, token: str):
+    return orders_repo.find_section_by_code_or_phone(db, page_id, psid, token)
+
+
+def find_group_awaiting_payment_correction(db: Session, page_id, psid: str):
+    return orders_repo.find_group_awaiting_payment_correction(db, page_id, psid)
+
+
+def find_group_by_txn(db: Session, page_id, psid: str, transaction_id: str):
+    return orders_repo.find_group_by_txn(db, page_id, psid, transaction_id)

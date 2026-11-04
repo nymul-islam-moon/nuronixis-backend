@@ -20,6 +20,50 @@ def count_products_for_page(db: Session, page_id: uuid.UUID) -> int:
     return product_repo.count_for_page(db, page_id)
 
 
+def find_by_post_link_for_page(db: Session, page_id, url: str):
+    return product_repo.find_by_post_link_for_page(db, page_id, url)
+
+
+def get_by_name_for_page(db: Session, page_id, name: str, **kwargs):
+    return product_repo.get_by_name_for_page(db, page_id, name, **kwargs)
+
+
+def get_by_id_for_page(db: Session, product_id, page_id):
+    return product_repo.get_by_id_for_page(db, product_id, page_id)
+
+
+def top_selling_for_page(db: Session, page_id, limit: int = 100):
+    return product_repo.top_selling_for_page(db, page_id, limit=limit)
+
+
+def pending_quantity_map(db: Session, page_id) -> dict:
+    return product_repo.pending_quantity_map(db, page_id)
+
+
+def next_preorder_line(db: Session, product_id):
+    return product_repo.next_preorder_line(db, product_id)
+
+
+def increment_sold_count(db: Session, product_id, quantity) -> None:
+    product_repo.increment_sold_count(db, product_id, quantity)
+
+
+def status_breakdown(db: Session, page_id) -> dict:
+    return product_repo.product_status_breakdown(db, page_id)
+
+
+def get_by_id(db: Session, product_id) -> models.Product | None:
+    return product_repo.get_by_id(db, product_id)
+
+
+def get_product_name(db: Session, product_id) -> str | None:
+    return product_repo.get_name(db, product_id)
+
+
+def stock_by_ids(db: Session, product_ids) -> dict:
+    return product_repo.stock_by_ids(db, product_ids)
+
+
 def count_slot_occupying_products(db: Session, page_id: uuid.UUID) -> int:
     return product_repo.count_slot_occupying_for_page(db, page_id)
 
@@ -90,20 +134,10 @@ def find_duplicate_for_page(
 ) -> dict | None:
     """Return a product with the same name on this page, if one exists.
     Returns None if no duplicate."""
-    from sqlalchemy import func
     needle = (product_name or "").strip()
     if not needle:
         return None
-    q = (
-        db.query(models.Product)
-        .filter(
-            models.Product.page_id == page_id,
-            func.lower(models.Product.product_name) == needle.lower(),
-        )
-    )
-    if exclude_product_id:
-        q = q.filter(models.Product.id != exclude_product_id)
-    existing = q.first()
+    existing = product_repo.find_by_lower_name(db, page_id, needle, exclude_product_id)
     if existing is not None:
         return {"match_type": "product", "record": existing}
     return None

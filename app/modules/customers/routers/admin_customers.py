@@ -66,10 +66,8 @@ def list_customers(
             )
 
     rows = customer_checkout_info_repo.list_all(db, page_uuid)
-    pages = {
-        p.id: p.page_name
-        for p in db.query(models.Page.id, models.Page.page_name).all()
-    }
+    from app.modules.pages.services import page_service
+    pages = page_service.names_by_id(db)
     return ok([_serialize(r, pages.get(r.page_id)) for r in rows])
 
 

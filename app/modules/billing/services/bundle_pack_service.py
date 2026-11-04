@@ -81,3 +81,7 @@ def compute_grant(pack: models.BundlePack, selected_products: int) -> dict:
         "upload_slots_granted": selected_products,
         "duration_days_granted": pack.duration_days,
     }
+
+
+def get_pack_by_code(db: Session, code: str):
+    return bundle_pack_repo.get_by_code(db, code)
