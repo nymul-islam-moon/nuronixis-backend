@@ -123,6 +123,8 @@ app.include_router(page_products.router)        # /api/page/products/*
 app.include_router(job_tracking.router)         # /api/page/jobs/*, /api/admin/jobs/*
 app.include_router(admin_inventory.router)      # /api/inventory/adjust/*
 app.include_router(admin_customers.router)      # /api/admin/customers, /api/admin/pages/{id}/customers
+from app.modules.pages.routers import page_bot
+app.include_router(page_bot.router)             # /api/page/bot — owner pauses the bot
 app.include_router(page_handoffs.router)        # /api/page/handoffs — customers waiting for an expert
 app.include_router(admin_handoff_log.router)    # /api/admin/handoff-log
 app.include_router(page_flags.router)           # /api/page/flags/* — owner's fake-order flags

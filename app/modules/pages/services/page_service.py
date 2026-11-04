@@ -111,6 +111,17 @@ def get_business_profile(db: Session, page_id: uuid.UUID) -> Optional[models.Bus
     return page_operator_repo.get_business_profile(db, page_id)
 
 
+def set_bot_paused(db: Session, page_id: uuid.UUID, paused: bool) -> models.Page | None:
+    """The page owner pauses or resumes the bot for the whole page."""
+    page = page_repo.get_by_id(db, page_id)
+    if page is None:
+        return None
+    page.bot_paused = bool(paused)
+    db.commit()
+    db.refresh(page)
+    return page
+
+
 def toggle_llm(db: Session, page_id: uuid.UUID) -> models.Page:
     """Flip llm_enabled on a page. Enabling requires Meta connected + active subscription.
 

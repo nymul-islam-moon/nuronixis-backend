@@ -104,6 +104,11 @@ def pair(page_id: uuid.UUID, psid: str, bad: bool, text: str = "") -> tuple[int,
     return data["total"], data["streak"]
 
 
+def paused_notice_due(page_id: uuid.UUID, psid: str) -> bool:
+    """The page owner paused the bot: a customer who writes gets one static message per 6 hours."""
+    return bool(_redis().set(_key("paused_notice", page_id, psid), "1", ex=6 * 3600, nx=True))
+
+
 def pairs_limit_reached(total: int, streak: int) -> bool:
     return total >= BAD_TOTAL or streak >= BAD_STREAK
 

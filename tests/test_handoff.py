@@ -175,3 +175,27 @@ def test_contact_complaint_and_identity_questions(world, monkeypatch):
     assert not flag_service.handoff_active(db, page.id, "p-phone")
     db.query(models.BusinessProfile).filter_by(page_id=page.id).delete()
     db.commit()
+
+
+# ── the page owner pauses the bot ─────────────────────────────────────────────────────────────
+
+def test_owner_pause_is_separate_from_the_admin_switch(world):
+    db, page, c, hdr, adm = world
+    assert c.get("/api/page/bot", headers=hdr).json()["data"] == {"active": False, "paused": False, "admin_enabled": False}
+    page.llm_enabled = True
+    db.commit()
+    assert c.get("/api/page/bot", headers=hdr).json()["data"]["active"] is True
+    r = c.put("/api/page/bot", json={"paused": True}, headers=hdr).json()
+    assert r["data"] == {"active": False, "paused": True, "admin_enabled": True}
+    db.refresh(page)
+    assert page.bot_paused is True and page.llm_enabled is True        # the admin's flag is untouched
+    assert c.put("/api/page/bot", json={"paused": False}, headers=hdr).json()["data"]["active"] is True
+
+
+def test_paused_page_sends_one_static_message_per_six_hours():
+    from app.integrations import customer_behavior as b
+    pid = uuid.uuid4()
+    assert b.paused_notice_due(pid, "c") is True
+    assert b.paused_notice_due(pid, "c") is False
+    assert b.paused_notice_due(pid, "other") is True
+    b._redis().delete(b._key("paused_notice", pid, "c"), b._key("paused_notice", pid, "other"))
