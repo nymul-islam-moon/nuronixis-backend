@@ -21,7 +21,7 @@ from app.core.settings import settings
 
 from app.modules.auth.routers import auth_routes, docs_routes
 from app.modules.admin.routers import admin
-from app.modules.pages.routers import page, page_business_profile
+from app.modules.pages.routers import page, page_business_profile, page_live_products, page_orders
 from app.modules.billing.routers import (
     admin_page_account, page_purchases, admin_bundle_pack, page_subscription,
     admin_server_config, public_pricing,
@@ -112,7 +112,9 @@ app.include_router(page_subscription.router)    # /api/page/subscription, /bundl
 app.include_router(admin_server_config.router)  # /api/admin/server-config
 app.include_router(admin_failed_products.router)  # /api/admin/pages/{id}/failed-products
 app.include_router(admin_adaptive.router)       # /api/admin/adaptive/*
-app.include_router(page.router)                 # /api/page/*
+app.include_router(page.router)
+app.include_router(page_orders.router)             # /api/page/orders/*
+app.include_router(page_live_products.router)      # /api/page/products, /search, /inventory, /cache
 app.include_router(page_business_profile.router)  # /api/page/business-info/*
 app.include_router(page_product_upload.router)  # /api/page/uploads/*
 app.include_router(admin_attributes.router)    # /api/admin/attributes
