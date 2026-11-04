@@ -36,7 +36,7 @@ from dataclasses import dataclass
 from app.shared import llm_cost_tracker
 from app.shared.token_estimator import count_tokens
 from app.modules.bot.services.ai import decision as ai_decision
-from app.modules.bot.services.messenger.orchestrator import _MAX_INBOUND_MESSAGE_CHARS
+from app.modules.bot.services.messenger.pipeline.common import _MAX_INBOUND_MESSAGE_CHARS
 
 
 def usd_to_bdt_rate() -> float:

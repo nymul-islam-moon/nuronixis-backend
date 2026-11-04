@@ -16,6 +16,7 @@ try:
     from app.modules.bot.messages import msg
     from app.modules.bot.services.ai.engine import Outcome
     from app.modules.bot.services.messenger import orchestrator
+    from app.modules.bot.services.messenger.pipeline import entry_gates, routing
     from app.modules.customers.services import flag_service
     with SessionLocal() as _db:
         _db.execute(models.Page.__table__.select().limit(1))
@@ -24,6 +25,9 @@ except Exception:  # noqa: BLE001
     OK = False
 
 pytestmark = pytest.mark.skipif(not OK, reason="needs the local test database")
+
+
+base = "app.modules.bot.services.messenger."
 
 
 class World:
@@ -39,14 +43,15 @@ class World:
             self.ai_calls.append(kw["text"])
             return self.ai(kw["text"])
 
-        for target in ("app.modules.bot.services.messenger.orchestrator.send_text_message",
-                       "app.modules.bot.services.messenger.replies.send_text_message",
+        stages = ("checkout_commands", "entry_gates", "links_and_media", "order_form", "routing")
+        for target in ([base + "orchestrator.send_text_message"] + [f"{base}pipeline.{m}.send_text_message" for m in stages] + [
+                       base + "replies.send_text_message",
                        "app.modules.bot.services.ai.executor.send_text_message",
-                       "app.modules.bot.services.ai.handoff.send_text_message"):
+                       "app.modules.bot.services.ai.handoff.send_text_message"]):
             monkeypatch.setattr(target, fake_send)
-        monkeypatch.setattr(orchestrator.ai_engine, "handle", fake_ai)
+        monkeypatch.setattr(routing.ai_engine, "handle", fake_ai)
         self.gate = (True, "ok")
-        monkeypatch.setattr(orchestrator, "_llm_gate_check", lambda db_, page_: self.gate)
+        monkeypatch.setattr(entry_gates, "_llm_gate_check", lambda db_, page_: self.gate)
 
     def say(self, text=None, *, psid="cust-1", attachments=None):
         self._n += 1
