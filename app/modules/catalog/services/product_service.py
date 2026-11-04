@@ -20,6 +20,30 @@ def count_products_for_page(db: Session, page_id: uuid.UUID) -> int:
     return product_repo.count_for_page(db, page_id)
 
 
+def find_by_post_link_for_page(db: Session, page_id, url: str):
+    return product_repo.find_by_post_link_for_page(db, page_id, url)
+
+
+def get_by_name_for_page(db: Session, page_id, name: str, **kwargs):
+    return product_repo.get_by_name_for_page(db, page_id, name, **kwargs)
+
+
+def get_by_id_for_page(db: Session, product_id, page_id):
+    return product_repo.get_by_id_for_page(db, product_id, page_id)
+
+
+def top_selling_for_page(db: Session, page_id, limit: int = 100):
+    return product_repo.top_selling_for_page(db, page_id, limit=limit)
+
+
+def pending_quantity_map(db: Session, page_id) -> dict:
+    return product_repo.pending_quantity_map(db, page_id)
+
+
+def next_preorder_line(db: Session, product_id):
+    return product_repo.next_preorder_line(db, product_id)
+
+
 def increment_sold_count(db: Session, product_id, quantity) -> None:
     product_repo.increment_sold_count(db, product_id, quantity)
 

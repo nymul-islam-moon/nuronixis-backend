@@ -14,7 +14,8 @@ from app.integrations.openai_client import get_client
 from app.integrations.redis_rate_limiter import acquire_llm_sync, acquire_embed_sync
 from sqlalchemy.orm import Session
 from app import models
-from app.modules.catalog.repositories import failed_product_repo, product_repo
+from app.modules.catalog.repositories import product_repo
+from app.modules.catalog.services import failed_product_service
 from app.modules.pages.services import page_service
 from app.modules.catalog.services.cost_calculator import calculate_actual_costs
 from app.modules.catalog.services.attribute_schemas import schemas as _schemas
@@ -205,7 +206,7 @@ def enrich_product(db: Session, product_id, job_id: uuid.UUID = None) -> models.
         except Exception:
             pass
 
-        failed_product_repo.create(
+        failed_product_service.record(
             db,
             page_id=page_id,
             upload_id=product_id,

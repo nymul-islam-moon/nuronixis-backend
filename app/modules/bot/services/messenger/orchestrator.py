@@ -11,11 +11,11 @@ from app.shared import llm_cost_tracker
 from app.modules.bot.repositories import conversation_session_repo
 from app.modules.customers.services import flag_service, orders
 from app.modules.pages.services import page_service
-from app.modules.catalog.repositories import product_repo
+from app.modules.catalog.services import product_service
 from app.modules.bot.services import tester_context
 from app.constants import OrderStatus
-from app.modules.customers.repositories import orders_repo
-from app.modules.pages.repositories import business_profile_repo
+from app.modules.customers.services import order_lookup
+from app.modules.pages.services import business_profile_service
 from app.integrations import chat_memory, order_lookup_cache
 from app.shared import order_code as order_code_util
 from app.modules.bot.messages import msg
@@ -180,7 +180,7 @@ async def process_messaging_event(event: dict, page_id: str):
         _incoming_urls = _collect_urls(message)
         if _incoming_urls:
             for _url in _incoming_urls:
-                _linked = product_repo.find_by_post_link_for_page(db, page.id, _url)
+                _linked = product_service.find_by_post_link_for_page(db, page.id, _url)
                 if _linked is not None:
                     await _reply_with_direct_product(
                         db, page, sender_psid, page_id, access_token,
@@ -273,7 +273,7 @@ async def process_messaging_event(event: dict, page_id: str):
                 # Load per-page address field config; the parser's required
                 # list + the re-emitted template both key off this so the
                 # customer always sees the same shape they were asked to fill.
-                _bp = business_profile_repo.get_by_page_id(db, page.id)
+                _bp = business_profile_service.get_by_page_id(db, page.id)
                 _addr_cfg = _bp.address_field_config if _bp else None
                 _required = orders.required_form_fields(_addr_cfg)
 
@@ -299,7 +299,7 @@ async def process_messaging_event(event: dict, page_id: str):
                     _bad_form_key = "form.invalid_transaction_id"
                 elif orders.invalid_district(_parsed_form):
                     _bad_form_key = "form.invalid_district"
-                elif _parsed_form.get("transaction_id") and orders_repo.txn_used_by_other(
+                elif _parsed_form.get("transaction_id") and order_lookup.txn_used_by_other(
                     db, page.id, sender_psid, _parsed_form["transaction_id"],
                 ):
                     _bad_form_key = "form.transaction_used"
@@ -325,17 +325,7 @@ async def process_messaging_event(event: dict, page_id: str):
                     # "Wrong Payment Data"), UPDATE the group's payment
                     # fields and flip every awaiting_payment_correction
                     # section back to awaiting_admin_review together.
-                    _pending_group = (
-                        db.query(models.OrderGroup)
-                        .join(models.Order, models.Order.group_id == models.OrderGroup.id)
-                        .filter(
-                            models.OrderGroup.page_id == page.id,
-                            models.OrderGroup.psid == sender_psid,
-                            models.Order.status == OrderStatus.AWAITING_PAYMENT_CORRECTION,
-                        )
-                        .order_by(models.OrderGroup.created_at.desc())
-                        .first()
-                    )
+                    _pending_group = order_lookup.find_group_awaiting_payment_correction(db, page.id, sender_psid)
                     if _pending_group is not None:
                         _pending_group.payment_phone = _parsed_form.get("payment_phone")
                         _pending_group.transaction_id = _txn
@@ -362,15 +352,7 @@ async def process_messaging_event(event: dict, page_id: str):
                     # customer resent the form; treat as already-received
                     # instead of racing the DB unique constraint on
                     # order_groups.
-                    existing_group = (
-                        db.query(models.OrderGroup)
-                        .filter(
-                            models.OrderGroup.page_id == page.id,
-                            models.OrderGroup.psid == sender_psid,
-                            models.OrderGroup.transaction_id == _txn,
-                        )
-                        .first()
-                    )
+                    existing_group = order_lookup.find_group_by_txn(db, page.id, sender_psid, _txn)
                     if existing_group is not None:
                         logger.info(
                             f"[S8.M1] Duplicate form reply group_id={existing_group.id} "
@@ -649,7 +631,7 @@ async def process_messaging_event(event: dict, page_id: str):
             # update, log tag) is identical either way.
             _direct_needle_raw = (text or "").strip()
             if _direct_needle_raw and "\n" not in _direct_needle_raw and 3 <= len(_direct_needle_raw) <= 120:
-                _direct_hit_raw = product_repo.get_by_name_for_page(db, page.id, _direct_needle_raw)
+                _direct_hit_raw = product_service.get_by_name_for_page(db, page.id, _direct_needle_raw)
                 if _direct_hit_raw is not None and _direct_hit_raw.review_status == "live":
                     await _reply_with_direct_product(
                         db, page, sender_psid, page_id, access_token,
@@ -718,7 +700,7 @@ async def process_messaging_event(event: dict, page_id: str):
                 delivery_charge_raw = biz.get("delivery_charge_default")
                 delivery_charge = Decimal(str(delivery_charge_raw)) if delivery_charge_raw is not None else Decimal("0")
                 _has_area_overrides = bool(biz.get("delivery_area_overrides"))
-                _pending = orders_repo.find_recent_section_by_psid(db, page.id, sender_psid)
+                _pending = order_lookup.find_recent_section_by_psid(db, page.id, sender_psid)
                 _pending_reminder = ""
                 if _pending is not None and _pending.status == OrderStatus.AWAITING_ADMIN_REVIEW:
                     _pending_reminder = msg.get(
@@ -801,7 +783,7 @@ async def process_messaging_event(event: dict, page_id: str):
                     logger.info(f"[REPLY] to={mask_psid(sender_psid)} query={summarize_text(text)} intent=order_status_lookup(cache) token={_candidate}")
                     await send_text_message(sender_psid, _cached_reply, page_id, access_token)
                     return
-                _order = orders_repo.find_section_by_code_or_phone(db, page.id, sender_psid, _candidate)
+                _order = order_lookup.find_section_by_code_or_phone(db, page.id, sender_psid, _candidate)
                 if _order is not None:
                     llm_cost_tracker.set_path("intent:order_status_lookup")
                     reply = _format_order_status_reply(_order) + msg.get("order.status_lookup_suffix")
@@ -863,7 +845,7 @@ async def process_messaging_event(event: dict, page_id: str):
                     # end up buying a similarly-named product — a fake
                     # order. If the name doesn't match a live catalog row
                     # exactly, we refuse and tell the customer.
-                    _wq_found = product_repo.get_by_name_for_page(db, page.id, _wq_name)
+                    _wq_found = product_service.get_by_name_for_page(db, page.id, _wq_name)
                     if _wq_found is None:
                         _wq_did_something = True
                         _wq_help = _hint_after_cart_update(_wq_cart[0]["product_name"]) if _wq_cart else ""
@@ -909,10 +891,10 @@ async def process_messaging_event(event: dict, page_id: str):
                     # All-or-nothing rule: qty>available + backorder ON → whole
                     # line is preorder (tag it); qty>available + backorder OFF →
                     # refuse and drop the offending qty change entirely.
-                    _wq_bp = business_profile_repo.get_by_page_id(db, page.id)
+                    _wq_bp = business_profile_service.get_by_page_id(db, page.id)
                     _wq_back_on = bool(_wq_bp and _wq_bp.backorder_enabled)
                     _wq_back_days = int(getattr(_wq_bp, "backorder_extra_days", 0) or 0) if _wq_bp else 0
-                    from app.modules.customers.repositories import inventory_repo as _wq_inv_repo  # noqa: PLC0415
+                    from app.modules.customers.services import inventory as _wq_inv  # noqa: PLC0415
                     _wq_preorder_notes: list[str] = []
                     _wq_refuse: tuple[str, int, int] | None = None
                     for _c in _wq_cart:
@@ -922,7 +904,7 @@ async def process_messaging_event(event: dict, page_id: str):
                         _c_qty = int(_c.get("qty") or 0)
                         if not _c_pid or _c_qty <= 0:
                             continue
-                        _c_prod = _wq_inv_repo.get_product(db, _c_pid)
+                        _c_prod = _wq_inv.get_product(db, _c_pid)
                         if not _c_prod:
                             continue
                         _c_stock = max(0, int(_c_prod.stock or 0))
@@ -1009,7 +991,7 @@ async def process_messaging_event(event: dict, page_id: str):
 
 
 def _wq_backorder_on(db, page_id) -> bool:
-    _bp = business_profile_repo.get_by_page_id(db, page_id)
+    _bp = business_profile_service.get_by_page_id(db, page_id)
     return bool(_bp and _bp.backorder_enabled)
 
 
@@ -1023,7 +1005,7 @@ def _unorderable_cart_lines(db, page_id, cart: list[dict], backorder_on: bool) -
         if not raw_id:
             continue
         try:
-            prod = product_repo.get_by_id_for_page(db, uuid.UUID(str(raw_id)), page_id)
+            prod = product_service.get_by_id_for_page(db, uuid.UUID(str(raw_id)), page_id)
         except ValueError:
             prod = None
         if (
@@ -1045,7 +1027,7 @@ def _reprice_cart_lines(db, page_id, cart: list[dict]) -> list[tuple[str, Decima
         if not raw_id:
             continue
         try:
-            prod = product_repo.get_by_id_for_page(db, uuid.UUID(str(raw_id)), page_id)
+            prod = product_service.get_by_id_for_page(db, uuid.UUID(str(raw_id)), page_id)
         except ValueError:
             prod = None
         if prod is None:

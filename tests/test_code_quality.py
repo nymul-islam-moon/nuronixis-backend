@@ -41,3 +41,12 @@ def test_no_unused_imports_in_app():
             if isinstance(message, pyflakes_messages.UnusedImport) and (name, message.message_args[0]) not in RE_EXPORTS:
                 problems.append(str(message))
     assert problems == [], "\n".join(problems)
+
+
+def test_architecture_lint_is_clean():
+    """Routers and services never query the database themselves, and modules only reach each other through services."""
+    import subprocess
+    import sys
+    script = APP.parent / "scripts" / "arch_lint.py"
+    result = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, cwd=APP.parent)
+    assert result.returncode == 0, result.stdout + result.stderr

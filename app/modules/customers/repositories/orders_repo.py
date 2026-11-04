@@ -118,6 +118,23 @@ def find_group_by_txn(
     )
 
 
+def find_group_awaiting_payment_correction(
+    db: Session, page_id: uuid.UUID, psid: str,
+) -> Optional[models.OrderGroup]:
+    """The customer's newest order group that has a section waiting for a corrected payment."""
+    return (
+        db.query(models.OrderGroup)
+        .join(models.Order, models.Order.group_id == models.OrderGroup.id)
+        .filter(
+            models.OrderGroup.page_id == page_id,
+            models.OrderGroup.psid == psid,
+            models.Order.status == "awaiting_payment_correction",
+        )
+        .order_by(models.OrderGroup.created_at.desc())
+        .first()
+    )
+
+
 def txn_used_by_other(
     db: Session, page_id: uuid.UUID, psid: str, transaction_id: str,
 ) -> bool:

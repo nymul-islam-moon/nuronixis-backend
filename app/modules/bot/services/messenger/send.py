@@ -156,13 +156,13 @@ def _decrement_message_count(meta_page_id: str) -> None:
     successful chunk (a reply costs one credit however many chunks it takes). Handles the active→halted transition and LLM auto-disable
     when the balance hits 0. Uses its own short-lived session because
     send_text_message may run without a live DB session."""
-    from app.modules.billing.repositories import page_account_repo
+    from app.modules.billing.services import page_account_service
     page = page_service.get_page_ref_by_meta_id(meta_page_id)
     if page is None:
         return
     db = SessionLocal()
     try:
-        page_account_repo.decrement_message(db, page.id)
+        page_account_service.decrement_message(db, page.id)
     except Exception as exc:
         logger.error(f"[MSG DECREMENT] failed page_id={meta_page_id}: {exc}")
     finally:

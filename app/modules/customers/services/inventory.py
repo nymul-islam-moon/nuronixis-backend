@@ -81,6 +81,11 @@ def reserve_or_split(
     return 0, qty
 
 
+def get_product(db: Session, product_id):
+    """A product row (stock and price), or None."""
+    return inventory_repo.get_product(db, product_id)
+
+
 def _section_items_subtotal(db: Session, section_id) -> Decimal:
     rows = inventory_repo.section_item_rows(db, section_id)
     total = Decimal("0")

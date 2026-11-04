@@ -3,14 +3,14 @@ from app.integrations import top_selling_cache
 from app.modules.bot.messages import msg
 from app.modules.bot.repositories import conversation_session_repo
 from app.modules.bot.services import intent
-from app.modules.catalog.repositories import product_repo
-from app.modules.customers.repositories import customer_checkout_info_repo
+from app.modules.catalog.services import product_service
+from app.modules.customers.services import checkout_info_service
 
 from .cart import _get_cart, _format_wishlist_summary
 from .form_builder import build_form_body
 from .formatting import backorder_context, format_currency
 from .send import send_text_message
-from app.modules.pages.repositories import business_profile_repo
+from app.modules.pages.services import business_profile_service
 from app.shared.log_redact import mask_psid, summarize_text
 import logging
 
@@ -31,7 +31,7 @@ def _sort_choose_results(db, page_id, results: list[dict], limit: int = 5) -> tu
 
     ids = top_selling_cache.get(page_id)
     if ids is None:
-        rows = product_repo.top_selling_for_page(db, page_id, limit=100)
+        rows = product_service.top_selling_for_page(db, page_id, limit=100)
         ids = [str(r.id) for r in rows if (r.sold_count or 0) > 0]
         top_selling_cache.set_ids(page_id, ids)
 
@@ -82,7 +82,7 @@ async def _reply_with_direct_product(
     # stock out and put them on the back-in-stock list. With backorder on the
     # card below shows it as pre-order. (Held products never reach here: the
     # direct resolvers only return sellable products.)
-    from app.modules.catalog.services import product_service, stock_service  # noqa: PLC0415
+    from app.modules.catalog.services import stock_service  # noqa: PLC0415
     _prod_row = product_service.get_by_id(db, p["id"])
     if _prod_row is not None:
         _avail = stock_service.classify_availability(_prod_row, backorder_context())
@@ -116,10 +116,10 @@ def _payment_form_lines(db, page_id, sender_psid: str) -> tuple[str, str]:
     phone pre-filled; the header switches to a "review and confirm" tone.
     First-time customers see the original blank template with the standard
     "copy and fill" header. Transaction ID is always blank — it's per-order."""
-    profile = business_profile_repo.get_by_page_id(db, page_id)
+    profile = business_profile_service.get_by_page_id(db, page_id)
     address_config = profile.address_field_config if profile else None
 
-    saved = (customer_checkout_info_repo.get_for_psid(db, page_id, sender_psid)
+    saved = (checkout_info_service.get_for_psid(db, page_id, sender_psid)
              if profile is None or profile.remember_customers else None)
     if saved is None:
         return msg.get("form.copy_header"), build_form_body(address_config)

@@ -171,7 +171,7 @@ async def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db
     from datetime import datetime
     from app.modules.catalog.services import product_service
     from app.modules.billing.services import page_account_service
-    from app.modules.billing.repositories import purchase_repo, bundle_pack_repo
+    from app.modules.billing.services import bundle_pack_service, purchase_service
     from app.core.settings import settings
     from app.integrations.arq_queue import count_busy_workers_for_page
 
@@ -194,7 +194,7 @@ async def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db
     # since PageAccount only stores a denormalized code/name snapshot.
     bundle_price_bdt = None
     if acc and acc.bundle_pack_code:
-        current_pack = bundle_pack_repo.get_by_code(db, acc.bundle_pack_code)
+        current_pack = bundle_pack_service.get_pack_by_code(db, acc.bundle_pack_code)
         if current_pack:
             bundle_price_bdt = current_pack.price_bdt
 
@@ -211,7 +211,7 @@ async def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db
 
     bp = p.business_profile
 
-    purchases = purchase_repo.list_for_page(db, p.id, offset=0, limit=100)
+    purchases = purchase_service.list_for_page(db, p.id, offset=0, limit=100)
 
     return ok(
         {
