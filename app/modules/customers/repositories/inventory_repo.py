@@ -29,30 +29,6 @@ def get_product_for_update(db: Session, product_id: str) -> Optional[models.Prod
     )
 
 
-def update_stock_with_version(
-    db: Session,
-    product_id: str,
-    expected_version: int,
-    new_stock: int,
-    new_version: int,
-) -> int:
-    """Optimistic UPDATE guarded by version. Returns rows affected (0 or 1).
-
-    Does NOT commit — caller controls the transaction.
-    """
-    return (
-        db.query(models.Product)
-        .filter(
-            models.Product.id == product_id,
-            models.Product.version == expected_version,
-        )
-        .update({
-            models.Product.stock: new_stock,
-            models.Product.version: new_version,
-        })
-    )
-
-
 def list_products_by_page(
     db: Session,
     page_id: str,

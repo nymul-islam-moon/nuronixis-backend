@@ -276,7 +276,7 @@ def process_upload(job_id: uuid.UUID, page_id, rows: list[dict], column_map: dic
     routed to `failed_products` and the pipeline continues. Same for embeddings.
     """
     # Lazy imports to avoid circular dependency: ingest ← search ← intent ← ingest
-    from app.modules.catalog.repositories import product_repo, upload_job_repo
+    from app.modules.catalog.repositories import product_lookup_repo, upload_job_repo
     from app.modules.billing.services import cost_log_service
     db = SessionLocal()
     try:
@@ -288,7 +288,7 @@ def process_upload(job_id: uuid.UUID, page_id, rows: list[dict], column_map: dic
         # Build a set for O(1) lookups, then filter the entire row list before
         # any LLM or embedding work happens. Dedup is per-page (per business
         # constraint) — the same product_name can exist on two different pages.
-        existing_names = set(product_repo.list_product_names_for_page(db, page_id))
+        existing_names = set(product_lookup_repo.list_product_names_for_page(db, page_id))
         new_rows = [
             r for r in rows
             if str(r.get(column_map["product_name"]) or "").strip() not in existing_names
