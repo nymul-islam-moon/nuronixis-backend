@@ -8,7 +8,7 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from app.core.http_errors import bad_request
-from app.modules.catalog.repositories import product_code_repo, product_repo
+from app.modules.catalog.repositories import product_code_repo, product_repo, product_lookup_repo
 from app.modules.catalog.services import attribute_service
 
 MAX_VARIANTS = 30
@@ -16,7 +16,7 @@ MAX_VALUE_CHARS = 40
 
 
 def group_key(base_name: str) -> str:
-    return product_repo.name_key(base_name)
+    return product_lookup_repo.name_key(base_name)
 
 
 def clean_attrs(db: Session, attrs: dict | None) -> dict:
@@ -189,10 +189,10 @@ def group_for_display(db: Session, page_id: uuid.UUID, products: list[dict]) -> 
     Each entry: {code, group_key, product_name (the base name), post_link, min_price, max_price,
     variants: [{id, name, attrs, price, discount_price, stock}]}. Only sellable variants are listed, so a
     held variant stays hidden. A hit without a group (older rows) is its own entry with code None."""
-    rows = {str(r.id): r for r in product_repo.get_sellable_by_ids(db, page_id, [str(p.get("id") or "") for p in products])}
+    rows = {str(r.id): r for r in product_lookup_repo.get_sellable_by_ids(db, page_id, [str(p.get("id") or "") for p in products])}
     keys = list(dict.fromkeys(r.group_key for r in rows.values() if r.group_key))
     members: dict[str, list] = {}
-    for r in product_repo.sellable_in_groups(db, page_id, keys):
+    for r in product_lookup_repo.sellable_in_groups(db, page_id, keys):
         members.setdefault(r.group_key, []).append(r)
     codes = codes_for(db, page_id, keys)
 
@@ -234,4 +234,4 @@ def group_key_for_code(db: Session, page_id: uuid.UUID, code: int) -> str | None
 
 def sellable_variants(db: Session, page_id: uuid.UUID, group_key: str) -> list:
     """The variants a customer can order from a product group (live, not on hold), in creation order."""
-    return product_repo.sellable_in_groups(db, page_id, [group_key])
+    return product_lookup_repo.sellable_in_groups(db, page_id, [group_key])
