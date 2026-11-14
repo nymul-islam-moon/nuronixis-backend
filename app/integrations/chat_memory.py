@@ -37,6 +37,11 @@ def _redis() -> redis.Redis:
     return _client
 
 
+def client() -> redis.Redis:
+    """The memory-only Redis connection, shared with the live inbox."""
+    return _redis()
+
+
 def _key(page_id: uuid.UUID | str, psid: str) -> str:
     return f"{_PREFIX}{page_id}:{psid}"
 
