@@ -20,6 +20,16 @@ def get_manager(db: Session, manager_id: uuid.UUID) -> Optional[A]:
     return db.query(A).filter(A.id == manager_id, A.role == "manager").first()
 
 
+def unassign_pages(db: Session, manager_id: uuid.UUID) -> int:
+    """Pages of this manager go back to having no manager. Returns how many."""
+    return db.query(models.Page).filter(models.Page.manager_id == manager_id).update(
+        {models.Page.manager_id: None}, synchronize_session=False)
+
+
+def delete(db: Session, row: A) -> None:
+    db.delete(row)
+
+
 def email_taken(db: Session, email: str) -> bool:
     return db.query(A).filter(A.email == email).first() is not None
 

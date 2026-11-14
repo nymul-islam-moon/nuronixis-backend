@@ -66,6 +66,15 @@ def update_manager(manager_id: uuid.UUID, body: ManagerUpdate, request: Request,
               "Manager updated.")
 
 
+@router.delete("/managers/{manager_id}")
+def delete_manager(manager_id: uuid.UUID, request: Request, admin: models.Admin = Depends(_ADMIN),
+                   db: Session = Depends(get_db)):
+    _no_qa(request, db)
+    result = manager_service.delete_manager(db, manager_id)
+    n = result["pages_unassigned"]
+    return ok(result, f"Manager deleted. {n} Page{'s' if n != 1 else ''} now ha{'ve' if n != 1 else 's'} no manager.")
+
+
 @router.post("/managers/{manager_id}/reset-password")
 def reset_password(manager_id: uuid.UUID, request: Request, admin: models.Admin = Depends(_ADMIN),
                    db: Session = Depends(get_db)):

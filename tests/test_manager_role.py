@@ -195,3 +195,28 @@ def test_manager_can_check_the_connection_of_own_page_only(world):
     assert set(r.json()["data"]) == {"status", "message"}                              # no token details
     assert c.get(f"/api/manager/pages/{pid}/connection", headers=w["m2"]).status_code == 404
     assert c.get(f"/api/admin/pages/{pid}/verify-meta", headers=w["sa"]).status_code in (404, 405)   # the old check is gone
+
+
+def test_deleting_a_manager_keeps_their_pages_unassigned_and_locks_them_out(world):
+    w, c, db = world, world["c"], world["db"]
+    pid = _register(w, "m1", "d")
+    r = c.delete(f"/api/admin/managers/{w['m1_id']}", headers=w["sa"])
+    assert r.status_code == 200, r.text
+    assert r.json()["data"] == {"id": str(w["m1_id"]), "deleted": True, "pages_unassigned": 1}
+    assert "1 Page now has no manager" in r.json()["message"]
+    db.expire_all()
+    page = db.get(models.Page, pid)
+    assert page is not None and page.manager_id is None                       # the Page is still there
+    assert c.get("/api/manager/me", headers=w["m1"]).status_code in (401, 403)  # the deleted manager is locked out
+    assert str(w["m1_id"]) not in [m["id"] for m in c.get("/api/admin/managers", headers=w["sa"]).json()["data"]["items"]]
+    assert c.get("/api/manager/me", headers=w["m2"]).status_code == 200      # other managers are untouched
+
+
+def test_only_a_manager_can_be_deleted_and_only_by_the_super_admin(world):
+    w, c, db = world, world["c"], world["db"]
+    sa_id = db.query(models.Admin).filter(models.Admin.role == "super_admin", models.Admin.email.like(f"sa-{w['tag']}%")).first().id
+    assert c.delete(f"/api/admin/managers/{sa_id}", headers=w["sa"]).status_code == 404       # not yourself, not a super admin
+    assert c.delete(f"/api/admin/managers/{uuid.uuid4()}", headers=w["sa"]).status_code == 404
+    assert c.delete(f"/api/admin/managers/{w['m2_id']}", headers=w["m1"]).status_code == 403  # a manager cannot
+    assert c.delete(f"/api/admin/managers/{w['m2_id']}").status_code in (401, 403)
+    assert c.get("/api/manager/me", headers=w["m2"]).status_code == 200
