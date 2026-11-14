@@ -24,9 +24,17 @@ _DIGITS_ONLY_RE = re.compile(r"^\s*\d+\s*$")
 
 
 _BANGLA_DIGITS = str.maketrans("০১২৩৪৫৬৭৮৯", "0123456789")
-# `104`, `#104 1kg`, `104 1kg 2`, `104 1kg 0`: a 3-5 digit product code, then an option and/or a quantity.
-_CODE_RE = re.compile(r"^#?(\d{3,5})(?:\s+(\S.*))?$")
+# `P104`, `P104 10`, `P104 1kg 2`, `P104 1kg 0`: a product code, then an option and/or a quantity. The code is the
+# letter P and 3-5 digits (also `p104`, `P-104`, `P 104`); the older `104` and `#104` still work.
+_CODE_RE = re.compile(r"^(?:#|P[\s-]?)?(\d{3,5})(?:\s+(\S.*))?$", re.IGNORECASE)
+_P_PREFIX_RE = re.compile(r"^P[\s-]?\d", re.IGNORECASE)
 _REMOVE_RE = re.compile(r"^(?:remove|delete|বাদ\s+দাও|বাদ|মুছে\s+দাও)\s+(\S.*)$", re.IGNORECASE)
+
+
+def has_p_prefix(text: str | None) -> bool:
+    """True for a code typed with the P prefix (`P104 ...`): unlike a bare number it is a code whenever it
+    names one, and a lone number after it is a quantity, never an option number."""
+    return bool(_P_PREFIX_RE.match((text or "").strip()))
 
 
 def parse_code_command(text: str | None) -> tuple[int, str | None, int | None] | None:

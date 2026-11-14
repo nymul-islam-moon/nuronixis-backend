@@ -294,8 +294,8 @@ def test_search_hits_collapse_to_one_line_per_product_with_code_and_options(worl
     rice = groups[0]
     assert rice["code"] == 101 and (rice["min_price"], rice["max_price"]) == (75, 370)
     assert [v["name"] for v in rice["variants"]] == ["Miniket Rice (1kg)", "Miniket Rice (2kg)", "Miniket Rice (5kg)"]  # held 9kg hidden
-    assert group_line(rice) == "#101 Miniket Rice - ৳75-370 (1kg, 2kg · স্টক আউট, 5kg)"
-    assert group_line(groups[1]) == "#102 Sugar (৳100)"
+    assert group_line(rice) == "P101 Miniket Rice - ৳75-370 (1kg, 2kg · স্টক আউট, 5kg)"
+    assert group_line(groups[1]) == "P102 Sugar (৳100)"
 
 
 def test_code_command_parser():
@@ -305,7 +305,15 @@ def test_code_command_parser():
     assert parse_code_command("104 1kg 2") == (104, "1kg", 2)
     assert parse_code_command("104 5kg red 0") == (104, "5kg red", 0)
     assert parse_code_command("১০৪ ২") == (104, "2", None)                      # Bangla digits
-    for not_a_code in ("01712345678", "12", "123456", "104 1kg\n2", "Rice (2)", "hello"):
+    # the P prefix: P104, p104, P-104, P 104, P104 10, P104 1kg 2, Bangla digits
+    assert parse_code_command("P104") == (104, None, None)
+    assert parse_code_command("p104") == (104, None, None)
+    assert parse_code_command("P-104") == (104, None, None)
+    assert parse_code_command("P 104") == (104, None, None)
+    assert parse_code_command("P111 10") == (111, "10", None)
+    assert parse_code_command("P104 1kg 2") == (104, "1kg", 2)
+    assert parse_code_command("P১০৪ ১০") == (104, "10", None)
+    for not_a_code in ("01712345678", "12", "123456", "104 1kg\n2", "Rice (2)", "hello", "P12", "P123456", "Pran 104", "P"):
         assert parse_code_command(not_a_code) is None, not_a_code
     assert parse_remove_by_name("remove rice") == "rice" and parse_remove_by_name("rice") is None
 
@@ -405,8 +413,8 @@ def test_a_list_of_products_tells_the_customer_to_type_the_code(world, monkeypat
                                  access_token="t", decision=Decision(action="show_products", products=ids, label="shopping"),
                                  products=products, text="rice", is_new_session=False))
     reply = sent[-1]
-    assert "#101 Miniket Rice" in reply and "#102 Sugar" in reply        # one line per product, with its code
-    assert "101 1kg 2" in reply                                          # the hint shows how to order by code
+    assert "P101 Miniket Rice" in reply and "P102 Sugar" in reply        # one line per product, with its code
+    assert "P101 1kg 2" in reply                                         # the hint shows how to order by code
 
 
 def test_choose_hint_without_a_code_falls_back_to_the_name():

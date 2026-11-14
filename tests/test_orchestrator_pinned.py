@@ -220,3 +220,32 @@ def test_an_owner_message_typed_in_messenger_holds_the_bot(world):
         assert world.say("is it available?") == [] and world.ai_calls == []
     finally:
         inbox.delete_customer(mp, "cust-1")
+
+
+# ── product codes with the P prefix ──────────────────────────────────────────────────────────
+
+def test_p_code_adds_the_product_without_a_list_shown_first(world):
+    reply = world.say("P101")                                   # no search before it: a P code is always a code
+    assert len(reply) == 1 and "Sugar" in reply[0] and world.cart() == [("Sugar", 1)]
+    assert world.ai_calls == []
+
+
+def test_p_code_with_a_quantity_means_that_many(world):
+    reply = world.say("P101 5")
+    assert len(reply) == 1 and world.cart() == [("Sugar", 5)]
+    world.say("p101 4")                                          # lower case works, and a new quantity replaces the old
+    assert world.cart() == [("Sugar", 4)]
+    assert "Sugar" in world.say("P-101 0")[0] and world.cart() == []
+    assert world.ai_calls == []
+
+
+def test_a_bare_number_still_needs_a_list_but_a_p_code_does_not(world):
+    world.say("101")                                             # no list shown: a bare number is not a code
+    assert world.cart() == [] and world.ai_calls == []           # (the digits-only guard answers it; the AI is not called)
+    world.say("P101 2")
+    assert world.cart() == [("Sugar", 2)]
+
+
+def test_an_unknown_p_code_is_not_a_command(world):
+    world.say("P999")
+    assert world.ai_calls == ["P999"] and world.cart() == []
