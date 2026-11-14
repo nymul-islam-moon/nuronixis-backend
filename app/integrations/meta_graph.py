@@ -153,6 +153,7 @@ def debug_token(access_token: str, app_id: str, app_secret: str) -> dict:
         "scopes": d.get("scopes", []),
         "app_id": d.get("app_id"),
         "application": d.get("application"),
+        "profile_id": d.get("profile_id"),
     }
 
 
@@ -318,8 +319,17 @@ def picture_data(page_entry: dict) -> dict | None:
 
 
 def get_page_basic(page_id: str, page_access_token: str) -> dict:
-    """The Page itself as Meta knows it: {id, name, link}. Raises MetaGraphError with Meta's message."""
-    return _oauth_get(page_id, {"fields": "id,name,link", "access_token": page_access_token})
+    """The Page itself as Meta knows it: {id, name, link}. Reading the Page node can be refused without a
+    permission we do not have, so `me` (a Page token's own Page) is tried next. Raises MetaGraphError with
+    the message of the first refusal."""
+    params = {"fields": "id,name,link", "access_token": page_access_token}
+    try:
+        return _oauth_get(page_id, params)
+    except MetaGraphError as first:
+        try:
+            return _oauth_get("me", params)
+        except MetaGraphError:
+            raise first
 
 
 def get_messenger_profile(page_id: str, page_access_token: str) -> dict:
