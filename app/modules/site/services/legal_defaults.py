@@ -4,7 +4,7 @@ Shown until the admin saves their own text. They are rendered from the company
 profile (name, address, phone, email, website), so changing the profile updates
 them everywhere, and they describe what the system actually does:
 
-  - the last few messages of a conversation are kept in memory only (never in a
+  - the last few messages of a conversation, shown to the Page owner in the Messages screen, are kept in memory only (never in a
     database or on disk) and expire after chat_memory.TTL_HOURS (24);
   - order records are deleted automatically 24 hours after they are placed;
   - approved orders save the customer's name, phone and address only if the Page
@@ -100,6 +100,7 @@ def privacy_policy(company: dict, retention_hours: int) -> str:
 <h2>6. How long we keep it</h2>
 <ul>
 <li>The last few messages of a customer's conversation are kept in memory only, never written to a database or disk, for at most {retention_hours} hours after the last message so the assistant can follow the conversation. They are then deleted automatically.</li>
+<li>The Page owner sees the same messages, with the customer's name from Messenger, in their Messages screen: what the customer wrote, what the assistant answered and what the Page owner wrote. They disappear from that screen and from our memory together, {retention_hours} hours after the customer's last message. Nothing older is fetched from Meta; older history stays in Messenger.</li>
 <li>Order records are deleted automatically {_ORDER_RETENTION_HOURS} hours after the order is placed. Page owners should review and confirm orders within that time and keep their own records.</li>
 <li>If the Page owner has chosen to store customers (a setting in the business settings, which they can switch off at any time), then when they approve an order the customer's name, phone number and delivery address are saved for that Page so a returning customer does not need to type them again. These details are not kept permanently: we may delete them at any time for system purposes, and they are deleted with the Page's data.</li>
 <li>If a Page owner flags a customer for repeatedly placing fake orders, we keep that customer's Messenger ID, name, phone numbers (phone numbers only in scrambled form, for matching), delivery address and the owner's note for that Page only, for the number of days the owner chose, and then delete them. The owner can remove the flag at any time. While it lasts, the assistant does not reply to that customer.</li>

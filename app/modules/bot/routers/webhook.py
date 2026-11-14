@@ -4,7 +4,6 @@ import asyncio
 import os
 import json
 import uuid
-from datetime import datetime
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status, Request, Query, BackgroundTasks
@@ -19,7 +18,7 @@ from app.core.logger import webhook_logger, error_logger
 from app.integrations.meta_graph import valid_webhook_signature
 from app.integrations.redis_dedup import claim_mid, claim_frequency, release_mid
 from app.integrations.arq_queue import get_arq_pool
-from app.modules.bot.services import recent_messages
+from app.modules.bot.services import inbox_recorder
 from app.modules.bot.services.messenger import process_messaging_event
 from app.modules.bot.services.webhook_service import (
     close_webhook_events,
@@ -153,13 +152,7 @@ async def webhook_receive(
                             if mid in event_ids:
                                 closes.append((event_ids[mid], "failed", "dropped: sender over per-minute message cap"))
                             continue
-                        recent_messages.add({
-                            "page_id": page_id,
-                            "from_psid": sender,
-                            "text": text if text is not None else "[attachment]",
-                            "mid": mid,
-                            "received_at": datetime.utcnow().isoformat() + "Z",
-                        })
+                        await asyncio.to_thread(inbox_recorder.record_customer, page_id, event)
                         # One shared worker pool — every page's messages are
                         # queued first-come-first-served (N49).
                         pool = await get_arq_pool()
@@ -252,14 +245,6 @@ def webhook_test_message(
             "message": {"text": text, "mid": f"test_{uuid.uuid4()}"},
         }
 
-        recent_messages.add({
-            "page_id": page_id,
-            "from_psid": psid,
-            "text": text,
-            "mid": event["message"]["mid"],
-            "received_at": datetime.utcnow().isoformat() + "Z",
-        })
-
         background_tasks.add_task(process_messaging_event, event, page_id)
         webhook_logger.info("Test message queued successfully")
 
@@ -270,28 +255,6 @@ def webhook_test_message(
     except Exception as e:
         error_logger.error(f"Test message error: {str(e)}", exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to queue test message")
-
-
-# ── Recent-messages inspector ──────────────────────────────────────────────
-
-@router.get("/webhook/messages")
-def get_recent_messages(
-    limit: int = Query(200),
-    admin: models.Admin = Depends(get_current_admin),
-):
-    """View recent messages received via webhook. Admin-only, and only when
-    DEV_MODE is set — it exposes raw customer text (names, phones, payment
-    ids) and is a debugging aid, not a production view."""
-    if not os.getenv("DEV_MODE"):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Dev endpoint not enabled")
-    webhook_logger.debug(f"Fetching recent messages (limit={limit})")
-    return ok(
-        {
-            "messages": recent_messages.list_recent(limit),
-            "count": recent_messages.count(),
-        },
-        "Recent messages retrieved",
-    )
 
 
 # ── Admin: audit event history ─────────────────────────────────────────────

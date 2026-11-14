@@ -3,7 +3,7 @@ customer_erasure.py, which coordinates the full erase)."""
 from sqlalchemy.orm import Session
 
 from app import models
-from app.integrations import chat_memory, wishlist_cache
+from app.integrations import chat_memory, live_inbox, wishlist_cache
 from app.modules.bot.repositories import conversation_session_repo, webhook_event_repo
 
 def erase_conversation_data(db: Session, page: models.Page, psid: str) -> dict:
@@ -12,4 +12,6 @@ def erase_conversation_data(db: Session, page: models.Page, psid: str) -> dict:
     sessions = conversation_session_repo.delete_for_psid(db, page.id, psid)
     wishlist_cache.invalidate(page.id, psid)
     chat_memory.clear(page.id, psid)
+    if page.meta_page_id:
+        live_inbox.delete_customer(page.meta_page_id, psid)
     return {"webhook_events": events, "sessions": sessions}

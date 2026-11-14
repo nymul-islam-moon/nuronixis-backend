@@ -3,6 +3,7 @@ from __future__ import annotations
 
 
 
+from app.integrations import live_inbox
 from app.shared import llm_cost_tracker
 from app.modules.customers.services import flag_service
 from app.modules.bot.services import tester_context
@@ -23,6 +24,17 @@ async def bot_off_gate(ctx) -> bool:
     if not tester_context.active() and (page.bot_off_by or []):
         logger.warning(f"[BOT OFF] message dropped page={page_id} off_by={page.bot_off_by}")
         llm_cost_tracker.set_path("gated:bot_off")
+        return True
+    return False
+
+
+async def owner_hold_gate(ctx) -> bool:
+    # The page owner is writing to this customer (a reply from the panel or in Messenger: the bot waits 1 minute
+    # after it) or paused the bot for them from the panel: no answer at all, and the customer is told nothing.
+    # A Bot Tester dry run is not stopped.
+    if not tester_context.active() and live_inbox.bot_is_silenced(ctx.page_id, ctx.sender_psid):
+        logger.info(f"[OWNER HOLD] message not answered page={ctx.page_id} psid={mask_psid(ctx.sender_psid)}")
+        llm_cost_tracker.set_path("gated:owner_hold")
         return True
     return False
 

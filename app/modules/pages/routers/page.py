@@ -13,8 +13,6 @@ from sqlalchemy.orm import Session
 from app import models, schemas
 from app.core import auth, rate_limiting
 from app.core.database import get_db
-from app.modules.bot.services import recent_messages
-from app.integrations.meta_graph import MetaTokenError, describe_token_error, send_text_from_page
 from app.core.api_response import ApiResponse, ok
 from app.modules.pages.repositories import page_operator_repo
 from app.modules.pages.services import address_fields as _addr_fields
@@ -282,54 +280,4 @@ def update_business_info(
 
 
 # ==================== MESSAGES (in-memory) ====================
-@router.get("/messages")
-def list_messages(page: models.Page = Depends(auth.get_current_page)):
-    mine = recent_messages.list_for_meta_page(page.meta_page_id)
-    return ok({"count": len(mine), "messages": list(reversed(mine))}, "Messages retrieved.")
 
-
-@router.post("/messages")
-def send_message(
-    data: schemas.SendMessage,
-    page: models.Page = Depends(auth.get_current_page),
-    db: Session = Depends(get_db),
-):
-    # S8.C1 — opt-in / opt-out check removed (was S4.M6). Send gate now
-    # only enforces the S4.M4 24-h window + S4.M7 message-tag rules.
-    # S4.M4 — Meta 24-hour messaging window. Freeform text is only allowed
-    # inside 24 h. Outside 24 h, S4.M7 allows the send only if the caller
-    # supplies a valid Meta message tag (CONFIRMED_EVENT_UPDATE /
-    # POST_PURCHASE_UPDATE / ACCOUNT_UPDATE).
-    from app.modules.bot.services import intent as bot_intent
-    from app.integrations.meta_graph import VALID_MESSAGE_TAGS
-    within_window = bot_intent.is_within_24h_window(db, data.recipient_psid, page.id)
-    if not within_window and not data.message_tag:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=(
-                "Outside Meta's 24-hour messaging window for this customer. "
-                "Supply a valid message_tag (one of "
-                f"{sorted(VALID_MESSAGE_TAGS)}) to send anyway."
-            ),
-        )
-    if data.message_tag and data.message_tag not in VALID_MESSAGE_TAGS:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Invalid message_tag '{data.message_tag}'. Must be one of {sorted(VALID_MESSAGE_TAGS)}.",
-        )
-    # Inside 24 h and no tag → RESPONSE (default).
-    # Inside 24 h and tag supplied → still use RESPONSE (tag ignored to
-    # save Meta from double-billing the tag against the merchant's quota).
-    tag_to_use = data.message_tag if not within_window else None
-    try:
-        result = send_text_from_page(page.meta_page_id, page.meta_page_access_token,
-                                     data.recipient_psid, data.text, message_tag=tag_to_use)
-    except MetaTokenError as exc:
-        page_service.mark_meta_disconnected(page.meta_page_id, describe_token_error(exc.code, exc.subcode), db=db)
-        raise
-    return ok({
-        "sent_to": data.recipient_psid,
-        "text": data.text,
-        "message_tag": tag_to_use,
-        "meta_response": result,
-    }, "Message sent.")

@@ -74,42 +74,18 @@ def _meta_error_message(resp) -> str:
         return f"HTTP {resp.status_code}"
 
 
-# S4.M7 — Meta-approved message tags for outside-24h sends. Kept as a
-# module constant so the caller can validate before we build the payload.
-VALID_MESSAGE_TAGS = {
-    "CONFIRMED_EVENT_UPDATE",
-    "POST_PURCHASE_UPDATE",
-    "ACCOUNT_UPDATE",
-}
-
-
 def send_text_from_page(page_id: str, access_token: str, recipient_psid: str, text: str,
-                        message_tag: str | None = None) -> dict:
-    """Send a text message from a page to a person via the Send API.
-
-    Inside the 24-h window: messaging_type=RESPONSE (default).
-    Outside the 24-h window: caller must supply message_tag; we switch to
-    messaging_type=MESSAGE_TAG and include the tag in the payload. Passing
-    an unrecognised tag raises 400 rather than letting Meta reject it later.
+                        record_as: str | None = "auto") -> dict:
+    """Send a text message from a page to a person via the Send API, as a reply (messaging_type RESPONSE):
+    only inside Meta's 24-hour window after the person's last message. No message tags are used.
     Raises HTTPException on transport / API failure so routers can propagate.
     """
     url = _graph_url(f"{page_id}/messages")
-    if message_tag:
-        if message_tag not in VALID_MESSAGE_TAGS:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
-                                detail=f"Unknown Meta message tag: '{message_tag}'.")
-        payload = {
-            "recipient": {"id": recipient_psid},
-            "messaging_type": "MESSAGE_TAG",
-            "tag": message_tag,
-            "message": {"text": text},
-        }
-    else:
-        payload = {
-            "recipient": {"id": recipient_psid},
-            "messaging_type": "RESPONSE",
-            "message": {"text": text},
-        }
+    payload = {
+        "recipient": {"id": recipient_psid},
+        "messaging_type": "RESPONSE",
+        "message": {"text": text},
+    }
     try:
         with httpx.Client(timeout=15) as client:
             resp = client.post(url, params={"access_token": access_token}, json=payload)
@@ -122,7 +98,11 @@ def send_text_from_page(page_id: str, access_token: str, recipient_psid: str, te
         if is_fatal_token_error(info["code"]):
             raise MetaTokenError(detail, info["code"], info["subcode"])
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail)
-    return resp.json()
+    result = resp.json()
+    if record_as:                      # shown in the page owner's Messages screen
+        from app.integrations import live_inbox
+        live_inbox.add_message(page_id, recipient_psid, record_as, text, mid=result.get("message_id"))
+    return result
 
 
 def valid_webhook_signature(raw: bytes, signature_header: str, app_secret: str) -> bool:
@@ -220,7 +200,7 @@ def subscribe_page_to_webhook(page_id: str, access_token: str):
         url = _graph_url(f"{page_id}/subscribed_apps")
         subscribed_fields = (
             "messages,messaging_postbacks,message_deliveries,"
-            "message_reads,messaging_referrals"
+            "message_reads,messaging_referrals,message_echoes"
         )
         params = {"subscribed_fields": subscribed_fields, "access_token": access_token}
         with httpx.Client(timeout=15) as client:
@@ -313,6 +293,16 @@ def list_user_businesses(user_token: str) -> list[dict]:
         if not nxt:
             return businesses
         body = _oauth_get(nxt, None)
+
+
+def get_customer_name(psid: str, page_access_token: str) -> str | None:
+    """A Messenger customer's name (needs pages_messaging), or None when Meta will not give it."""
+    try:
+        body = _oauth_get(psid, {"fields": "first_name,last_name", "access_token": page_access_token})
+    except MetaGraphError:
+        return None
+    name = " ".join(p for p in (body.get("first_name"), body.get("last_name")) if p).strip()
+    return name or None
 
 
 def picture_data(page_entry: dict) -> dict | None:
