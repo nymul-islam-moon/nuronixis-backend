@@ -19,7 +19,7 @@ from ..cart import _get_cart, _save_cart, _fuzzy_match_cart_item, _format_wishli
 from ..catalog import _load_business_settings
 from ..formatting import _product_link_line, format_currency
 from ..replies import _empty_cart_reply_for, _format_order_status_reply, _hint_after_cart_update, _payment_form_lines, short_stock_reply
-from ..send import send_text_message
+from ..send import send_text_message, send_text_then_form
 from app.shared.log_redact import mask_psid, summarize_text
 from .common import _ORDER_CODE_RE, _PLACE_ORDER_RE, _WISHLIST_QTY_RE, _wq_backorder_on, logger
 
@@ -117,11 +117,11 @@ async def place_order_stage(ctx) -> bool:
                 + f"{payable_line}{_delivery_zones_text}\n\n"
                 + msg.get("order.methods_intro") + "\n"
                 + f"{method_lines}\n\n"
-                + f"{_form_header}\n\n"
-                + _form_body
+                + _form_header
             )
         logger.info(f"[REPLY] to={mask_psid(sender_psid)} query={summarize_text(text)} intent=place_order reply={summarize_text(reply)}")
-        await send_text_message(sender_psid, reply, page_id, access_token)
+        # The order data first, then the form alone in its own message to copy whole.
+        await send_text_then_form(sender_psid, reply, _form_body if methods else None, page_id, access_token)
         return True
     return False
 
