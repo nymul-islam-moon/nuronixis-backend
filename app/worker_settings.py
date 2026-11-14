@@ -91,6 +91,9 @@ async def on_startup(ctx: dict) -> None:
     erased = await asyncio.to_thread(log_maintenance.erase_legacy_page_logs)
     if erased:
         logger.info("[PRIVACY] erased %d old conversation log file(s)", erased)
+    # Pages connected before message echoes existed are subscribed to them once.
+    from app.modules.pages.services import webhook_subscription_service
+    await asyncio.to_thread(webhook_subscription_service.resubscribe_connected_pages)
 
 
 async def on_shutdown(ctx: dict) -> None:

@@ -12,5 +12,6 @@ def erase_conversation_data(db: Session, page: models.Page, psid: str) -> dict:
     sessions = conversation_session_repo.delete_for_psid(db, page.id, psid)
     wishlist_cache.invalidate(page.id, psid)
     chat_memory.clear(page.id, psid)
-    live_inbox.delete_customer(page.id, psid)
+    if page.meta_page_id:
+        live_inbox.delete_customer(page.meta_page_id, psid)
     return {"webhook_events": events, "sessions": sessions}

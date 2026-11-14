@@ -19,7 +19,7 @@ from app.core.logger import webhook_logger, error_logger
 from app.integrations.meta_graph import valid_webhook_signature
 from app.integrations.redis_dedup import claim_mid, claim_frequency, release_mid
 from app.integrations.arq_queue import get_arq_pool
-from app.modules.bot.services import recent_messages
+from app.modules.bot.services import inbox_recorder, recent_messages
 from app.modules.bot.services.messenger import process_messaging_event
 from app.modules.bot.services.webhook_service import (
     close_webhook_events,
@@ -160,6 +160,7 @@ async def webhook_receive(
                             "mid": mid,
                             "received_at": datetime.utcnow().isoformat() + "Z",
                         })
+                        await asyncio.to_thread(inbox_recorder.record_customer, page_id, event)
                         # One shared worker pool — every page's messages are
                         # queued first-come-first-served (N49).
                         pool = await get_arq_pool()
