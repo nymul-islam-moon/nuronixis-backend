@@ -151,6 +151,8 @@ def debug_token(access_token: str, app_id: str, app_secret: str) -> dict:
         "is_permanent": d.get("expires_at", 1) == 0,
         "expires_at": d.get("expires_at", None),
         "scopes": d.get("scopes", []),
+        "app_id": d.get("app_id"),
+        "application": d.get("application"),
     }
 
 
@@ -313,6 +315,19 @@ def picture_data(page_entry: dict) -> dict | None:
     pic = (page_entry or {}).get("picture") or {}
     data = pic.get("data") if isinstance(pic, dict) else None
     return data if isinstance(data, dict) else None
+
+
+def get_page_basic(page_id: str, page_access_token: str) -> dict:
+    """The Page itself as Meta knows it: {id, name, link}. Raises MetaGraphError with Meta's message."""
+    return _oauth_get(page_id, {"fields": "id,name,link", "access_token": page_access_token})
+
+
+def get_messenger_profile(page_id: str, page_access_token: str) -> dict:
+    """The Page's Messenger settings (greeting, get-started button), possibly empty. Raises MetaGraphError."""
+    body = _oauth_get(f"{page_id}/messenger_profile",
+                      {"fields": "greeting,get_started", "access_token": page_access_token})
+    data = body.get("data") or []
+    return data[0] if data else {}
 
 
 def get_page_picture(page_id: str) -> dict | None:
