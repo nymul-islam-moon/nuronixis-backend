@@ -37,6 +37,11 @@ def create_attribute(data: AttributeIn, admin: models.Admin = Depends(_ADMIN), d
     return ok(attribute_service.create(db, data.name, data.sort_order), "Attribute added.")
 
 
+@router.delete("/{attribute_id}", summary="Delete an attribute name nobody uses")
+def delete_attribute(attribute_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
+    return ok(attribute_service.delete(db, attribute_id), "Attribute deleted.")
+
+
 @router.put("/{attribute_id}", summary="Rename, reorder, or switch an attribute on or off")
 def update_attribute(attribute_id: uuid.UUID, data: AttributeUpdate,
                      admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
