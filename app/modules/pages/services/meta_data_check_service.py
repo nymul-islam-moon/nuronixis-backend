@@ -111,17 +111,6 @@ def check(db: Session, page_id) -> dict:
                  _row("webhook_events", "Events Meta sends us", src, subs.get("subscribed_fields") or [],
                       ok=bool(subs.get("subscribed_fields")), kind="list")]
 
-    # Messenger settings (a Page without any returns empty, which is fine)
-    src = "GET /{page-id}/messenger_profile"
-    try:
-        profile = meta_graph.get_messenger_profile(pid, token)
-        greeting = [g.get("text") for g in profile.get("greeting") or [] if g.get("text")]
-        rows += [_row("messenger_greeting", "Messenger greeting", src, greeting or "Not set"),
-                 _row("messenger_get_started", "Get Started button", src,
-                      "Set" if profile.get("get_started") else "Not set")]
-    except meta_graph.MetaGraphError as exc:
-        rows.append(_failed("messenger", "Messenger settings", src, str(exc), token))
-
     return {**base, "meta_page_id": pid, "status": "connected", "message": "Read from Meta just now."}
 
 
