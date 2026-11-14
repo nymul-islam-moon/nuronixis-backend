@@ -113,3 +113,20 @@ def test_delete_removes_everything_of_the_customer(page):
 def test_pause_and_hold_do_nothing_for_a_customer_who_is_gone(page):
     assert not inbox.pause(page, "nobody", 30)
     assert not inbox.hold(page, "nobody")
+
+
+def test_the_name_and_picture_address_are_kept_with_the_customer_and_expire_with_it(page):
+    inbox.add_message(page, "c1", "customer", "hi")
+    assert inbox.needs_name(page, "c1")
+    inbox.set_name(page, "c1", "Rahim Uddin", "https://scontent.example/p.jpg")
+    chat = inbox.get_chat(page, "c1")
+    assert chat["name"] == "Rahim Uddin" and chat["picture"] == "https://scontent.example/p.jpg"
+    assert not inbox.needs_name(page, "c1")
+    assert 23 * 3600 < chat_memory.client().ttl(f"inbox:v1:{page}:c1:h") <= 24 * 3600
+
+
+def test_a_lookup_that_gave_nothing_is_not_repeated(page):
+    inbox.add_message(page, "c1", "customer", "hi")
+    inbox.set_name(page, "c1", None, None)
+    chat = inbox.get_chat(page, "c1")
+    assert chat["name"] is None and chat["picture"] is None and not inbox.needs_name(page, "c1")

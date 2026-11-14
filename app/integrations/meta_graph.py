@@ -295,14 +295,16 @@ def list_user_businesses(user_token: str) -> list[dict]:
         body = _oauth_get(nxt, None)
 
 
-def get_customer_name(psid: str, page_access_token: str) -> str | None:
-    """A Messenger customer's name (needs pages_messaging), or None when Meta will not give it."""
+def get_customer_profile(psid: str, page_access_token: str) -> dict:
+    """A Messenger customer's full name and profile picture address (needs pages_messaging):
+    {"name": str | None, "picture": str | None}. Either is None when Meta will not give it."""
     try:
-        body = _oauth_get(psid, {"fields": "first_name,last_name", "access_token": page_access_token})
+        body = _oauth_get(psid, {"fields": "first_name,last_name,profile_pic", "access_token": page_access_token})
     except MetaGraphError:
-        return None
+        return {"name": None, "picture": None}
     name = " ".join(p for p in (body.get("first_name"), body.get("last_name")) if p).strip()
-    return name or None
+    pic = body.get("profile_pic")
+    return {"name": name or None, "picture": pic if isinstance(pic, str) and pic.startswith("https://") else None}
 
 
 def picture_data(page_entry: dict) -> dict | None:
