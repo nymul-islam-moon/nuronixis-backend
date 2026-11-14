@@ -12,7 +12,7 @@ from app import models
 from app.integrations import live_inbox, meta_graph
 from app.modules.pages.services import page_service
 
-_NAMES_PER_LOOKUP = 5      # names fetched from Meta per list call, so one screen refresh stays quick
+_NAMES_PER_LOOKUP = 5      # profiles (name and picture address) fetched from Meta per list call, so one screen refresh stays quick
 
 
 def _connected(page: models.Page) -> str:
@@ -37,9 +37,9 @@ def _fill_names(page: models.Page, customers: list[dict]) -> None:
             break
         if live_inbox.needs_name(page.meta_page_id, c["psid"]):
             looked += 1
-            name = meta_graph.get_customer_name(c["psid"], page.meta_page_access_token)
-            live_inbox.set_name(page.meta_page_id, c["psid"], name)
-            c["name"] = name
+            profile = meta_graph.get_customer_profile(c["psid"], page.meta_page_access_token)
+            live_inbox.set_name(page.meta_page_id, c["psid"], profile["name"], profile["picture"])
+            c["name"], c["picture"] = profile["name"], profile["picture"]
 
 
 def list_customers(page: models.Page) -> list[dict]:
