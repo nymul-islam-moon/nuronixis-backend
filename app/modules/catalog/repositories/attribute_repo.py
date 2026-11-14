@@ -1,6 +1,7 @@
 """Attribute names the admin offers to every shop (see models.AttributeType)."""
 import uuid
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app import models
@@ -21,6 +22,16 @@ def get(db: Session, attribute_id: uuid.UUID) -> models.AttributeType | None:
 
 def get_by_key(db: Session, key: str) -> models.AttributeType | None:
     return db.query(models.AttributeType).filter(models.AttributeType.key == key).first()
+
+
+def count_products_using(db: Session, key: str) -> int:
+    """How many products have a value for this attribute (its key in their variant values)."""
+    return db.query(func.count(models.Product.id)).filter(models.Product.variant_attrs.has_key(key)).scalar() or 0
+
+
+def delete(db: Session, row: models.AttributeType) -> None:
+    db.delete(row)
+    db.commit()
 
 
 def add(db: Session, row: models.AttributeType) -> models.AttributeType:

@@ -75,6 +75,31 @@ def test_admin_manages_attribute_names_and_page_owner_reads_them(world):
     assert size in [a["key"] for a in c.get("/api/page/attributes", headers=w["pg"]).json()["data"]["items"]]
 
 
+def test_an_unused_attribute_can_be_deleted_and_its_name_is_free_again(world):
+    w, c = world, world["c"]
+    name = f"Fabric {w['tag']}"
+    key = _attr(w, name)
+    aid = next(a["id"] for a in c.get("/api/admin/attributes", headers=w["sa"]).json()["data"]["items"] if a["key"] == key)
+    assert c.delete(f"/api/admin/attributes/{aid}", headers=w["pg"]).status_code in (401, 403)       # admins only
+    assert c.delete(f"/api/admin/attributes/{aid}", headers=w["sa"]).status_code == 200
+    assert key not in [a["key"] for a in c.get("/api/admin/attributes", headers=w["sa"]).json()["data"]["items"]]
+    assert c.delete(f"/api/admin/attributes/{aid}", headers=w["sa"]).status_code == 404
+    assert c.post("/api/admin/attributes", json={"name": name}, headers=w["sa"]).status_code == 200   # the name is free again
+
+
+def test_an_attribute_used_by_products_cannot_be_deleted(world):
+    w, c = world, world["c"]
+    size = _attr(w, f"Size {w['tag']}")
+    aid = next(a["id"] for a in c.get("/api/admin/attributes", headers=w["sa"]).json()["data"]["items"] if a["key"] == size)
+    r = c.post("/api/page/uploads", json=_body(w, "Miniket Rice", [{"attrs": {size: "1kg"}, "price": 75, "stock": 1},
+                                                                   {"attrs": {size: "2kg"}, "price": 150, "stock": 1}]), headers=w["pg"])
+    assert r.status_code == 200, r.text
+    refused = c.delete(f"/api/admin/attributes/{aid}", headers=w["sa"])
+    assert refused.status_code == 409 and "2 products" in refused.json()["message"] and "Switch it off" in refused.json()["message"]
+    assert any(a["key"] == size for a in c.get("/api/admin/attributes", headers=w["sa"]).json()["data"]["items"])
+    assert w["db"].query(models.Product).filter_by(page_id=w["page_id"]).count() == 2          # the products are untouched
+
+
 def test_variants_become_rows_of_one_group_with_one_code_and_one_slot(world):
     w, c = world, world["c"]
     size, colour = _attr(w, f"Size {w['tag']}"), _attr(w, f"Colour {w['tag']}")

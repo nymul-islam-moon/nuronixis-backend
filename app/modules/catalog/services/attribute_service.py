@@ -49,6 +49,22 @@ def create(db: Session, name: str, sort_order: int | None = None) -> dict:
     return serialize(attribute_repo.add(db, models.AttributeType(key=key, name=name, sort_order=sort_order)))
 
 
+def delete(db: Session, attribute_id: uuid.UUID) -> dict:
+    """Remove an attribute name. Refused while products use it, so their values never lose their name;
+    switching it off keeps those products working and stops shops from picking it for new variants."""
+    a = attribute_repo.get(db, attribute_id)
+    if a is None:
+        raise bad_request("Attribute not found.", status.HTTP_404_NOT_FOUND)
+    used = attribute_repo.count_products_using(db, a.key)
+    if used:
+        raise bad_request(
+            f"{a.name} is used by {used} product{'s' if used != 1 else ''}, so it cannot be deleted. "
+            "Switch it off instead: shops can then no longer pick it, and those products keep their values.",
+            status.HTTP_409_CONFLICT)
+    attribute_repo.delete(db, a)
+    return {"id": str(attribute_id), "deleted": True}
+
+
 def update(db: Session, attribute_id: uuid.UUID, name: str | None, sort_order: int | None, is_active: bool | None) -> dict:
     """The key never changes, so variants that already use it keep working."""
     a = attribute_repo.get(db, attribute_id)
