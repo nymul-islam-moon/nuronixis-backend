@@ -111,3 +111,17 @@ def test_pages_are_resubscribed_for_echoes_once(monkeypatch):
         r.delete(f"{svc._MARKER}{p.meta_page_id}")
     assert first == {"done": 1, "skipped": 0, "failed": 1}
     assert second == {"done": 0, "skipped": 1, "failed": 1}      # the failed Page is tried again, the done one is not
+
+
+def test_the_profile_lookup_returns_full_name_and_an_https_picture(monkeypatch):
+    from app.integrations import meta_graph
+    monkeypatch.setattr(meta_graph, "_oauth_get", lambda path, params: {
+        "first_name": "Rahim", "last_name": "Uddin", "profile_pic": "https://scontent.example/p.jpg"})
+    assert meta_graph.get_customer_profile("c1", "tok") == {"name": "Rahim Uddin", "picture": "https://scontent.example/p.jpg"}
+    monkeypatch.setattr(meta_graph, "_oauth_get", lambda path, params: {"first_name": "Rahim", "profile_pic": "http://insecure/p.jpg"})
+    assert meta_graph.get_customer_profile("c1", "tok") == {"name": "Rahim", "picture": None}
+
+    def boom(path, params):
+        raise meta_graph.MetaGraphError("denied", 200)
+    monkeypatch.setattr(meta_graph, "_oauth_get", boom)
+    assert meta_graph.get_customer_profile("c1", "tok") == {"name": None, "picture": None}

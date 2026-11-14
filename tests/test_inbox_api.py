@@ -43,7 +43,8 @@ def world(monkeypatch):
                             sent.append((pid, psid, text, None)),
                             inbox.add_message(pid, psid, record_as, text, mid=f"out{len(sent)}"),
                             {"message_id": f"out{len(sent)}"})[2])
-    monkeypatch.setattr(meta_graph, "get_customer_name", lambda psid, tok: "Rahim Uddin" if psid == "c1" else None)
+    monkeypatch.setattr(meta_graph, "get_customer_profile", lambda psid, tok: (
+        {"name": "Rahim Uddin", "picture": "https://scontent.example/p.jpg"} if psid == "c1" else {"name": None, "picture": None}))
     yield db, page, hdr, other, other_hdr, TestClient(main.app), sent
     inbox.purge_page(page.meta_page_id)
     inbox.purge_page(other.meta_page_id)
@@ -59,7 +60,8 @@ def test_the_list_shows_names_and_a_label_when_meta_gives_none(world):
     inbox.add_message(page.meta_page_id, "c1", "customer", "hello")
     inbox.add_message(page.meta_page_id, "c2-9876", "customer", "hi")
     items = {i["psid"]: i for i in c.get("/api/page/inbox", headers=hdr).json()["data"]["customers"]}
-    assert items["c1"]["label"] == "Rahim Uddin"
+    assert items["c1"]["label"] == "Rahim Uddin" and items["c1"]["picture"] == "https://scontent.example/p.jpg"
+    assert items["c2-9876"]["picture"] is None
     assert items["c2-9876"]["label"] == "Customer ••9876"
     assert items["c1"]["last_message"] == "hello"
 

@@ -96,14 +96,16 @@ def _touch_index(page_id, psid: str, last: float) -> None:
             delete_customer(page_id, old)
 
 
-def set_name(page_id, psid: str, name: str | None) -> None:
-    """Remember the customer's name for as long as the customer is here. Passing None records that the
-    lookup was tried, so a customer whose name Meta will not give is not asked for again."""
+def set_name(page_id, psid: str, name: str | None, picture: str | None = None) -> None:
+    """Remember the customer's name and the ADDRESS of their profile picture (never the image) for as long as
+    the customer is here. Passing nothing records that the lookup was tried, so a customer whose profile
+    Meta will not give is not asked for again."""
     try:
         r = _r()
         key = f"{_base(page_id, psid)}:h"
         if r.exists(key):
-            r.hset(key, mapping={"name_tried": 1, **({"name": name[:80]} if name else {})})
+            r.hset(key, mapping={"name_tried": 1, **({"name": name[:80]} if name else {}),
+                                 **({"pic": picture[:1000]} if picture else {})})
     except Exception as exc:  # noqa: BLE001
         logger.warning("[LIVE INBOX] name failed: %s", type(exc).__name__)
 
@@ -123,6 +125,7 @@ def _info(psid: str, h: dict) -> dict:
     return {
         "psid": psid,
         "name": h.get("name") or None,
+        "picture": h.get("pic") or None,
         "last_customer_at": float(h.get("last_customer_at") or 0),
         "paused_until": float(h["pause_until"]) if float(h.get("pause_until") or 0) > now else None,
         "silenced_until": until if until > now else None,
