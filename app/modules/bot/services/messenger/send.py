@@ -7,7 +7,7 @@ import httpx
 from app.core.database import SessionLocal
 from app.integrations.meta_graph import _graph_url, describe_token_error, is_fatal_token_error, meta_error_info
 from app.modules.pages.services import page_service
-from app.modules.bot.services import tester_context
+from app.modules.bot.services import inbox_recorder, tester_context
 from app.shared.log_redact import mask_psid
 import logging
 
@@ -140,6 +140,7 @@ async def send_text_message(recipient_psid: str, message_text: str, page_id: str
             if not charged:
                 if not _free_reply.get():
                     _decrement_message_count(page_id)
+                inbox_recorder.record_bot_reply(page_id, recipient_psid, message_text, last_result.get("message_id"))
                 charged = True
         else:
             logger.error(f"[SEND ERROR] to={mask_psid(recipient_psid)} status={resp.status_code} body={resp.text}")

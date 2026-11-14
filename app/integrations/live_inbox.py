@@ -8,7 +8,7 @@ owner do not extend it. The Privacy Policy says so (it reads chat_memory.TTL_HOU
 Per Page the newest MAX_CUSTOMERS customers are kept, and per customer the newest MAX_MESSAGES messages
 of at most MAX_TEXT_CHARS characters each, so a Page can never use more than a few megabytes.
 
-Keys per customer: `inbox:v1:{page}:{psid}:m` (list of messages) and `...:h` (hash: name,
+Keys are by the Meta page id. Per customer: `inbox:v1:{page}:{psid}:m` (list of messages) and `...:h` (hash: name,
 last_customer_at, pause_until, hold_until); per Page `inbox:v1:{page}:idx` (customers by last message).
 """
 from __future__ import annotations

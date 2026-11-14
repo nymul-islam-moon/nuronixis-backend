@@ -84,7 +84,7 @@ VALID_MESSAGE_TAGS = {
 
 
 def send_text_from_page(page_id: str, access_token: str, recipient_psid: str, text: str,
-                        message_tag: str | None = None) -> dict:
+                        message_tag: str | None = None, record_as: str | None = "auto") -> dict:
     """Send a text message from a page to a person via the Send API.
 
     Inside the 24-h window: messaging_type=RESPONSE (default).
@@ -122,7 +122,11 @@ def send_text_from_page(page_id: str, access_token: str, recipient_psid: str, te
         if is_fatal_token_error(info["code"]):
             raise MetaTokenError(detail, info["code"], info["subcode"])
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail)
-    return resp.json()
+    result = resp.json()
+    if record_as:                      # shown in the page owner's Messages screen
+        from app.integrations import live_inbox
+        live_inbox.add_message(page_id, recipient_psid, record_as, text, mid=result.get("message_id"))
+    return result
 
 
 def valid_webhook_signature(raw: bytes, signature_header: str, app_secret: str) -> bool:
@@ -220,7 +224,7 @@ def subscribe_page_to_webhook(page_id: str, access_token: str):
         url = _graph_url(f"{page_id}/subscribed_apps")
         subscribed_fields = (
             "messages,messaging_postbacks,message_deliveries,"
-            "message_reads,messaging_referrals"
+            "message_reads,messaging_referrals,message_echoes"
         )
         params = {"subscribed_fields": subscribed_fields, "access_token": access_token}
         with httpx.Client(timeout=15) as client:
