@@ -12,7 +12,7 @@ import uuid
 
 from sqlalchemy.orm import Session
 
-from app.integrations import chat_memory, page_data_purge
+from app.integrations import chat_memory, live_inbox, page_data_purge
 from app.modules.bot.services import retention
 
 
@@ -24,6 +24,7 @@ def purge_page_traces(db: Session, *, page_id: uuid.UUID, meta_page_id: str | No
     cache = page_data_purge.purge(page_id, meta_page_id)
     try:
         chat_memory.purge_page(page_id)
+        live_inbox.purge_page(page_id)
     except Exception as exc:  # noqa: BLE001
         cache["redis_error"] = cache["redis_error"] or type(exc).__name__
     return {
