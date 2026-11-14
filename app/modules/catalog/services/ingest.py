@@ -12,10 +12,8 @@ app/services/adaptive/*. This module now handles only:
   - The upload orchestration loop (dedup, batching, cost logging, storage)
   - Query expansion (kept here for backward compat with app/search.py)
 """
-import os
 import json
 import re
-import time
 import uuid
 from decimal import Decimal
 
@@ -25,6 +23,9 @@ from app.core.database import SessionLocal
 from app import models
 from app.constants import UploadJobStatus
 from app.modules.catalog.services.cost_calculator import USD_TO_BDT
+import logging
+
+logger = logging.getLogger(__name__)
 
 REQUIRED_FIELDS = ["product_name", "category", "price", "stock", "description", "post_link"]
 
@@ -203,7 +204,7 @@ Return STRICT JSON only, no prose.""".format(query)
             "expanded_text": expanded_text
         }
     except Exception as e:
-        print(f"[QUERY EXPAND] failed (query_len={len(query or '')}): {type(e).__name__}", flush=True)
+        logger.warning(f"[QUERY EXPAND] failed (query_len={len(query or '')}): {type(e).__name__}")
         return {
             "original": query,
             "keywords": [],
@@ -262,7 +263,7 @@ def _record_failed(db, page_id, upload_job_id, prepared_row, original_row, stage
             llm_model_attempted=model,
         ))
     except Exception as exc:
-        print(f"[FAILED_PRODUCT] could not record failure ({stage}): {exc}", flush=True)
+        logger.warning(f"[FAILED_PRODUCT] could not record failure ({stage}): {exc}")
 
 
 def process_upload(job_id: uuid.UUID, page_id, rows: list[dict], column_map: dict):
@@ -275,8 +276,7 @@ def process_upload(job_id: uuid.UUID, page_id, rows: list[dict], column_map: dic
     routed to `failed_products` and the pipeline continues. Same for embeddings.
     """
     # Lazy imports to avoid circular dependency: ingest ← search ← intent ← ingest
-    from app.modules.bot.services import intent
-    from app.modules.catalog.repositories import product_repo, upload_job_repo
+    from app.modules.catalog.repositories import product_lookup_repo, upload_job_repo
     from app.modules.billing.services import cost_log_service
     db = SessionLocal()
     try:
@@ -288,7 +288,7 @@ def process_upload(job_id: uuid.UUID, page_id, rows: list[dict], column_map: dic
         # Build a set for O(1) lookups, then filter the entire row list before
         # any LLM or embedding work happens. Dedup is per-page (per business
         # constraint) — the same product_name can exist on two different pages.
-        existing_names = set(product_repo.list_product_names_for_page(db, page_id))
+        existing_names = set(product_lookup_repo.list_product_names_for_page(db, page_id))
         new_rows = [
             r for r in rows
             if str(r.get(column_map["product_name"]) or "").strip() not in existing_names
@@ -460,6 +460,6 @@ def process_upload(job_id: uuid.UUID, page_id, rows: list[dict], column_map: dic
             job.status = UploadJobStatus.FAILED
             job.error = str(e)
             db.commit()
-        print(f"[UPLOAD ERROR] job={job_id} {e}", flush=True)
+        logger.error(f"[UPLOAD ERROR] job={job_id} {e}")
     finally:
         db.close()

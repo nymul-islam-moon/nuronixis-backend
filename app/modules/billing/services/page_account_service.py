@@ -89,3 +89,13 @@ def assert_delete_allowed(db: Session, page_id: uuid.UUID) -> None:
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Delete is disabled for this page. Contact admin to enable it.",
         )
+
+
+def decrement_message(db: Session, page_id: uuid.UUID) -> Optional[models.PageAccount]:
+    """One customer reply used: take one message off the page's balance."""
+    return page_account_repo.decrement_message(db, page_id)
+
+
+def refund_product_slot(db: Session, page_id: uuid.UUID, ref_id=None):
+    """Give one product slot back (a product failed on our side)."""
+    return page_account_repo.refund_product_slot(db, page_id, ref_id=ref_id)

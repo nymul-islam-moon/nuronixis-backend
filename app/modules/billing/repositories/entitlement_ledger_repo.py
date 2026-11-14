@@ -27,6 +27,18 @@ def get_active_period(db: Session, page_id: uuid.UUID) -> Optional[models.Subscr
             .first())
 
 
+def expiring_periods(db: Session, now: datetime, cutoff: datetime) -> list:
+    """(period, page, account) rows of the active periods that end between now and cutoff, soonest first."""
+    return (db.query(models.SubscriptionPeriod, models.Page, models.PageAccount)
+            .join(models.Page, models.Page.id == models.SubscriptionPeriod.page_id)
+            .outerjoin(models.PageAccount, models.PageAccount.page_id == models.SubscriptionPeriod.page_id)
+            .filter(models.SubscriptionPeriod.status == PeriodStatus.ACTIVE,
+                    models.SubscriptionPeriod.ends_at > now,
+                    models.SubscriptionPeriod.ends_at <= cutoff)
+            .order_by(models.SubscriptionPeriod.ends_at.asc())
+            .all())
+
+
 def list_periods(db: Session, page_id: uuid.UUID) -> List[models.SubscriptionPeriod]:
     """Newest first — the order the history view renders."""
     return (db.query(models.SubscriptionPeriod)

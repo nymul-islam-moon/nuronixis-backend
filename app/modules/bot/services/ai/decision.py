@@ -50,6 +50,7 @@ class Decision:
     language: str = "bn"
     sort: str | None = None                                 # "price_asc" | "price_desc": cheapest / dearest first
     kind: str | None = None                                 # small_talk only: one of SMALL_TALK_KINDS
+    fit: bool = True                                        # False: the AI says the talk is not going well (counted as a bad pair)
 
 
 SORTS = frozenset({"price_asc", "price_desc"})
@@ -121,9 +122,12 @@ JSON shape:
   "kind":     "thanks" | "ack" | "leave_me" | "refuse" | "chitchat" | null,
   "say":      "<ONE short friendly sentence in Bangla>",
   "label":    "shopping" | "browsing" | "off_topic" | "teasing",
-  "language": "bn" | "banglish" | "en"
+  "language": "bn" | "banglish" | "en",
+  "fit":      "ok" | "poor"
 }}
 Include only the fields the action needs.
+`fit` is "poor" only when the customer is clearly unhappy with the assistant's last answer, repeats a question that was
+not answered, or asks something too specific or too hard to answer from the shop's own data. Otherwise "ok".
 
 Actions:
 - show_products: the customer wants to see / asks about products. products = the matching ids (best first).
@@ -323,6 +327,7 @@ def parse(raw_json: str | None, allowed_ids: set[str], verticals: list[str],
     if action == "small_talk":
         kind = data.get("kind") if data.get("kind") in SMALL_TALK_KINDS else "chitchat"
     return Decision(action=action, products=products, hint=hint, search=search, sort=sort, kind=kind,
+                    fit=data.get("fit") != "poor",
                     say=clean_say(data.get("say"), names), label=label, language=language)
 
 

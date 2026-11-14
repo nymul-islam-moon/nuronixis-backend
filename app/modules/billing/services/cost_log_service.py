@@ -5,6 +5,7 @@ from decimal import Decimal
 from typing import Optional
 from sqlalchemy.orm import Session
 from app import models
+from app.modules.catalog.services import product_service
 from app.modules.billing.repositories import page_cost_summary_repo, entitlement_ledger_repo
 
 
@@ -63,8 +64,7 @@ def get_current_summary(db: Session, page_id: uuid.UUID) -> dict:
     def _product_name(product_id: Optional[uuid.UUID]) -> Optional[str]:
         if product_id is None:
             return None
-        product = db.query(models.Product.product_name).filter(models.Product.id == product_id).first()
-        return product[0] if product else None
+        return product_service.get_product_name(db, product_id)
 
     avg_usd = float(row.total_cost_usd) / row.product_count if row.product_count else None
     avg_bdt = float(row.total_cost_bdt) / row.product_count if row.product_count else None

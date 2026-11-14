@@ -13,13 +13,13 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import List, Optional
+from typing import List
 
 from sqlalchemy.orm import Session
 
 from app.constants import LedgerKind, PeriodStatus
 from app.modules.billing.repositories import entitlement_ledger_repo
-from app.modules.catalog.repositories import product_repo
+from app.modules.catalog.services import product_service
 
 
 def _serialize_topup(row) -> dict:
@@ -73,7 +73,7 @@ def _serialize_period(db: Session, period, now: datetime, page_id: uuid.UUID, is
     # stuck in "processing", or one that failed enrichment and was never
     # counted live) — that gap is exactly what was missing before.
     if is_current:
-        out["product_status"] = product_repo.product_status_breakdown(db, page_id)
+        out["product_status"] = product_service.status_breakdown(db, page_id)
 
     return out
 
@@ -96,19 +96,9 @@ def list_expiring_soon(db: Session, days: int = 7) -> List[dict]:
     the owners to phone about buying the next plan."""
     from datetime import timedelta
 
-    from app import models
-
     now = datetime.utcnow()
     cutoff = now + timedelta(days=days)
-    rows = (db.query(models.SubscriptionPeriod, models.Page, models.PageAccount)
-            .join(models.Page, models.Page.id == models.SubscriptionPeriod.page_id)
-            .outerjoin(models.PageAccount,
-                       models.PageAccount.page_id == models.SubscriptionPeriod.page_id)
-            .filter(models.SubscriptionPeriod.status == PeriodStatus.ACTIVE,
-                    models.SubscriptionPeriod.ends_at > now,
-                    models.SubscriptionPeriod.ends_at <= cutoff)
-            .order_by(models.SubscriptionPeriod.ends_at.asc())
-            .all())
+    rows = entitlement_ledger_repo.expiring_periods(db, now, cutoff)
 
     out = []
     for period, page, acc in rows:

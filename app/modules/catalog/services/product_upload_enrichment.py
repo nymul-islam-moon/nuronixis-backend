@@ -14,7 +14,9 @@ from app.integrations.openai_client import get_client
 from app.integrations.redis_rate_limiter import acquire_llm_sync, acquire_embed_sync
 from sqlalchemy.orm import Session
 from app import models
-from app.modules.catalog.repositories import failed_product_repo, product_repo
+from app.modules.catalog.repositories import product_repo
+from app.modules.catalog.services import failed_product_service
+from app.modules.pages.services import page_service
 from app.modules.catalog.services.cost_calculator import calculate_actual_costs
 from app.modules.catalog.services.attribute_schemas import schemas as _schemas
 from app.constants import ReviewStatus, NormalizationTier, NormalizationStatus, FailedProductErrorType
@@ -35,7 +37,7 @@ def enrich_product(db: Session, product_id, job_id: uuid.UUID = None) -> models.
     On failure: review_status set to 'failed', FailedProduct logged for admin.
     """
     logger.info(f"[ENRICH] Starting enrichment for product {product_id}")
-    product = db.query(models.Product).filter(models.Product.id == product_id).first()
+    product = product_repo.get_by_id(db, product_id)
     if not product:
         logger.error(f"[ENRICH] Product {product_id} not found")
         return None
@@ -197,14 +199,14 @@ def enrich_product(db: Session, product_id, job_id: uuid.UUID = None) -> models.
 
         # Mark as failed so admin can see it and retry from the failed list.
         try:
-            stale = db.query(models.Product).filter(models.Product.id == product_id).first()
+            stale = product_repo.get_by_id(db, product_id)
             if stale and stale.review_status == ReviewStatus.PROCESSING:
                 stale.review_status = ReviewStatus.FAILED
                 db.commit()
         except Exception:
             pass
 
-        failed_product_repo.create(
+        failed_product_service.record(
             db,
             page_id=page_id,
             upload_id=product_id,
@@ -243,7 +245,7 @@ def _resolve_page_verticals(db: Session, product: models.Product) -> list[str]:
     keys the schema registry recognises. Defaults to ['general_mixed'] when the
     page has no BusinessProfile or all its types are unknown."""
     known = set(_schemas.known_verticals())
-    page = db.query(models.Page).filter(models.Page.id == product.page_id).first()
+    page = page_service.get_page(db, product.page_id)
     if page is None or page.business_profile is None:
         return ["general_mixed"]
     raw = page.business_profile.business_types or []

@@ -18,7 +18,8 @@ from datetime import datetime, timedelta
 
 from app.constants import FailedProductErrorType, ReviewStatus
 from app.core.database import SessionLocal
-from app.modules.catalog.repositories import failed_product_repo, job_tracker_repo, product_repo
+from app.modules.catalog.repositories import job_tracker_repo, product_repo
+from app.modules.catalog.services import failed_product_service
 from app.modules.catalog.services import job_tracker_service
 
 logger = logging.getLogger(__name__)
@@ -39,7 +40,7 @@ def reap_stale_processing() -> dict:
             try:
                 product.review_status = ReviewStatus.FAILED
                 db.commit()
-                failed_product_repo.create(
+                failed_product_service.record(
                     db,
                     page_id=product.page_id,
                     upload_id=product.id,

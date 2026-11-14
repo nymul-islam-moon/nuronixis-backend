@@ -31,7 +31,6 @@ from typing import Optional
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
-from app import models
 from app.constants import (
     CatalogStatus,
     LedgerKind,
@@ -115,7 +114,7 @@ def apply_topup(
     if acc.catalog_status == CatalogStatus.MESSAGES_DEPLETED and acc.messages_remaining > 0:
         acc.catalog_status = CatalogStatus.ACTIVE
 
-    if revived and not page.llm_enabled and not page.llm_manually_disabled:
+    if revived and not page.llm_enabled:
         # llm_enabled mirrors subscription state end to end; bringing the
         # subscription back to ACTIVE turns the bot back on. Exception:
         # admin's manual off-switch sticks — see subscription_service's

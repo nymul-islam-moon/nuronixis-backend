@@ -1,0 +1,415 @@
+"""Product variants: attribute names, variant rows, group-based plan slots and short codes.
+
+Runs against the local test database (DATABASE_URL); skipped when there is none."""
+import uuid
+
+import pytest
+
+try:
+    from fastapi.testclient import TestClient
+    import app.main as main
+    from app import models
+    from app.core import auth
+    from app.core.database import SessionLocal
+    with SessionLocal() as _db:
+        _db.execute(models.Admin.__table__.select().limit(1))
+    DB_OK = True
+except Exception:  # noqa: BLE001
+    DB_OK = False
+
+pytestmark = pytest.mark.skipif(not DB_OK, reason="needs the local test database")
+
+
+@pytest.fixture()
+def world():
+    db = SessionLocal()
+    tag = uuid.uuid4().hex[:8]
+    sa = models.Admin(email=f"sa-{tag}@t.local", password=auth.hash_password("pw12345678"),
+                      full_name="sa", role="super_admin", is_active=True)
+    page = models.Page(page_username=f"vp{tag}", page_password_hash=auth.hash_password("pw12345678"))
+    db.add_all([sa, page])
+    db.commit()
+    db.add(models.PageAccount(page_id=page.id, product_slots_purchased=2, messages_remaining=100))
+    db.commit()
+    page_tok = auth.create_access_token({"page_id": str(page.id), "type": "page", "session_epoch": page.session_epoch or 0})
+    ctx = dict(db=db, tag=tag, c=TestClient(main.app), page_id=page.id,
+               sa={"Authorization": "Bearer " + auth.create_access_token({"email": sa.email, "type": "admin"})},
+               pg={"Authorization": "Bearer " + page_tok}, keys=[])
+    yield ctx
+    db.rollback()
+    db.query(models.ProductCode).filter_by(page_id=page.id).delete()
+    db.query(models.Product).filter_by(page_id=page.id).delete()
+    db.query(models.PageAccount).filter_by(page_id=page.id).delete()
+    db.query(models.Page).filter_by(id=page.id).delete()
+    db.query(models.AttributeType).filter(models.AttributeType.key.in_(ctx["keys"])).delete(synchronize_session=False)
+    db.query(models.Admin).filter_by(id=sa.id).delete()
+    db.commit()
+    db.close()
+
+
+def _attr(w, name):
+    r = w["c"].post("/api/admin/attributes", json={"name": name}, headers=w["sa"])
+    assert r.status_code == 200, r.text
+    w["keys"].append(r.json()["data"]["key"])
+    return r.json()["data"]["key"]
+
+
+def _body(w, name, variants=None, **extra):
+    body = {"product_name": name, "post_link": "https://example.com/p", "category": "grocery", "price": 100,
+            "stock": 5, **extra}
+    if variants is not None:
+        body["variants"] = variants
+    return body
+
+
+def test_admin_manages_attribute_names_and_page_owner_reads_them(world):
+    w, c = world, world["c"]
+    size = _attr(w, f"Size {w['tag']}")
+    assert c.post("/api/admin/attributes", json={"name": f"Size {w['tag']}"}, headers=w["sa"]).status_code == 409
+    assert c.post("/api/admin/attributes", json={"name": "  "}, headers=w["sa"]).status_code == 400
+    assert c.get("/api/admin/attributes", headers=w["pg"]).status_code in (401, 403)       # admins only
+    aid = next(a["id"] for a in c.get("/api/admin/attributes", headers=w["sa"]).json()["data"]["items"] if a["key"] == size)
+    assert c.put(f"/api/admin/attributes/{aid}", json={"is_active": False}, headers=w["sa"]).json()["data"]["is_active"] is False
+    assert size not in [a["key"] for a in c.get("/api/page/attributes", headers=w["pg"]).json()["data"]["items"]]
+    c.put(f"/api/admin/attributes/{aid}", json={"is_active": True}, headers=w["sa"])
+    assert size in [a["key"] for a in c.get("/api/page/attributes", headers=w["pg"]).json()["data"]["items"]]
+
+
+def test_variants_become_rows_of_one_group_with_one_code_and_one_slot(world):
+    w, c = world, world["c"]
+    size, colour = _attr(w, f"Size {w['tag']}"), _attr(w, f"Colour {w['tag']}")
+    variants = [{"attrs": {size: "1kg"}, "price": 75, "stock": 10},
+                {"attrs": {size: "2kg"}, "price": 150, "stock": 4},
+                {"attrs": {size: "5kg", colour: "Red"}, "price": 370, "stock": 2}]
+    r = c.post("/api/page/uploads", json=_body(w, "Miniket Rice", variants), headers=w["pg"])
+    assert r.status_code == 200, r.text
+    data = r.json()["data"]
+    assert [i["product_name"] for i in data["items"]] == ["Miniket Rice (1kg)", "Miniket Rice (2kg)", "Miniket Rice (5kg, Red)"]
+    assert {i["base_name"] for i in data["items"]} == {"Miniket Rice"} and data["code"] == 101
+    assert w["db"].query(models.Product).filter_by(page_id=w["page_id"]).count() == 3
+    # three variants hold ONE slot of the two the plan has
+    assert c.post("/api/page/uploads", json=_body(w, "Soybean Oil"), headers=w["pg"]).status_code == 200
+    third = c.post("/api/page/uploads", json=_body(w, "Sugar"), headers=w["pg"])
+    assert third.status_code == 409 and "slot" in third.json()["message"].lower()
+    # a new variant on an existing group needs no slot, and the group keeps its code
+    more = c.post("/api/page/uploads", json=_body(w, "Miniket Rice", [{"attrs": {size: "10kg"}, "price": 700, "stock": 1}]), headers=w["pg"])
+    assert more.status_code == 200 and more.json()["data"]["code"] == 101
+    listed = c.get("/api/page/uploads", headers=w["pg"]).json()["data"]
+    assert {p["code"] for p in listed if p["base_name"] == "Miniket Rice"} == {101}
+    assert {p["code"] for p in listed if p["base_name"] == "Soybean Oil"} == {102}
+
+
+def test_variant_rules(world):
+    w, c = world, world["c"]
+    size = _attr(w, f"Size {w['tag']}")
+    ok = lambda v: c.post("/api/page/uploads", json=_body(w, f"Tee {w['tag']}", v), headers=w["pg"])
+    assert ok([{"attrs": {"nope": "x"}}]).status_code == 400                           # unknown attribute
+    assert ok([{"attrs": {size: "  "}}]).status_code == 400                            # empty value
+    assert ok([{"attrs": {size: "M"}}, {"attrs": {size: "m"}}]).status_code == 400     # same variant twice
+    assert ok([{"attrs": {size: "x" * 41}}]).status_code == 400                        # value too long
+    assert ok([{"attrs": {size: str(i)}} for i in range(31)]).status_code == 400       # too many
+    assert ok([]).status_code in (400, 200)                                            # empty list is a plain product
+    plain = c.post("/api/page/uploads", json=_body(w, f"Tea {w['tag']}"), headers=w["pg"])
+    assert plain.status_code == 200
+    dup = c.post("/api/page/uploads", json=_body(w, f"Tea {w['tag']}"), headers=w["pg"])
+    assert dup.status_code == 409                                                       # same name twice
+
+
+def test_editing_a_variant_renames_it_from_its_values(world):
+    w, c = world, world["c"]
+    size = _attr(w, f"Size {w['tag']}")
+    r = c.post("/api/page/uploads", json=_body(w, "Basmati", [{"attrs": {size: "1kg"}, "price": 90, "stock": 3}]), headers=w["pg"])
+    pid = r.json()["data"]["items"][0]["id"]
+    e = c.patch(f"/api/page/uploads/{pid}", json=_body(w, "ignored", variant_attrs={size: "2kg"}, price=180), headers=w["pg"])
+    assert e.status_code == 200, e.text
+    assert e.json()["data"]["product_name"] == "Basmati (2kg)" and e.json()["data"]["base_name"] == "Basmati"
+
+
+def _upload_csv(w, monkeypatch, text, expect=200):
+    """POST a CSV, run the queued import job inline, return (response, products of the page by name)."""
+    import asyncio
+    from app.modules.catalog.services import csv_import_worker
+    queued = []
+
+    class _Pool:
+        async def enqueue_job(self, name, *args):
+            queued.append(args)
+
+    async def _pool():
+        return _Pool()
+
+    monkeypatch.setattr("app.integrations.arq_queue.get_arq_pool", _pool)
+    r = w["c"].post("/api/page/uploads/csv", headers=w["pg"], files={"file": ("p.csv", text.encode(), "text/csv")})
+    assert r.status_code == expect, r.text
+    if queued:
+        async def _run():
+            await csv_import_worker.import_csv_rows_task({}, *queued[0])
+        asyncio.run(_run())
+        w["db"].expire_all()
+    rows = w["db"].query(models.Product).filter_by(page_id=w["page_id"]).all()
+    return r, {p.product_name: p for p in rows}
+
+
+def test_demo_csv_has_one_column_per_chosen_attribute(world):
+    w, c = world, world["c"]
+    size, colour = _attr(w, f"Size {w['tag']}"), _attr(w, f"Colour {w['tag']}")
+    r = c.get(f"/api/page/uploads/csv-template?attributes={size},{colour}", headers=w["pg"])
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/csv")
+    header = r.text.splitlines()[0].split(",")
+    assert header == ["product_name", "post_link", "category", "description", size, colour,
+                      "price", "discount_price", "stock"]
+    assert c.get("/api/page/uploads/csv-template?attributes=nope", headers=w["pg"]).status_code == 400
+    plain = c.get("/api/page/uploads/csv-template", headers=w["pg"]).text.splitlines()[0]
+    assert plain == "product_name,post_link,category,description,price,discount_price,stock"
+
+
+def test_csv_rows_with_one_name_become_variants_of_one_product(world, monkeypatch):
+    w = world
+    size = _attr(w, f"Size {w['tag']}")
+    csv_text = (f"product_name,post_link,category,price,stock,{size}\n"
+                "Miniket Rice,https://example.com/p1,grocery,75,10,1kg\n"
+                "Miniket Rice,https://example.com/p1,grocery,150,4,2kg\n"
+                "Sugar,https://example.com/p2,grocery,120,9,\n")
+    r, products = _upload_csv(w, monkeypatch, csv_text)
+    assert r.json()["data"]["rejected_count"] == 0
+    assert sorted(products) == ["Miniket Rice (1kg)", "Miniket Rice (2kg)", "Sugar"]
+    rice = products["Miniket Rice (2kg)"]
+    assert rice.base_name == "Miniket Rice" and rice.variant_attrs == {size: "2kg"} and float(rice.price) == 150
+    assert products["Miniket Rice (1kg)"].group_key == rice.group_key
+    # two product groups -> exactly the plan's two slots, one code each
+    codes = {c.group_key: c.code for c in w["db"].query(models.ProductCode).filter_by(page_id=w["page_id"])}
+    assert len(codes) == 2 and codes[rice.group_key] != codes[products["Sugar"].group_key]
+
+
+def test_csv_variant_rules_are_reported_per_row(world, monkeypatch):
+    w = world
+    size = _attr(w, f"Size {w['tag']}")
+    w["db"].query(models.PageAccount).filter_by(page_id=w["page_id"]).update({"product_slots_purchased": 5})
+    w["db"].commit()
+    csv_text = (f"product_name,post_link,stock,{size}\n"
+                "Rice,https://example.com/p1,5,1kg\n"
+                "Rice,https://example.com/p1,5,1kg\n"        # same values twice
+                "Rice,https://example.com/p1,5,\n"            # variant row without a value
+                "Oil,https://example.com/p2,5,\n"
+                "Oil,https://example.com/p2,5,\n")            # plain name twice
+    r, products = _upload_csv(w, monkeypatch, csv_text)
+    data = r.json()["data"]
+    assert sorted(products) == ["Oil", "Rice (1kg)"]
+    reasons = {item["row"]: item["reasons"][0] for item in data["rejected_rows"]}
+    assert reasons[3].startswith("Duplicate of row 2")
+    assert "every row needs" in reasons[4]
+    assert reasons[6].startswith("Duplicate of row 5")
+
+
+def test_csv_unknown_attribute_columns_are_ignored_and_over_30_variants_rejected(world, monkeypatch):
+    w = world
+    size = _attr(w, f"Size {w['tag']}")
+    lines = [f"product_name,post_link,stock,{size},not_an_attribute"]
+    lines += [f"Rice,https://example.com/p1,5,{i}kg,x" for i in range(32)]
+    r, products = _upload_csv(w, monkeypatch, "\n".join(lines) + "\n")
+    assert len(products) == 30 and r.json()["data"]["rejected_count"] == 2
+    # a second upload may not push the product past 30 variants either
+    r2, _ = _upload_csv(w, monkeypatch, f"product_name,post_link,stock,{size}\nRice,https://example.com/p1,5,99kg\n", expect=400)
+    assert "at most 30" in r2.json()["message"]
+
+
+def _submit_all(w):
+    ids = [str(p.id) for p in w["db"].query(models.Product).filter_by(page_id=w["page_id"])]
+    r = w["c"].post("/api/page/uploads/bulk-submit", json={"upload_ids": ids}, headers=w["pg"])
+    assert r.status_code == 200, r.text
+
+
+def test_admin_reviews_a_products_variants_as_one_group(world, monkeypatch):
+    w, c = world, world["c"]
+    size = _attr(w, f"Size {w['tag']}")
+    variants = [{"attrs": {size: "1kg"}, "price": 75, "stock": 10}, {"attrs": {size: "2kg"}, "price": 150, "stock": 4}]
+    assert c.post("/api/page/uploads", json=_body(w, "Miniket Rice", variants), headers=w["pg"]).status_code == 200
+    assert c.post("/api/page/uploads", json=_body(w, "Sugar"), headers=w["pg"]).status_code == 200
+    _submit_all(w)
+
+    groups = [g for g in c.get("/api/admin/product-uploads/pending-groups?limit=200", headers=w["sa"]).json()["data"]
+              if g["page_id"] == str(w["page_id"])]
+    by_name = {g["base_name"]: g for g in groups}
+    assert set(by_name) == {"Miniket Rice", "Sugar"}
+    rice = by_name["Miniket Rice"]
+    assert rice["variant_count"] == 2 and rice["code"] == 101 and by_name["Sugar"]["code"] == 102
+    assert [i["variant_attrs"] for i in rice["items"]] == [{size: "1kg"}, {size: "2kg"}]
+
+    # reject the whole group at once; a reason is required
+    ref = {"page_id": rice["page_id"], "group_key": rice["group_key"]}
+    assert c.post("/api/admin/product-uploads/groups/reject", json=ref, headers=w["sa"]).status_code == 400
+    r = c.post("/api/admin/product-uploads/groups/reject", json={**ref, "rejection_reason": "Wrong photo"}, headers=w["sa"])
+    assert r.status_code == 200 and r.json()["data"]["rejected_count"] == 2
+    w["db"].expire_all()
+    rows = w["db"].query(models.Product).filter_by(page_id=w["page_id"]).all()
+    assert {p.product_name: p.review_status for p in rows} == {
+        "Miniket Rice (1kg)": "rejected", "Miniket Rice (2kg)": "rejected", "Sugar": "submitted"}
+    # nothing left to review in that group
+    assert c.post("/api/admin/product-uploads/groups/reject", json={**ref, "rejection_reason": "x"}, headers=w["sa"]).status_code == 404
+
+    # approve the group (one job for all its variants); the single product is untouched
+    queued = []
+
+    class _Pool:
+        async def enqueue_job(self, name, *args):
+            queued.append((name, args))
+
+    async def _pool():
+        return _Pool()
+
+    monkeypatch.setattr("app.modules.catalog.routers.admin_product_upload.get_arq_pool", _pool)
+    sugar = by_name["Sugar"]
+    r = c.post("/api/admin/product-uploads/groups/approve",
+               json={"page_id": sugar["page_id"], "group_key": sugar["group_key"]}, headers=w["sa"])
+    assert r.status_code == 200 and r.json()["data"]["approved_count"] == 1
+    assert queued[0][0] == "enrich_bulk_task" and len(queued[0][1][0]) == 1
+    w["db"].expire_all()
+    assert w["db"].query(models.Product).filter_by(page_id=w["page_id"], product_name="Sugar").one().review_status == "processing"
+
+
+def test_search_hits_collapse_to_one_line_per_product_with_code_and_options(world):
+    from app.constants import ReviewStatus, SaleStatus
+    from app.modules.bot.services.messenger.formatting import group_line
+    from app.modules.catalog.services import variant_service
+    w, c = world, world["c"]
+    size = _attr(w, f"Size {w['tag']}")
+    variants = [{"attrs": {size: "1kg"}, "price": 75, "stock": 10}, {"attrs": {size: "2kg"}, "price": 150, "stock": 0},
+                {"attrs": {size: "5kg"}, "price": 370, "stock": 2}, {"attrs": {size: "9kg"}, "price": 900, "stock": 2}]
+    assert c.post("/api/page/uploads", json=_body(w, "Miniket Rice", variants), headers=w["pg"]).status_code == 200
+    assert c.post("/api/page/uploads", json=_body(w, "Sugar"), headers=w["pg"]).status_code == 200
+    db = w["db"]
+    rows = db.query(models.Product).filter_by(page_id=w["page_id"]).all()
+    for r in rows:
+        r.review_status = ReviewStatus.LIVE
+    next(r for r in rows if r.product_name.endswith("(9kg)")).sale_status = SaleStatus.HOLD
+    db.commit()
+
+    def hit(r):
+        return {"id": str(r.id), "product_name": r.product_name, "price": float(r.price), "discount_price": None,
+                "stock": r.stock, "post_link": r.post_link}
+    by = {r.product_name: r for r in rows}
+    hits = [hit(by["Miniket Rice (2kg)"]), hit(by["Sugar"]), hit(by["Miniket Rice (1kg)"]), hit(by["Miniket Rice (5kg)"])]
+    groups = variant_service.group_for_display(db, w["page_id"], hits)
+    assert [g["product_name"] for g in groups] == ["Miniket Rice", "Sugar"]       # one entry per product
+    rice = groups[0]
+    assert rice["code"] == 101 and (rice["min_price"], rice["max_price"]) == (75, 370)
+    assert [v["name"] for v in rice["variants"]] == ["Miniket Rice (1kg)", "Miniket Rice (2kg)", "Miniket Rice (5kg)"]  # held 9kg hidden
+    assert group_line(rice) == "#101 Miniket Rice - ৳75-370 (1kg, 2kg · স্টক আউট, 5kg)"
+    assert group_line(groups[1]) == "#102 Sugar (৳100)"
+
+
+def test_code_command_parser():
+    from app.modules.bot.services.ai.command_gate import parse_code_command, parse_remove_by_name
+    assert parse_code_command("104") == (104, None, None)
+    assert parse_code_command("#104 1kg") == (104, "1kg", None)
+    assert parse_code_command("104 1kg 2") == (104, "1kg", 2)
+    assert parse_code_command("104 5kg red 0") == (104, "5kg red", 0)
+    assert parse_code_command("১০৪ ২") == (104, "2", None)                      # Bangla digits
+    for not_a_code in ("01712345678", "12", "123456", "104 1kg\n2", "Rice (2)", "hello"):
+        assert parse_code_command(not_a_code) is None, not_a_code
+    assert parse_remove_by_name("remove rice") == "rice" and parse_remove_by_name("rice") is None
+
+
+def _live_world(w):
+    from app.constants import ReviewStatus
+    c = w["c"]
+    size = _attr(w, f"Size {w['tag']}")
+    variants = [{"attrs": {size: "1kg"}, "price": 75, "stock": 10}, {"attrs": {size: "2kg"}, "price": 150, "stock": 4}]
+    assert c.post("/api/page/uploads", json=_body(w, "Miniket Rice", variants), headers=w["pg"]).status_code == 200
+    assert c.post("/api/page/uploads", json=_body(w, "Sugar"), headers=w["pg"]).status_code == 200
+    w["db"].query(models.Product).filter_by(page_id=w["page_id"]).update({"review_status": ReviewStatus.LIVE})
+    w["db"].commit()
+    session = models.ConversationSession(psid=f"ps{w['tag']}", page_id=w["page_id"],
+                                         last_search_results=[{"id": "x", "product_name": "Miniket Rice"}])
+    w["db"].add(session)
+    w["db"].commit()
+    w["session_id"] = session.id
+    return session
+
+
+def test_cart_by_code_asks_for_the_option_adds_updates_and_removes(world):
+    from app.modules.bot.services.messenger import cart_codes
+    from app.modules.bot.services.messenger.cart import _get_cart, _save_cart
+    w = world
+    session = _live_world(w)
+    page = w["db"].get(models.Page, w["page_id"])
+
+    def run(text):
+        w["db"].refresh(session)
+        return cart_codes.resolve(w["db"], page, session, text)
+
+    # product with options and none given: the bot asks which, naming the product
+    r = run("101")
+    assert "Miniket Rice" in r.reply and "1) 1kg" in r.reply and "2) 2kg" in r.reply
+    # the customer answers with the option number -> the normal `Name (qty)` line
+    assert run("2").rewrite == "Miniket Rice (2kg) (1)"
+    # a typed option value and a quantity in one message
+    assert run("101 1kg 3").rewrite == "Miniket Rice (1kg) (3)"
+    assert run("101 2").rewrite == "Miniket Rice (2kg) (1)"                      # option number
+    # a plain product: a lone number is the quantity
+    assert run("102 4").rewrite == "Sugar (4)"
+    # an option that does not exist asks again instead of guessing
+    assert "Miniket Rice" in run("101 9kg").reply
+    # unknown code and a bare number without a list fall through to the normal flow
+    assert run("999") is None
+    session.last_search_results = None
+    w["db"].commit()
+    assert run("101") is None and run("101 1kg").rewrite == "Miniket Rice (1kg) (1)"
+
+    # removal: qty 0 by code, and "remove <name>" when the name is unique in the cart
+    rows = {p.product_name: p for p in w["db"].query(models.Product).filter_by(page_id=w["page_id"])}
+    item = lambda n, q: {"id": str(rows[n].id), "product_name": n, "price": float(rows[n].price), "discount_price": None, "qty": q}
+    _save_cart(w["db"], session, [item("Miniket Rice (1kg)", 3), item("Sugar", 2)], psid=session.psid, page_id=w["page_id"])
+    w["db"].refresh(session)
+    r = run("101 1kg 0")
+    assert "Miniket Rice (1kg)" in r.reply and "Sugar" in r.reply and len(_get_cart(session)) == 1
+    assert "Miniket Rice (1kg)" in run("101 1kg 0").reply and "নেই" in run("101 1kg 0").reply   # not in the cart any more
+    assert run("remove oil") is None                                              # no such item in the cart
+    r = run("remove sugar")
+    assert "Sugar" in r.reply and "sugar" in r.reply and _get_cart(session) == []
+    assert run("remove sugar") is None                                            # nothing left to match -> normal flow
+
+
+def test_product_lists_carry_the_code_and_variant_values(world):
+    from app.modules.admin.services import manager_view_service
+    w, c = world, world["c"]
+    session = _live_world(w)
+    listed = c.get("/api/page/products", headers=w["pg"]).json()["data"]
+    rows = listed["items"] if isinstance(listed, dict) else listed
+    by_name = {r["product_name"]: r for r in rows}
+    assert {r["code"] for r in rows if r["base_name"] == "Miniket Rice"} == {101} and by_name["Sugar"]["code"] == 102
+    assert by_name["Miniket Rice (2kg)"]["variant_attrs"] and by_name["Sugar"]["variant_attrs"] in ({}, None)
+    seen = manager_view_service.products(w["db"], w["page_id"], 0, 50)["items"]
+    one = next(i for i in seen if i["name"] == "Miniket Rice (1kg)")
+    assert one["code"] == 101 and one["base_name"] == "Miniket Rice" and one["variant_attrs"]
+
+
+def test_a_list_of_products_tells_the_customer_to_type_the_code(world, monkeypatch):
+    """The reply for 2+ products (one line per product, then how to order) must not crash."""
+    import asyncio
+    from app.modules.bot.services.ai import executor
+    from app.modules.bot.services.ai.decision import Decision
+    w = world
+    session = _live_world(w)
+    page = w["db"].get(models.Page, w["page_id"])
+    rows = {r.product_name: r for r in w["db"].query(models.Product).filter_by(page_id=w["page_id"])}
+    products = {str(r.id): {"id": str(r.id), "product_name": r.product_name, "category": r.category, "price": float(r.price),
+                            "discount_price": None, "stock": r.stock, "post_link": r.post_link} for r in rows.values()}
+    sent = []
+
+    async def fake(psid, text, page_id, token):
+        sent.append(text)
+    monkeypatch.setattr(executor, "send_text_message", fake)
+    ids = [str(rows["Miniket Rice (1kg)"].id), str(rows["Sugar"].id)]
+    asyncio.run(executor.execute(db=w["db"], page=page, session_row=session, psid=session.psid, page_id="m",
+                                 access_token="t", decision=Decision(action="show_products", products=ids, label="shopping"),
+                                 products=products, text="rice", is_new_session=False))
+    reply = sent[-1]
+    assert "#101 Miniket Rice" in reply and "#102 Sugar" in reply        # one line per product, with its code
+    assert "101 1kg 2" in reply                                          # the hint shows how to order by code
+
+
+def test_choose_hint_without_a_code_falls_back_to_the_name():
+    from app.modules.bot.services.ai import executor
+    hint = executor._choose_hint({"code": None, "product_name": "Honey 500g", "variants": []})
+    assert "Honey 500g" in hint

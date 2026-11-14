@@ -9,7 +9,9 @@ import asyncio
 import os
 
 from app.core.database import SessionLocal
-from app.modules.bot.services import intent
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 LIFECYCLE_SWEEP_INTERVAL_SECONDS = 24 * 60 * 60
@@ -37,9 +39,9 @@ def run_lifecycle_sweep() -> None:
     db = SessionLocal()
     try:
         summary = subscription_lifecycle_service.sweep_lifecycle(db)
-        print(f"[SCHEDULER] lifecycle sweep complete: {summary}", flush=True)
+        logger.info(f"[SCHEDULER] lifecycle sweep complete: {summary}")
     except Exception as exc:  # noqa: BLE001 — a bad pass must not kill the scheduler
-        print(f"[SCHEDULER] lifecycle sweep failed: {exc}", flush=True)
+        logger.warning(f"[SCHEDULER] lifecycle sweep failed: {exc}")
     finally:
         db.close()
 
@@ -51,9 +53,9 @@ def run_order_cleanup_sweep() -> None:
     db = SessionLocal()
     try:
         summary = order_cleanup.sweep_cleanup_orders(db)
-        print(f"[SCHEDULER] order cleanup sweep complete: {summary}", flush=True)
+        logger.info(f"[SCHEDULER] order cleanup sweep complete: {summary}")
     except Exception as exc:  # noqa: BLE001
-        print(f"[SCHEDULER] order cleanup sweep failed: {exc}", flush=True)
+        logger.warning(f"[SCHEDULER] order cleanup sweep failed: {exc}")
     finally:
         db.close()
 
@@ -75,9 +77,9 @@ def run_tester_purge_sweep() -> None:
     db = SessionLocal()
     try:
         summary = tester_service.purge(db)
-        print(f"[SCHEDULER] tester data purge complete: {summary}", flush=True)
+        logger.info(f"[SCHEDULER] tester data purge complete: {summary}")
     except Exception as exc:  # noqa: BLE001
-        print(f"[SCHEDULER] tester data purge failed: {exc}", flush=True)
+        logger.warning(f"[SCHEDULER] tester data purge failed: {exc}")
     finally:
         db.close()
 
@@ -94,9 +96,9 @@ def run_flag_purge_sweep() -> None:
     try:
         n = flag_service.purge_expired(db)
         if n:
-            print(f"[SCHEDULER] expired flags erased: {n}", flush=True)
+            logger.info(f"[SCHEDULER] expired flags erased: {n}")
     except Exception as exc:  # noqa: BLE001
-        print(f"[SCHEDULER] flag purge failed: {exc}", flush=True)
+        logger.warning(f"[SCHEDULER] flag purge failed: {exc}")
     finally:
         db.close()
 
@@ -127,10 +129,10 @@ async def _message_retention_loop():
         db = SessionLocal()
         try:
             summary = retention.sweep_message_retention(db)
-            print(f"[SCHEDULER] message retention sweep complete: {summary}", flush=True)
+            logger.info(f"[SCHEDULER] message retention sweep complete: {summary}")
         except Exception as exc:  # noqa: BLE001
             db.rollback()
-            print(f"[SCHEDULER] message retention sweep failed: {exc}", flush=True)
+            logger.warning(f"[SCHEDULER] message retention sweep failed: {exc}")
         finally:
             db.close()
 
@@ -144,7 +146,7 @@ def start_all():
     """Called from FastAPI's on_event('startup'). The sweeps normally run in
     the ARQ worker; only start them here when explicitly asked to."""
     if os.getenv("RUN_SCHEDULERS_IN_API", "").lower() not in ("1", "true", "yes"):
-        print("[SCHEDULER] sweeps run in the ARQ worker (set RUN_SCHEDULERS_IN_API=1 to run them here)", flush=True)
+        logger.info("[SCHEDULER] sweeps run in the ARQ worker (set RUN_SCHEDULERS_IN_API=1 to run them here)")
         return
     asyncio.create_task(_subscription_lifecycle_loop())
     asyncio.create_task(_order_cleanup_loop())

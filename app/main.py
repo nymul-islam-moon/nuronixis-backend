@@ -21,16 +21,16 @@ from app.core.settings import settings
 
 from app.modules.auth.routers import auth_routes, docs_routes
 from app.modules.admin.routers import admin
-from app.modules.pages.routers import page, page_business_profile
+from app.modules.pages.routers import page, page_business_profile, page_live_products, page_orders
 from app.modules.billing.routers import (
     admin_page_account, page_purchases, admin_bundle_pack, page_subscription,
     admin_server_config, public_pricing,
 )
 from app.modules.catalog.routers import (
-    admin_failed_products, admin_adaptive, page_product_upload,
+    admin_failed_products, admin_adaptive, page_product_upload, admin_attributes, page_attributes,
     admin_product_upload, admin_product_costs, page_products, job_tracking,
 )
-from app.modules.customers.routers import admin_inventory, admin_customers, page_flags
+from app.modules.customers.routers import admin_inventory, admin_customers, page_flags, page_handoffs
 from app.modules.bot.routers import webhook as bot_webhook
 from app.modules.pages.routers import meta_public
 from app.modules.admin.routers import admin_deletion_requests, admin_managers, manager_panel
@@ -112,15 +112,22 @@ app.include_router(page_subscription.router)    # /api/page/subscription, /bundl
 app.include_router(admin_server_config.router)  # /api/admin/server-config
 app.include_router(admin_failed_products.router)  # /api/admin/pages/{id}/failed-products
 app.include_router(admin_adaptive.router)       # /api/admin/adaptive/*
-app.include_router(page.router)                 # /api/page/*
+app.include_router(page.router)
+app.include_router(page_orders.router)             # /api/page/orders/*
+app.include_router(page_live_products.router)      # /api/page/products, /search, /inventory, /cache
 app.include_router(page_business_profile.router)  # /api/page/business-info/*
 app.include_router(page_product_upload.router)  # /api/page/uploads/*
+app.include_router(admin_attributes.router)    # /api/admin/attributes
+app.include_router(page_attributes.router)     # /api/page/attributes
 app.include_router(admin_product_upload.router) # /api/admin/product-uploads/*
 app.include_router(admin_product_costs.router)  # /api/admin/pages/{id}/products/*
 app.include_router(page_products.router)        # /api/page/products/*
 app.include_router(job_tracking.router)         # /api/page/jobs/*, /api/admin/jobs/*
 app.include_router(admin_inventory.router)      # /api/inventory/adjust/*
 app.include_router(admin_customers.router)      # /api/admin/customers, /api/admin/pages/{id}/customers
+from app.modules.pages.routers import page_bot
+app.include_router(page_bot.router)             # /api/page/bot — owner pauses the bot
+app.include_router(page_handoffs.router)        # /api/page/handoffs — customers waiting for an expert
 app.include_router(page_flags.router)           # /api/page/flags/* — owner's fake-order flags
 app.include_router(bot_webhook.router)          # /webhook, /webhook/test-message, /webhook/messages, /admin/webhook/events
 app.include_router(admin_managers.router)             # /api/admin/managers, /api/admin/manager-requests

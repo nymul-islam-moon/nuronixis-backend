@@ -7,7 +7,6 @@ the AI cannot repeat it to a customer.
 from __future__ import annotations
 
 from app.integrations import chat_memory
-from app.modules.bot.messages import msg  # noqa: F401  (kept for symmetry with other bot modules)
 from app.modules.bot.services.messenger.cart import _get_cart
 from app.modules.catalog.services import product_service, stock_service
 from app.modules.customers.services import order_lookup

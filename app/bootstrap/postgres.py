@@ -12,6 +12,9 @@ from __future__ import annotations
 
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 def enable_extensions(engine: Engine) -> None:
@@ -228,9 +231,13 @@ def add_missing_columns(engine: Engine) -> None:
         "ALTER TYPE order_status_enum_new RENAME TO order_status_enum; "
         "END IF; "
         "END $$",
-        # Manual-LLM-off sticks through assign/top-up (page_service.toggle_llm).
-        "ALTER TABLE pages "
-        "ADD COLUMN IF NOT EXISTS llm_manually_disabled BOOLEAN NOT NULL DEFAULT false",
+        # Who switched the bot off: ["admin", "manager", "page"]. The admin's old sticky off becomes ["admin"].
+        "ALTER TABLE pages ADD COLUMN IF NOT EXISTS bot_off_by JSONB NOT NULL DEFAULT '[]'::jsonb",
+        "DO $$ BEGIN IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='pages' "
+        "AND column_name='llm_manually_disabled') THEN "
+        "UPDATE pages SET bot_off_by = '[\"admin\"]'::jsonb WHERE llm_manually_disabled; "
+        "ALTER TABLE pages DROP COLUMN llm_manually_disabled; END IF; END $$",
+        "ALTER TABLE pages DROP COLUMN IF EXISTS bot_paused",
         # One shared worker pool (N49) — plans no longer carry a worker weight.
         "ALTER TABLE bundle_packs DROP COLUMN IF EXISTS worker_weight",
         # Home-page visibility is separate from "active" (assignable) — N56.
@@ -280,6 +287,28 @@ def add_missing_columns(engine: Engine) -> None:
         "ALTER TABLE products ALTER COLUMN stock SET NOT NULL",
         # Internal flag never exposed in the UI; stock + backorder replace it.
         "ALTER TABLE business_profiles DROP COLUMN IF EXISTS stock_management_enabled",
+        # Variants: a product belongs to a group, and each group has a short code the customer can type.
+        "ALTER TABLE products ADD COLUMN IF NOT EXISTS base_name TEXT",
+        "ALTER TABLE products ADD COLUMN IF NOT EXISTS group_key TEXT",
+        "ALTER TABLE products ADD COLUMN IF NOT EXISTS variant_attrs JSONB NOT NULL DEFAULT '{}'::jsonb",
+        "CREATE INDEX IF NOT EXISTS ix_products_group_key ON products (group_key)",
+        # Products made before variants are a group of one: named after themselves, as new plain products are.
+        "UPDATE products SET base_name = TRIM(product_name), group_key = LOWER(TRIM(product_name)) "
+        "WHERE group_key IS NULL AND product_name IS NOT NULL",
+        # ...and get a code, numbered from 101 per Page in upload order (codes already given are kept).
+        "INSERT INTO product_codes (id, page_id, group_key, code, created_at) "
+        "SELECT gen_random_uuid(), g.page_id, g.group_key, "
+        "COALESCE((SELECT MAX(pc.code) FROM product_codes pc WHERE pc.page_id = g.page_id), 100) "
+        "+ ROW_NUMBER() OVER (PARTITION BY g.page_id ORDER BY g.first_at, g.group_key), now() "
+        "FROM (SELECT p.page_id, p.group_key, MIN(p.created_at) AS first_at FROM products p "
+        "WHERE p.group_key IS NOT NULL AND NOT EXISTS (SELECT 1 FROM product_codes pc "
+        "WHERE pc.page_id = p.page_id AND pc.group_key = p.group_key) "
+        "GROUP BY p.page_id, p.group_key) g ON CONFLICT DO NOTHING",
+        # Customers waiting for an expert, and customers the bot restricted by itself.
+        "ALTER TABLE flagged_customers ADD COLUMN IF NOT EXISTS source VARCHAR(10) NOT NULL DEFAULT 'owner'",
+        "ALTER TABLE flagged_customers ADD COLUMN IF NOT EXISTS last_notice_at TIMESTAMP",
+        "ALTER TABLE flagged_customers ADD COLUMN IF NOT EXISTS last_message TEXT",
+        "ALTER TABLE flagged_customers ADD COLUMN IF NOT EXISTS last_message_at TIMESTAMP",
     ]
     # Each statement runs in its own transaction. `ALTER TYPE ... ADD VALUE`
     # commits before the newly-added enum value becomes usable in subsequent
@@ -289,7 +318,7 @@ def add_missing_columns(engine: Engine) -> None:
             with engine.begin() as conn:
                 conn.execute(text(stmt))
         except Exception as exc:  # noqa: BLE001
-            print(f"[bootstrap.postgres] column/type skipped: {exc}")
+            logger.warning(f"[bootstrap.postgres] column/type skipped: {exc}")
 
 
 def create_indexes(engine: Engine) -> None:
@@ -335,7 +364,7 @@ def create_indexes(engine: Engine) -> None:
                 conn.execute(text(stmt))
             except Exception as exc:  # noqa: BLE001
                 # HNSW needs pgvector >= 0.5. Log but don't crash startup.
-                print(f"[bootstrap.postgres] index skipped: {exc}")
+                logger.warning(f"[bootstrap.postgres] index skipped: {exc}")
 
 
 def ensure_unique_meta_page_id(engine: Engine) -> None:
@@ -349,7 +378,7 @@ def ensure_unique_meta_page_id(engine: Engine) -> None:
         )).all()
         if dupes:
             listed = ", ".join(f"{d[0]} x{d[1]}" for d in dupes)
-            print(f"[bootstrap.postgres] NOT adding unique index on pages.meta_page_id — duplicates: {listed}")
+            logger.warning(f"[bootstrap.postgres] NOT adding unique index on pages.meta_page_id — duplicates: {listed}")
             return
         conn.execute(text(
             "CREATE UNIQUE INDEX IF NOT EXISTS uq_pages_meta_page_id "

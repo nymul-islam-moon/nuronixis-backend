@@ -4,12 +4,12 @@ import uuid
 from decimal import Decimal
 from sqlalchemy.orm import Session
 from app import models
-from app.modules.catalog.repositories import product_repo
+from app.modules.catalog.repositories import product_repo, product_lookup_repo
 
 
 def sellable_by_ids(db: Session, page_id: uuid.UUID, ids: list[str]) -> list[models.Product]:
     """Sellable (live, not on hold) products of a page by id, in the order given."""
-    return product_repo.get_sellable_by_ids(db, page_id, ids)
+    return product_lookup_repo.get_sellable_by_ids(db, page_id, ids)
 
 
 def discount_summary(db: Session, page_id: uuid.UUID) -> tuple[int, int]:
@@ -20,30 +20,82 @@ def count_products_for_page(db: Session, page_id: uuid.UUID) -> int:
     return product_repo.count_for_page(db, page_id)
 
 
+def find_by_post_link_for_page(db: Session, page_id, url: str):
+    return product_lookup_repo.find_by_post_link_for_page(db, page_id, url)
+
+
+def get_by_name_for_page(db: Session, page_id, name: str, **kwargs):
+    return product_lookup_repo.get_by_name_for_page(db, page_id, name, **kwargs)
+
+
+def get_by_id_for_page(db: Session, product_id, page_id):
+    return product_repo.get_by_id_for_page(db, product_id, page_id)
+
+
+def top_selling_for_page(db: Session, page_id, limit: int = 100):
+    return product_repo.top_selling_for_page(db, page_id, limit=limit)
+
+
+def pending_quantity_map(db: Session, page_id) -> dict:
+    return product_repo.pending_quantity_map(db, page_id)
+
+
+def next_preorder_line(db: Session, product_id):
+    return product_repo.next_preorder_line(db, product_id)
+
+
+def increment_sold_count(db: Session, product_id, quantity) -> None:
+    product_repo.increment_sold_count(db, product_id, quantity)
+
+
+def status_breakdown(db: Session, page_id) -> dict:
+    return product_repo.product_status_breakdown(db, page_id)
+
+
+def get_by_id(db: Session, product_id) -> models.Product | None:
+    return product_repo.get_by_id(db, product_id)
+
+
+def get_product_name(db: Session, product_id) -> str | None:
+    return product_repo.get_name(db, product_id)
+
+
+def stock_by_ids(db: Session, product_ids) -> dict:
+    return product_repo.stock_by_ids(db, product_ids)
+
+
 def count_slot_occupying_products(db: Session, page_id: uuid.UUID) -> int:
     return product_repo.count_slot_occupying_for_page(db, page_id)
 
 
+def group_exists(db: Session, page_id: uuid.UUID, group_key: str) -> bool:
+    return product_repo.group_exists(db, page_id, group_key)
+
+
+def variant_count(db: Session, page_id: uuid.UUID, group_key: str) -> int:
+    return product_repo.variant_count(db, page_id, group_key)
+
+
 def existing_product_names(db: Session, page_id: uuid.UUID, names: list[str]) -> set[str]:
-    return product_repo.existing_names_for_page(db, page_id, names)
+    return product_lookup_repo.existing_names_for_page(db, page_id, names)
 
 
 def name_key(name: str) -> str:
-    return product_repo.name_key(name)
+    return product_lookup_repo.name_key(name)
 
 
 def find_product_by_name(db: Session, page_id: uuid.UUID, name: str,
                          exclude_id: uuid.UUID | None = None) -> models.Product | None:
-    return product_repo.get_any_by_name_for_page(db, page_id, name, exclude_id)
+    return product_lookup_repo.get_any_by_name_for_page(db, page_id, name, exclude_id)
 
 
 def sellable_starting_with(db: Session, page_id: uuid.UUID, word: str, limit: int = 8) -> list[models.Product]:
     """Sellable products whose name starts with `word` (a brand)."""
-    return product_repo.sellable_starting_with(db, page_id, word, limit)
+    return product_lookup_repo.sellable_starting_with(db, page_id, word, limit)
 
 
 def product_names_containing_any(db: Session, page_id: uuid.UUID, words: list[str]) -> list[str]:
-    return product_repo.names_containing_any(db, page_id, words)
+    return product_lookup_repo.names_containing_any(db, page_id, words)
 
 
 def count_live_products_for_page(db: Session, page_id: uuid.UUID) -> int:
@@ -82,20 +134,10 @@ def find_duplicate_for_page(
 ) -> dict | None:
     """Return a product with the same name on this page, if one exists.
     Returns None if no duplicate."""
-    from sqlalchemy import func
     needle = (product_name or "").strip()
     if not needle:
         return None
-    q = (
-        db.query(models.Product)
-        .filter(
-            models.Product.page_id == page_id,
-            func.lower(models.Product.product_name) == needle.lower(),
-        )
-    )
-    if exclude_product_id:
-        q = q.filter(models.Product.id != exclude_product_id)
-    existing = q.first()
+    existing = product_lookup_repo.find_by_lower_name(db, page_id, needle, exclude_product_id)
     if existing is not None:
         return {"match_type": "product", "record": existing}
     return None

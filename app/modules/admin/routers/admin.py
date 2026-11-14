@@ -9,27 +9,21 @@ Auth is via the AdminBearer JWT scheme in `app.auth`.
 """
 import uuid
 import logging
-from datetime import datetime, timedelta
 
-import io
-import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, BackgroundTasks
-from fastapi.responses import JSONResponse
-from sqlalchemy import func
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from app.modules.catalog.services import ingest
 
-from app import models, schemas, schemas_admin
-from app.constants import UploadJobStatus
+from app import models, schemas
 from app.core import auth
 from app.core.database import get_db
 from app.integrations.meta_graph import debug_token as meta_debug_token
-from app.modules.auth.services import auth_service
-from app.modules.pages.services import page_service
+from app.modules.customers.services import order_stats
+from app.modules.pages.services import bot_switch_service, page_service
 from app.modules.catalog.services import product_service
 from app.modules.admin.services import ttfv_service
-from app.core.api_response import ApiResponse, ok, paginated
+from app.core.api_response import ok, paginated
 
 logger = logging.getLogger(__name__)
 
@@ -98,6 +92,7 @@ def list_pages(admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_
             "page_url": p.page_url,
             "is_meta_connected": p.is_meta_connected,
             "llm_enabled": p.llm_enabled,
+            **{f"bot_{k}": v for k, v in bot_switch_service.state(p, "admin").items()},
             "manager_id": str(p.manager_id) if p.manager_id else None,
             "manager_name": manager_names.get(p.manager_id) if p.manager_id else None,
             "created_at": p.created_at,
@@ -173,10 +168,10 @@ async def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db
     """Full admin snapshot of a page — basics, subscription + bundle pack,
     catalog counts + enrichment cost, order counts, business profile, and
     purchase history. Powers the admin Pages → View Details modal."""
-    from datetime import datetime, timezone
+    from datetime import datetime
     from app.modules.catalog.services import product_service
     from app.modules.billing.services import page_account_service
-    from app.modules.billing.repositories import purchase_repo, bundle_pack_repo
+    from app.modules.billing.services import bundle_pack_service, purchase_service
     from app.core.settings import settings
     from app.integrations.arq_queue import count_busy_workers_for_page
 
@@ -199,7 +194,7 @@ async def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db
     # since PageAccount only stores a denormalized code/name snapshot.
     bundle_price_bdt = None
     if acc and acc.bundle_pack_code:
-        current_pack = bundle_pack_repo.get_by_code(db, acc.bundle_pack_code)
+        current_pack = bundle_pack_service.get_pack_by_code(db, acc.bundle_pack_code)
         if current_pack:
             bundle_price_bdt = current_pack.price_bdt
 
@@ -211,17 +206,12 @@ async def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db
         "currently_working": await count_busy_workers_for_page(str(p.id)),
     }
 
-    orders_q = db.query(models.Order).filter(models.Order.page_id == p.id)
-    orders_total = orders_q.count()
-    orders_by_status: dict[str, int] = {}
-    for status_val, cnt in db.query(models.Order.status, func.count(models.Order.id)).filter(
-        models.Order.page_id == p.id
-    ).group_by(models.Order.status).all():
-        orders_by_status[status_val] = cnt
+    orders_by_status = order_stats.status_counts(db, p.id)
+    orders_total = sum(orders_by_status.values())
 
     bp = p.business_profile
 
-    purchases = purchase_repo.list_for_page(db, p.id, offset=0, limit=100)
+    purchases = purchase_service.list_for_page(db, p.id, offset=0, limit=100)
 
     return ok(
         {
@@ -240,6 +230,7 @@ async def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db
                 "primary_page_id": p.meta_business_primary_page_id,
             } if p.meta_business_id else None,
             "llm_enabled": p.llm_enabled,
+            **{f"bot_{k}": v for k, v in bot_switch_service.state(p, "admin").items()},
             "delete_button_enabled": acc.delete_button_enabled if acc else False,
             "created_at": p.created_at,
 
@@ -344,20 +335,18 @@ async def admin_upload_products(
 #   - subscription_lifecycle_service.sweep_lifecycle (auto-disable on sweep)
 
 
-@router.post("/pages/{page_id}/llm/toggle")
-def toggle_llm(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN),
-               db: Session = Depends(get_db)):
-    """Manual on/off switch for a page's bot replies. Enabling requires Meta
-    connected + an active subscription (page_service.toggle_llm enforces
-    this); disabling is always allowed and takes effect immediately — the
-    next inbound message hits the gate and gets the canned gate reply
-    instead of an LLM-generated one."""
-    p = page_service.toggle_llm(db, page_id)
-    status_text = "enabled" if p.llm_enabled else "disabled"
-    return ok(
-        {"page_id": str(p.id), "llm_enabled": p.llm_enabled},
-        f"Nuronixis {status_text} for this page.",
-    )
+class BotOff(BaseModel):
+    off: bool
+
+
+@router.put("/pages/{page_id}/bot")
+def set_page_bot(page_id: uuid.UUID, body: BotOff, admin: models.Admin = Depends(_ADMIN),
+                 db: Session = Depends(get_db)):
+    """The admin's own entry in the bot off-list. Turning it off silences the bot for every customer of the
+    page (nothing is sent); turning it on removes only the admin's entry — a manager's or the owner's stays."""
+    p = (bot_switch_service.turn_off if body.off else bot_switch_service.turn_on)(db, page_id, "admin")
+    return ok({"page_id": str(p.id), **bot_switch_service.state(p, "admin")},
+              "The bot is off for this page." if body.off else "The admin's switch is on.")
 
 
 @router.get("/upload-status/{job_id}")
@@ -372,22 +361,6 @@ def admin_upload_status(job_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN)
     raise HTTPException(
         status_code=status.HTTP_410_GONE,
         detail="Upload job status checking has been removed. Use the new workflow: GET /admin/product-uploads/pending to review pending submissions"
-    )
-    if not job:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Upload job not found")
-    skipped_note = job.error if job.error and job.error.startswith("skipped:") else None
-    skipped = int(skipped_note.split(":")[1]) if skipped_note else (job.total - job.processed if job.status == UploadJobStatus.DONE else None)
-    return ok(
-        {
-            "id": job.id,
-            "page_id": job.page_id,
-            "status": job.status,
-            "total": job.total,
-            "inserted": job.processed,
-            "skipped": skipped,
-            "error": None if skipped_note else job.error,
-        },
-        "Upload job retrieved.",
     )
 
 

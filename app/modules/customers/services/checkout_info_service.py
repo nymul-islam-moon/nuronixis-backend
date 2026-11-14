@@ -23,3 +23,9 @@ def remember_approved(db: Session, group, order_id) -> None:
     customer_checkout_info_repo.upsert_from_group(db, group, order_id)
     db.flush()
     customer_checkout_info_repo.trim_to(db, group.page_id, MAX_SAVED_PER_PAGE)
+
+
+def get_for_psid(db, page_id, psid):
+    """The saved checkout details of a returning customer, or None."""
+    from app.modules.customers.repositories import customer_checkout_info_repo
+    return customer_checkout_info_repo.get_for_psid(db, page_id, psid)

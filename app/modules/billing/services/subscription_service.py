@@ -99,11 +99,9 @@ def assign_to_page(
     # flip llm_enabled on. Meta not being connected yet is harmless: the
     # runtime gate blocks separately on is_meta_connected, and once Meta
     # comes online, the bot starts responding without any extra admin
-    # click. Exception: if the admin explicitly turned Nuronixis off via the
-    # manual toggle (llm_manually_disabled), that decision sticks — a plan
-    # assignment/renewal is not an implicit "turn it back on" and must not
-    # silently undo the admin's own choice.
-    if not page.llm_enabled and not page.llm_manually_disabled:
+    # click. A switch-off by the admin, the manager or the page owner is a separate entry
+    # in pages.bot_off_by, so a plan assignment or renewal never undoes it.
+    if not page.llm_enabled:
         page.llm_enabled = True
 
     # Drop the cached gate snapshot — expiry, state, and message balance

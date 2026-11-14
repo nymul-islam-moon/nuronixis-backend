@@ -13,7 +13,7 @@ from typing import Any
 
 from app.core.database import SessionLocal
 from app import models
-from app.modules.catalog.services import job_tracker_service
+from app.modules.catalog.services import job_tracker_service, variant_service
 from app.modules.catalog.services.product_upload_validation import validate_product_upload
 from app.constants import ReviewStatus
 
@@ -80,9 +80,14 @@ async def import_csv_rows_task(ctx: dict, job_id: str, page_id: str,
                     discount_price=payload.get("discount_price"),
                     stock=payload.get("stock"),
                     post_link=payload.get("post_link"),
+                    base_name=payload.get("base_name") or payload.get("product_name"),
+                    group_key=payload.get("group_key"),
+                    variant_attrs=payload.get("attrs") or {},
                     review_status=ReviewStatus.PENDING,
                 )
                 db.add(product)
+                if product.group_key:
+                    variant_service.ensure_code(db, page_uuid, product.group_key)
                 db.commit()
                 created += 1
                 job_tracker_service.update_item_status(

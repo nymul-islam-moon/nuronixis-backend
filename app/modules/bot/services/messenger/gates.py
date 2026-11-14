@@ -8,6 +8,9 @@ from app.constants import SubscriptionState
 from app.modules.bot.messages import msg
 from app.modules.pages.services import llm_activation_service
 from app.modules.pages.services.business_types import build_description
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 def _gated_reply_for(db, page: models.Page, reason: str) -> str:
@@ -143,8 +146,7 @@ Customer Question: {user_question}"""
             max_tokens=200,
         )
         reply = response.choices[0].message.content.strip()
-        print(f"[BUSINESS_INFO] LLM answered page_id={page.id} question_len={len(user_question or '')}", flush=True)
         return reply
     except Exception as e:
-        print(f"[BUSINESS_INFO] LLM call failed: {e}", flush=True)
+        logger.warning(f"[BUSINESS_INFO] LLM call failed: {e}")
         return msg.get("business_info.llm_failed")

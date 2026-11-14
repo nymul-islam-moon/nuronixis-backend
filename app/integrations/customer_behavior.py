@@ -32,6 +32,11 @@ ABUSIVE_AT = 12.0
 DELTAS = {"off_topic": 1.0, "teasing": 3.0, "shopping": -2.0, "browsing": 0.0, "order_approved": -5.0}
 QUIET_SECONDS = {"noisy": 10.0, "abusive": 30.0}
 ABUSIVE_REPLY_GAP_SECONDS = 60
+WASTE_LABELS = ("off_topic", "teasing")
+SESSION_SECONDS = 30 * 60               # a session ends after 30 minutes of silence
+BAD_TOTAL = 5                           # bad pairs in a session before the conversation goes to an expert
+BAD_STREAK = 3                          # ... or this many in a row
+WASTE_WINDOW_SECONDS = 3 * 24 * 3600     # the pointless-message count starts over 3 days after its first message
 
 # gpt-4o-mini list price per token (USD); used only to meter the daily cap.
 _PRICE_IN = 0.15 / 1_000_000
@@ -68,8 +73,45 @@ def level(page_id: uuid.UUID, psid: str) -> str:
     return level_for(score(page_id, psid))
 
 
+def note_waste(page_id: uuid.UUID, psid: str, label: str) -> int:
+    """Count one pointless message (the AI's label is off_topic or teasing); returns the count in the current
+    3-day window, 0 for any other label. A confirmed order clears the count (see `record`)."""
+    if label not in WASTE_LABELS:
+        return 0
+    key = _key("waste", page_id, psid)
+    n = int(_redis().incr(key))
+    if n == 1:
+        _redis().expire(key, WASTE_WINDOW_SECONDS)
+    return n
+
+
+def pair(page_id: uuid.UUID, psid: str, bad: bool, text: str = "") -> tuple[int, int]:
+    """Count one customer message + bot reply of this session. `bad` is a measurable sign that it went badly;
+    the customer sending (almost) the same message again counts as bad too. Returns (bad in total, bad in a row)."""
+    key = _key("pairs", page_id, psid)
+    raw = _redis().get(key)
+    data = json.loads(raw) if raw else {"total": 0, "streak": 0, "last": ""}
+    norm = " ".join((text or "").lower().split())
+    if norm and norm == data.get("last"):
+        bad = True
+    data["last"] = norm
+    if bad:
+        data["total"] += 1
+        data["streak"] += 1
+    else:
+        data["streak"] = 0
+    _redis().set(key, json.dumps(data), ex=SESSION_SECONDS)
+    return data["total"], data["streak"]
+
+
+def pairs_limit_reached(total: int, streak: int) -> bool:
+    return total >= BAD_TOTAL or streak >= BAD_STREAK
+
+
 def record(page_id: uuid.UUID, psid: str, label: str, now: float | None = None) -> str:
     """Apply one event (an AI label, or "order_approved"); returns the new level."""
+    if label == "order_approved":
+        _redis().delete(_key("waste", page_id, psid), _key("pairs", page_id, psid))
     delta = DELTAS.get(label, 0.0)
     now = now or time.time()
     new = max(0.0, score(page_id, psid, now) + delta)
@@ -103,7 +145,8 @@ def abusive_customers(page_id: uuid.UUID) -> list[dict]:
 
 
 def forget(page_id: uuid.UUID, psid: str) -> None:
-    _redis().delete(_key("score", page_id, psid), _key("replied", page_id, psid))
+    _redis().delete(_key("score", page_id, psid), _key("replied", page_id, psid), _key("waste", page_id, psid),
+                 _key("pairs", page_id, psid))
 
 
 # ── daily AI spend per Page ─────────────────────────────────────────────────

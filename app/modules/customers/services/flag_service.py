@@ -24,6 +24,13 @@ from app.core.settings import settings
 from app.modules.customers.repositories import flagged_customer_repo, orders_repo
 
 MIN_DAYS, MAX_DAYS = 1, 365
+
+# Automatic restriction of customers who waste AI tokens.
+WASTE_LIMIT = 5                        # pointless messages (in a 3-day window) before a customer is restricted
+AUTO_LIMIT = 20                        # restricted customers a Page can hold; none are added when it is full
+NOTICE_GAP = timedelta(hours=6)        # at most one static message to a restricted customer per 6 hours
+HANDOFF_HOURS = 24                     # a customer waits for an expert at most this long (Meta's reply window)
+NO_END = datetime(9999, 12, 31)        # an automatic restriction ends only when the owner deletes the row
 _DIGITS = re.compile(r"\D")
 
 
@@ -92,6 +99,7 @@ def flag(db: Session, page_id: uuid.UUID, *, days: int, note: str | None, order_
         row = models.FlaggedCustomer(page_id=page_id, psid=psid)
     row.flagged_at = _now()
     row.ends_at = ends_at
+    row.source = "owner"
     row.note = (note or "").strip()[:200] or None
     for k, v in fields.items():
         setattr(row, k, v)
@@ -101,7 +109,7 @@ def flag(db: Session, page_id: uuid.UUID, *, days: int, note: str | None, order_
 def is_flagged(db: Session, page_id: uuid.UUID, psid: str, *, count: bool = True) -> bool:
     """True while this Messenger ID is flagged on this Page. Counts the blocked message."""
     row = flagged_customer_repo.get_active_for_psid(db, page_id, psid, _now())
-    if row is None:
+    if row is None or row.source == "handoff":     # a waiting customer is not blocked: checkout keeps working
         return False
     if count:
         flagged_customer_repo.count_attempt(db, row, _now())
@@ -126,6 +134,91 @@ def block_order_form(db: Session, page_id: uuid.UUID, psid: str, phones: list[st
             note="Same phone number as a flagged customer", flagged_at=_now(), ends_at=source.ends_at,
             blocked_attempts=1, last_blocked_at=_now(),
         ))
+    return True
+
+
+def auto_count(db: Session, page_id: uuid.UUID) -> int:
+    return flagged_customer_repo.count_auto(db, page_id, _now())
+
+
+def auto_restrict(db: Session, page_id: uuid.UUID, psid: str, customer_name: str | None = None) -> bool:
+    """Restrict a customer who sent too many pointless messages: the bot stays silent for them until the owner
+    deletes the row. Does nothing (False) when the Page's list is full or the customer is already restricted."""
+    if flagged_customer_repo.get_active_for_psid(db, page_id, psid, _now()) is not None:
+        return False
+    if auto_count(db, page_id) >= AUTO_LIMIT:
+        return False
+    flagged_customer_repo.add(db, models.FlaggedCustomer(
+        page_id=page_id, psid=psid, customer_name=customer_name, flagged_at=_now(), ends_at=NO_END,
+        note=f"{WASTE_LIMIT} pointless messages", source="auto"))
+    return True
+
+
+def notice_due(db: Session, page_id: uuid.UUID, psid: str) -> bool:
+    """True when this restricted customer may get the static message now (never for an owner flag);
+    stamps the time so it is sent at most once per NOTICE_GAP."""
+    row = flagged_customer_repo.get_active_for_psid(db, page_id, psid, _now())
+    if row is None or row.source != "auto":
+        return False
+    if row.last_notice_at is not None and _now() - row.last_notice_at < NOTICE_GAP:
+        return False
+    flagged_customer_repo.mark_notice(db, row, _now())
+    return True
+
+
+# ── customers waiting for an expert ──────────────────────────────────────────
+
+def start_handoff(db: Session, page_id: uuid.UUID, psid: str, reason: str, last_message: str | None) -> bool:
+    """The conversation goes to an expert: the bot stops answering this customer (checkout still works) for up
+    to 24 hours or until the owner presses Done. One row per customer: a second handoff only updates the last
+    message. Returns True when a new wait started; an owner flag or a restriction is left alone (False)."""
+    now = _now()
+    text = (last_message or "").strip()[:300] or None
+    row = flagged_customer_repo.get_active_for_psid(db, page_id, psid, now)
+    if row is not None:
+        if row.source == "handoff":
+            row.last_message, row.last_message_at = text, now
+            db.commit()
+        return False
+    old = flagged_customer_repo.get_for_psid(db, page_id, psid)       # an expired row of any kind: reuse it
+    if old is not None:
+        flagged_customer_repo.delete(db, old)
+    flagged_customer_repo.add(db, models.FlaggedCustomer(
+        page_id=page_id, psid=psid, flagged_at=now, ends_at=now + timedelta(hours=HANDOFF_HOURS),
+        note=reason[:200], source="handoff", last_message=text, last_message_at=now,
+        last_notice_at=now))     # the waiting message was just sent; the next static one comes after 6 hours
+    return True
+
+
+def handoff_active(db: Session, page_id: uuid.UUID, psid: str) -> bool:
+    row = flagged_customer_repo.get_active_for_psid(db, page_id, psid, _now())
+    return row is not None and row.source == "handoff"
+
+
+def handoff_message_seen(db: Session, page_id: uuid.UUID, psid: str, text: str | None) -> bool:
+    """A waiting customer wrote again: remember it for the owner and say whether the static "please wait"
+    message may be sent now (once per 6 hours)."""
+    row = flagged_customer_repo.get_active_for_psid(db, page_id, psid, _now())
+    if row is None or row.source != "handoff":
+        return False
+    row.last_message, row.last_message_at = (text or "").strip()[:300] or row.last_message, _now()
+    due = row.last_notice_at is None or _now() - row.last_notice_at >= NOTICE_GAP
+    if due:
+        row.last_notice_at = _now()
+    db.commit()
+    return due
+
+
+def list_handoffs(db: Session, page_id: uuid.UUID) -> list[models.FlaggedCustomer]:
+    return flagged_customer_repo.list_handoffs(db, page_id, _now())
+
+
+def finish_handoff(db: Session, page_id: uuid.UUID, handoff_id: uuid.UUID) -> bool:
+    """Done: the bot answers this customer again."""
+    row = flagged_customer_repo.get(db, handoff_id, page_id)
+    if row is None or row.source != "handoff":
+        return False
+    flagged_customer_repo.delete(db, row)
     return True
 
 

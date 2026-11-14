@@ -41,6 +41,15 @@ def list_active(db: Session, page_id: uuid.UUID, now: datetime) -> list[F]:
     return db.query(F).filter(F.page_id == page_id, F.ends_at > now).order_by(F.flagged_at.desc()).all()
 
 
+def count_auto(db: Session, page_id: uuid.UUID, now: datetime) -> int:
+    return db.query(F).filter(F.page_id == page_id, F.source == "auto", F.ends_at > now).count()
+
+
+def mark_notice(db: Session, row: F, now: datetime) -> None:
+    row.last_notice_at = now
+    db.commit()
+
+
 def add(db: Session, row: F) -> F:
     db.add(row)
     db.commit()
@@ -63,3 +72,9 @@ def delete_expired(db: Session, now: datetime) -> int:
     n = db.query(F).filter(F.ends_at <= now).delete(synchronize_session=False)
     db.commit()
     return n
+
+
+def list_handoffs(db: Session, page_id: uuid.UUID, now: datetime) -> list[F]:
+    """Customers waiting for an expert on this Page, longest waiting first."""
+    return (db.query(F).filter(F.page_id == page_id, F.source == "handoff", F.ends_at > now)
+            .order_by(F.flagged_at.asc()).all())

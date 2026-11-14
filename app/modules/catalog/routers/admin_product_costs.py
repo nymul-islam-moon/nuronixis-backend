@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.auth import get_current_admin
-from app import models, schemas
+from app import models
 from app.modules.pages.services import page_service
 from app.modules.catalog.services import product_service
 from app.core.api_response import ok

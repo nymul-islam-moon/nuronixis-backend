@@ -30,7 +30,7 @@ from typing import Optional
 
 from sqlalchemy.orm import Session
 
-from app import models
+from app.modules.billing.repositories import page_account_repo
 from app.core.settings import settings
 
 # KB per product row, storage + index + safety margin included (see docstring).
@@ -85,14 +85,7 @@ def get_server_config(db: Session) -> Optional[ServerConfig]:
 
 
 def _allocated_product_slots(db: Session, exclude_page_id: Optional[uuid.UUID] = None) -> int:
-    q = (
-        db.query(models.PageAccount.product_slots_purchased)
-        .filter(models.PageAccount.subscription_state.in_(_OCCUPYING_STATES))
-        .filter(models.PageAccount.catalog_status != "deleted")
-    )
-    if exclude_page_id is not None:
-        q = q.filter(models.PageAccount.page_id != exclude_page_id)
-    return sum(r[0] or 0 for r in q.all())
+    return page_account_repo.allocated_product_slots(db, _OCCUPYING_STATES, exclude_page_id)
 
 
 def get_capacity(db: Session, exclude_page_id: Optional[uuid.UUID] = None) -> ServerCapacity:

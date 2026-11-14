@@ -11,8 +11,8 @@ from sqlalchemy.orm import Session
 
 from app import models
 from app.modules.billing.services import bundle_pack_service, page_account_service
-from app.modules.catalog.services import product_service
-from app.modules.pages.services import page_service
+from app.modules.catalog.services import product_service, variant_service
+from app.modules.pages.services import bot_switch_service, page_service
 
 
 def _subscription(db: Session, page_id: uuid.UUID) -> dict:
@@ -41,6 +41,7 @@ def page_row(db: Session, p: models.Page) -> dict:
         "id": str(p.id), "page_name": p.page_name, "page_username": p.page_username,
         "profile_picture_url": page_service.profile_picture_url(p),
         "is_meta_connected": bool(p.is_meta_connected),
+        "bot": bot_switch_service.state(p, "manager"),
         "subscription_state": sub["state"], "days_left": sub["days_left"],
         "created_at": p.created_at.isoformat() + "Z" if p.created_at else None,
     }
@@ -59,8 +60,11 @@ def page_detail(db: Session, p: models.Page) -> dict:
 
 def products(db: Session, page_id: uuid.UUID, offset: int, limit: int) -> dict:
     rows = product_service.list_page_products(db, page_id, offset=offset, limit=limit)
+    codes = variant_service.codes_for(db, page_id, [r.group_key for r in rows])
     items = [{
         "id": str(r.id), "name": r.product_name, "category": r.category,
+        "base_name": r.base_name or r.product_name, "variant_attrs": r.variant_attrs or {},
+        "group_key": r.group_key, "code": codes.get(r.group_key),
         "price": float(r.price) if r.price is not None else None,
         "discount_price": float(r.discount_price) if r.discount_price is not None else None,
         "stock": r.stock,

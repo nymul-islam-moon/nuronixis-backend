@@ -64,8 +64,8 @@ def sweep_lifecycle(db: Session) -> dict:
             acc.subscription_state = SubscriptionState.GRACE
             acc.grace_started_at = now
             # Keep Page.llm_enabled in lockstep with subscription state.
-            from app import models
-            page = db.query(models.Page).filter(models.Page.id == acc.page_id).first()
+            from app.modules.pages.services import page_service  # noqa: PLC0415
+            page = page_service.get_page(db, acc.page_id)
             if page is not None and page.llm_enabled:
                 page.llm_enabled = False
             # Close the subscription period too — its leftovers are forfeited.

@@ -140,3 +140,13 @@ def refund_product_slot(db: Session, page_id: uuid.UUID,
     db.commit()
     db.refresh(acc)
     return acc
+
+
+def allocated_product_slots(db: Session, states, exclude_page_id: uuid.UUID | None = None) -> int:
+    """Product slots held by the pages whose subscription is in one of `states` (deleted catalogs excluded)."""
+    q = (db.query(models.PageAccount.product_slots_purchased)
+         .filter(models.PageAccount.subscription_state.in_(states))
+         .filter(models.PageAccount.catalog_status != "deleted"))
+    if exclude_page_id is not None:
+        q = q.filter(models.PageAccount.page_id != exclude_page_id)
+    return sum(r[0] or 0 for r in q.all())

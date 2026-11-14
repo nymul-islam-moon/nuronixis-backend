@@ -4,7 +4,7 @@ rules (health, adult). The analyzer's own LLM call was replaced by the AI decisi
 from __future__ import annotations
 
 from app.modules.catalog.services.attribute_schemas import schemas as _schemas
-from app import models
+from app.modules.pages.services import page_service
 
 
 # Sensitive-vertical safety layers applied to the analyzer prompt when the
@@ -26,7 +26,7 @@ def _resolve_page_verticals(db, page_id) -> list[str]:
     Defaults to ['general_mixed'] when the page has none set or unknown types.
     Mirrors _resolve_page_verticals in product_upload_enrichment."""
     known = set(_schemas.known_verticals())
-    page = db.query(models.Page).filter(models.Page.id == page_id).first()
+    page = page_service.get_page(db, page_id)
     if page is None or page.business_profile is None:
         return ["general_mixed"]
     raw = page.business_profile.business_types or []

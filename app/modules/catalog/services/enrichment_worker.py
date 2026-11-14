@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import logging
 import uuid
-from datetime import datetime
 from typing import Any, Iterable
 
 from app.core.database import SessionLocal
@@ -16,6 +15,7 @@ from app.integrations.openai_client import (
     NoActiveSubscriptionError,
     subscription_context,
 )
+from app.modules.catalog.repositories import product_repo
 from app.modules.catalog.services import job_tracker_service
 from app.modules.catalog.services.batch_enrichment_orchestrator import get_orchestrator
 from app.constants import ReviewStatus
@@ -34,7 +34,6 @@ async def enrich_upload_task(ctx: dict, job_id: str, upload_id: str, admin_id: s
     """Approve + enrich a single product. upload_id is actually a product_id.
     Registered as `enrich_upload_task` (name kept for ARQ compatibility).
     """
-    from app import models as _models
 
     job_uuid = uuid.UUID(job_id)
     product_uuid = uuid.UUID(upload_id)
@@ -51,7 +50,7 @@ async def enrich_upload_task(ctx: dict, job_id: str, upload_id: str, admin_id: s
     try:
         job_tracker_service.mark_job_processing(db, job_uuid)
 
-        product = db.query(_models.Product).filter(_models.Product.id == product_uuid).first()
+        product = product_repo.get_by_id(db, product_uuid)
         if not product:
             job_tracker_service.update_item_status(db, job_uuid, str(product_uuid),
                                                    "failed", "Product not found")
@@ -100,7 +99,6 @@ async def enrich_bulk_task(ctx: dict, upload_ids: list[str],
     """Approve + enrich a batch of products. upload_ids are product_ids.
     Registered as `enrich_bulk_task` (name kept for ARQ compatibility).
     """
-    from app import models as _models
 
     job_uuid = uuid.UUID(job_id)
     product_uuids = _to_uuid_list(upload_ids)
@@ -118,7 +116,7 @@ async def enrich_bulk_task(ctx: dict, upload_ids: list[str],
         job_tracker_service.mark_job_processing(db, job_uuid)
 
         products = [
-            db.query(_models.Product).filter(_models.Product.id == uid).first()
+            product_repo.get_by_id(db, uid)
             for uid in product_uuids
         ]
         products = [p for p in products if p]

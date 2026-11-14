@@ -5,10 +5,9 @@ from typing import Optional
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 from app import models, schemas
-from app.constants import SubscriptionState
 from app.core import auth
 from app.core.settings import settings
-from app.integrations.meta_graph import subscribe_page_to_webhook, get_subscribed_apps, unsubscribe_page_from_webhook, get_page_picture
+from app.integrations.meta_graph import subscribe_page_to_webhook, unsubscribe_page_from_webhook, get_page_picture
 from app.modules.pages.repositories import page_repo, page_operator_repo, business_profile_repo
 from app.modules.pages.services import profile_picture_service
 
@@ -29,6 +28,10 @@ def set_tester_orders_allowed(db: Session, page_id: uuid.UUID, allowed: bool) ->
     if page is None:
         return None
     return page_repo.update_meta(db, page, {"tester_orders_allowed": bool(allowed)})
+
+
+def names_by_id(db: Session) -> dict:
+    return page_repo.names_by_id(db)
 
 
 def get_page_or_404(db: Session, page_id: uuid.UUID) -> models.Page:
@@ -109,43 +112,6 @@ def invalidate_page_ref(meta_page_id: Optional[str]) -> None:
 def get_business_profile(db: Session, page_id: uuid.UUID) -> Optional[models.BusinessProfile]:
     """S8.M11 cross-module: admin order-review reads max_delivery_days."""
     return page_operator_repo.get_business_profile(db, page_id)
-
-
-def toggle_llm(db: Session, page_id: uuid.UUID) -> models.Page:
-    """Flip llm_enabled on a page. Enabling requires Meta connected + active subscription.
-
-    LLM active rule: Meta must be connected AND subscription must be active.
-    Disabling is always allowed.
-    """
-    page = page_repo.get_by_id(db, page_id)
-    if not page:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
-
-    # Only allow enabling if conditions are met
-    if not page.llm_enabled:  # trying to enable
-        if not page.is_meta_connected:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="LLM cannot be enabled without Meta connection"
-            )
-        # Check subscription status
-        from app.modules.billing.services import page_account_service
-        acc = page_account_service.get_for_page(db, page_id)
-        if not acc or acc.subscription_state != SubscriptionState.ACTIVE:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="LLM cannot be enabled without active subscription"
-            )
-
-    turning_on = not page.llm_enabled
-    page_repo.set_llm_enabled(db, page, turning_on)
-    # Track WHY it's off: manual off must stick through the next assign/
-    # top-up (which otherwise auto-enable as "make this page live"). Any
-    # manual on clears the flag — it's back to normal auto-managed state.
-    page.llm_manually_disabled = not turning_on
-    db.commit()
-    db.refresh(page)
-    return page
 
 
 # ── Admin-triggered password reset (S2.M2 pivoted) ────────────────────────
@@ -366,7 +332,7 @@ def bind_meta_page_oauth(db: Session, page: models.Page, meta_page_id: str, name
     subscribed, note = subscribe_page_to_webhook(meta_page_id, page_token)
     result = {"status": "connected", "page_name": name}
     if not subscribed:
-        print(f"[META OAUTH] page={page.id} webhook subscribe failed: {note}", flush=True)
+        logger.warning(f"[META OAUTH] page={page.id} webhook subscribe failed: {note}")
         result["warning"] = "subscribe_failed"
     return result
 
@@ -393,7 +359,7 @@ def mark_meta_disconnected(meta_page_id: str, reason: str, *, erase_token: bool 
             changes["meta_page_access_token"] = None
         page_repo.update_meta(db, page, changes)
         invalidate_page_ref(meta_page_id)
-        print(f"[META] page={page.id} marked disconnected: {reason}", flush=True)
+        logger.warning(f"[META] page={page.id} marked disconnected: {reason}")
         return 1
     finally:
         if own:

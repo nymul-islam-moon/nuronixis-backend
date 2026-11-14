@@ -236,7 +236,6 @@ def storage(db: Session) -> dict:
             "database_bytes": db_size,
             "media_bytes": log_maintenance.dir_size(Path(settings.MEDIA_ROOT)),
             "system_logs_bytes": b["system_used_bytes"],
-            "page_messages_bytes": b["pages_used_bytes"],
             "docker": docker,
         },
         "reclaimable_bytes": reclaimable,

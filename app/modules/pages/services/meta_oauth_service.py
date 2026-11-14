@@ -18,6 +18,9 @@ from app.core.settings import settings
 from app.integrations import meta_graph, meta_oauth_store
 from app.modules.pages.repositories import page_repo
 from app.modules.pages.services import page_service
+import logging
+
+logger = logging.getLogger(__name__)
 
 _ALLOWED_TASKS = {"MESSAGING", "MANAGE"}
 
@@ -47,7 +50,7 @@ def _user_businesses(user_token: str, page_id) -> list[dict]:
     try:
         return meta_graph.list_user_businesses(user_token)
     except meta_graph.MetaGraphError as exc:
-        print(f"[META OAUTH] page={page_id} businesses lookup failed: {exc} (code={exc.code})", flush=True)
+        logger.warning(f"[META OAUTH] page={page_id} businesses lookup failed: {exc} (code={exc.code})")
         return []
 
 
@@ -76,7 +79,7 @@ def handle_callback(db: Session, code: str | None, state: str | None, error: str
         fb_user_id = meta_graph.get_user_id(user_token)
         pages = meta_graph.list_user_pages(user_token)
     except meta_graph.MetaGraphError as exc:
-        print(f"[META OAUTH] page={page.id} Graph error: {exc} (code={exc.code}/{exc.subcode})", flush=True)
+        logger.warning(f"[META OAUTH] page={page.id} Graph error: {exc} (code={exc.code}/{exc.subcode})")
         return _dashboard("error", "facebook_error")
     businesses = _user_businesses(user_token, page.id)
 

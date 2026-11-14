@@ -53,6 +53,8 @@ def _plan(page_id: str, psid: str, text: str, level_quiet) -> Plan:
         page = page_service.get_page_by_meta_id(db, page_id)
         if page is None or not page.is_meta_connected:
             return Plan(False)
+        if page.bot_off_by:
+            return Plan(False)   # the bot is off: the normal path drops it
         if flag_service.is_flagged(db, page.id, psid, count=False):
             return Plan(False)   # flagged: the normal path drops it, nothing to wait for
         if product_service.find_product_by_name(db, page.id, text) is not None:

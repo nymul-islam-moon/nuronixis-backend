@@ -1,0 +1,191 @@
+"""What the Messenger pipeline answers today, pinned message by message.
+
+These tests run the real `process_messaging_event` against the local test database with a stand-in for
+Facebook's send call and for the AI, so the pipeline can be restructured without changing a single answer.
+Expected texts come from `config/bot_messages.json` (never typed here), so a wording change does not break them.
+"""
+import asyncio
+import uuid
+
+import pytest
+
+try:
+    from app import models
+    from app.core import auth
+    from app.core.database import SessionLocal
+    from app.modules.bot.messages import msg
+    from app.modules.bot.services.ai.engine import Outcome
+    from app.modules.bot.services.messenger import orchestrator
+    from app.modules.bot.services.messenger.pipeline import entry_gates, routing
+    from app.modules.customers.services import flag_service
+    with SessionLocal() as _db:
+        _db.execute(models.Page.__table__.select().limit(1))
+    OK = True
+except Exception:  # noqa: BLE001
+    OK = False
+
+pytestmark = pytest.mark.skipif(not OK, reason="needs the local test database")
+
+
+base = "app.modules.bot.services.messenger."
+
+
+class World:
+    def __init__(self, db, page, monkeypatch):
+        self.db, self.page, self.sent, self.ai_calls = db, page, [], []
+        self.ai = lambda text: Outcome(replied=True)         # what the AI stand-in answers
+        self._n = 0
+
+        async def fake_send(psid, text, page_id, token):
+            self.sent.append(text)
+
+        async def fake_ai(**kw):
+            self.ai_calls.append(kw["text"])
+            return self.ai(kw["text"])
+
+        stages = ("checkout_commands", "entry_gates", "links_and_media", "order_form", "routing")
+        for target in ([base + "orchestrator.send_text_message"] + [f"{base}pipeline.{m}.send_text_message" for m in stages] + [
+                       base + "replies.send_text_message",
+                       "app.modules.bot.services.ai.executor.send_text_message",
+                       "app.modules.bot.services.ai.handoff.send_text_message"]):
+            monkeypatch.setattr(target, fake_send)
+        monkeypatch.setattr(routing.ai_engine, "handle", fake_ai)
+        self.gate = (True, "ok")
+        monkeypatch.setattr(entry_gates, "_llm_gate_check", lambda db_, page_: self.gate)
+
+    def say(self, text=None, *, psid="cust-1", attachments=None):
+        self._n += 1
+        message = {"mid": f"m{self._n}-{uuid.uuid4().hex[:6]}"}
+        if text is not None:
+            message["text"] = text
+        if attachments:
+            message["attachments"] = attachments
+        before = len(self.sent)
+        asyncio.run(orchestrator.process_messaging_event({"sender": {"id": psid}, "message": message}, self.page.meta_page_id))
+        return self.sent[before:]
+
+    def cart(self, psid="cust-1"):
+        self.db.expire_all()
+        row = self.db.query(models.ConversationSession).filter_by(page_id=self.page.id, psid=psid).first()
+        return [(c["product_name"], c["qty"]) for c in ((row.session_context or {}).get("cart") or [])] if row else []
+
+
+@pytest.fixture()
+def world(monkeypatch):
+    db = SessionLocal()
+    tag = uuid.uuid4().hex[:8]
+    page = models.Page(page_username=f"op{tag}", page_password_hash=auth.hash_password("pw12345678"),
+                       meta_page_id=f"mp{tag}", is_meta_connected=True, meta_page_access_token="tok", llm_enabled=True)
+    db.add(page)
+    db.commit()
+    sugar = models.Product(page_id=page.id, product_name="Sugar", base_name="Sugar", group_key="sugar", variant_attrs={},
+                           price=100, stock=9, post_link="https://www.facebook.com/shop/posts/111", review_status="live")
+    db.add(sugar)
+    db.add(models.ProductCode(page_id=page.id, group_key="sugar", code=101))
+    db.commit()
+    w = World(db, page, monkeypatch)
+    yield w
+    db.rollback()
+    for model in (models.FlaggedCustomer, models.ConversationSession, models.ProductCode, models.Product):
+        db.query(model).filter_by(page_id=page.id).delete()
+    db.query(models.Page).filter_by(id=page.id).delete()
+    db.commit()
+    db.close()
+
+
+# ── gates: who gets no answer at all ─────────────────────────────────────────────────────────
+
+def test_bot_off_is_silent_and_never_calls_the_ai(world):
+    world.page.bot_off_by = ["manager"]
+    world.db.commit()
+    assert world.say("hello") == [] and world.say("Place Order") == [] and world.ai_calls == []
+
+
+def test_owner_flag_is_silent(world):
+    flag_service.flag(world.db, world.page.id, days=3, note=None, psid="cust-1")
+    assert world.say("hello") == [] and world.ai_calls == []
+
+
+def test_restricted_customer_gets_the_static_notice_once(world):
+    flag_service.auto_restrict(world.db, world.page.id, "cust-1")
+    assert world.say("hello") == [msg.get("restricted.notice")]
+    assert world.say("hello again") == [] and world.ai_calls == []
+
+
+def test_waiting_customer_is_silent_but_checkout_still_works(world):
+    flag_service.start_handoff(world.db, world.page.id, "cust-1", "bad_pairs", "price?")
+    assert world.say("is it fresh?") == [] and world.ai_calls == []        # the wait message was just sent
+    assert world.say("Sugar (2)") != [] and world.cart() == [("Sugar", 2)]  # cart lines are system commands
+
+
+def test_gate_blocked_replies(world):
+    world.gate = (False, "meta_disconnected")
+    assert world.say("hello") == []
+    world.gate = (False, "llm_disabled")
+    assert world.say("hello") == [msg.get("gate.default")]
+
+
+def test_too_long_messages_are_refused(world):
+    assert world.say("x" * 301) == [msg.get("input.message_too_long")]
+    assert world.say("x" * 3600) == [msg.get("input.message_too_long")]
+
+
+def test_attachment_gets_the_text_redirect(world):
+    assert world.say(None, attachments=[{"type": "image"}]) == [msg.get("attachment.redirect")]
+
+
+# ── links, names, numbers ────────────────────────────────────────────────────────────────────
+
+def test_post_links(world):
+    reply = world.say("https://www.facebook.com/shop/posts/999")
+    assert len(reply) == 1 and reply[0].startswith(msg.get("product.link_not_found_base"))
+    reply = world.say("https://www.facebook.com/shop/posts/111")
+    assert len(reply) == 1 and msg.get("header.url_matched") in reply[0] and "Sugar" in reply[0]
+
+
+def test_exact_product_name_shows_the_product(world):
+    reply = world.say("Sugar")
+    assert len(reply) == 1 and msg.get("header.found_yes") in reply[0] and "Sugar" in reply[0] and "100" in reply[0]
+    assert world.ai_calls == []
+
+
+def test_digits_only_messages(world):
+    assert world.say("12") == [msg.get("order.digits_short")]
+    assert world.say("12345678901") == [msg.get("order.digits_not_found")]       # an 11-digit number that is no order
+    assert world.ai_calls == []
+
+
+# ── the cart and "Place Order" ────────────────────────────────────────────────────────────────
+
+def test_cart_lines_add_change_and_remove(world):
+    reply = world.say("Sugar (2)")
+    assert len(reply) == 1 and "Sugar" in reply[0] and "× 2" in reply[0] and world.cart() == [("Sugar", 2)]
+    assert "× 5" in world.say("Sugar (5)")[0] and world.cart() == [("Sugar", 5)]
+    assert world.say("Sugar (0)") == [msg.get("cart.item_removed")] and world.cart() == []
+    assert world.say("Sugar (0)") == [msg.get("cart.not_in_cart")]
+    assert world.say("Nothing (1)") == [msg.get("cart.not_found_hint", name="Nothing", hint="")]
+    assert world.ai_calls == []
+
+
+def test_product_code_commands_use_the_cart_line_path(world):
+    world.say("Sugar")                                         # a list was shown: bare codes count now
+    reply = world.say("101 3")
+    assert len(reply) == 1 and "Sugar" in reply[0] and world.cart() == [("Sugar", 3)]
+    assert "Sugar" in world.say("101 0")[0] and world.cart() == []
+    assert world.ai_calls == []
+
+
+def test_place_order_with_an_empty_cart(world):
+    reply = world.say("Place Order")
+    assert len(reply) == 1 and "Sugar" not in reply[0] and world.ai_calls == []
+
+
+# ── everything else goes to the AI ───────────────────────────────────────────────────────────
+
+def test_free_text_goes_to_the_ai(world):
+    assert world.say("tell me something") == [] and world.ai_calls == ["tell me something"]
+    world.ai = lambda t: Outcome(replied=False)                 # the AI could not be used
+    assert world.say("tell me more") == [msg.get("error.generic")]
+    world.ai = lambda t: Outcome(replied=False, rewrite_text="Place Order")   # the AI turned it into an order wish
+    reply = world.say("order korbo")
+    assert len(reply) == 1 and reply != [msg.get("error.generic")] and world.ai_calls[-1] == "order korbo"
