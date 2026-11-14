@@ -20,7 +20,7 @@ from app.core import auth
 from app.core.database import get_db
 from app.integrations.meta_graph import debug_token as meta_debug_token
 from app.modules.customers.services import order_stats
-from app.modules.pages.services import bot_switch_service, page_service
+from app.modules.pages.services import bot_switch_service, meta_data_check_service, page_service
 from app.modules.catalog.services import product_service
 from app.modules.admin.services import ttfv_service
 from app.core.api_response import ok, paginated
@@ -117,6 +117,18 @@ def page_webhook_health(page_id: uuid.UUID,
     Returns status in {healthy, missing_messages_field, not_subscribed,
     not_connected, error} + the raw subscribed_apps list for inspection."""
     return ok(page_service.webhook_health(db, page_id), "Webhook health checked.")
+
+
+@router.get("/pages/{page_id}/meta-data")
+def page_meta_data(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
+    """What Meta itself says about the Page, read live: Page, token, webhook subscription, Messenger settings."""
+    return ok(meta_data_check_service.check(db, page_id), "Meta data read.")
+
+
+@router.post("/pages/{page_id}/meta-data/refresh-subscription")
+def page_meta_data_refresh(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
+    """Subscribe the Page to the webhook events again (real Meta call), then read everything back."""
+    return ok(meta_data_check_service.refresh_subscription(db, page_id), "Subscription refreshed.")
 
 
 @router.post("/pages/{page_id}/reset-password")
