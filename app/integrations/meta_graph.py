@@ -332,14 +332,6 @@ def get_page_basic(page_id: str, page_access_token: str) -> dict:
             raise first
 
 
-def get_messenger_profile(page_id: str, page_access_token: str) -> dict:
-    """The Page's Messenger settings (greeting, get-started button), possibly empty. Raises MetaGraphError."""
-    body = _oauth_get(f"{page_id}/messenger_profile",
-                      {"fields": "greeting,get_started", "access_token": page_access_token})
-    data = body.get("data") or []
-    return data[0] if data else {}
-
-
 def get_page_picture(page_id: str) -> dict | None:
     """A Page's profile photo as {url, is_silhouette}, from the dedicated
     GET /{page-id}/picture?redirect=false&type=large edge. That edge is public

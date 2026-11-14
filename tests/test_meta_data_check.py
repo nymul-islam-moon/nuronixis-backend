@@ -46,7 +46,6 @@ def world(monkeypatch):
         "scopes": ["pages_show_list", "pages_messaging", "pages_manage_metadata"]})
     monkeypatch.setattr(meta_graph, "get_subscribed_apps", lambda pid, tok: {
         "subscribed": True, "subscribed_fields": ["messages", "message_echoes"], "apps": [{"id": "555", "name": "Nuronixis"}]})
-    monkeypatch.setattr(meta_graph, "get_messenger_profile", lambda pid, tok: {"greeting": [{"locale": "default", "text": "Hi!"}]})
     monkeypatch.setattr(meta_graph, "subscribe_page_to_webhook", lambda pid, tok: (calls.append(("subscribe", pid)) or (True, "subscribed")))
     yield db, page, loose, adm, TestClient(main.app), calls
     db.rollback()
@@ -71,7 +70,7 @@ def test_every_row_is_read_from_meta_and_says_where_from(world):
     assert rows["token_expiry"]["value"] == "Never expires"
     assert "pages_manage_metadata" in rows["token_permissions"]["value"]
     assert rows["webhook_events"]["value"] == ["messages", "message_echoes"]
-    assert rows["messenger_greeting"]["value"] == ["Hi!"]
+    assert "messenger_greeting" not in rows and "messenger_get_started" not in rows
     assert all(row["ok"] for row in rows.values())
     assert r.json()["data"]["dashboard_url"] == "https://developers.facebook.com/apps/555/webhooks/"
 
