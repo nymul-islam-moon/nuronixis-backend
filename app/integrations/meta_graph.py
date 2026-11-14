@@ -74,42 +74,18 @@ def _meta_error_message(resp) -> str:
         return f"HTTP {resp.status_code}"
 
 
-# S4.M7 — Meta-approved message tags for outside-24h sends. Kept as a
-# module constant so the caller can validate before we build the payload.
-VALID_MESSAGE_TAGS = {
-    "CONFIRMED_EVENT_UPDATE",
-    "POST_PURCHASE_UPDATE",
-    "ACCOUNT_UPDATE",
-}
-
-
 def send_text_from_page(page_id: str, access_token: str, recipient_psid: str, text: str,
-                        message_tag: str | None = None, record_as: str | None = "auto") -> dict:
-    """Send a text message from a page to a person via the Send API.
-
-    Inside the 24-h window: messaging_type=RESPONSE (default).
-    Outside the 24-h window: caller must supply message_tag; we switch to
-    messaging_type=MESSAGE_TAG and include the tag in the payload. Passing
-    an unrecognised tag raises 400 rather than letting Meta reject it later.
+                        record_as: str | None = "auto") -> dict:
+    """Send a text message from a page to a person via the Send API, as a reply (messaging_type RESPONSE):
+    only inside Meta's 24-hour window after the person's last message. No message tags are used.
     Raises HTTPException on transport / API failure so routers can propagate.
     """
     url = _graph_url(f"{page_id}/messages")
-    if message_tag:
-        if message_tag not in VALID_MESSAGE_TAGS:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
-                                detail=f"Unknown Meta message tag: '{message_tag}'.")
-        payload = {
-            "recipient": {"id": recipient_psid},
-            "messaging_type": "MESSAGE_TAG",
-            "tag": message_tag,
-            "message": {"text": text},
-        }
-    else:
-        payload = {
-            "recipient": {"id": recipient_psid},
-            "messaging_type": "RESPONSE",
-            "message": {"text": text},
-        }
+    payload = {
+        "recipient": {"id": recipient_psid},
+        "messaging_type": "RESPONSE",
+        "message": {"text": text},
+    }
     try:
         with httpx.Client(timeout=15) as client:
             resp = client.post(url, params={"access_token": access_token}, json=payload)

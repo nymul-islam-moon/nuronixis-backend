@@ -39,8 +39,8 @@ def world(monkeypatch):
     other, other_hdr = _make_page(db)
     sent = []
     monkeypatch.setattr(meta_graph, "send_text_from_page",
-                        lambda pid, tok, psid, text, message_tag=None, record_as="auto": (
-                            sent.append((pid, psid, text, message_tag)),
+                        lambda pid, tok, psid, text, record_as="auto": (
+                            sent.append((pid, psid, text, None)),
                             inbox.add_message(pid, psid, record_as, text, mid=f"out{len(sent)}"),
                             {"message_id": f"out{len(sent)}"})[2])
     monkeypatch.setattr(meta_graph, "get_customer_name", lambda psid, tok: "Rahim Uddin" if psid == "c1" else None)

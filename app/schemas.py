@@ -116,22 +116,6 @@ class InboxPause(BaseModel):
     minutes: Literal[15, 30, 60, 120] = 30
 
 
-class SendMessage(BaseModel):
-    recipient_psid: str   # the person's page-scoped id (from a received message)
-    text: str
-    # S4.M7 — optional Meta message tag. Required when outside the 24-h
-    # window; ignored inside it. Allowed values: CONFIRMED_EVENT_UPDATE,
-    # POST_PURCHASE_UPDATE, ACCOUNT_UPDATE.
-    message_tag: Optional[str] = None
-
-    @field_validator("recipient_psid", "text")
-    @classmethod
-    def _not_blank(cls, v):
-        if not v or not v.strip():
-            raise ValueError("must not be empty")
-        return v.strip()
-
-
 class ProductResponse(BaseModel):
     id: uuid.UUID
     page_id: uuid.UUID
