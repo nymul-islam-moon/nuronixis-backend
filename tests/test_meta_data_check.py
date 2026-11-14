@@ -42,7 +42,7 @@ def world(monkeypatch):
     monkeypatch.setattr(meta_graph, "get_page_basic", lambda pid, tok: {"id": pid, "name": "Nuronixis", "link": "https://fb.com/n"})
     monkeypatch.setattr(meta_graph, "get_page_picture", lambda pid: {"url": "https://scontent.example/n.jpg", "is_silhouette": False})
     monkeypatch.setattr(meta_graph, "debug_token", lambda tok, a, s: {
-        "type": "PAGE", "is_valid": True, "is_permanent": True, "expires_at": 0, "app_id": "555", "application": "Nuronixis",
+        "type": "PAGE", "is_valid": True, "is_permanent": True, "expires_at": 0, "app_id": "555", "application": "Nuronixis", "profile_id": "mp-from-token",
         "scopes": ["pages_show_list", "pages_messaging", "pages_manage_metadata"]})
     monkeypatch.setattr(meta_graph, "get_subscribed_apps", lambda pid, tok: {
         "subscribed": True, "subscribed_fields": ["messages", "message_echoes"], "apps": [{"id": "555", "name": "Nuronixis"}]})
@@ -85,14 +85,48 @@ def test_a_row_meta_refuses_shows_metas_error_and_the_others_still_load(world, m
     assert rows["page_name"]["ok"] and rows["token_valid"]["ok"]
 
 
-def test_a_failed_page_call_marks_its_rows_not_ok(world, monkeypatch):
-    _db, page, _l, adm, c, _calls = world
-
+def _refuse_page(monkeypatch):
     def boom(pid, tok):
-        raise meta_graph.MetaGraphError("(#100) nope")
+        raise meta_graph.MetaGraphError("(#100) Object does not exist, cannot be loaded due to missing permission")
     monkeypatch.setattr(meta_graph, "get_page_basic", boom)
+
+
+def test_when_meta_refuses_the_page_node_the_id_comes_from_the_token_and_the_saved_name_is_labelled(world, monkeypatch):
+    _db, page, _l, adm, c, _calls = world
+    page.page_name = "Nuronixis Saved"
+    _db.commit()
+    _refuse_page(monkeypatch)
     rows = _rows(c.get(f"/api/admin/pages/{page.id}/meta-data", headers=adm))
-    assert not rows["page_id"]["ok"] and rows["page_id"]["error"] == "(#100) nope" and rows["token_valid"]["ok"]
+    assert rows["page_id"]["value"] == "mp-from-token" and rows["page_id"]["source"].startswith("GET /debug_token")
+    assert rows["page_name"]["value"] == "Nuronixis Saved" and rows["page_name"]["source"].startswith("Saved when the Page was connected")
+    assert "page_link" not in rows and all(r["ok"] for r in rows.values())
+
+
+def test_with_no_saved_name_there_is_no_name_row_and_no_made_up_one(world, monkeypatch):
+    _db, page, _l, adm, c, _calls = world
+    page.page_name = None
+    _db.commit()
+    _refuse_page(monkeypatch)
+    rows = _rows(c.get(f"/api/admin/pages/{page.id}/meta-data", headers=adm))
+    assert "page_name" not in rows and rows["page_id"]["ok"]
+
+
+def test_the_page_basic_read_falls_back_to_me(monkeypatch):
+    seen = []
+
+    def fake(path, params):
+        seen.append(path)
+        if path == "mp1":
+            raise meta_graph.MetaGraphError("(#100) first refusal")
+        return {"id": "mp1", "name": "Nuronixis"}
+    monkeypatch.setattr(meta_graph, "_oauth_get", fake)
+    assert meta_graph.get_page_basic("mp1", "tok") == {"id": "mp1", "name": "Nuronixis"} and seen == ["mp1", "me"]
+
+    def both(path, params):
+        raise meta_graph.MetaGraphError(f"refused {path}")
+    monkeypatch.setattr(meta_graph, "_oauth_get", both)
+    with pytest.raises(meta_graph.MetaGraphError, match="refused mp1"):
+        meta_graph.get_page_basic("mp1", "tok")
 
 
 def test_the_page_token_never_appears_even_if_an_error_quotes_it(world, monkeypatch):
