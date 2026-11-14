@@ -24,7 +24,7 @@ from ..catalog import _load_business_settings
 from ..form_builder import build_form_body
 from ..formatting import format_currency
 from ..replies import short_stock_reply
-from ..send import send_text_message
+from ..send import send_text_message, send_text_then_form
 from app.shared.log_redact import mask_psid, mask_tail
 from .common import _MAX_INBOUND_MESSAGE_CHARS, _reprice_cart_lines, _unorderable_cart_lines, logger
 
@@ -118,6 +118,7 @@ async def order_form_stage(ctx) -> bool:
         _labels["phone"] = _labels.pop("contact_phone")
 
         _template = build_form_body(_addr_cfg)
+        _form_after = None            # set when the reply is an error that re-sends the form: it goes as its own message
         missing = [k for k in _required if not _parsed_form.get(k)]
         bad_phones = orders.invalid_phone_fields(_parsed_form)
         bad_post_code = orders.invalid_post_code(_parsed_form)
@@ -134,17 +135,21 @@ async def order_form_stage(ctx) -> bool:
             _bad_form_key = "form.transaction_used"
         if bad_phones:
             bad_str = ", ".join(_labels[k] for k in bad_phones)
-            reply = msg.get("form.invalid_phone", fields=bad_str, template=_template)
+            reply = msg.get("form.invalid_phone", fields=bad_str, template="").rstrip()
+            _form_after = _template
             logger.warning(f"[S8.M10] Form invalid phones={bad_phones} psid={mask_psid(sender_psid)}")
         elif bad_post_code:
-            reply = msg.get("form.invalid_post_code", template=_template)
+            reply = msg.get("form.invalid_post_code", template="").rstrip()
+            _form_after = _template
         elif _bad_form_key:
-            reply = msg.get(_bad_form_key, template=_template)
+            reply = msg.get(_bad_form_key, template="").rstrip()
+            _form_after = _template
             logger.warning(f"[S8.M10] Form rejected {_bad_form_key} psid={mask_psid(sender_psid)}")
             logger.warning(f"[S8.M10] Form invalid post_code psid={mask_psid(sender_psid)}")
         elif missing:
             missing_str = ", ".join(_labels.get(k, k) for k in missing)
-            reply = msg.get("form.missing_fields", fields=missing_str, template=_template)
+            reply = msg.get("form.missing_fields", fields=missing_str, template="").rstrip()
+            _form_after = _template
             logger.warning(f"[S8.M10] Form incomplete missing={missing} psid={mask_psid(sender_psid)}")
         else:
             _txn = _parsed_form.get("transaction_id")
@@ -424,6 +429,6 @@ async def order_form_stage(ctx) -> bool:
                                   for sec in group.sections],
                         note="a real order: the owner can approve it; it is removed with Delete all test data or after 24 hours",
                     )
-        await send_text_message(sender_psid, reply, page_id, access_token)
+        await send_text_then_form(sender_psid, reply, _form_after, page_id, access_token)
         return True
     return False

@@ -48,7 +48,7 @@ def _choose_hint(group: dict) -> str:
     if not group.get("code"):
         return _hint_choose(group["product_name"])
     option = ", ".join(group["variants"][0]["attrs"].values())
-    return msg.get("hint.choose_code", example=" ".join(p for p in (str(group["code"]), option, "2") if p))
+    return msg.get("hint.choose_code", example=" ".join(p for p in (f"P{group['code']}", option, "2") if p))
 
 
 async def execute(*, db, page, session_row, psid: str, page_id: str, access_token: str,

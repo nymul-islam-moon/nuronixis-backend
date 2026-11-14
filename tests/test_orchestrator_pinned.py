@@ -38,12 +38,14 @@ class World:
 
         async def fake_send(psid, text, page_id, token):
             self.sent.append(text)
+            return {}
 
         async def fake_ai(**kw):
             self.ai_calls.append(kw["text"])
             return self.ai(kw["text"])
 
         stages = ("checkout_commands", "entry_gates", "links_and_media", "order_form", "routing")
+        monkeypatch.setattr(base + "send.send_text_message", fake_send)      # used by send_text_then_form
         for target in ([base + "orchestrator.send_text_message"] + [f"{base}pipeline.{m}.send_text_message" for m in stages] + [
                        base + "replies.send_text_message",
                        "app.modules.bot.services.ai.executor.send_text_message",
@@ -220,3 +222,82 @@ def test_an_owner_message_typed_in_messenger_holds_the_bot(world):
         assert world.say("is it available?") == [] and world.ai_calls == []
     finally:
         inbox.delete_customer(mp, "cust-1")
+
+
+# ── product codes with the P prefix ──────────────────────────────────────────────────────────
+
+def test_p_code_adds_the_product_without_a_list_shown_first(world):
+    reply = world.say("P101")                                   # no search before it: a P code is always a code
+    assert len(reply) == 1 and "Sugar" in reply[0] and world.cart() == [("Sugar", 1)]
+    assert world.ai_calls == []
+
+
+def test_p_code_with_a_quantity_means_that_many(world):
+    reply = world.say("P101 5")
+    assert len(reply) == 1 and world.cart() == [("Sugar", 5)]
+    world.say("p101 4")                                          # lower case works, and a new quantity replaces the old
+    assert world.cart() == [("Sugar", 4)]
+    assert "Sugar" in world.say("P-101 0")[0] and world.cart() == []
+    assert world.ai_calls == []
+
+
+def test_a_bare_number_still_needs_a_list_but_a_p_code_does_not(world):
+    world.say("101")                                             # no list shown: a bare number is not a code
+    assert world.cart() == [] and world.ai_calls == []           # (the digits-only guard answers it; the AI is not called)
+    world.say("P101 2")
+    assert world.cart() == [("Sugar", 2)]
+
+
+def test_an_unknown_p_code_is_not_a_command(world):
+    world.say("P999")
+    assert world.ai_calls == ["P999"] and world.cart() == []
+
+
+# ── the order form is its own message ────────────────────────────────────────────────────────
+
+def _payment_profile(world):
+    bp = models.BusinessProfile(page_id=world.page.id, business_address="Dhaka", contact_phone="01700000000",
+                                delivery_charge_default=60, max_delivery_days=3, cod_enabled=False,
+                                accepted_payment_methods=[{"method": "bkash", "number": "01711111111"}])
+    world.db.add(bp)
+    world.db.commit()
+    return bp
+
+
+def test_place_order_sends_the_order_data_and_the_form_as_two_messages(world):
+    _payment_profile(world)
+    try:
+        world.say("P101 2")
+        out = world.say("Place Order")
+        assert len(out) == 2
+        data, form = out
+        assert "Sugar" in data and "bkash" in data.lower() and msg.get("form.copy_header") in data
+        assert msg.get("form.label.transaction_id") not in data          # nothing of the form inside the first message
+        assert msg.get("form.label.transaction_id") in form and msg.get("form.label.contact_phone") in form
+        assert "Sugar" not in form and "bkash" not in form.lower() and msg.get("form.copy_header") not in form
+    finally:
+        world.db.query(models.BusinessProfile).filter_by(page_id=world.page.id).delete()
+        world.db.commit()
+
+
+def _filled_form(phone="01712345678"):
+    return "\n".join([
+        f"{msg.get('form.label.name')}: Rahim", f"{msg.get('form.label.contact_phone')}: {phone}",
+        f"{msg.get('form.label.payment_phone')}: 01711111111", f"{msg.get('form.label.payment_method')}: bkash",
+        f"{msg.get('form.label.transaction_id')}: TXN12345678", f"{msg.get('form.label.district')}: Dhaka",
+        f"{msg.get('form.label.upazila')}: Savar", f"{msg.get('form.label.street_address')}: Road 1"])
+
+
+def test_a_form_error_is_a_short_text_followed_by_the_bare_form(world):
+    _payment_profile(world)
+    try:
+        world.say("P101 2")
+        out = world.say(_filled_form(phone="123"))                        # the contact phone is wrong
+        assert len(out) == 2
+        error, form = out
+        assert "Contact Phone" in error and msg.get("form.label.transaction_id") not in error
+        assert msg.get("form.label.transaction_id") in form and "Contact Phone" in form
+        assert not form.lstrip().startswith(error[:20])
+    finally:
+        world.db.query(models.BusinessProfile).filter_by(page_id=world.page.id).delete()
+        world.db.commit()

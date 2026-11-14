@@ -1,9 +1,11 @@
 """Cart commands typed with a product code, and "remove <name>" — no AI call.
 
-    104            the product with code 104 (only right after a list was shown)
-    104 1kg        its 1kg variant, quantity 1
-    104 1kg 2      two of them
-    104 1kg 0      remove it from the cart
+    P104           the product with code 104
+    P104 10        ten of it (a product with no options)
+    P104 1kg       its 1kg variant, quantity 1
+    P104 1kg 2     two of them
+    P104 1kg 0     remove it from the cart
+    104, #104      the older way: the same, but a bare number is a code only right after a list was shown
     remove rice    removes the one cart item whose name has "rice" in it
 
 An add or a new quantity is turned into the existing `Product name (qty)` line, so stock, pre-order
@@ -141,8 +143,11 @@ def resolve(db, page, session_row, text: str) -> Resolution | None:
     if parsed is None:
         return None
     code, option, qty = parsed
-    if option is None and qty is None and not (session_row is not None and session_row.last_search_results):
-        return None                      # a bare number is a code only right after a list
+    prefixed = command_gate.has_p_prefix(text)
+    if option is None and qty is None and not prefixed and not (session_row is not None and session_row.last_search_results):
+        return None                      # a bare number is a code only right after a list; `P104` always is
+    if prefixed and qty is None and option is not None and option.isdigit():
+        option, qty = None, int(option)  # `P104 10`: ten of it (an option is a word like 1kg, or answered by number)
     key = variant_service.group_key_for_code(db, page.id, code)
     variants = variant_service.sellable_variants(db, page.id, key) if key else []
     if not variants:
