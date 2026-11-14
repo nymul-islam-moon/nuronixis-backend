@@ -287,6 +287,28 @@ def add_missing_columns(engine: Engine) -> None:
         "ALTER TABLE products ALTER COLUMN stock SET NOT NULL",
         # Internal flag never exposed in the UI; stock + backorder replace it.
         "ALTER TABLE business_profiles DROP COLUMN IF EXISTS stock_management_enabled",
+        # Variants: a product belongs to a group, and each group has a short code the customer can type.
+        "ALTER TABLE products ADD COLUMN IF NOT EXISTS base_name TEXT",
+        "ALTER TABLE products ADD COLUMN IF NOT EXISTS group_key TEXT",
+        "ALTER TABLE products ADD COLUMN IF NOT EXISTS variant_attrs JSONB NOT NULL DEFAULT '{}'::jsonb",
+        "CREATE INDEX IF NOT EXISTS ix_products_group_key ON products (group_key)",
+        # Products made before variants are a group of one: named after themselves, as new plain products are.
+        "UPDATE products SET base_name = TRIM(product_name), group_key = LOWER(TRIM(product_name)) "
+        "WHERE group_key IS NULL AND product_name IS NOT NULL",
+        # ...and get a code, numbered from 101 per Page in upload order (codes already given are kept).
+        "INSERT INTO product_codes (id, page_id, group_key, code, created_at) "
+        "SELECT gen_random_uuid(), g.page_id, g.group_key, "
+        "COALESCE((SELECT MAX(pc.code) FROM product_codes pc WHERE pc.page_id = g.page_id), 100) "
+        "+ ROW_NUMBER() OVER (PARTITION BY g.page_id ORDER BY g.first_at, g.group_key), now() "
+        "FROM (SELECT p.page_id, p.group_key, MIN(p.created_at) AS first_at FROM products p "
+        "WHERE p.group_key IS NOT NULL AND NOT EXISTS (SELECT 1 FROM product_codes pc "
+        "WHERE pc.page_id = p.page_id AND pc.group_key = p.group_key) "
+        "GROUP BY p.page_id, p.group_key) g ON CONFLICT DO NOTHING",
+        # Customers waiting for an expert, and customers the bot restricted by itself.
+        "ALTER TABLE flagged_customers ADD COLUMN IF NOT EXISTS source VARCHAR(10) NOT NULL DEFAULT 'owner'",
+        "ALTER TABLE flagged_customers ADD COLUMN IF NOT EXISTS last_notice_at TIMESTAMP",
+        "ALTER TABLE flagged_customers ADD COLUMN IF NOT EXISTS last_message TEXT",
+        "ALTER TABLE flagged_customers ADD COLUMN IF NOT EXISTS last_message_at TIMESTAMP",
     ]
     # Each statement runs in its own transaction. `ALTER TYPE ... ADD VALUE`
     # commits before the newly-added enum value becomes usable in subsequent
