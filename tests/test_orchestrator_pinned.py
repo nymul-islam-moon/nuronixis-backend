@@ -189,3 +189,34 @@ def test_free_text_goes_to_the_ai(world):
     world.ai = lambda t: Outcome(replied=False, rewrite_text="Place Order")   # the AI turned it into an order wish
     reply = world.say("order korbo")
     assert len(reply) == 1 and reply != [msg.get("error.generic")] and world.ai_calls[-1] == "order korbo"
+
+
+# ── the page owner is writing to the customer ────────────────────────────────────────────────
+
+def test_the_bot_is_silent_while_the_owner_holds_or_pauses_and_answers_again_after_resume(world):
+    from app.integrations import live_inbox as inbox
+    mp = world.page.meta_page_id
+    inbox.add_message(mp, "cust-1", "customer", "hello")
+    try:
+        inbox.hold(mp, "cust-1")
+        assert world.say("hello") == [] and world.ai_calls == []
+        inbox.resume(mp, "cust-1")
+        inbox.pause(mp, "cust-1", 30)
+        assert world.say("Sugar (2)") == [] and world.cart() == []          # not even cart lines
+        inbox.resume(mp, "cust-1")
+        world.say("hello")
+        assert world.ai_calls == ["hello"]                                  # the bot answers again
+    finally:
+        inbox.delete_customer(mp, "cust-1")
+
+
+def test_an_owner_message_typed_in_messenger_holds_the_bot(world):
+    from app.integrations import live_inbox as inbox
+    from app.modules.bot.services import inbox_recorder
+    mp = world.page.meta_page_id
+    inbox.add_message(mp, "cust-1", "customer", "hello")
+    try:
+        inbox_recorder.record_echo(mp, {"recipient": {"id": "cust-1"}, "message": {"mid": "e1", "text": "I'll handle this", "is_echo": True}})
+        assert world.say("is it available?") == [] and world.ai_calls == []
+    finally:
+        inbox.delete_customer(mp, "cust-1")
