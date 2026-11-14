@@ -108,6 +108,16 @@ def update_manager(db: Session, manager_id: uuid.UUID, full_name: str | None, ph
     return serialize(row)
 
 
+def delete_manager(db: Session, manager_id: uuid.UUID) -> dict:
+    """Delete a manager account. Only a manager: a super admin (so never yourself) is "not found" here.
+    Their Pages stay and have no manager afterwards; their own requests go with the account."""
+    row = _get(db, manager_id)
+    pages = manager_repo.unassign_pages(db, row.id)
+    manager_repo.delete(db, row)
+    db.commit()
+    return {"id": str(manager_id), "deleted": True, "pages_unassigned": pages}
+
+
 def reset_password(db: Session, manager_id: uuid.UUID) -> dict:
     row = _get(db, manager_id)
     pw = _new_password()
