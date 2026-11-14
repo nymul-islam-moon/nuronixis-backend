@@ -3,7 +3,7 @@ import uuid
 from datetime import datetime
 from decimal import Decimal
 from pydantic import BaseModel, ConfigDict, field_validator, Field
-from typing import Optional, List
+from typing import Literal, Optional, List
 
 
 class AdminLogin(BaseModel):
@@ -99,6 +99,21 @@ class BulkProductAction(BaseModel):
 
 
 # BusinessProfile — flattened schemas moved below; see BusinessInfoUpdate/BusinessInfoResponse
+
+
+class InboxReply(BaseModel):
+    text: str = Field(min_length=1, max_length=1000)
+
+    @field_validator("text")
+    @classmethod
+    def _not_blank(cls, v):
+        if not v.strip():
+            raise ValueError("Write a message first.")
+        return v.strip()
+
+
+class InboxPause(BaseModel):
+    minutes: Literal[15, 30, 60, 120] = 30
 
 
 class SendMessage(BaseModel):

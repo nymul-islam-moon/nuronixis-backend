@@ -319,6 +319,16 @@ def list_user_businesses(user_token: str) -> list[dict]:
         body = _oauth_get(nxt, None)
 
 
+def get_customer_name(psid: str, page_access_token: str) -> str | None:
+    """A Messenger customer's name (needs pages_messaging), or None when Meta will not give it."""
+    try:
+        body = _oauth_get(psid, {"fields": "first_name,last_name", "access_token": page_access_token})
+    except MetaGraphError:
+        return None
+    name = " ".join(p for p in (body.get("first_name"), body.get("last_name")) if p).strip()
+    return name or None
+
+
 def picture_data(page_entry: dict) -> dict | None:
     """The {url, is_silhouette} of a Graph page entry's `picture` field
     (Meta nests it as picture.data), or None."""
