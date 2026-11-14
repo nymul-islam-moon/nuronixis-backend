@@ -151,9 +151,11 @@ def list_orders(
 
 
 # ==================== PAGE-OWNER APPROVAL ====================
-async def _notify_customer(db, page: models.Page, group: models.OrderGroup, message: str) -> bool:
+async def _notify_customer(db, page: models.Page, group: models.OrderGroup, message: str,
+                           form: str | None = None) -> bool:
     """Send `message` to the group's PSID iff we're inside the Meta 24-h
-    window. Returns True if sent, False if blocked or send failed."""
+    window, then `form` (when given) as its own second message so it can be copied whole.
+    Returns True if sent, False if blocked or send failed."""
     from app.modules.bot.services import intent as bot_intent
     remaining = bot_intent.meta_window_remaining_seconds(db, group.psid, group.page_id)
     if remaining is None or remaining <= 0:
@@ -166,6 +168,12 @@ async def _notify_customer(db, page: models.Page, group: models.OrderGroup, mess
             page.meta_page_id, page.meta_page_access_token,
             group.psid, message,
         )
+        if form:
+            await asyncio.to_thread(
+                send_text_from_page,
+                page.meta_page_id, page.meta_page_access_token,
+                group.psid, form,
+            )
         return True
     except Exception as exc:
         logger.warning(f"[notify] send failed group={group.id} err={exc}")
@@ -233,8 +241,8 @@ async def mark_payment_correction(
     group = order.group
     header = bot_msg.get("payment.correction_needed")
     _form_header, _form_body = _payment_form_lines(db, page.id, group.psid)
-    outbound = f"{header}\n\n{_form_header}\n\n{_form_body}"
-    notified = await _notify_customer(db, page, group, outbound)
+    outbound = f"{header}\n\n{_form_header}"
+    notified = await _notify_customer(db, page, group, outbound, form=_form_body)
     return ok(
         {"id": str(order_id), "group_id": str(group.id), "notified": notified},
         "Payment correction requested — customer notified.",

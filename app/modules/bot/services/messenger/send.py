@@ -152,6 +152,16 @@ async def send_text_message(recipient_psid: str, message_text: str, page_id: str
     return last_result
 
 
+async def send_text_then_form(recipient_psid: str, text: str, form: str | None, page_id: str, access_token: str) -> dict:
+    """Send `text`, then `form` as its own second message, so the customer can copy the whole form
+    without cutting anything out. The form belongs to the same reply: it costs no second message credit."""
+    result = await send_text_message(recipient_psid, text, page_id, access_token)
+    if form and not (isinstance(result, dict) and "error" in result):
+        with free_replies():
+            await send_text_message(recipient_psid, form, page_id, access_token)
+    return result
+
+
 def _decrement_message_count(meta_page_id: str) -> None:
     """Decrement messages_remaining by 1 for the page after a reply's first
     successful chunk (a reply costs one credit however many chunks it takes). Handles the active→halted transition and LLM auto-disable
