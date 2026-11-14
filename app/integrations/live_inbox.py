@@ -97,21 +97,22 @@ def _touch_index(page_id, psid: str, last: float) -> None:
 
 
 def set_name(page_id, psid: str, name: str | None) -> None:
-    """Remember the customer's name for as long as the customer is here."""
-    if not name:
-        return
+    """Remember the customer's name for as long as the customer is here. Passing None records that the
+    lookup was tried, so a customer whose name Meta will not give is not asked for again."""
     try:
         r = _r()
         key = f"{_base(page_id, psid)}:h"
         if r.exists(key):
-            r.hset(key, "name", name[:80])
+            r.hset(key, mapping={"name_tried": 1, **({"name": name[:80]} if name else {})})
     except Exception as exc:  # noqa: BLE001
         logger.warning("[LIVE INBOX] name failed: %s", type(exc).__name__)
 
 
-def has_name(page_id, psid: str) -> bool:
+def needs_name(page_id, psid: str) -> bool:
+    """True while the customer is here, has no name and no lookup was tried yet."""
     try:
-        return bool(_r().hget(f"{_base(page_id, psid)}:h", "name"))
+        name, tried = _r().hmget(f"{_base(page_id, psid)}:h", "name", "name_tried")
+        return not name and not tried and _r().exists(f"{_base(page_id, psid)}:h") == 1
     except Exception:  # noqa: BLE001
         return False
 

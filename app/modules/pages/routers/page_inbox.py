@@ -1,0 +1,44 @@
+"""Page panel: the live Messages screen — /api/page/inbox/*."""
+from fastapi import APIRouter, Depends
+from sqlalchemy.orm import Session
+
+from app import models, schemas
+from app.core import auth
+from app.core.api_response import ApiResponse, ok
+from app.core.database import get_db
+from app.modules.pages.services import inbox_service
+
+router = APIRouter(prefix="/api/page/inbox", tags=["page-inbox"])
+
+
+@router.get("", response_model=ApiResponse)
+def list_customers(page: models.Page = Depends(auth.get_current_page)):
+    customers = inbox_service.list_customers(page)
+    return ok({"count": len(customers), "customers": customers}, "Customers retrieved.")
+
+
+@router.get("/{psid}", response_model=ApiResponse)
+def get_chat(psid: str, page: models.Page = Depends(auth.get_current_page)):
+    return ok(inbox_service.get_chat(page, psid), "Conversation retrieved.")
+
+
+@router.post("/{psid}/reply", response_model=ApiResponse)
+def reply(psid: str, body: schemas.InboxReply, page: models.Page = Depends(auth.get_current_page),
+          db: Session = Depends(get_db)):
+    return ok(inbox_service.reply(db, page, psid, body.text), "Message sent.")
+
+
+@router.post("/{psid}/pause", response_model=ApiResponse)
+def pause(psid: str, body: schemas.InboxPause, page: models.Page = Depends(auth.get_current_page)):
+    return ok(inbox_service.pause(page, psid, body.minutes), "The bot is paused for this customer.")
+
+
+@router.post("/{psid}/resume", response_model=ApiResponse)
+def resume(psid: str, page: models.Page = Depends(auth.get_current_page)):
+    return ok(inbox_service.resume(page, psid), "The bot answers this customer again.")
+
+
+@router.delete("/{psid}", response_model=ApiResponse)
+def delete(psid: str, page: models.Page = Depends(auth.get_current_page)):
+    inbox_service.delete(page, psid)
+    return ok({"deleted": True}, "Conversation deleted.")
