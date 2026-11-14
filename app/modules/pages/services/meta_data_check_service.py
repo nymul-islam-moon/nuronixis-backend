@@ -58,16 +58,30 @@ def check(db: Session, page_id) -> dict:
     pid, token = page.meta_page_id, page.meta_page_access_token
     rows = base["rows"]
 
-    # The Page itself
-    src = "GET /{page-id}?fields=id,name,link"
+    # The token first: it carries the Page's own id, which needs no permission beyond the token
+    src = "GET /debug_token"
+    info = None
+    try:
+        info = meta_graph.debug_token(token, settings.META_APP_ID, settings.META_APP_SECRET)
+    except HTTPException as exc:
+        token_error = str(exc.detail)
+
+    # The Page itself. Meta may refuse to read the Page node without a permission we did not request; then the
+    # id still comes from the token check and the name is the one saved when the Page was connected (labelled).
+    src_page = "GET /{page-id}?fields=id,name,link"
     try:
         basic = meta_graph.get_page_basic(pid, token)
-        rows += [_row("page_id", "Page ID", src, basic.get("id")),
-                 _row("page_name", "Page name", src, basic.get("name")),
-                 _row("page_link", "Page link", src, basic.get("link"))]
-    except meta_graph.MetaGraphError as exc:
-        rows += [_failed(k, label, src, str(exc), token) for k, label in
-                 (("page_id", "Page ID"), ("page_name", "Page name"), ("page_link", "Page link"))]
+        rows += [_row("page_id", "Page ID", src_page, basic.get("id")),
+                 _row("page_name", "Page name", src_page, basic.get("name"))]
+        if basic.get("link"):
+            rows.append(_row("page_link", "Page link", src_page, basic.get("link")))
+    except meta_graph.MetaGraphError:
+        profile_id = (info or {}).get("profile_id")
+        rows.append(_row("page_id", "Page ID", "GET /debug_token (profile_id)", profile_id, ok=bool(profile_id),
+                         error=None if profile_id else "Meta's token check did not return the Page id."))
+        if page.page_name:
+            rows.append(_row("page_name", "Page name", "Saved when the Page was connected (Meta: GET /me/accounts)",
+                             page.page_name))
     try:
         pic = meta_graph.get_page_picture(pid) or {}
         rows.append(_row("page_photo", "Profile photo", "GET /{page-id}/picture", pic.get("url"), kind="image",
@@ -76,17 +90,15 @@ def check(db: Session, page_id) -> dict:
         rows.append(_failed("page_photo", "Profile photo", "GET /{page-id}/picture", str(exc), token, "image"))
 
     # The token and what it was granted
-    src = "GET /debug_token"
-    try:
-        info = meta_graph.debug_token(token, settings.META_APP_ID, settings.META_APP_SECRET)
+    if info is not None:
         app = " · ".join(str(x) for x in (info.get("application"), info.get("app_id")) if x) or "Unknown"
         rows += [_row("token_type", "Token type", src, info.get("type")),
                  _row("token_valid", "Token valid", src, "Yes" if info.get("is_valid") else "No", ok=bool(info.get("is_valid"))),
                  _row("token_expiry", "Token expiry", src, _expiry(info)),
                  _row("token_app", "Issued to app", src, app),
                  _row("token_permissions", "Permissions granted", src, list(info.get("scopes") or []), kind="list")]
-    except HTTPException as exc:
-        rows.append(_failed("token", "Token", src, str(exc.detail), token))
+    else:
+        rows.append(_failed("token", "Token", src, token_error, token))
 
     # The webhook subscription (pages_manage_metadata)
     src = "GET /{page-id}/subscribed_apps"
