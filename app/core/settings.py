@@ -52,9 +52,6 @@ class Settings(BaseSettings):
     MEDIA_ROOT: str = "media"
     NGROK_URL: str | None = None
 
-    # --- LLM ---
-    OPEN_AI_API_KEY: str | None = None
-
     # --- Redis / ARQ (S7.M1 — async enrichment queue) ---
     REDIS_URL: str = "redis://redis:6379/0"
     # Separate Redis for the bot's conversation memory: memory only, no disk (integrations/chat_memory.py).

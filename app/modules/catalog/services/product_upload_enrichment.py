@@ -7,7 +7,6 @@ On failure: review_status set to 'failed' (admin can retry), FailedProduct logge
 """
 import json
 import logging
-import os
 import uuid
 from decimal import Decimal
 from app.integrations.openai_client import get_client
@@ -22,12 +21,6 @@ from app.modules.catalog.services.attribute_schemas import schemas as _schemas
 from app.constants import ReviewStatus, NormalizationTier, NormalizationStatus, FailedProductErrorType
 
 logger = logging.getLogger(__name__)
-
-api_key = os.getenv("OPEN_AI_API_KEY")
-if not api_key:
-    raise RuntimeError("OPEN_AI_API_KEY environment variable not set")
-
-client = get_client()
 
 
 def enrich_product(db: Session, product_id, job_id: uuid.UUID = None) -> models.Product | None:
@@ -348,7 +341,7 @@ listed vocab for the chosen vertical. Making up new tokens breaks deterministic 
 """
 
     acquire_llm_sync()
-    response = client.chat.completions.create(
+    response = get_client().chat.completions.create(
         model="gpt-4o-mini",
         response_format={"type": "json_object"},
         messages=[
@@ -384,7 +377,7 @@ listed vocab for the chosen vertical. Making up new tokens breaks deterministic 
 def _embed_texts(db: Session, product: models.Product, texts: list[str]) -> tuple[list[list], Decimal, Decimal, int]:
     """Embed several texts in one request. Returns vectors in input order."""
     acquire_embed_sync()
-    response = client.embeddings.create(
+    response = get_client().embeddings.create(
         model="text-embedding-3-small",
         input=texts,
         dimensions=1536,

@@ -168,8 +168,7 @@ Two token types:
 Required variables:
 
 ```
-# OpenAI
-OPEN_AI_API_KEY=sk-...your-key...
+# OpenAI: not set here. Add the key in the admin panel (AI API). META_CREDENTIALS_KEY must be set so it is stored encrypted.
 
 # Database
 DATABASE_URL=postgresql://postgres:<db-password>@nuronixis-postgres:5432/nuronixisdb
@@ -323,11 +322,8 @@ docker compose logs nuronixis-postgres | tail -20
 ### OpenAI API key error?
 
 ```bash
-# Verify OPEN_AI_API_KEY is set in .env
-grep OPEN_AI_API_KEY /Projects/Python/nuronixis/nuronixis-backend/.env
-
-# If missing, add your key to .env and restart
-docker compose restart nuronixis-backend
+# Open the admin panel -> AI API: the active key shows its status; press Check.
+# No active key: add one there and press Activate (no restart needed).
 ```
 
 ### Background jobs not running? (webhook replies, enrichment, cleanup sweeps stuck)

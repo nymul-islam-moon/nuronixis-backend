@@ -47,6 +47,11 @@ class CircuitBreaker:
                 return False
             return True
 
+    def reset(self) -> None:
+        with self._lock:
+            self._consec_failures = 0
+            self._opened_at = 0.0
+
     def record_success(self) -> None:
         with self._lock:
             self._consec_failures = 0
