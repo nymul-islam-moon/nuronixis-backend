@@ -28,6 +28,11 @@ def _fernet() -> Fernet | None:
     return Fernet(key.encode())
 
 
+def encryption_available() -> bool:
+    """True when META_CREDENTIALS_KEY is set, so a value saved now is really encrypted."""
+    return _fernet() is not None
+
+
 def is_encrypted(value: str | None) -> bool:
     return bool(value) and value.startswith(PREFIX)
 
