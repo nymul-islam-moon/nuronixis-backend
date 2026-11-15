@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from app import models
 from app.core import secret_box
 from app.core.http_errors import bad_request
-from app.integrations import openai_probe
+from app.integrations import ai_key_store, openai_probe
 from app.integrations.openai_probe import AiStatus
 from app.modules.admin.repositories import ai_credential_repo as repo
 
@@ -65,6 +65,26 @@ def _apply_check(row: models.AiCredential, status: str, detail: str) -> None:
         row.last_error_at = now
 
 
+def active_key(db: Session) -> str | None:
+    """The decrypted key the system uses right now (None when no key is active)."""
+    row = repo.get_active(db)
+    return row.api_key if row else None
+
+
+def import_legacy_key(db: Session, api_key: str) -> bool:
+    """One-time move of the old .env key into the table as the active key. Only when the table is empty."""
+    key = (api_key or "").strip()
+    if not key or repo.count(db) > 0:
+        return False
+    if not secret_box.encryption_available():
+        return False
+    repo.add(db, models.AiCredential(provider=PROVIDER, label="Imported from .env", api_key=key,
+                                     key_hint=key[-4:], is_active=True, status=AiStatus.UNKNOWN,
+                                     status_detail="Imported from the old setting. Press Check."))
+    db.commit()
+    return True
+
+
 def list_keys(db: Session) -> list[dict]:
     return [serialize(c) for c in repo.list_all(db)]
 
@@ -89,6 +109,8 @@ def update(db: Session, credential_id: uuid.UUID, label: str | None, api_key: st
         row.api_key, row.key_hint = key, key[-4:]
         _apply_check(row, *openai_probe.probe(key))
     db.commit()
+    if row.is_active:
+        ai_key_store.bump()
     return serialize(row)
 
 
@@ -110,6 +132,7 @@ def activate(db: Session, credential_id: uuid.UUID) -> dict:
     repo.clear_active(db)
     row.is_active = True
     db.commit()
+    ai_key_store.bump()
     return serialize(row)
 
 
