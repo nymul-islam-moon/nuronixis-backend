@@ -2,7 +2,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Boolean, Column, DateTime, Index, String, Text, text
+from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Index, Integer, String, Text, text
 from sqlalchemy.dialects.postgresql import UUID
 
 from app.core.database import Base
@@ -29,3 +29,20 @@ class AiCredential(Base):
     last_error_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class AiApiError(Base):
+    """One row per distinct AI API problem (key + kind). Repeats only bump `count` / `last_seen`, so an outage
+    is one row, not thousands. The message is a fixed sentence, never raw error text. Pruned after 14 days."""
+    __tablename__ = "ai_api_errors"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    fingerprint = Column(String(80), unique=True, index=True, nullable=False)     # "<credential id>:<kind>"
+    credential_id = Column(UUID(as_uuid=True), ForeignKey("ai_credentials.id", ondelete="SET NULL"), nullable=True)
+    key_label = Column(String(80), nullable=True)
+    kind = Column(String(16), nullable=False)               # invalid_key | no_credit | rate_limited | provider_down | other
+    http_status = Column(Integer, nullable=True)
+    message = Column(Text, nullable=False)
+    count = Column(Integer, nullable=False, default=1)
+    first_seen = Column(DateTime, default=datetime.utcnow, nullable=False)
+    last_seen = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)

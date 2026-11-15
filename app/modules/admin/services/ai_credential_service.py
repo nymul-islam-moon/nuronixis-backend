@@ -56,7 +56,7 @@ def _get(db: Session, credential_id: uuid.UUID) -> models.AiCredential:
     return row
 
 
-def _apply_check(row: models.AiCredential, status: str, detail: str) -> None:
+def apply_check(row: models.AiCredential, status: str, detail: str) -> None:
     now = datetime.utcnow()
     row.status, row.status_detail, row.last_checked_at = status, detail, now
     if status == AiStatus.WORKING:
@@ -93,7 +93,7 @@ def create(db: Session, label: str, api_key: str) -> dict:
     label, key = _clean_label(label), _clean_key(api_key)
     _need_encryption()
     row = models.AiCredential(provider=PROVIDER, label=label, api_key=key, key_hint=key[-4:], is_active=False)
-    _apply_check(row, *openai_probe.probe(key))
+    apply_check(row, *openai_probe.probe(key))
     repo.add(db, row)
     db.commit()
     return serialize(row)
@@ -107,7 +107,7 @@ def update(db: Session, credential_id: uuid.UUID, label: str | None, api_key: st
         key = _clean_key(api_key)
         _need_encryption()
         row.api_key, row.key_hint = key, key[-4:]
-        _apply_check(row, *openai_probe.probe(key))
+        apply_check(row, *openai_probe.probe(key))
     db.commit()
     if row.is_active:
         ai_key_store.bump()
@@ -116,7 +116,7 @@ def update(db: Session, credential_id: uuid.UUID, label: str | None, api_key: st
 
 def check(db: Session, credential_id: uuid.UUID) -> dict:
     row = _get(db, credential_id)
-    _apply_check(row, *openai_probe.probe(row.api_key))
+    apply_check(row, *openai_probe.probe(row.api_key))
     db.commit()
     return serialize(row)
 
@@ -125,7 +125,7 @@ def activate(db: Session, credential_id: uuid.UUID) -> dict:
     """Make this key the only active one — but only if it works right now."""
     row = _get(db, credential_id)
     status, detail = openai_probe.probe(row.api_key)
-    _apply_check(row, status, detail)
+    apply_check(row, status, detail)
     if status != AiStatus.WORKING:
         db.commit()
         raise bad_request(f"This key was not activated. {detail}", 400)
