@@ -12,7 +12,7 @@ from app import models
 from app.core import auth
 from app.core.api_response import ok
 from app.core.database import get_db
-from app.modules.admin.services import ai_credential_service as svc
+from app.modules.admin.services import ai_credential_service as svc, ai_health_service as health
 from app.modules.ops.services import qa_access
 
 router = APIRouter(prefix="/api/admin/ai-api", tags=["admin-ai-api"])
@@ -37,6 +37,23 @@ def _no_qa(request: Request, db: Session) -> None:
 def list_keys(admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
     items = svc.list_keys(db)
     return ok({"items": items, "count": len(items)}, "AI API keys retrieved.")
+
+
+@router.get("/health")
+def ai_health(admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
+    return ok(health.summary(db), "AI API health retrieved.")
+
+
+@router.get("/errors")
+def ai_errors(limit: int = 50, admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
+    items = health.list_errors(db, limit)
+    return ok({"items": items, "count": len(items)}, "AI API errors retrieved.")
+
+
+@router.delete("/errors")
+def clear_ai_errors(request: Request, admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
+    _no_qa(request, db)
+    return ok({"cleared": health.clear_errors(db)}, "AI API errors cleared.")
 
 
 @router.post("")

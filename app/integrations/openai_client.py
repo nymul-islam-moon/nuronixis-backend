@@ -21,11 +21,12 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Callable, Optional, TypeVar
 
-from openai import OpenAI
+import httpx2
+from openai import DefaultHttpxClient, OpenAI
 
 from app.constants import SubscriptionState
 from app.core.circuit_breaker import CircuitBreaker, CircuitOpenError
-from app.integrations import ai_key_store
+from app.integrations import ai_health, ai_key_store
 
 _client: OpenAI | None = None
 _client_fingerprint: str | None = None
@@ -114,6 +115,25 @@ def _check_subscription_active() -> None:
         )
 
 
+class _ObservedHttpClient(DefaultHttpxClient):
+    """The SDK's own HTTP client, plus a report of every answer to the AI API health tracker."""
+
+    def send(self, request, **kwargs):
+        try:
+            response = super().send(request, **kwargs)
+        except httpx2.TransportError:
+            ai_health.observe_transport_error()
+            raise
+        code = None
+        if response.status_code == 429 and response.is_closed:
+            try:
+                code = (response.json().get("error") or {}).get("code")
+            except Exception:  # noqa: BLE001 — an unreadable body is just "no code"
+                code = None
+        ai_health.observe_response(response.status_code, code)
+        return response
+
+
 class AiNotConfiguredError(CircuitOpenError):
     """No OpenAI key is active (none added in the AI API section, or the stored one cannot be read).
 
@@ -130,7 +150,7 @@ def get_client() -> OpenAI:
     fingerprint = hashlib.sha256(key.encode()).hexdigest()[:16]
     with _client_lock:
         if _client is None or fingerprint != _client_fingerprint:
-            _client, _client_fingerprint = OpenAI(api_key=key), fingerprint
+            _client, _client_fingerprint = OpenAI(api_key=key, http_client=_ObservedHttpClient()), fingerprint
             openai_breaker.reset()
         return _client
 

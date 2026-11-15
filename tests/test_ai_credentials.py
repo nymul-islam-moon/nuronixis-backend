@@ -17,10 +17,10 @@ def test_classify_http(code, err, want):
 
 
 def test_classify_exception_types():
-    import httpx
+    import httpx2
     import openai
-    req = httpx.Request("POST", "https://api.openai.com/v1/embeddings")
-    resp = lambda c: httpx.Response(c, request=req)
+    req = httpx2.Request("POST", "https://api.openai.com/v1/embeddings")
+    resp = lambda c: httpx2.Response(c, request=req)
     assert openai_probe.classify_exception(openai.AuthenticationError("x", response=resp(401), body=None)) == AiStatus.INVALID_KEY
     quota = openai.RateLimitError("x", response=resp(429), body={"code": "insufficient_quota"})
     assert openai_probe.classify_exception(quota) == AiStatus.NO_CREDIT
