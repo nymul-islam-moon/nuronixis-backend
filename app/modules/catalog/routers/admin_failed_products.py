@@ -9,6 +9,7 @@ from app.core import auth
 from app.core.database import get_db
 from app.schemas_admin import FailedProductOut
 from app.modules.catalog.repositories import failed_product_repo
+from app.modules.catalog.services import failed_product_service
 from app.core.api_response import ApiResponse, ok, paginated
 
 router = APIRouter(prefix="/api/admin/pages", tags=["admin:failed-products"])
@@ -34,6 +35,7 @@ def delete_failed(page_id: uuid.UUID, fp_id: uuid.UUID,
     if not fp or fp.page_id != page_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Failed product row not found.")
     failed_product_repo.delete(db, fp)
+    failed_product_service.after_removed(db, page_id)
     return ok(None, "Failed product row deleted.")
 
 
@@ -42,4 +44,5 @@ def clear_failed(page_id: uuid.UUID,
                  admin: models.Admin = Depends(_ADMIN),
                  db: Session = Depends(get_db)):
     n = failed_product_repo.delete_all_for_page(db, page_id)
+    failed_product_service.after_removed(db, page_id)
     return ok({"deleted": n}, f"Cleared {n} failed product row(s).")
