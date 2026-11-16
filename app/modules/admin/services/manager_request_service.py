@@ -106,12 +106,18 @@ def _pending(db: Session, request_id: uuid.UUID) -> models.ManagerRequest:
     return row
 
 
+def _page_name(db: Session, page_id: uuid.UUID) -> str:
+    page = page_service.get_page(db, page_id)
+    return (page.page_name or page.page_username) if page else "A Page"
+
+
 def approve(db: Session, request_id: uuid.UUID, admin: models.Admin) -> dict:
     """Run the action; the request is marked approved only if it worked (a failure leaves it pending)."""
     from datetime import datetime
     row = _pending(db, request_id)
     d = row.data or {}
     kind, page_id, manager_id = row.kind, row.page_id, row.manager_id
+    page_name = _page_name(db, page_id)          # read now: an approved deletion removes the Page
     sold_by = f"Sold by manager {manager_id}" + (f" — {d['note']}" if d.get("note") else "")
     if kind == "subscription_assign":
         subscription_service.assign_to_page(db, page_id, SubscriptionAssignRequest(
@@ -124,11 +130,15 @@ def approve(db: Session, request_id: uuid.UUID, admin: models.Admin) -> dict:
         logger.warning("[AUDIT] manager %s's delete request %s approved by %s", manager_id, request_id, admin.email)
         page_service.delete_page(db, page_id, admin)       # the request row goes with the Page
         notification_service.request_handled(db, request_id)
+        notification_service.notify_decision(db, manager_id=manager_id, request_id=request_id, kind=kind,
+                                             page_name=page_name, data=d, approved=True)
         return {"id": str(request_id), "status": "approved", "kind": kind}
     row = manager_repo.get_request(db, request_id)
     row.status, row.decided_by, row.decided_at = "approved", admin.email, datetime.utcnow()
     db.commit()
     notification_service.request_handled(db, request_id)
+    notification_service.notify_decision(db, manager_id=manager_id, request_id=request_id, kind=kind,
+                                         page_name=page_name, data=d, approved=True)
     logger.warning("[AUDIT] request %s (%s) approved by %s", request_id, kind, admin.email)
     return _serialize(row)
 
@@ -140,4 +150,7 @@ def reject(db: Session, request_id: uuid.UUID, admin: models.Admin, note: str | 
     row.note = (note or "").strip()[:300] or None
     db.commit()
     notification_service.request_handled(db, request_id)
+    notification_service.notify_decision(db, manager_id=row.manager_id, request_id=request_id, kind=row.kind,
+                                         page_name=_page_name(db, row.page_id), data=row.data or {},
+                                         approved=False, note=row.note)
     return _serialize(row)

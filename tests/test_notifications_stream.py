@@ -5,7 +5,8 @@ import uuid
 import pytest
 
 from app.integrations import notify_bus
-from app.modules.admin.routers import admin_notifications as router
+from app.modules.admin.routers import admin_notifications as router_admin
+from app.modules.admin.services import notification_stream as ns
 
 try:
     import redis
@@ -20,7 +21,7 @@ needs_redis = pytest.mark.skipif(not REDIS_OK, reason="needs the local Redis")
 
 async def _collect(n, **limits):
     out = []
-    async for chunk in router._events():
+    async for chunk in ns.events("admin"):
         out.append(chunk)
         if len(out) >= n:
             break
@@ -29,13 +30,13 @@ async def _collect(n, **limits):
 
 @needs_redis
 def test_stream_sends_heartbeat_and_a_change_event(monkeypatch):
-    monkeypatch.setattr(router, "HEARTBEAT_S", 0.2)
+    monkeypatch.setattr(ns, "HEARTBEAT_S", 0.2)
 
     async def run():
         events = []
 
         async def reader():
-            async for chunk in router._events():
+            async for chunk in ns.events("admin"):
                 events.append(chunk)
                 if 'data: {"type":"changed"}\n\n' in events:
                     return
@@ -54,14 +55,41 @@ def test_stream_sends_heartbeat_and_a_change_event(monkeypatch):
 
 @needs_redis
 def test_stream_ends_after_its_lifetime(monkeypatch):
-    monkeypatch.setattr(router, "HEARTBEAT_S", 0.1)
-    monkeypatch.setattr(router, "MAX_LIFETIME_S", 0.35)
+    monkeypatch.setattr(ns, "HEARTBEAT_S", 0.1)
+    monkeypatch.setattr(ns, "MAX_LIFETIME_S", 0.35)
 
     async def run():
-        return [c async for c in router._events()]
+        return [c async for c in ns.events("admin")]
 
     chunks = asyncio.run(asyncio.wait_for(run(), 5))
     assert chunks and chunks[0].startswith("retry:")          # it ended by itself, so the panel must reconnect
+
+
+@needs_redis
+def test_a_stream_wakes_only_for_its_own_recipient(monkeypatch):
+    monkeypatch.setattr(ns, "HEARTBEAT_S", 0.15)
+    mine, other = str(uuid.uuid4()), str(uuid.uuid4())
+
+    async def run():
+        got = []
+
+        async def reader():
+            async for chunk in ns.events(mine):
+                got.append(chunk)
+                if 'data: {"type":"changed"}\n\n' in got:
+                    return
+
+        task = asyncio.create_task(reader())
+        await asyncio.sleep(0.3)
+        await asyncio.to_thread(notify_bus.publish_changed)            # the super admin's change
+        await asyncio.to_thread(notify_bus.publish_changed, other)     # another manager's change
+        await asyncio.sleep(0.4)
+        assert 'data: {"type":"changed"}\n\n' not in got             # none of them is for this manager
+        await asyncio.to_thread(notify_bus.publish_changed, mine)
+        await asyncio.wait_for(task, 5)
+        return got
+
+    assert 'data: {"type":"changed"}\n\n' in asyncio.run(run())
 
 
 def test_stream_without_redis_ends_quietly(monkeypatch):
@@ -70,7 +98,7 @@ def test_stream_without_redis_ends_quietly(monkeypatch):
     monkeypatch.setattr(notify_bus, "subscribe", boom)
 
     async def run():
-        return [c async for c in router._events()]
+        return [c async for c in ns.events("admin")]
 
     assert asyncio.run(run()) == []
 
@@ -103,8 +131,8 @@ def test_endpoints_ticket_gate(monkeypatch):
 
     monkeypatch.setattr(stream_tickets, "issue", fake_issue)
     monkeypatch.setattr(stream_tickets, "consume", fake_consume)
-    monkeypatch.setattr(router, "HEARTBEAT_S", 0.1)
-    monkeypatch.setattr(router, "MAX_LIFETIME_S", 0.3)
+    monkeypatch.setattr(ns, "HEARTBEAT_S", 0.1)
+    monkeypatch.setattr(ns, "MAX_LIFETIME_S", 0.3)
     db = SessionLocal()
     tag = uuid.uuid4().hex[:8]
     sa = models.Admin(email=f"sa-{tag}@t.local", password=auth.hash_password("pw12345678"), full_name="SA", role="super_admin", is_active=True)
@@ -114,7 +142,7 @@ def test_endpoints_ticket_gate(monkeypatch):
     hdr = lambda e: {"Authorization": "Bearer " + auth.create_access_token({"email": e, "type": "admin"})}
     c = TestClient(main.app)
     try:
-        assert c.post("/api/admin/notifications/stream-ticket", headers=hdr(mg.email)).status_code == 403   # managers have no bell
+        assert c.post("/api/admin/notifications/stream-ticket", headers=hdr(mg.email)).status_code == 403   # a manager has no admin bell
         assert c.post("/api/admin/notifications/stream-ticket").status_code in (401, 403)
         ticket = c.post("/api/admin/notifications/stream-ticket", headers=hdr(sa.email)).json()["data"]["ticket"]
         assert c.get("/api/admin/notifications/stream").status_code == 401                    # no ticket
@@ -123,6 +151,11 @@ def test_endpoints_ticket_gate(monkeypatch):
         assert r.status_code == 200 and r.headers["content-type"].startswith("text/event-stream")
         assert r.headers["x-accel-buffering"] == "no" and ": connected" in r.text
         assert c.get(f"/api/admin/notifications/stream?ticket={ticket}").status_code == 401   # one use only
+        mt = c.post("/api/manager/notifications/stream-ticket", headers=hdr(mg.email)).json()["data"]["ticket"]
+        assert c.post("/api/manager/notifications/stream-ticket", headers=hdr(sa.email)).status_code == 403   # super admin has the other bell
+        assert c.get(f"/api/admin/notifications/stream?ticket={mt}").status_code == 401                      # a manager ticket is no admin ticket
+        mt2 = c.post("/api/manager/notifications/stream-ticket", headers=hdr(mg.email)).json()["data"]["ticket"]
+        assert c.get(f"/api/manager/notifications/stream?ticket={mt2}").status_code == 200
         other = asyncio.run(fake_issue("admin", "x", "j"))                                    # a job-stream ticket is no bell ticket
         assert c.get(f"/api/admin/notifications/stream?ticket={other}").status_code == 401
     finally:

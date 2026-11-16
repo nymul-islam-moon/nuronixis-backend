@@ -26,9 +26,13 @@ def _r() -> redis.Redis:
     return _client
 
 
-def publish_changed() -> None:
+ADMIN = "admin"      # the recipient key of the super admin's bell; a manager's is their id
+
+
+def publish_changed(to: str = ADMIN) -> None:
+    """Tell the open panel(s) of one recipient that their notification list changed."""
     try:
-        _r().publish(CHANNEL, json.dumps({"type": "changed"}))
+        _r().publish(CHANNEL, json.dumps({"type": "changed", "to": str(to)}))
     except Exception as exc:  # noqa: BLE001 — never break the action that caused the notification
         logger.warning("[NOTIFY] publish failed: %s", type(exc).__name__)
 
