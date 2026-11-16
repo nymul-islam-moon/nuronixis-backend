@@ -100,7 +100,8 @@ async def approve_group(ref: GroupRef,
     ids = [p.id for p in rows]
     for p in rows:
         p.review_status = ReviewStatus.PROCESSING
-    job = job_tracker_service.create_job(db, "admin_approve", ref.page_id, ids, admin.id)
+    job = job_tracker_service.create_job(db, "admin_approve", ref.page_id, ids, admin.id,
+                                         groups={str(p.id): ref.group_key for p in rows})
     db.commit()
 
     pool = await get_arq_pool()
@@ -162,7 +163,8 @@ async def approve_upload(upload_id: uuid.UUID,
 
     # Mark as processing so a page reload won't surface it in the pending list.
     product.review_status = ReviewStatus.PROCESSING
-    job = job_tracker_service.create_job(db, "admin_approve", product.page_id, [upload_id], admin.id)
+    job = job_tracker_service.create_job(db, "admin_approve", product.page_id, [upload_id], admin.id,
+                                         groups={str(upload_id): product.group_key or str(upload_id)})
     db.commit()
     logger.info(f"[APPROVE] job={job.id} created for product {upload_id}")
 
@@ -252,7 +254,8 @@ async def bulk_approve_uploads(payload: dict,
     for p in valid_products:
         p.review_status = ReviewStatus.PROCESSING
     job = job_tracker_service.create_job(
-        db, "admin_approve", valid_products[0].page_id, product_ids, admin.id
+        db, "admin_approve", valid_products[0].page_id, product_ids, admin.id,
+        groups={str(p.id): p.group_key or str(p.id) for p in valid_products},
     )
     db.commit()
 
