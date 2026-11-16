@@ -56,6 +56,17 @@ def test_products_approved_and_rejected(world):
     assert len(_mine(db, page, "products_approved")) == 1
 
 
+def test_approved_variants_count_as_their_products(world):
+    from types import SimpleNamespace as Row
+    db, page = world["db"], world["page"]
+    rows = [Row(base_name="Miniket Rice", product_name=f"Miniket Rice ({s})") for s in ("1kg", "5kg", "10kg")] + \
+           [Row(base_name=None, product_name="White Sugar")]
+    review_notices.tell_owner(db, page.id, approved=True, names=review_notices.product_names(rows), variants=len(rows))
+    note = _mine(db, page, "products_approved")[0]
+    assert note.title == "2 products approved"
+    assert note.details["Products"] == "Miniket Rice, White Sugar" and note.details["Variants"] == 4
+
+
 def test_plan_assigned_topped_up_and_ending(world):
     db, page = world["db"], world["page"]
     sn.tell_owner_plan(db, page.id, plan="Gold", until=datetime(2026, 12, 18))

@@ -68,6 +68,16 @@ def test_waiting_count_goes_up_and_down_then_resolves(world):
     assert n.resolved_at is not None and n.details["Outcome"] == "Reviewed"
 
 
+def test_variants_waiting_count_as_one_product(world):
+    db, page = world["db"], world["page"]
+    for i in (1, 2, 3):
+        v = _product(db, page, i)
+        v.group_key = "rice"
+    db.commit()
+    review_notices.refresh(db, page.id, submitted_now=True)
+    assert _line(db, page).title.endswith("1 product waiting for review")
+
+
 def test_a_quiet_refresh_never_opens_a_line(world):
     db, page = world["db"], world["page"]
     _product(db, page, 1)
