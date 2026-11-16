@@ -11,7 +11,7 @@ from app import models
 from app.shared import llm_cost_tracker
 from app.modules.bot.repositories import conversation_session_repo
 from app.modules.customers.services import flag_service, orders
-from app.modules.bot.services import tester_context
+from app.modules.bot.services import owner_notices, tester_context
 from app.constants import OrderStatus
 from app.modules.customers.services import order_lookup
 from app.modules.pages.services import business_profile_service
@@ -405,6 +405,8 @@ async def order_form_stage(ctx) -> bool:
                         conversation_session_repo.clear_context(db, _session_row_for_order)
                         chat_memory.clear(page.id, sender_psid)
                     order_lookup_cache.invalidate_for_psid(page.id, sender_psid)
+                    if not tester_context.active():          # a Bot Tester order is not news for the owner
+                        owner_notices.new_order(db, page, group)
                     logger.info(
                         f"[S8.M10] OrderGroup created id={group.id} psid={mask_psid(sender_psid)} "
                         f"page={page.id} txn={mask_tail(_txn)} "

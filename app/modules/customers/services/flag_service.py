@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 
 from app import models
 from app.core.settings import settings
+from app.modules.admin.services import notification_service
 from app.modules.customers.repositories import flagged_customer_repo, orders_repo
 
 MIN_DAYS, MAX_DAYS = 1, 365
@@ -187,6 +188,13 @@ def start_handoff(db: Session, page_id: uuid.UUID, psid: str, reason: str, last_
         page_id=page_id, psid=psid, flagged_at=now, ends_at=now + timedelta(hours=HANDOFF_HOURS),
         note=reason[:200], source="handoff", last_message=text, last_message_at=now,
         last_notice_at=now))     # the waiting message was just sent; the next static one comes after 6 hours
+    notification_service.raise_notice(
+        db, notification_service.page_owner(page_id), kind="customer_waiting", category="orders",
+        severity="warning", label="Customer waiting", title="A customer is waiting for you",
+        body=f"Last message: {text}" if text else "The bot handed the conversation to you.",
+        link="/page/waiting", page_id=page_id, dedupe_key=f"handoff:{psid}",
+        details={"Why": reason[:200], "Last message": text,
+                 "Bot silent until": (now + timedelta(hours=HANDOFF_HOURS)).strftime("%d %b %H:%M UTC")})
     return True
 
 
@@ -218,7 +226,9 @@ def finish_handoff(db: Session, page_id: uuid.UUID, handoff_id: uuid.UUID) -> bo
     row = flagged_customer_repo.get(db, handoff_id, page_id)
     if row is None or row.source != "handoff":
         return False
+    psid = row.psid
     flagged_customer_repo.delete(db, row)
+    notification_service.resolve(db, notification_service.page_owner(page_id), f"handoff:{psid}", "Done")
     return True
 
 
