@@ -43,6 +43,7 @@ def add_missing_columns(engine: Engine) -> None:
         "ALTER TABLE admins ADD COLUMN IF NOT EXISTS phone VARCHAR(30)",
         "ALTER TABLE admins ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT true",
         "ALTER TABLE pages ADD COLUMN IF NOT EXISTS manager_id UUID REFERENCES admins(id) ON DELETE SET NULL",
+        "ALTER TABLE admin_notifications ADD COLUMN IF NOT EXISTS recipient_id UUID REFERENCES admins(id) ON DELETE CASCADE",
         "ALTER TABLE ops_tokens ADD COLUMN IF NOT EXISTS scope TEXT NOT NULL DEFAULT 'system'",
         "ALTER TABLE ops_tokens ADD COLUMN IF NOT EXISTS ttl_hours INTEGER NOT NULL DEFAULT 24",
         "DO $$ BEGIN IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='ops_tokens' "
