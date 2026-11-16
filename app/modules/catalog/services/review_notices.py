@@ -33,3 +33,25 @@ def refresh(db: Session, page_id: uuid.UUID, *, submitted_now: bool = False) -> 
         title=f"{name} · {waiting} product{'s' if waiting != 1 else ''} waiting for review",
         body="Approve or reject them in Product Review.", link=REVIEW_LINK, page=page,
         dedupe_key=key, details={"Waiting": waiting}, quiet=not submitted_now)
+
+
+def tell_owner(db: Session, page_id: uuid.UUID, *, approved: bool, names: list[str], reason: str | None = None) -> None:
+    """The super admin decided on some of this Page's products: tell the Page owner."""
+    names = [n for n in names if n]
+    if not names:
+        return
+    n = len(names)
+    shown = ", ".join(names[:5]) + (f" and {n - 5} more" if n > 5 else "")
+    owner = notification_service.page_owner(page_id)
+    if approved:
+        notification_service.raise_notice(
+            db, owner, kind="products_approved", category="products", severity="info", label="Products approved",
+            title=f"{n} product{'s' if n != 1 else ''} approved",
+            body="They are being prepared and go live for your customers in a few minutes.",
+            link="/page/products", page_id=page_id, details={"Products": shown})
+    else:
+        notification_service.raise_notice(
+            db, owner, kind="products_rejected", category="products", severity="warning", label="Products rejected",
+            title=f"{n} product{'s' if n != 1 else ''} rejected",
+            body=f"Reason: {reason}" if reason else "Fix them and send them for review again.",
+            link="/page/upload", page_id=page_id, details={"Products": shown, "Reason": reason})

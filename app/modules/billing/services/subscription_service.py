@@ -162,6 +162,7 @@ def assign_to_page(
     db.refresh(acc)
     from app.modules.billing.services import subscription_notices   # noqa: PLC0415
     subscription_notices.after_renewal(db, page_id)                 # ends "plan ended / ending / messages" notices
+    subscription_notices.tell_owner_plan(db, page_id, plan=acc.bundle_pack_name, until=acc.server_paid_until)
 
     return {
         "page_account": acc,

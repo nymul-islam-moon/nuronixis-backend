@@ -27,10 +27,33 @@ def _say(db, page, key, *, kind, severity, label, body, details) -> None:
     notification_service.to_page_watchers(db, page, kind=kind, category="subscription", severity=severity,
                                           label=label, title=f"{name} · {label}", body=body,
                                           dedupe_key=key, details=details)
+    notification_service.raise_notice(db, notification_service.page_owner(page.id), kind=kind,
+                                      category="subscription", severity=severity, label=label, title=label,
+                                      body=body, link="/page/subscription", page=page, dedupe_key=key,
+                                      details=details)
 
 
 def _clear(db, page, key, outcome) -> None:
     notification_service.resolve_page_watchers(db, page, key, outcome)
+    notification_service.resolve(db, notification_service.page_owner(page.id), key, outcome)
+
+
+def tell_owner_plan(db: Session, page_id, *, plan: str | None = None, until: datetime | None = None,
+                    messages_added: int | None = None) -> None:
+    """A plan was assigned (plan / until) or messages topped up (messages_added): tell the Page owner."""
+    owner = notification_service.page_owner(page_id)
+    if messages_added:
+        notification_service.raise_notice(
+            db, owner, kind="messages_topped_up", category="subscription", severity="info",
+            label="Messages added", title=f"{messages_added} messages added",
+            body="Your message balance was topped up.", link="/page/subscription", page_id=page_id,
+            details={"Added": messages_added})
+    else:
+        notification_service.raise_notice(
+            db, owner, kind="plan_assigned", category="subscription", severity="info",
+            label="Plan active", title=f"Plan active: {plan or 'your plan'}",
+            body="Your plan is active and the bot answers your customers.", link="/page/subscription",
+            page_id=page_id, details={"Plan": plan, "Until": until.strftime("%d %b %Y") if until else None})
 
 
 def check(db: Session, acc: models.PageAccount, page: models.Page, now: datetime | None = None) -> None:
