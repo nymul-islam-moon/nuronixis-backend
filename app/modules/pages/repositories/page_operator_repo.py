@@ -116,10 +116,13 @@ def products_summary(db: Session, page_id: uuid.UUID) -> dict:
     per-category counts, last-upload timestamp. Two SQL round-trips."""
     P = models.Product
     scope = db.query(P).filter(P.page_id == page_id)
+    from sqlalchemy import Text, cast  # noqa: PLC0415
+    product = func.coalesce(P.group_key, cast(P.id, Text))     # a product with its variants counts once
 
     row = (
         scope.with_entities(
-            func.count(P.id).label("total_products"),
+            func.count(func.distinct(product)).label("total_products"),
+            func.count(P.id).label("total_variants"),
             func.count(func.distinct(P.category)).label("total_categories"),
             func.sum(case((P.stock > 0, 1), else_=0)).label("in_stock_count"),
             func.sum(case((P.stock == 0, 1), else_=0)).label("out_of_stock_count"),
@@ -139,14 +142,15 @@ def products_summary(db: Session, page_id: uuid.UUID) -> dict:
     )
 
     cat_rows = (
-        scope.with_entities(P.category, func.count(P.id))
+        scope.with_entities(P.category, func.count(func.distinct(product)))
         .group_by(P.category)
-        .order_by(func.count(P.id).desc())
+        .order_by(func.count(func.distinct(product)).desc())
         .all()
     )
 
     return {
         "total_products": int(row.total_products or 0),
+        "total_variants": int(row.total_variants or 0),     # stock / hold / discount counts below are per variant
         "total_categories": int(row.total_categories or 0),
         "in_stock_count": int(row.in_stock_count or 0),
         "out_of_stock_count": int(row.out_of_stock_count or 0),

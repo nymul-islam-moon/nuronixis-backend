@@ -191,8 +191,8 @@ async def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db
     if not p:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
 
-    products_count = product_service.count_products_for_page(db, p.id)
-    live_products_count = product_service.count_live_products_for_page(db, p.id)
+    products_count = product_service.count_product_groups(db, p.id)            # a product with its variants once
+    live_products_count = product_service.count_product_groups(db, p.id, live_only=True)
     cost_usd, cost_bdt = product_service.cost_totals_for_page(db, p.id)
 
     acc = page_account_service.get_for_page(db, p.id)

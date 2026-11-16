@@ -110,8 +110,9 @@ def product_names_containing_any(db: Session, page_id: uuid.UUID, words: list[st
     return product_lookup_repo.names_containing_any(db, page_id, words)
 
 
-def count_live_products_for_page(db: Session, page_id: uuid.UUID) -> int:
-    return product_repo.count_live_for_page(db, page_id)
+def count_product_groups(db: Session, page_id: uuid.UUID, live_only: bool = False) -> int:
+    """Products, not variant rows: a product with all its variants counts once."""
+    return product_repo.count_products_grouped(db, page_id, live_only)
 
 
 def cost_totals_for_page(db: Session, page_id: uuid.UUID) -> tuple[float, float]:
