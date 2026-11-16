@@ -32,38 +32,66 @@ def count_for_page(db: Session, page_id: uuid.UUID) -> int:
     )
 
 
-# Review states that hold a plan slot. Rejected products don't (the owner must
-# fix and resubmit them, and the upload cap ignores them).
+# Review states that hold a plan slot: a product holds one once it is sent for review. Pending products
+# (not sent yet) and rejected ones (the owner must fix and resend them) hold none.
 SLOT_OCCUPYING_STATUSES = (
-    ReviewStatus.PENDING, ReviewStatus.SUBMITTED, ReviewStatus.PROCESSING,
-    ReviewStatus.LIVE, ReviewStatus.FAILED,
+    ReviewStatus.SUBMITTED, ReviewStatus.PROCESSING, ReviewStatus.LIVE, ReviewStatus.FAILED,
 )
+# Products on the Page's list that are not rejected: these are the product groups a new row can join.
+LISTED_STATUSES = (ReviewStatus.PENDING,) + SLOT_OCCUPYING_STATUSES
 
 
-def count_slot_occupying_for_page(db: Session, page_id: uuid.UUID) -> int:
-    """Products that occupy a plan slot — the single source for both the
-    upload cap and the "slots used" shown on the subscription page."""
+def _slot_key():
+    """A slot is a product group, not each variant: rows without a group count on their own."""
     from sqlalchemy import Text, cast, func
-    # A slot is a product group, not each variant: rows without a group count on their own.
+    return func.coalesce(models.Product.group_key, cast(models.Product.id, Text))
+
+
+def _count_groups(db: Session, page_id: uuid.UUID, statuses: tuple) -> int:
+    from sqlalchemy import func
     return (
-        db.query(func.count(func.distinct(func.coalesce(models.Product.group_key, cast(models.Product.id, Text)))))
-        .filter(
-            models.Product.page_id == page_id,
-            models.Product.review_status.in_(SLOT_OCCUPYING_STATUSES),
-        )
+        db.query(func.count(func.distinct(_slot_key())))
+        .filter(models.Product.page_id == page_id, models.Product.review_status.in_(statuses))
         .scalar()
         or 0
     )
 
 
+def count_slot_occupying_for_page(db: Session, page_id: uuid.UUID) -> int:
+    """Products that hold a plan slot — the single source for both the
+    review cap and the "slots used" shown on the subscription page."""
+    return _count_groups(db, page_id, SLOT_OCCUPYING_STATUSES)
+
+
+def count_listed_for_page(db: Session, page_id: uuid.UUID) -> int:
+    """Products on the Page's list (pending or holding a slot), each product group counted once."""
+    return _count_groups(db, page_id, LISTED_STATUSES)
+
+
+def slot_holding_keys(db: Session, page_id: uuid.UUID, keys: set[str]) -> set[str]:
+    """Which of these product groups (group_key, or the id of a product without one) already hold a slot."""
+    if not keys:
+        return set()
+    key = _slot_key()
+    rows = (
+        db.query(key)
+        .filter(models.Product.page_id == page_id,
+                models.Product.review_status.in_(SLOT_OCCUPYING_STATUSES),
+                key.in_(list(keys)))
+        .distinct()
+        .all()
+    )
+    return {r[0] for r in rows}
+
+
 def group_exists(db: Session, page_id: uuid.UUID, group_key: str) -> bool:
-    """Is there already a product group with this key on the Page (any status that holds a slot)?"""
+    """Is there already a product group with this key on the Page (pending or holding a slot)?"""
     return (
         db.query(models.Product.id)
         .filter(
             models.Product.page_id == page_id,
             models.Product.group_key == group_key,
-            models.Product.review_status.in_(SLOT_OCCUPYING_STATUSES),
+            models.Product.review_status.in_(LISTED_STATUSES),
         )
         .first()
         is not None

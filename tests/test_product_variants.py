@@ -112,13 +112,25 @@ def test_variants_become_rows_of_one_group_with_one_code_and_one_slot(world):
     assert [i["product_name"] for i in data["items"]] == ["Miniket Rice (1kg)", "Miniket Rice (2kg)", "Miniket Rice (5kg, Red)"]
     assert {i["base_name"] for i in data["items"]} == {"Miniket Rice"} and data["code"] == 101
     assert w["db"].query(models.Product).filter_by(page_id=w["page_id"]).count() == 3
+    rice_ids = [i["id"] for i in data["items"]]
+    # uploads may go over the plan (2 slots); sending for review may not
+    oil = c.post("/api/page/uploads", json=_body(w, "Soybean Oil"), headers=w["pg"])
+    sugar = c.post("/api/page/uploads", json=_body(w, "Sugar"), headers=w["pg"])
+    assert oil.status_code == 200 and sugar.status_code == 200
+    everything = rice_ids + [oil.json()["data"]["id"], sugar.json()["data"]["id"]]
+    refused = c.post("/api/page/uploads/bulk-submit", json={"upload_ids": everything}, headers=w["pg"])
+    assert refused.status_code == 409 and "need 3" in refused.json()["message"] and "2 free" in refused.json()["message"]
+    assert w["db"].query(models.Product).filter_by(page_id=w["page_id"], review_status="pending").count() == 5
     # three variants hold ONE slot of the two the plan has
-    assert c.post("/api/page/uploads", json=_body(w, "Soybean Oil"), headers=w["pg"]).status_code == 200
-    third = c.post("/api/page/uploads", json=_body(w, "Sugar"), headers=w["pg"])
-    assert third.status_code == 409 and "slot" in third.json()["message"].lower()
+    sent = c.post("/api/page/uploads/bulk-submit", json={"upload_ids": everything[:4]}, headers=w["pg"])
+    assert sent.status_code == 200 and sent.json()["data"]["submitted_count"] == 4
+    assert c.get("/api/page/subscription", headers=w["pg"]).json()["data"]["product_slots_used"] == 2
+    one_more = c.post(f"/api/page/uploads/{sugar.json()['data']['id']}/submit-for-review", headers=w["pg"])
+    assert one_more.status_code == 409 and "0 free" in one_more.json()["message"]
     # a new variant on an existing group needs no slot, and the group keeps its code
     more = c.post("/api/page/uploads", json=_body(w, "Miniket Rice", [{"attrs": {size: "10kg"}, "price": 700, "stock": 1}]), headers=w["pg"])
     assert more.status_code == 200 and more.json()["data"]["code"] == 101
+    assert c.post(f"/api/page/uploads/{more.json()['data']['id']}/submit-for-review", headers=w["pg"]).status_code == 200
     listed = c.get("/api/page/uploads", headers=w["pg"]).json()["data"]
     assert {p["code"] for p in listed if p["base_name"] == "Miniket Rice"} == {101}
     assert {p["code"] for p in listed if p["base_name"] == "Soybean Oil"} == {102}
@@ -138,6 +150,17 @@ def test_variant_rules(world):
     assert plain.status_code == 200
     dup = c.post("/api/page/uploads", json=_body(w, f"Tea {w['tag']}"), headers=w["pg"])
     assert dup.status_code == 409                                                       # same name twice
+
+
+def test_the_waiting_list_is_capped_at_the_slots_plus_headroom(world):
+    from app.modules.catalog.services import slot_service
+    w, c = world, world["c"]
+    limit = 2 + slot_service.PENDING_HEADROOM
+    w["db"].add_all([models.Product(page_id=w["page_id"], product_name=f"P{i}", post_link="https://example.com/p",
+                                    stock=1, review_status="pending") for i in range(limit)])
+    w["db"].commit()
+    over = c.post("/api/page/uploads", json=_body(w, "One too many"), headers=w["pg"])
+    assert over.status_code == 409 and f"up to {limit} products" in over.json()["message"]
 
 
 def test_editing_a_variant_renames_it_from_its_values(world):
