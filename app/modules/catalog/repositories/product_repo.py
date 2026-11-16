@@ -57,6 +57,15 @@ def _count_groups(db: Session, page_id: uuid.UUID, statuses: tuple) -> int:
     )
 
 
+def count_products_grouped(db: Session, page_id: uuid.UUID, live_only: bool = False) -> int:
+    """Products of a Page in any state (or only live ones), each product with its variants counted once."""
+    from sqlalchemy import func
+    q = db.query(func.count(func.distinct(_slot_key()))).filter(models.Product.page_id == page_id)
+    if live_only:
+        q = q.filter(models.Product.review_status == ReviewStatus.LIVE)
+    return q.scalar() or 0
+
+
 def count_slot_occupying_for_page(db: Session, page_id: uuid.UUID) -> int:
     """Products that hold a plan slot — the single source for both the
     review cap and the "slots used" shown on the subscription page."""
@@ -145,18 +154,6 @@ def count_submitted_for_page(db: Session, page_id: uuid.UUID) -> int:
     return _count_groups(db, page_id, (ReviewStatus.SUBMITTED,))
 
 
-def count_live_for_page(db: Session, page_id: uuid.UUID) -> int:
-    """Products the bot will actually serve — review_status = 'live'."""
-    return (
-        db.query(models.Product)
-        .filter(
-            models.Product.page_id == page_id,
-            models.Product.review_status == ReviewStatus.LIVE,
-        )
-        .count()
-    )
-
-
 def cost_totals_for_page(db: Session, page_id: uuid.UUID) -> tuple[float, float]:
     """Sum of enrichment cost across every product on this page.
     Returns (usd, bdt) as plain floats — DB stores Decimal but we serialise
@@ -196,10 +193,12 @@ def product_status_breakdown(db: Session, page_id: uuid.UUID) -> dict:
     the products table — not the entitlement ledger's slot-consumption
     arithmetic. The two numbers CAN differ (e.g. a product stuck in
     'processing', or one that failed enrichment and never went live), and
-    that gap is exactly the signal an admin needs to see."""
+    that gap is exactly the signal an admin needs to see.
+    A product with all its variants counts once (per status, and once in the total even when its variants are in
+    different states)."""
     from sqlalchemy import func
     rows = (
-        db.query(models.Product.review_status, func.count(models.Product.id))
+        db.query(models.Product.review_status, func.count(func.distinct(_slot_key())))
         .filter(models.Product.page_id == page_id)
         .group_by(models.Product.review_status)
         .all()
@@ -207,7 +206,7 @@ def product_status_breakdown(db: Session, page_id: uuid.UUID) -> dict:
     counts = {status.value: 0 for status in ReviewStatus}
     for status, n in rows:
         counts[status] = n
-    counts["total"] = sum(counts.values())
+    counts["total"] = count_products_grouped(db, page_id)
     return counts
 
 

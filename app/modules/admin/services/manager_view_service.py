@@ -53,7 +53,7 @@ def page_detail(db: Session, p: models.Page) -> dict:
         "meta_page_id": p.meta_page_id if p.is_meta_connected else None,
         "business": ({"name": p.meta_business_name, "verification_status": p.meta_business_verification_status}
                      if p.meta_business_id else None),
-        "products": product_service.count_products_for_page(db, p.id),
+        "products": product_service.count_product_groups(db, p.id),
         "subscription": _subscription(db, p.id),
     }
 

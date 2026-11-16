@@ -25,8 +25,13 @@ def get_by_key(db: Session, key: str) -> models.AttributeType | None:
 
 
 def count_products_using(db: Session, key: str) -> int:
-    """How many products have a value for this attribute (its key in their variant values)."""
-    return db.query(func.count(models.Product.id)).filter(models.Product.variant_attrs.has_key(key)).scalar() or 0
+    """How many products have a value for this attribute (its key in their variant values).
+    A product with several variants counts once."""
+    from sqlalchemy import Text, cast  # noqa: PLC0415
+    product = func.concat(cast(models.Product.page_id, Text), ":",
+                          func.coalesce(models.Product.group_key, cast(models.Product.id, Text)))
+    return (db.query(func.count(func.distinct(product)))
+            .filter(models.Product.variant_attrs.has_key(key)).scalar() or 0)
 
 
 def delete(db: Session, row: models.AttributeType) -> None:

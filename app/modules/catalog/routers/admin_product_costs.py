@@ -86,7 +86,7 @@ def products_cost_summary(page_id: uuid.UUID, admin: models.Admin = Depends(get_
 
     products = product_service.list_all_page_products(db, page_id)
 
-    total_products = len(products)
+    total_products = len({p.group_key or str(p.id) for p in products})     # a product with its variants once
     total_cost_usd = sum(p.cost_usd or Decimal("0") for p in products)
     total_cost_bdt = sum(p.cost_bdt or Decimal("0") for p in products)
     avg_cost_usd = total_cost_usd / total_products if total_products > 0 else Decimal("0")
