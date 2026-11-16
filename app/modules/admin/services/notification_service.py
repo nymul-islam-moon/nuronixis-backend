@@ -118,6 +118,21 @@ def resolve(db: Session, who: Who, dedupe_key: str, outcome: Optional[str] = Non
         logger.warning("[NOTIFY] could not resolve %s: %s", dedupe_key, type(exc).__name__)
 
 
+# ── Things about one Page: the super admin and that Page's manager both hear them ─────────────────
+
+def to_page_watchers(db: Session, page: models.Page, **notice) -> None:
+    """raise_notice for the super admin and the Page's manager (each with a link into their own panel)."""
+    raise_notice(db, ADMIN, link=f"/admin/pages/{page.id}", page=page, **notice)
+    if page.manager_id:
+        raise_notice(db, manager(page.manager_id), link=f"/manager/pages/{page.id}", page=page, **notice)
+
+
+def resolve_page_watchers(db: Session, page: models.Page, dedupe_key: str, outcome: str) -> None:
+    resolve(db, ADMIN, dedupe_key, outcome)
+    if page.manager_id:
+        resolve(db, manager(page.manager_id), dedupe_key, outcome)
+
+
 # ── Manager requests (super admin <-> manager) ─────────────────────────────────────────────────────
 
 def _request_details(kind: str, data: dict) -> dict:
