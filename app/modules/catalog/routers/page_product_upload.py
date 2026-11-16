@@ -20,7 +20,7 @@ from app.core.database import get_db
 from app.core.auth import get_current_page
 from app import models
 from app.modules.catalog.repositories import product_repo
-from app.modules.catalog.services import csv_import_service, job_tracker_service
+from app.modules.catalog.services import csv_import_service, job_tracker_service, review_notices
 from app.modules.catalog.services.csv_import_service import MAX_REJECTED_RETURNED
 from app.modules.catalog.services.product_upload_validation import validate_product_upload
 from app.core.api_response import ok
@@ -341,6 +341,7 @@ def request_review(product_id: uuid.UUID,
     product.review_status = ReviewStatus.SUBMITTED
     db.commit()
     db.refresh(product)
+    review_notices.refresh(db, page.id, submitted_now=True)
     return ok(_serialize(product), "✅ Submitted for admin review.")
 
 
@@ -383,6 +384,8 @@ def bulk_request_review(payload: dict,
         submitted.append(str(pid))
 
     db.commit()
+    if submitted:
+        review_notices.refresh(db, page.id, submitted_now=True)
 
     message = f"✅ {len(submitted)} product(s) submitted for review."
     if skipped:
