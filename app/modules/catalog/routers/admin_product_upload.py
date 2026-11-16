@@ -13,7 +13,7 @@ from app.core.auth import get_current_admin
 from app import models
 from app.core.api_response import ok
 from app.modules.catalog.repositories import product_repo
-from app.modules.catalog.services import job_tracker_service
+from app.modules.catalog.services import job_tracker_service, review_notices
 from app.modules.catalog.services.search import search_cache
 from app.integrations.arq_queue import get_arq_pool
 from app.constants import ReviewStatus
@@ -107,6 +107,8 @@ async def approve_group(ref: GroupRef,
     await pool.enqueue_job("enrich_bulk_task", [str(i) for i in ids], str(job.id), str(admin.id))
     logger.info(f"[GROUP APPROVE] enqueued enrich_bulk_task job={job.id} variants={len(ids)}")
     search_cache.invalidate_page(str(ref.page_id))
+    review_notices.refresh(db, ref.page_id)
+    review_notices.tell_owner(db, ref.page_id, approved=True, names=[p.product_name for p in rows])
     return ok({"job_id": str(job.id), "approved_count": len(ids)},
               f"✅ Approval queued for {len(ids)} variant(s). Track progress at /api/admin/jobs/{job.id}/stream")
 
@@ -125,6 +127,8 @@ def reject_group(ref: GroupReject,
         p.rejection_reason = reason
     db.commit()
     search_cache.invalidate_page(str(ref.page_id))
+    review_notices.refresh(db, ref.page_id)
+    review_notices.tell_owner(db, ref.page_id, approved=False, names=[p.product_name for p in rows], reason=reason)
     return ok({"rejected_count": len(rows)}, f"✗ Rejected {len(rows)} variant(s). Page owner can now edit and resubmit.")
 
 
@@ -170,6 +174,8 @@ async def approve_upload(upload_id: uuid.UUID,
     # any cached results for this page so customers see the new catalog on
     # their next query.
     search_cache.invalidate_page(str(product.page_id))
+    review_notices.refresh(db, product.page_id)
+    review_notices.tell_owner(db, product.page_id, approved=True, names=[product.product_name])
 
     return ok(
         {"job_id": str(job.id)},
@@ -205,6 +211,9 @@ def reject_upload(upload_id: uuid.UUID, req: dict,
     # C1 — a rejected product could previously have appeared in search
     # results if it was ever `live`. Drop the page cache so it disappears.
     search_cache.invalidate_page(str(product.page_id))
+    review_notices.refresh(db, product.page_id)
+    review_notices.tell_owner(db, product.page_id, approved=False, names=[product.product_name],
+                              reason=rejection_reason)
 
     return ok(_serialize(product), "✗ Rejected. Page owner can now edit and resubmit.")
 
@@ -260,6 +269,10 @@ async def bulk_approve_uploads(payload: dict,
     # for every distinct page in the batch (usually one, but code is safe).
     for _page_id in {str(p.page_id) for p in valid_products}:
         search_cache.invalidate_page(_page_id)
+    for _pid in {p.page_id for p in valid_products}:
+        review_notices.refresh(db, _pid)
+        review_notices.tell_owner(db, _pid, approved=True,
+                                  names=[p.product_name for p in valid_products if p.page_id == _pid])
 
     return ok(
         {"job_id": str(job.id), "approved_count": len(product_ids)},

@@ -16,7 +16,8 @@ from app import models
 # ── Errors ─────────────────────────────────────────────────────────────────
 
 def upsert_error(db: Session, fingerprint: str, *, source: str, error_type: str, message: str,
-                 location: str | None, traceback: str | None, request_id: str | None) -> None:
+                 location: str | None, traceback: str | None, request_id: str | None) -> int:
+    """Insert or bump the group. Returns its count after this one (1 = a new kind of error)."""
     now = datetime.utcnow()
     stmt = insert(models.SystemErrorGroup).values(
         id=uuid.uuid4(), fingerprint=fingerprint, source=source, error_type=error_type,
@@ -31,9 +32,10 @@ def upsert_error(db: Session, fingerprint: str, *, source: str, error_type: str,
             "traceback": traceback,
             "last_request_id": request_id,
         },
-    )
-    db.execute(stmt)
+    ).returning(models.SystemErrorGroup.count)
+    count = db.execute(stmt).scalar_one()
     db.commit()
+    return int(count)
 
 
 def list_errors(db: Session, *, source: str | None = None, since: datetime | None = None,

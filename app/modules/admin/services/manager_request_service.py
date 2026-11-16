@@ -129,7 +129,7 @@ def approve(db: Session, request_id: uuid.UUID, admin: models.Admin) -> dict:
     elif kind == "page_delete":
         logger.warning("[AUDIT] manager %s's delete request %s approved by %s", manager_id, request_id, admin.email)
         page_service.delete_page(db, page_id, admin)       # the request row goes with the Page
-        notification_service.request_handled(db, request_id)
+        notification_service.request_handled(db, request_id, "Approved — the Page was deleted")
         notification_service.notify_decision(db, manager_id=manager_id, request_id=request_id, kind=kind,
                                              page_name=page_name, data=d, approved=True)
         return {"id": str(request_id), "status": "approved", "kind": kind}
@@ -139,9 +139,9 @@ def approve(db: Session, request_id: uuid.UUID, admin: models.Admin) -> dict:
         db.commit()
     else:
         logger.warning("[AUDIT] request %s (%s) was cancelled while it was being approved; the action was applied", request_id, kind)
-    notification_service.request_handled(db, request_id)
+    notification_service.request_handled(db, request_id, "Approved")
     notification_service.notify_decision(db, manager_id=manager_id, request_id=request_id, kind=kind,
-                                         page_name=page_name, data=d, approved=True)
+                                         page_name=page_name, data=d, approved=True, page_id=page_id)
     logger.warning("[AUDIT] request %s (%s) approved by %s", request_id, kind, admin.email)
     return _serialize(row) if row is not None else {"id": str(request_id), "status": "approved", "kind": kind}
 
@@ -152,10 +152,10 @@ def reject(db: Session, request_id: uuid.UUID, admin: models.Admin, note: str | 
     row.status, row.decided_by, row.decided_at = "rejected", admin.email, datetime.utcnow()
     row.note = (note or "").strip()[:300] or None
     db.commit()
-    notification_service.request_handled(db, request_id)
+    notification_service.request_handled(db, request_id, "Rejected" + (f": {row.note}" if row.note else ""))
     notification_service.notify_decision(db, manager_id=row.manager_id, request_id=request_id, kind=row.kind,
                                          page_name=_page_name(db, row.page_id), data=row.data or {},
-                                         approved=False, note=row.note)
+                                         approved=False, note=row.note, page_id=row.page_id)
     return _serialize(row)
 
 
@@ -174,5 +174,5 @@ def cancel(db: Session, manager: models.Admin, request_id: uuid.UUID) -> dict:
     manager_repo.delete_request(db, row)
     db.commit()
     if was_pending:
-        notification_service.request_handled(db, request_id)       # it leaves the super admin's bell too
+        notification_service.request_handled(db, request_id, "Cancelled by the manager")   # it leaves the super admin's bell too
     return {"id": str(request_id), "cancelled": was_pending, "deleted": True}

@@ -10,6 +10,7 @@ from app.core.settings import settings
 from app.integrations.meta_graph import subscribe_page_to_webhook, unsubscribe_page_from_webhook, get_page_picture
 from app.modules.pages.repositories import page_repo, page_operator_repo, business_profile_repo
 from app.modules.pages.services import profile_picture_service
+from app.modules.admin.services import notification_service
 
 logger = logging.getLogger(__name__)
 
@@ -202,6 +203,30 @@ def register_page(db: Session, data: schemas.PageCreate,
     }
 
 
+# ── Meta connection notices (super admin + the Page's manager) ─────────────────────────────────────
+
+def _meta_key(page: models.Page) -> str:
+    return f"meta:{page.id}"
+
+
+def _notify_meta_problem(db: Session, page: models.Page, *, kind: str, severity: str, label: str, body: str,
+                         reason: str | None = None) -> None:
+    name = page.page_name or page.page_username
+    notification_service.to_page_watchers(
+        db, page, kind=kind, category="meta", severity=severity, label=label, title=f"{name} · {label}",
+        body=body, dedupe_key=_meta_key(page),
+        details={"Reason": reason, "Meta Page ID": page.meta_page_id})
+
+
+def _notify_meta_connected(db: Session, page: models.Page) -> None:
+    name = page.page_name or page.page_username
+    notification_service.resolve_page_watchers(db, page, _meta_key(page), "Reconnected")
+    notification_service.to_page_watchers(
+        db, page, kind="meta_connected", category="meta", severity="info", label="Meta connected",
+        title=f"{name} · Meta connected", body="The Page is connected and the bot can answer its customers.",
+        dedupe_key=f"meta-connected:{page.id}", details={"Meta Page ID": page.meta_page_id})
+
+
 def disconnect_meta(db: Session, page_id: uuid.UUID, admin: models.Admin) -> dict:
     """Admin route wrapper around disconnect_meta_for_page."""
     page = page_repo.get_by_id(db, page_id)
@@ -210,7 +235,7 @@ def disconnect_meta(db: Session, page_id: uuid.UUID, admin: models.Admin) -> dic
     return disconnect_meta_for_page(db, page)
 
 
-def disconnect_meta_for_page(db: Session, page: models.Page) -> dict:
+def disconnect_meta_for_page(db: Session, page: models.Page, notify: bool = True) -> dict:
     """Revoke the page's Meta connection: best-effort unsubscribe from the
     webhook at Meta, then forget every stored credential. meta_page_id is
     cleared too, so any message Meta still delivers is dropped as an
@@ -228,6 +253,10 @@ def disconnect_meta_for_page(db: Session, page: models.Page) -> dict:
     page_repo.update_meta(db, page, _CLEARED_META_FIELDS)
     profile_picture_service.remove_for_page(db, page)
     invalidate_page_ref(old_meta_page_id)
+    if notify:
+        notification_service.resolve_page_watchers(db, page, f"meta-connected:{page.id}", "Disconnected")
+        _notify_meta_problem(db, page, kind="meta_disconnected", severity="warning", label="Meta disconnected",
+                             body="The Page was disconnected from Meta. The bot does not answer until it is connected again.")
     return {
         "status": "success",
         "message": f"Meta disconnected for '{page.page_name or page.page_username}'.",
@@ -321,6 +350,7 @@ def bind_meta_page_oauth(db: Session, page: models.Page, meta_page_id: str, name
         db, page, picture, lookup=lambda: get_page_picture(meta_page_id))
 
     subscribed, note = subscribe_page_to_webhook(meta_page_id, page_token)
+    _notify_meta_connected(db, page)
     result = {"status": "connected", "page_name": name}
     if not subscribed:
         logger.warning(f"[META OAUTH] page={page.id} webhook subscribe failed: {note}")
@@ -351,6 +381,9 @@ def mark_meta_disconnected(meta_page_id: str, reason: str, *, erase_token: bool 
         page_repo.update_meta(db, page, changes)
         invalidate_page_ref(meta_page_id)
         logger.warning(f"[META] page={page.id} marked disconnected: {reason}")
+        _notify_meta_problem(db, page, kind="meta_token_rejected", severity="critical", label="Meta stopped the Page",
+                             body="Meta no longer accepts this Page's connection, so the bot cannot answer. "
+                                  "The owner must connect the Page again.", reason=reason)
         return 1
     finally:
         if own:
@@ -385,6 +418,9 @@ def webhook_health(db: Session, page_id: uuid.UUID) -> dict:
             "message": str(e),
         }
     if not info.get("is_valid"):
+        _notify_meta_problem(db, page, kind="meta_token_rejected", severity="critical", label="Meta token invalid",
+                             body="The Page's access token is invalid or expired. The owner must connect the Page again.",
+                             reason="debug_token: is_valid = false")
         return {
             "page_id": str(page.id),
             "meta_page_id": page.meta_page_id,
@@ -440,7 +476,7 @@ def delete_page(db: Session, page_id: uuid.UUID, admin: models.Admin | None = No
     page_username = page.page_username
     photo = page.profile_picture
 
-    meta = disconnect_meta_for_page(db, page)      # clears meta_page_id + token; photo removed too
+    meta = disconnect_meta_for_page(db, page, notify=False)   # clears meta_page_id + token; photo removed too
 
     # Orders point at products, so the page's rows go children-first before the page row
     # (a plain page delete fails once the page has any order).

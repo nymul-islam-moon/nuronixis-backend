@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from app import models
 from app.modules.pages.repositories import meta_deletion_repo, page_repo
+from app.modules.admin.services import notification_service
 from app.modules.pages.services import page_service
 
 DEAUTH_REASON = "Facebook user removed the Nuronixis app"
@@ -73,7 +74,15 @@ def create_deletion_request(db: Session, fb_user_id: str) -> models.MetaDeletion
         confirmation_code=secrets.token_hex(8), fb_user_id=str(fb_user_id),
         status="pending", pages_affected=affected,
     )
-    return meta_deletion_repo.add(db, req)
+    req = meta_deletion_repo.add(db, req)
+    notification_service.raise_notice(
+        db, notification_service.ADMIN, kind="meta_data_deletion", category="requests", severity="info",
+        label="Meta data deletion", title=f"Meta data deletion request · {affected} Page{'s' if affected != 1 else ''}",
+        body="A Facebook user asked Meta to delete their data. Their Pages were disconnected and the stored "
+             "tokens erased; the rest is finished automatically.",
+        link="/admin/notifications", dedupe_key=f"meta-deletion:{req.id}",
+        details={"Confirmation code": req.confirmation_code, "Pages affected": affected})
+    return req
 
 
 def complete_deletion_request(db: Session, request_id: str) -> None:
@@ -88,6 +97,7 @@ def complete_deletion_request(db: Session, request_id: str) -> None:
     req.status = "completed"
     req.completed_at = datetime.utcnow()
     db.commit()
+    notification_service.resolve(db, notification_service.ADMIN, f"meta-deletion:{req.id}", "Completed")
 
 
 def get_deletion_status(db: Session, code: str) -> models.MetaDeletionRequest | None:

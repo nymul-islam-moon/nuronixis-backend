@@ -102,6 +102,8 @@ def sweep_lifecycle(db: Session) -> dict:
             from app.integrations import subscription_cache
             subscription_cache.invalidate(page_id)
 
+    _send_notices(db, accounts, set(deleted_pages))
+
     return {
         "scanned": len(accounts),
         "transitions": transitions,
@@ -109,6 +111,22 @@ def sweep_lifecycle(db: Session) -> dict:
         "wipe_counts": total_wipe_counts,
         "grace_window_days": grace_window.days,
     }
+
+
+def _send_notices(db: Session, accounts, deleted: set[str]) -> None:
+    """After the transitions: plan ending / ended / messages low notices for every Page that still exists."""
+    from app.modules.billing.services import subscription_notices   # noqa: PLC0415
+    from app.modules.pages.services import page_service              # noqa: PLC0415
+    for acc in accounts:
+        if str(acc.page_id) in deleted or acc.subscription_state == SubscriptionState.INACTIVE:
+            continue
+        try:
+            page = page_service.get_page(db, acc.page_id)
+            if page is not None:
+                subscription_notices.check(db, acc, page)
+        except Exception as exc:  # noqa: BLE001 — a notice never stops the sweep
+            db.rollback()
+            logger.warning("[LIFECYCLE] notice for page %s failed: %s", acc.page_id, type(exc).__name__)
 
 
 def wipe_page_data(db: Session, page_id) -> dict[str, int]:

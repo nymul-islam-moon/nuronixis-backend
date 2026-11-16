@@ -250,7 +250,7 @@ def test_generate_password_has_no_lookalikes():
 
 
 def _bell(w):
-    return w["c"].get("/api/admin/notifications", headers=w["sa"]).json()["data"]["items"]
+    return w["c"].get("/api/admin/notifications?status=open", headers=w["sa"]).json()["data"]["items"]
 
 
 def test_manager_request_lands_in_the_super_admin_bell_and_leaves_when_handled(world):
@@ -287,7 +287,7 @@ def test_bell_delete_one_and_clear_all_and_orphans(world):
     db.delete(victim)
     db.commit()
     assert len(_bell(w)) == 1
-    assert c.delete("/api/admin/notifications", headers=w["sa"]).json()["data"]["deleted"] == 1
+    assert c.delete("/api/admin/notifications", headers=w["sa"]).json()["data"]["deleted"] == 2   # the open one + the resolved orphan
     assert _bell(w) == []
 
 
@@ -301,7 +301,7 @@ def test_a_notification_failure_never_breaks_the_request(world, monkeypatch):
 
 
 def _mbell(w, who="m1"):
-    return w["c"].get("/api/manager/notifications", headers=w[who]).json()["data"]["items"]
+    return w["c"].get("/api/manager/notifications?status=open", headers=w[who]).json()["data"]["items"]
 
 
 def test_manager_is_told_when_a_request_is_approved_or_rejected(world, monkeypatch):

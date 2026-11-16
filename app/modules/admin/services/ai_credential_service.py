@@ -16,6 +16,8 @@ from app.core.http_errors import bad_request
 from app.integrations import ai_key_store, openai_probe
 from app.integrations.openai_probe import AiStatus
 from app.modules.admin.repositories import ai_credential_repo as repo
+from app.modules.admin.repositories.notification_repo import ADMIN
+from app.modules.admin.services import notification_service
 
 PROVIDER = "openai"      # the only provider the code supports today
 _MIN_KEY = 20
@@ -112,6 +114,7 @@ def activate(db: Session, credential_id: uuid.UUID) -> dict:
     row.is_active = True
     db.commit()
     ai_key_store.bump()
+    notification_service.resolve(db, ADMIN, "ai:down", f"A working key was activated: {row.label}")
     return serialize(row)
 
 

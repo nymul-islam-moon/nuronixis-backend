@@ -14,6 +14,7 @@ from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
 from app import models
+from app.modules.admin.services import notification_service
 from app.modules.pages.repositories import deletion_request_repo as repo
 
 APPROVAL_DAYS = 7
@@ -41,6 +42,25 @@ def payload(row: Optional[R]) -> dict:
     }
 
 
+# ── The super admin's notice: one line per Page while its deletion request waits ─────────────────
+
+def _key(page_id) -> str:
+    return f"deletion:{page_id}"
+
+
+def _notify_new(db: Session, page_id: uuid.UUID) -> None:
+    from app.modules.pages.services import page_service   # noqa: PLC0415 — page_service imports this module
+    page = page_service.get_page(db, page_id)
+    if page is None:
+        return
+    name = page.page_name or page.page_username
+    notification_service.raise_notice(
+        db, notification_service.ADMIN, kind="account_deletion_request", category="requests", severity="warning",
+        label="Account deletion request", title=f"{name} · wants to delete the account",
+        body="The Page owner asked to delete their account and all its data. Approve or reject it.",
+        link="/admin/deletion-requests", page=page, dedupe_key=_key(page_id))
+
+
 def request(db: Session, page_id: uuid.UUID) -> R:
     row = get_for_page(db, page_id)
     if row is not None and row.status in ("pending", "approved"):
@@ -52,14 +72,18 @@ def request(db: Session, page_id: uuid.UUID) -> R:
     row.decided_at = row.decided_by = row.expires_at = row.note = None
     db.commit()
     db.refresh(row)
+    _notify_new(db, page_id)
     return row
 
 
 def cancel(db: Session, page_id: uuid.UUID) -> None:
     row = get_for_page(db, page_id)
     if row is not None:
+        was_pending = row.status == "pending"
         repo.delete(db, row)
         db.commit()
+        if was_pending:
+            notification_service.resolve(db, notification_service.ADMIN, _key(page_id), "Cancelled by the owner")
 
 
 def is_approved(db: Session, page_id: uuid.UUID) -> bool:
@@ -88,6 +112,13 @@ def approve(db: Session, request_id: uuid.UUID, admin_email: str | None) -> R:
     row.status, row.decided_at, row.decided_by = "approved", now, admin_email
     row.expires_at = now + timedelta(days=APPROVAL_DAYS)
     db.commit()
+    notification_service.resolve(db, notification_service.ADMIN, _key(row.page_id), "Approved")
+    notification_service.raise_notice(
+        db, notification_service.page_owner(row.page_id), kind="account_deletion_approved", category="requests",
+        severity="warning", label="Deletion approved", title="Your account deletion was approved",
+        body=f"You can now delete your account from Privacy & data. The approval is valid for {APPROVAL_DAYS} days.",
+        link="/page/privacy-data", page_id=row.page_id,
+        details={"Valid until": row.expires_at.strftime("%d %b %Y") if row.expires_at else None})
     return row
 
 
@@ -96,4 +127,11 @@ def reject(db: Session, request_id: uuid.UUID, admin_email: str | None, note: st
     row.status, row.decided_at, row.decided_by = "rejected", datetime.utcnow(), admin_email
     row.note = (note or "").strip()[:300] or None
     db.commit()
+    notification_service.resolve(db, notification_service.ADMIN, _key(row.page_id),
+                                 "Rejected" + (f": {row.note}" if row.note else ""))
+    notification_service.raise_notice(
+        db, notification_service.page_owner(row.page_id), kind="account_deletion_rejected", category="requests",
+        severity="info", label="Deletion rejected", title="Your account deletion request was rejected",
+        body=f"Reason: {row.note}" if row.note else "No reason was given.",
+        link="/page/privacy-data", page_id=row.page_id, details={"Reason": row.note})
     return row
