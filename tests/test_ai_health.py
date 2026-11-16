@@ -224,3 +224,65 @@ def test_nothing_checks_the_key_on_a_timer():
     from app.worker_settings import WorkerSettings
     assert not any("ai_api" in getattr(j.coroutine, "__name__", "") for j in WorkerSettings.cron_jobs)
     assert not (Path(__file__).parent.parent / "app/modules/admin/services/ai_health_task.py").exists()
+
+
+def _ai_notices(db):
+    return db.query(models.AdminNotification).filter_by(dedupe_key="ai:down").order_by(models.AdminNotification.created_at).all()
+
+
+@db_only
+def test_an_ai_problem_raises_one_notice_and_working_again_resolves_it(world):
+    from app.modules.admin.services import ai_health_service as h
+    db = world["db"]
+    db.query(models.AdminNotification).filter_by(dedupe_key="ai:down").delete()
+    db.commit()
+    _active(db)
+    h.record_error(db, AiStatus.NO_CREDIT, 429)
+    h.record_error(db, AiStatus.NO_CREDIT, 429)
+    rows = _ai_notices(db)
+    assert len(rows) == 1 and rows[0].occurrences == 2 and rows[0].severity == "critical" and rows[0].category == "ai"
+    assert rows[0].details["Problem"] == "No credit" and rows[0].link == "/admin/ai-api" and rows[0].resolved_at is None
+    h.record_success(db)
+    db.refresh(rows[0])
+    assert rows[0].resolved_at is not None and rows[0].details["Outcome"] == "The AI API works again"
+    db.query(models.AdminNotification).filter_by(dedupe_key="ai:down").delete()
+    db.commit()
+
+
+@db_only
+def test_a_temporary_problem_is_a_warning_and_an_inactive_key_never_alarms(world, monkeypatch):
+    from app.modules.admin.services import ai_health_service as h
+    db = world["db"]
+    db.query(models.AdminNotification).filter_by(dedupe_key="ai:down").delete()
+    db.commit()
+    _active(db)
+    h.record_error(db, AiStatus.PROVIDER_DOWN)
+    assert _ai_notices(db)[0].severity == "warning"
+    spare = models.AiCredential(label="Spare", api_key="sk-y-" + "b" * 30, key_hint="bbbb", is_active=False, status="working")
+    db.add(spare)
+    db.commit()
+    monkeypatch.setattr(openai_probe, "probe", lambda key: (AiStatus.INVALID_KEY, "x"))
+    h.check_key(db, spare)                                        # checking a spare key that fails
+    assert len(_ai_notices(db)) == 1 and _ai_notices(db)[0].occurrences == 1
+    db.query(models.AdminNotification).filter_by(dedupe_key="ai:down").delete()
+    db.commit()
+
+
+@db_only
+def test_activating_a_working_key_resolves_the_alarm(world, monkeypatch):
+    from app.core import secret_box
+    from app.modules.admin.services import ai_credential_service as cs, ai_health_service as h
+    db = world["db"]
+    db.query(models.AdminNotification).filter_by(dedupe_key="ai:down").delete()
+    db.commit()
+    _active(db)
+    h.record_error(db, AiStatus.INVALID_KEY, 401)
+    monkeypatch.setattr(secret_box, "encryption_available", lambda: True)
+    monkeypatch.setattr(openai_probe, "probe", lambda key: (AiStatus.WORKING, "ok"))
+    new = cs.create(db, "New", "sk-new-" + "c" * 30)
+    cs.activate(db, uuid.UUID(new["id"]))
+    row = _ai_notices(db)[0]
+    db.refresh(row)
+    assert row.resolved_at is not None and "New" in row.details["Outcome"]
+    db.query(models.AdminNotification).filter_by(dedupe_key="ai:down").delete()
+    db.commit()

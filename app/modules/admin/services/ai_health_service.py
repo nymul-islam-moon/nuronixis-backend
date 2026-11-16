@@ -18,7 +18,8 @@ from app import models
 from app.integrations import openai_probe
 from app.integrations.openai_probe import AiStatus
 from app.modules.admin.repositories import ai_credential_repo, ai_error_repo
-from app.modules.admin.services import ai_credential_service
+from app.modules.admin.repositories.notification_repo import ADMIN
+from app.modules.admin.services import ai_credential_service, notification_service
 
 RETENTION_DAYS = 14
 LOGIN_CHECK_MIN_AGE = timedelta(seconds=30)    # repeated logins do not ask OpenAI again and again
@@ -47,6 +48,27 @@ def _note_error(db: Session, row: models.AiCredential | None, kind: str, http_st
             err.http_status = http_status
 
 
+# The super admin's notification about the AI API: one line while it is broken, resolved when it works again.
+ALARM_KEY = "ai:down"
+_LABEL = {AiStatus.INVALID_KEY: "Invalid key", AiStatus.NO_CREDIT: "No credit", AiStatus.RATE_LIMITED: "Rate limited",
+          AiStatus.PROVIDER_DOWN: "OpenAI unreachable", AiStatus.OTHER: "Error"}
+
+
+def _alarm(db: Session, row: models.AiCredential, kind: str, http_status: int | None = None) -> None:
+    critical = kind in AiStatus.DEFINITE_ERRORS
+    notification_service.raise_notice(
+        db, ADMIN, kind="ai_api_problem", category="ai", severity="critical" if critical else "warning",
+        label="AI API problem", title=f"AI API: {_LABEL.get(kind, 'Error').lower()}",
+        body=openai_probe.detail_for(kind) + (" The bot cannot use AI until this is fixed." if critical else ""),
+        link="/admin/ai-api", dedupe_key=ALARM_KEY,
+        details={"Key": f"{row.label} (…{row.key_hint})", "Problem": _LABEL.get(kind, "Error"),
+                 "HTTP status": str(http_status) if http_status else None})
+
+
+def _all_clear(db: Session, outcome: str) -> None:
+    notification_service.resolve(db, ADMIN, ALARM_KEY, outcome)
+
+
 def record_error(db: Session, kind: str, http_status: int | None = None, n: int = 1) -> None:
     """Called when a real call to OpenAI failed. Marks the active key and adds to the error list."""
     row = ai_credential_repo.get_active(db)
@@ -55,6 +77,8 @@ def record_error(db: Session, kind: str, http_status: int | None = None, n: int 
         row.status, row.status_detail, row.last_error_at = kind, openai_probe.detail_for(kind), now
     _note_error(db, row, kind, http_status, n)
     db.commit()
+    if row is not None:
+        _alarm(db, row, kind, http_status)
 
 
 def record_success(db: Session) -> None:
@@ -64,9 +88,12 @@ def record_success(db: Session) -> None:
         return
     now = datetime.utcnow()
     row.last_ok_at = now
-    if row.status != AiStatus.WORKING:
+    was_failing = row.status != AiStatus.WORKING
+    if was_failing:
         row.status, row.status_detail, row.last_checked_at = AiStatus.WORKING, openai_probe.detail_for(AiStatus.WORKING), now
     db.commit()
+    if was_failing:
+        _all_clear(db, "The AI API works again")
 
 
 def summary(db: Session) -> dict:
@@ -107,6 +134,11 @@ def check_key(db: Session, row: models.AiCredential) -> dict:
     if status not in (AiStatus.WORKING, AiStatus.UNKNOWN):
         _note_error(db, row, status, None, 1)
     db.commit()
+    if row.is_active:                      # only the key the system uses raises or clears the alarm
+        if status == AiStatus.WORKING:
+            _all_clear(db, "The AI API works again")
+        elif status != AiStatus.UNKNOWN:
+            _alarm(db, row, status)
     return ai_credential_service.serialize(row)
 
 
