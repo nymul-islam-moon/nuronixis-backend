@@ -53,7 +53,7 @@ Register a Facebook page. Creates the Page and seeds its BusinessProfile.
 | Field | Required | Description |
 |---|---|---|
 | `page_username` | ✅ | Login username the page operator will use (must be unique) |
-| `page_password` | ✅ | Login password for the page operator |
+| `page_password` | optional | Login password for the page operator. Leave it out and one is generated and returned once as `generated_password` |
 """,
 )
 def register_page(data: schemas.PageCreate,

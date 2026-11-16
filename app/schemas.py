@@ -18,16 +18,21 @@ class PageCreate(BaseModel):
     Meta is connected by the page owner via Facebook Login (dashboard).
     page_name is auto-populated from Meta on connection."""
     page_username: str
-    page_password: str
+    page_password: Optional[str] = None    # left empty: the server generates one and returns it once
     # The super admin must say which manager the Page belongs to; a manager's own registration ignores it.
     manager_id: Optional[uuid.UUID] = None
 
-    @field_validator("page_username", "page_password")
+    @field_validator("page_username")
     @classmethod
     def _not_blank(cls, v):
         if not v or not v.strip():
             raise ValueError("field must not be empty")
         return v.strip()
+
+    @field_validator("page_password")
+    @classmethod
+    def _blank_password_means_generate(cls, v):
+        return (v or "").strip() or None
 
 
 class MetaReviewUnlock(BaseModel):
