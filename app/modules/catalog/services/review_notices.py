@@ -35,23 +35,31 @@ def refresh(db: Session, page_id: uuid.UUID, *, submitted_now: bool = False) -> 
         dedupe_key=key, details={"Waiting": waiting}, quiet=not submitted_now)
 
 
-def tell_owner(db: Session, page_id: uuid.UUID, *, approved: bool, names: list[str], reason: str | None = None) -> None:
-    """The super admin decided on some of this Page's products: tell the Page owner."""
-    names = [n for n in names if n]
+def product_names(rows) -> list[str]:
+    """One name per product (its base name), in order: the variants of a product count once."""
+    return list(dict.fromkeys((r.base_name or r.product_name) for r in rows if (r.base_name or r.product_name)))
+
+
+def tell_owner(db: Session, page_id: uuid.UUID, *, approved: bool, names: list[str], reason: str | None = None,
+               variants: int | None = None) -> None:
+    """The super admin decided on some of this Page's products: tell the Page owner.
+    names: one per product (see product_names); variants: how many variant rows that covers, when more."""
+    names = list(dict.fromkeys(n for n in names if n))
     if not names:
         return
     n = len(names)
     shown = ", ".join(names[:5]) + (f" and {n - 5} more" if n > 5 else "")
+    extra = {"Variants": variants} if variants and variants > n else {}
     owner = notification_service.page_owner(page_id)
     if approved:
         notification_service.raise_notice(
             db, owner, kind="products_approved", category="products", severity="info", label="Products approved",
             title=f"{n} product{'s' if n != 1 else ''} approved",
             body="They are being prepared and go live for your customers in a few minutes.",
-            link="/page/products", page_id=page_id, details={"Products": shown})
+            link="/page/products", page_id=page_id, details={"Products": shown, **extra})
     else:
         notification_service.raise_notice(
             db, owner, kind="products_rejected", category="products", severity="warning", label="Products rejected",
             title=f"{n} product{'s' if n != 1 else ''} rejected",
             body=f"Reason: {reason}" if reason else "Fix them and send them for review again.",
-            link="/page/upload", page_id=page_id, details={"Products": shown, "Reason": reason})
+            link="/page/upload", page_id=page_id, details={"Products": shown, **extra, "Reason": reason})

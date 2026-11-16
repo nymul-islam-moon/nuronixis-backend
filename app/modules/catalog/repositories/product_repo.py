@@ -150,10 +150,8 @@ def submitted_in_group(db: Session, page_id: uuid.UUID, group_key: str) -> list[
 
 
 def count_submitted_for_page(db: Session, page_id: uuid.UUID) -> int:
-    """Products of this Page waiting for the super admin's review."""
-    return (db.query(models.Product)
-            .filter(models.Product.page_id == page_id, models.Product.review_status == ReviewStatus.SUBMITTED)
-            .count())
+    """Products of this Page waiting for the super admin's review, each product with its variants counted once."""
+    return _count_groups(db, page_id, (ReviewStatus.SUBMITTED,))
 
 
 def cost_totals_for_page(db: Session, page_id: uuid.UUID) -> tuple[float, float]:
