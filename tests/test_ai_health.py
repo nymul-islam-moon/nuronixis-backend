@@ -1,5 +1,6 @@
 """AI API health: every real OpenAI answer is classified and reported; the dashboard summary and error list."""
 import uuid
+from datetime import datetime, timedelta
 
 import httpx2
 import openai
@@ -174,22 +175,52 @@ def test_endpoints_and_clear(world):
 
 
 @db_only
-def test_scheduled_check_updates_the_key_and_lists_the_error(world, monkeypatch):
+def test_check_key_updates_the_key_and_lists_the_error(world, monkeypatch):
     from app.modules.admin.services import ai_health_service as h
     db = world["db"]
     row = _active(db)
     monkeypatch.setattr(openai_probe, "probe", lambda key: (AiStatus.INVALID_KEY, openai_probe.detail_for(AiStatus.INVALID_KEY)))
-    assert h.run_scheduled_check(db) == AiStatus.INVALID_KEY
+    assert h.check_key(db, row)["status"] == AiStatus.INVALID_KEY
     db.refresh(row)
     assert row.status == "invalid_key" and row.last_checked_at
     assert db.query(models.AiApiError).count() == 1
     monkeypatch.setattr(openai_probe, "probe", lambda key: (AiStatus.WORKING, "ok"))
-    assert h.run_scheduled_check(db) == AiStatus.WORKING
+    assert h.check_key(db, row)["status"] == AiStatus.WORKING
     db.refresh(row)
     assert row.status == "working"
 
 
 @db_only
-def test_scheduled_check_without_a_key_does_nothing(world):
+def test_check_active_after_login_skips_a_recent_check_and_handles_no_key(world, monkeypatch):
     from app.modules.admin.services import ai_health_service as h
-    assert h.run_scheduled_check(world["db"]) is None
+    db = world["db"]
+    assert h.check_active(db)["state"] == "not_configured"          # no key: nothing to check, no error
+    row = _active(db)
+    calls = []
+    monkeypatch.setattr(openai_probe, "probe", lambda key: (calls.append(1) or AiStatus.NO_CREDIT, "x"))
+    assert h.check_active(db)["state"] == "down" and len(calls) == 1
+    assert h.check_active(db)["state"] == "down" and len(calls) == 1   # checked a moment ago: not asked again
+    db.refresh(row)
+    row.last_checked_at = datetime.utcnow() - timedelta(minutes=5)
+    db.commit()
+    h.check_active(db)
+    assert len(calls) == 2
+
+
+@db_only
+def test_check_active_endpoint_and_check_button_use_the_same_check(world, monkeypatch):
+    db, c, hdr = world["db"], world["c"], world["hdr"]
+    row = _active(db)
+    monkeypatch.setattr(openai_probe, "probe", lambda key: (AiStatus.NO_CREDIT, openai_probe.detail_for(AiStatus.NO_CREDIT)))
+    assert c.post("/api/admin/ai-api/check-active", headers=hdr).json()["data"]["status"] == "no_credit"
+    row.last_checked_at = None
+    db.commit()
+    assert c.post(f"/api/admin/ai-api/{row.id}/check", headers=hdr).json()["data"]["status"] == "no_credit"
+    assert c.get("/api/admin/ai-api/errors", headers=hdr).json()["data"]["count"] == 1   # same error group, counted twice
+
+
+def test_nothing_checks_the_key_on_a_timer():
+    from pathlib import Path
+    from app.worker_settings import WorkerSettings
+    assert not any("ai_api" in getattr(j.coroutine, "__name__", "") for j in WorkerSettings.cron_jobs)
+    assert not (Path(__file__).parent.parent / "app/modules/admin/services/ai_health_task.py").exists()

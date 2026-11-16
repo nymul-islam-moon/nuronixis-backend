@@ -49,7 +49,7 @@ def _need_encryption() -> None:
         raise bad_request("Keys cannot be stored yet: META_CREDENTIALS_KEY is not set on the server.", 503)
 
 
-def _get(db: Session, credential_id: uuid.UUID) -> models.AiCredential:
+def get_or_404(db: Session, credential_id: uuid.UUID) -> models.AiCredential:
     row = repo.get(db, credential_id)
     if row is None:
         raise bad_request("This key does not exist.", 404)
@@ -86,7 +86,7 @@ def create(db: Session, label: str, api_key: str) -> dict:
 
 
 def update(db: Session, credential_id: uuid.UUID, label: str | None, api_key: str | None) -> dict:
-    row = _get(db, credential_id)
+    row = get_or_404(db, credential_id)
     if label is not None:
         row.label = _clean_label(label)
     if api_key:
@@ -100,16 +100,9 @@ def update(db: Session, credential_id: uuid.UUID, label: str | None, api_key: st
     return serialize(row)
 
 
-def check(db: Session, credential_id: uuid.UUID) -> dict:
-    row = _get(db, credential_id)
-    apply_check(row, *openai_probe.probe(row.api_key))
-    db.commit()
-    return serialize(row)
-
-
 def activate(db: Session, credential_id: uuid.UUID) -> dict:
     """Make this key the only active one — but only if it works right now."""
-    row = _get(db, credential_id)
+    row = get_or_404(db, credential_id)
     status, detail = openai_probe.probe(row.api_key)
     apply_check(row, status, detail)
     if status != AiStatus.WORKING:
@@ -123,7 +116,7 @@ def activate(db: Session, credential_id: uuid.UUID) -> dict:
 
 
 def delete(db: Session, credential_id: uuid.UUID) -> None:
-    row = _get(db, credential_id)
+    row = get_or_404(db, credential_id)
     if row.is_active:
         raise bad_request("This key is active. Activate another key first, then delete this one.", 409)
     repo.delete(db, row)
