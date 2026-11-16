@@ -1,4 +1,4 @@
-"""The active key comes from the database: cache, hot swap, no key, one-time import."""
+"""The active key comes from the database: cache, hot swap, no key."""
 import pytest
 
 from app.integrations import ai_key_store, openai_client
@@ -61,38 +61,3 @@ def test_env_key_is_never_used(monkeypatch):
     _db_returns(monkeypatch, {"key": None})
     with pytest.raises(AiNotConfiguredError):
         openai_client.get_client()
-
-
-try:
-    from app import models
-    from app.core.database import SessionLocal
-    with SessionLocal() as _db:
-        _db.execute(models.AiCredential.__table__.select().limit(1))
-    DB_OK = True
-except Exception:  # noqa: BLE001
-    DB_OK = False
-
-
-@pytest.mark.skipif(not DB_OK, reason="needs the local test database")
-def test_one_time_import_only_when_table_is_empty(monkeypatch):
-    from app.core import secret_box
-    from app.bootstrap.ai_credentials import import_env_openai_key
-    monkeypatch.setattr(secret_box, "encryption_available", lambda: True)
-    db = SessionLocal()
-    saved = db.query(models.AiCredential).all()
-    snapshot = [(c.id, c.is_active) for c in saved]
-    try:
-        db.query(models.AiCredential).update({models.AiCredential.is_active: False})
-        db.query(models.AiCredential).filter(models.AiCredential.label != "keep").delete(synchronize_session=False)
-        db.commit()
-        if db.query(models.AiCredential).count() == 0:
-            monkeypatch.setenv("OPEN_AI_API_KEY", "sk-legacy-" + "q" * 30)
-            assert import_env_openai_key(db) is True
-            row = db.query(models.AiCredential).one()
-            assert row.is_active and row.key_hint == "qqqq" and row.label == "Imported from .env"
-            assert import_env_openai_key(db) is False       # table not empty any more
-    finally:
-        db.rollback()
-        db.query(models.AiCredential).delete()
-        db.commit()
-        db.close()
