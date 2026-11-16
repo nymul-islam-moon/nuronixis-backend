@@ -113,6 +113,12 @@ def approve(db: Session, request_id: uuid.UUID, admin_email: str | None) -> R:
     row.expires_at = now + timedelta(days=APPROVAL_DAYS)
     db.commit()
     notification_service.resolve(db, notification_service.ADMIN, _key(row.page_id), "Approved")
+    notification_service.raise_notice(
+        db, notification_service.page_owner(row.page_id), kind="account_deletion_approved", category="requests",
+        severity="warning", label="Deletion approved", title="Your account deletion was approved",
+        body=f"You can now delete your account from Privacy & data. The approval is valid for {APPROVAL_DAYS} days.",
+        link="/page/privacy-data", page_id=row.page_id,
+        details={"Valid until": row.expires_at.strftime("%d %b %Y") if row.expires_at else None})
     return row
 
 
@@ -123,4 +129,9 @@ def reject(db: Session, request_id: uuid.UUID, admin_email: str | None, note: st
     db.commit()
     notification_service.resolve(db, notification_service.ADMIN, _key(row.page_id),
                                  "Rejected" + (f": {row.note}" if row.note else ""))
+    notification_service.raise_notice(
+        db, notification_service.page_owner(row.page_id), kind="account_deletion_rejected", category="requests",
+        severity="info", label="Deletion rejected", title="Your account deletion request was rejected",
+        body=f"Reason: {row.note}" if row.note else "No reason was given.",
+        link="/page/privacy-data", page_id=row.page_id, details={"Reason": row.note})
     return row
