@@ -298,3 +298,47 @@ def test_a_notification_failure_never_breaks_the_request(world, monkeypatch):
     monkeypatch.setattr(notify_bus, "_r", lambda: (_ for _ in ()).throw(RuntimeError("redis down")))
     r = c.post(f"/api/manager/pages/{pid}/requests", json={"kind": "page_delete", "data": {}}, headers=w["m1"])
     assert r.status_code == 200
+
+
+def _mbell(w, who="m1"):
+    return w["c"].get("/api/manager/notifications", headers=w[who]).json()["data"]["items"]
+
+
+def test_manager_is_told_when_a_request_is_approved_or_rejected(world, monkeypatch):
+    w, c, db = world, world["c"], world["db"]
+    db.query(models.AdminNotification).delete()
+    db.commit()
+    pid = _register(w, "m1", "dec")
+    assert _mbell(w) == []
+    rid = c.post(f"/api/manager/pages/{pid}/requests", json={"kind": "page_delete", "data": {"note": "gone"}}, headers=w["m1"]).json()["data"]["id"]
+    assert _mbell(w) == []                                                         # a request is the super admin's news, not theirs
+    assert len(_bell(w)) == 1
+    assert c.post(f"/api/admin/manager-requests/{rid}/reject", json={"note": "Keep this Page"}, headers=w["sa"]).status_code == 200
+    mine = _mbell(w)
+    assert len(mine) == 1 and mine[0]["label"] == "Request rejected" and mine[0]["kind"] == "decision_rejected"
+    assert mine[0]["body"] == "Reason: Keep this Page" and "Page delete request" in mine[0]["title"]
+    assert mine[0]["link"] == f"/manager/requests?highlight={rid}"
+    assert _bell(w) == []                                                          # and it left the super admin's bell
+    assert _mbell(w, "m2") == []                                                   # another manager sees nothing
+    assert c.delete(f"/api/manager/notifications/{mine[0]['id']}", headers=w["m2"]).status_code == 404   # not theirs to delete
+    assert c.get("/api/manager/notifications", headers=w["sa"]).status_code == 403
+    # a rejected request can be asked again; this time it is approved and the Page goes away
+    rid2 = c.post(f"/api/manager/pages/{pid}/requests", json={"kind": "page_delete", "data": {}}, headers=w["m1"]).json()["data"]["id"]
+    assert c.post(f"/api/admin/manager-requests/{rid2}/approve", headers=w["sa"]).status_code == 200
+    labels = [n["label"] for n in _mbell(w)]
+    assert labels == ["Request approved", "Request rejected"]                        # newest first, and the notice survives the Page
+    approved = _mbell(w)[0]
+    assert approved["link"] == "/manager/pages"
+    assert c.delete(f"/api/manager/notifications/{approved['id']}", headers=w["m1"]).status_code == 200
+    assert c.delete("/api/manager/notifications", headers=w["m1"]).json()["data"]["deleted"] == 1
+    assert _mbell(w) == []
+
+
+def test_deleting_a_manager_removes_their_notifications(world):
+    w, c, db = world, world["c"], world["db"]
+    pid = _register(w, "m1", "gone")
+    rid = c.post(f"/api/manager/pages/{pid}/requests", json={"kind": "page_delete", "data": {}}, headers=w["m1"]).json()["data"]["id"]
+    c.post(f"/api/admin/manager-requests/{rid}/reject", json={"note": "no"}, headers=w["sa"])
+    assert db.query(models.AdminNotification).filter_by(recipient_id=w["m1_id"]).count() == 1
+    assert c.delete(f"/api/admin/managers/{w['m1_id']}", headers=w["sa"]).status_code == 200
+    assert db.query(models.AdminNotification).filter_by(recipient_id=w["m1_id"]).count() == 0

@@ -104,4 +104,6 @@ class AdminNotification(Base):
     body = Column(Text, nullable=True)
     link = Column(String(200), nullable=False)              # the panel the Show button opens
     ref_id = Column(UUID(as_uuid=True), nullable=True, index=True)
+    # Whose bell: a manager's id, or None for the super admin. A deleted manager takes their notifications along.
+    recipient_id = Column(UUID(as_uuid=True), ForeignKey("admins.id", ondelete="CASCADE"), nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
