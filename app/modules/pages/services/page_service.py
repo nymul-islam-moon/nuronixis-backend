@@ -116,17 +116,6 @@ def get_business_profile(db: Session, page_id: uuid.UUID) -> Optional[models.Bus
 
 # ── Admin-triggered password reset (S2.M2 pivoted) ────────────────────────
 
-# 12-char alphanumeric, no ambiguous chars (0/O/1/l/I). Long enough to be
-# safe against online brute force, short enough for the admin to relay
-# manually.
-_RESET_PW_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789"
-
-
-def _generate_temp_password(length: int = 12) -> str:
-    import secrets
-    return "".join(secrets.choice(_RESET_PW_ALPHABET) for _ in range(length))
-
-
 def admin_reset_page_password(db: Session, page_id: uuid.UUID) -> dict:
     """S2.M2 (pivoted) — admin panel triggers this to mint a fresh password
     for a page. Bumps the page's session_epoch so any currently-authenticated
@@ -139,7 +128,7 @@ def admin_reset_page_password(db: Session, page_id: uuid.UUID) -> dict:
     page = page_repo.get_by_id(db, page_id)
     if not page:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
-    new_password = _generate_temp_password()
+    new_password = auth.generate_password()
     new_hash = auth.hash_password(new_password)
     page_repo.reset_password_and_bump_epoch(db, page, new_hash)
     return {
@@ -184,9 +173,10 @@ def register_page(db: Session, data: schemas.PageCreate,
             detail="Page username already exists",
         )
 
+    generated = None if data.page_password else auth.generate_password()
     page = models.Page(
         page_username=data.page_username,
-        page_password_hash=auth.hash_password(data.page_password),
+        page_password_hash=auth.hash_password(data.page_password or generated),
         is_meta_connected=False,
         manager_id=manager_id,
     )
@@ -208,6 +198,7 @@ def register_page(db: Session, data: schemas.PageCreate,
         "page_id": page.id,
         "page_username": page.page_username,
         "is_meta_connected": False,
+        "generated_password": generated,     # shown once; None when the caller typed a password
     }
 
 

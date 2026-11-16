@@ -6,7 +6,6 @@ a manager only edits their own name, phone and password.
 from __future__ import annotations
 
 import re
-import secrets
 import uuid
 
 from fastapi import HTTPException, status
@@ -22,7 +21,7 @@ MIN_PASSWORD = 8
 
 
 def _new_password() -> str:
-    return secrets.token_urlsafe(9)
+    return auth.generate_password()
 
 
 def _check_password(pw: str) -> None:

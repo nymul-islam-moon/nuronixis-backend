@@ -64,7 +64,8 @@ def list_pages(manager: models.Admin = Depends(_M), db: Session = Depends(get_db
 @router.post("/pages")
 def register_page(data: schemas.PageCreate, manager: models.Admin = Depends(_M), db: Session = Depends(get_db)):
     result = page_service.register_page(db, data, manager, manager_id=manager.id)
-    return ok({"page_id": str(result["page_id"]), "page_username": result["page_username"]},
+    return ok({"page_id": str(result["page_id"]), "page_username": result["page_username"],
+               "generated_password": result["generated_password"]},
               "Page registered. Give the owner the username and password; they connect their Facebook Page themselves.")
 
 
