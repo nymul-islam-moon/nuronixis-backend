@@ -90,20 +90,33 @@ class OpsAccessLog(Base):
 
 
 class AdminNotification(Base):
-    """A line in the super admin's Notifications bell (top right of the panel).
+    """One line in a Notifications bell and on the Notifications page (super admin, manager or Page owner).
 
-    Written when something needs the super admin (today: a manager's request) and removed when it is handled or
-    deleted from the bell. `ref_id` is the request it is about; there is no foreign key, so a removed request
-    simply leaves an orphan that the list cleans up."""
+    Kept as history for 30 days. `dedupe_key` makes it one line per problem: while the line is open, the same
+    problem again only raises `occurrences` and sets it unread again. When the problem ends the line is
+    *resolved* (not deleted). `ref_id` is the request it is about (no foreign key: a removed request leaves an
+    orphan that the list resolves).
+
+    Whose bell: recipient_id = a manager; recipient_page_id = a Page owner; both empty = the super admin."""
     __tablename__ = "admin_notifications"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    kind = Column(String(40), nullable=False)               # request_subscription_assign | request_subscription_topup | request_page_delete
-    label = Column(String(60), nullable=False)              # the short tag shown in the bell, e.g. "Subscription request"
+    kind = Column(String(40), nullable=False)               # e.g. request_page_delete, ai_api_down, meta_disconnected
+    category = Column(String(24), nullable=False, default="requests", server_default="requests")  # requests | meta | subscription | ai | products | system | orders
+    severity = Column(String(12), nullable=False, default="info", server_default="info")          # critical | warning | info
+    label = Column(String(60), nullable=False)              # the short tag, e.g. "Subscription request"
     title = Column(String(200), nullable=False)
     body = Column(Text, nullable=True)
-    link = Column(String(200), nullable=False)              # the panel the Show button opens
+    link = Column(String(200), nullable=False)              # the panel the Open / Show button opens
+    page_id = Column(UUID(as_uuid=True), nullable=True)     # the Page it is about (no foreign key: the line outlives a deleted Page)
+    page_name = Column(String(120), nullable=True)
+    details = Column(JSONB, nullable=True)                  # key facts for the details view, e.g. {"Plan": "60D"}
+    dedupe_key = Column(String(120), nullable=True)
+    occurrences = Column(Integer, nullable=False, default=1, server_default="1")
     ref_id = Column(UUID(as_uuid=True), nullable=True, index=True)
-    # Whose bell: a manager's id, or None for the super admin. A deleted manager takes their notifications along.
     recipient_id = Column(UUID(as_uuid=True), ForeignKey("admins.id", ondelete="CASCADE"), nullable=True)
+    recipient_page_id = Column(UUID(as_uuid=True), ForeignKey("pages.id", ondelete="CASCADE"), nullable=True)
+    read_at = Column(DateTime, nullable=True)
+    resolved_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)

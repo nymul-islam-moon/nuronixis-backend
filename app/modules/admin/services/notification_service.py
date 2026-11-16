@@ -1,14 +1,18 @@
-"""The Notifications bells: the super admin's and each manager's.
+"""Notifications: the super admin's, each manager's and each Page owner's bell and Notifications page.
 
-Two flows, both live:
-  manager sends a request   -> a line in the super admin's bell (removed when the request is handled)
-  super admin decides       -> a line in that manager's bell: approved, or rejected with the reason
-Every change tells the recipient's open panels (notify_bus). Nothing here may break the action that causes a
-notification, so the writers swallow their own failures."""
+Any part of the system raises a notice with `raise_notice` and ends it with `resolve`:
+  - one line per problem: a notice with a `dedupe_key` that is still open is only bumped (occurrences + 1,
+    unread again) instead of adding a second line;
+  - a notice is *resolved* when its problem ends (a request decided, a Page reconnected, the AI key working
+    again) and is kept as history; history older than RETENTION_DAYS is pruned;
+  - every change tells that bell's open panels (notify_bus), so they update live.
+Writers never raise: a notification must not break the action that caused it.
+"""
 from __future__ import annotations
 
 import logging
 import uuid
+from datetime import datetime, timedelta
 from typing import Optional
 
 from sqlalchemy.orm import Session
@@ -17,8 +21,14 @@ from app import models
 from app.core.http_errors import bad_request
 from app.integrations import notify_bus
 from app.modules.admin.repositories import notification_repo as repo
+from app.modules.admin.repositories.notification_repo import ADMIN, Who
 
 logger = logging.getLogger(__name__)
+
+RETENTION_DAYS = 30
+CATEGORIES = ("requests", "meta", "subscription", "ai", "products", "orders", "system")
+SEVERITIES = ("critical", "warning", "info")
+BELL_SIZE = 5
 
 LABELS = {
     "subscription_assign": "Subscription request",
@@ -29,20 +39,98 @@ ADMIN_REQUESTS_LINK = "/admin/manager-requests"
 MANAGER_REQUESTS_LINK = "/manager/requests"
 
 
+def manager(manager_id: uuid.UUID) -> Who:
+    return ("manager", manager_id)
+
+
+def page_owner(page_id: uuid.UUID) -> Who:
+    return ("page", page_id)
+
+
+def bus_key(who: Who) -> str:
+    """The name a live stream listens on: "admin", "manager:<id>" or "page:<id>"."""
+    kind, rid = who
+    return notify_bus.ADMIN if kind == "admin" else f"{kind}:{rid}"
+
+
 def _iso(d):
     return d.isoformat() + "Z" if d else None
 
 
-def _key(recipient_id: Optional[uuid.UUID]) -> str:
-    return notify_bus.ADMIN if recipient_id is None else str(recipient_id)
-
-
 def serialize(n: models.AdminNotification) -> dict:
-    return {"id": str(n.id), "kind": n.kind, "label": n.label, "title": n.title, "body": n.body,
-            "link": n.link, "ref_id": str(n.ref_id) if n.ref_id else None, "created_at": _iso(n.created_at)}
+    return {"id": str(n.id), "kind": n.kind, "category": n.category, "severity": n.severity, "label": n.label,
+            "title": n.title, "body": n.body, "link": n.link,
+            "page_id": str(n.page_id) if n.page_id else None, "page_name": n.page_name,
+            "details": n.details or {}, "occurrences": n.occurrences or 1,
+            "ref_id": str(n.ref_id) if n.ref_id else None,
+            "read": n.read_at is not None, "resolved": n.resolved_at is not None,
+            "created_at": _iso(n.created_at), "updated_at": _iso(n.updated_at), "resolved_at": _iso(n.resolved_at)}
 
 
-def _detail(kind: str, data: dict) -> str:
+# ── Writers (used by the rest of the system) ───────────────────────────────────────────────────────
+
+def raise_notice(db: Session, who: Who, *, kind: str, category: str, severity: str, label: str, title: str,
+                 link: str, body: Optional[str] = None, page: Optional[models.Page] = None,
+                 page_id: Optional[uuid.UUID] = None, page_name: Optional[str] = None,
+                 details: Optional[dict] = None, dedupe_key: Optional[str] = None,
+                 ref_id: Optional[uuid.UUID] = None) -> None:
+    """Add a line to `who`'s bell, or bump the open line with the same dedupe_key. Never raises."""
+    try:
+        now = datetime.utcnow()
+        if page is not None:
+            page_id, page_name = page.id, page.page_name or page.page_username
+        row = repo.open_by_key(db, who, dedupe_key) if dedupe_key else None
+        if row is not None:
+            row.occurrences = (row.occurrences or 1) + 1
+            row.updated_at, row.read_at = now, None              # it happened again: unread again
+            row.title, row.body, row.severity, row.link = title, body, severity, link
+            if details:
+                row.details = {**(row.details or {}), **details}
+        else:
+            kind_, rid = who
+            repo.add(db, models.AdminNotification(
+                kind=kind, category=category, severity=severity, label=label, title=title, body=body, link=link,
+                page_id=page_id, page_name=page_name, details=details or None, dedupe_key=dedupe_key, ref_id=ref_id,
+                recipient_id=rid if kind_ == "manager" else None,
+                recipient_page_id=rid if kind_ == "page" else None,
+                created_at=now, updated_at=now))
+        db.commit()
+        notify_bus.publish_changed(bus_key(who))
+    except Exception as exc:  # noqa: BLE001 — the action that caused it already happened
+        db.rollback()
+        logger.warning("[NOTIFY] could not write %s: %s", kind, type(exc).__name__)
+
+
+def resolve(db: Session, who: Who, dedupe_key: str, outcome: Optional[str] = None) -> None:
+    """The problem behind `dedupe_key` ended: its open line becomes history. Never raises."""
+    try:
+        now = datetime.utcnow()
+        rows = repo.resolve_key(db, who, dedupe_key, now)
+        if not rows:
+            return
+        if outcome:
+            for r in rows:
+                r.details = {**(r.details or {}), "Outcome": outcome}
+        db.commit()
+        notify_bus.publish_changed(bus_key(who))
+    except Exception as exc:  # noqa: BLE001
+        db.rollback()
+        logger.warning("[NOTIFY] could not resolve %s: %s", dedupe_key, type(exc).__name__)
+
+
+# ── Manager requests (super admin <-> manager) ─────────────────────────────────────────────────────
+
+def _request_details(kind: str, data: dict) -> dict:
+    if kind == "subscription_assign":
+        return {"Plan": data.get("bundle_pack_code"), "Amount": f"৳{data.get('amount_paid_bdt')}",
+                "Paid by": data.get("payment_method"), "Transaction ID": data.get("payment_ref"), "Note": data.get("note")}
+    if kind == "subscription_topup":
+        return {"Messages": f"+{data.get('messages')}", "Amount": f"৳{data.get('amount_paid_bdt')}",
+                "Paid by": data.get("payment_method"), "Transaction ID": data.get("payment_ref"), "Note": data.get("note")}
+    return {"Note": data.get("note")}
+
+
+def _short(kind: str, data: dict) -> str:
     if kind == "subscription_assign":
         return f"Plan {data.get('bundle_pack_code')} · ৳{data.get('amount_paid_bdt')} via {data.get('payment_method')}"
     if kind == "subscription_topup":
@@ -50,76 +138,105 @@ def _detail(kind: str, data: dict) -> str:
     return data.get("note") or ""
 
 
-def _write(db: Session, row: models.AdminNotification, recipient_id: Optional[uuid.UUID]) -> None:
-    repo.add(db, row)
-    db.commit()
-    notify_bus.publish_changed(_key(recipient_id))
+def _clean(d: dict) -> dict:
+    return {k: v for k, v in d.items() if v not in (None, "", "None")}
 
 
-def notify_request(db: Session, request: models.ManagerRequest, manager: models.Admin, page: models.Page) -> None:
-    """A manager sent a request: add it to the super admin's bell."""
-    try:
-        who = manager.full_name or manager.email
-        page_name = page.page_name or page.page_username
-        _write(db, models.AdminNotification(
-            kind=f"request_{request.kind}", label=LABELS.get(request.kind, "Request"),
-            title=f"{page_name} · from {who}", body=_detail(request.kind, request.data or {}) or None,
-            link=f"{ADMIN_REQUESTS_LINK}?highlight={request.id}", ref_id=request.id, recipient_id=None), None)
-    except Exception as exc:  # noqa: BLE001 — the request itself is already saved
-        db.rollback()
-        logger.warning("[NOTIFY] could not write a notification: %s", type(exc).__name__)
+def notify_request(db: Session, request: models.ManagerRequest, manager_row: models.Admin, page: models.Page) -> None:
+    """A manager sent a request: a line in the super admin's bell until it is decided or cancelled."""
+    data = request.data or {}
+    who_sent = manager_row.full_name or manager_row.email
+    raise_notice(
+        db, ADMIN, kind=f"request_{request.kind}", category="requests",
+        severity="warning" if request.kind == "page_delete" else "info",
+        label=LABELS.get(request.kind, "Request"),
+        title=f"{page.page_name or page.page_username} · from {who_sent}", body=_short(request.kind, data) or None,
+        link=f"{ADMIN_REQUESTS_LINK}?highlight={request.id}", page=page,
+        details=_clean({"Manager": who_sent, **_request_details(request.kind, data)}),
+        dedupe_key=f"request:{request.id}", ref_id=request.id)
 
 
-def request_handled(db: Session, request_id: uuid.UUID) -> None:
-    """The super admin approved or rejected the request: its line leaves the super admin's bell."""
-    try:
-        if repo.delete_for_ref(db, request_id):
-            db.commit()
-            notify_bus.publish_changed(notify_bus.ADMIN)
-    except Exception as exc:  # noqa: BLE001
-        db.rollback()
-        logger.warning("[NOTIFY] could not remove a notification: %s", type(exc).__name__)
+def request_handled(db: Session, request_id: uuid.UUID, outcome: str) -> None:
+    """Approved, rejected or cancelled: the super admin's line becomes history with that outcome."""
+    resolve(db, ADMIN, f"request:{request_id}", outcome)
 
 
 def notify_decision(db: Session, *, manager_id: uuid.UUID, request_id: uuid.UUID, kind: str, page_name: str,
-                    data: dict, approved: bool, note: str | None = None) -> None:
-    """The super admin decided: tell the manager who sent the request. Not tied to the request row (a Page that
-    was just deleted takes its requests along, and the manager still needs to hear it)."""
-    try:
-        what = LABELS.get(kind, "Request")
-        if approved:
-            body = _detail(kind, data) or "Done."
-            link = MANAGER_REQUESTS_LINK + f"?highlight={request_id}" if kind != "page_delete" else "/manager/pages"
-        else:
-            body = f"Reason: {note}" if note else "No reason was given."
-            link = f"{MANAGER_REQUESTS_LINK}?highlight={request_id}"
-        _write(db, models.AdminNotification(
-            kind="decision_approved" if approved else "decision_rejected",
-            label="Request approved" if approved else "Request rejected",
-            title=f"{page_name} · {what}", body=body, link=link, ref_id=None, recipient_id=manager_id), manager_id)
-    except Exception as exc:  # noqa: BLE001
-        db.rollback()
-        logger.warning("[NOTIFY] could not write a decision notice: %s", type(exc).__name__)
+                    data: dict, approved: bool, note: Optional[str] = None, page_id: Optional[uuid.UUID] = None) -> None:
+    """The super admin decided: tell the manager who sent the request."""
+    what = LABELS.get(kind, "Request")
+    if approved:
+        body = _short(kind, data) or "Done."
+        link = "/manager/pages" if kind == "page_delete" else f"{MANAGER_REQUESTS_LINK}?highlight={request_id}"
+    else:
+        body = f"Reason: {note}" if note else "No reason was given."
+        link = f"{MANAGER_REQUESTS_LINK}?highlight={request_id}"
+    raise_notice(
+        db, manager(manager_id), kind="decision_approved" if approved else "decision_rejected", category="requests",
+        severity="info" if approved else "warning",
+        label="Request approved" if approved else "Request rejected",
+        title=f"{page_name} · {what}", body=body, link=link, page_id=page_id, page_name=page_name,
+        details=_clean({"Request": what, "Decision": "Approved" if approved else "Rejected",
+                        "Reason": None if approved else (note or "No reason was given."),
+                        **_request_details(kind, data)}))
 
 
-def list_all(db: Session, recipient_id: Optional[uuid.UUID] = None) -> list[dict]:
-    if recipient_id is None and repo.delete_orphans(db):
+# ── Reading and managing a bell ────────────────────────────────────────────────────────────────────
+
+def _prune(db: Session) -> None:
+    now = datetime.utcnow()
+    changed = repo.prune_before(db, now - timedelta(days=RETENTION_DAYS)) + repo.resolve_orphans(db, now)
+    if changed:
         db.commit()
-    return [serialize(n) for n in repo.list_newest_first(db, recipient_id)]
 
 
-def delete_one(db: Session, notification_id: uuid.UUID, recipient_id: Optional[uuid.UUID] = None) -> None:
-    row = repo.get(db, notification_id, recipient_id)          # someone else's notification looks like it does not exist
+def page_list(db: Session, who: Who, *, category=None, severity=None, status="all", unread=False, q=None,
+              offset=0, limit=20) -> dict:
+    """The Notifications page: filtered, newest first, paged."""
+    _prune(db)
+    limit = max(1, min(int(limit), 100))
+    offset = max(0, int(offset))
+    rows, total = repo.search(db, who, category=category, severity=severity, status=status, unread=unread, q=q,
+                              offset=offset, limit=limit)
+    _, unread_open = repo.bell(db, who, limit=0)
+    return {"items": [serialize(r) for r in rows], "total": total, "offset": offset, "limit": limit,
+            "unread": unread_open}
+
+
+def bell(db: Session, who: Who) -> dict:
+    """The small bell: how many are unread and still open, and the newest few."""
+    rows, unread = repo.bell(db, who, BELL_SIZE)
+    return {"items": [serialize(r) for r in rows], "unread": unread}
+
+
+def mark_read(db: Session, who: Who, ids: Optional[list[uuid.UUID]]) -> int:
+    n = repo.mark_read(db, who, ids, datetime.utcnow())
+    db.commit()
+    if n:
+        notify_bus.publish_changed(bus_key(who))
+    return n
+
+
+def delete_one(db: Session, who: Who, notification_id: uuid.UUID) -> None:
+    row = repo.get(db, who, notification_id)           # someone else's notification looks like it does not exist
     if row is None:
         raise bad_request("This notification does not exist.", 404)
     repo.delete(db, row)
     db.commit()
-    notify_bus.publish_changed(_key(recipient_id))
+    notify_bus.publish_changed(bus_key(who))
 
 
-def delete_all(db: Session, recipient_id: Optional[uuid.UUID] = None) -> int:
-    n = repo.delete_all(db, recipient_id)
+def delete_many(db: Session, who: Who, ids: list[uuid.UUID]) -> int:
+    n = repo.delete_ids(db, who, ids)
     db.commit()
     if n:
-        notify_bus.publish_changed(_key(recipient_id))
+        notify_bus.publish_changed(bus_key(who))
+    return n
+
+
+def delete_all(db: Session, who: Who) -> int:
+    n = repo.delete_all(db, who)
+    db.commit()
+    if n:
+        notify_bus.publish_changed(bus_key(who))
     return n
