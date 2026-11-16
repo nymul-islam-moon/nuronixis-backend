@@ -160,6 +160,8 @@ def assign_to_page(
     purchase = purchase_repo.create(db, purchase)
     db.commit()
     db.refresh(acc)
+    from app.modules.billing.services import subscription_notices   # noqa: PLC0415
+    subscription_notices.after_renewal(db, page_id)                 # ends "plan ended / ending / messages" notices
 
     return {
         "page_account": acc,
