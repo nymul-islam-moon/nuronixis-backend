@@ -226,16 +226,53 @@ def test_csv_variant_rules_are_reported_per_row(world, monkeypatch):
     assert reasons[6].startswith("Duplicate of row 5")
 
 
-def test_csv_unknown_attribute_columns_are_ignored_and_over_30_variants_rejected(world, monkeypatch):
+def test_csv_over_30_variants_rejected_and_an_empty_extra_column_is_ignored(world, monkeypatch):
     w = world
     size = _attr(w, f"Size {w['tag']}")
-    lines = [f"product_name,post_link,stock,{size},not_an_attribute"]
-    lines += [f"Rice,https://example.com/p1,5,{i}kg,x" for i in range(32)]
+    lines = [f"product_name,post_link,stock,{size},notes"]                         # "notes" stays empty: harmless
+    lines += [f"Rice,https://example.com/p1,5,{i}kg," for i in range(32)]
     r, products = _upload_csv(w, monkeypatch, "\n".join(lines) + "\n")
     assert len(products) == 30 and r.json()["data"]["rejected_count"] == 2
     # a second upload may not push the product past 30 variants either
     r2, _ = _upload_csv(w, monkeypatch, f"product_name,post_link,stock,{size}\nRice,https://example.com/p1,5,99kg\n", expect=400)
     assert "at most 30" in r2.json()["message"]
+
+
+def test_csv_with_an_attribute_the_system_does_not_have_is_refused_clearly(world, monkeypatch):
+    w = world
+    size = _attr(w, f"Size {w['tag']}")
+    text = (f"product_name,post_link,stock,{size},weight\n"
+            "Rice,https://example.com/p1,5,small,5kg\nRice,https://example.com/p1,5,large,25kg\n")
+    r, products = _upload_csv(w, monkeypatch, text, expect=400)
+    msg = r.json()["message"]
+    assert "not an attribute in the system: weight" in msg and "Ask the super admin" in msg
+    assert f"Size {w['tag']}" in msg                                               # what can be used instead
+    assert products == {}                                                          # nothing was imported
+
+
+def test_csv_with_a_switched_off_or_deleted_attribute_is_refused_clearly(world, monkeypatch):
+    w, c = world, world["c"]
+    colour = _attr(w, f"Colour {w['tag']}")
+    aid = next(a["id"] for a in c.get("/api/admin/attributes", headers=w["sa"]).json()["data"]["items"] if a["key"] == colour)
+    assert c.put(f"/api/admin/attributes/{aid}", json={"is_active": False}, headers=w["sa"]).status_code == 200
+    text = f"product_name,post_link,stock,{colour}\nShirt,https://example.com/p1,5,Red\nShirt,https://example.com/p1,5,Blue\n"
+    r, _ = _upload_csv(w, monkeypatch, text, expect=400)
+    assert "switched off" in r.json()["message"]
+    assert c.delete(f"/api/admin/attributes/{aid}", headers=w["sa"]).status_code == 200       # the super admin deletes it
+    w["keys"].remove(colour)
+    r, _ = _upload_csv(w, monkeypatch, text, expect=400)
+    assert "not an attribute in the system" in r.json()["message"]
+
+
+def test_csv_attribute_column_may_use_the_attribute_name(world, monkeypatch):
+    w = world
+    key = _attr(w, f"Pack Size {w['tag']}")                                       # key pack_size_<tag>
+    header = f"Pack Size {w['tag']}"
+    text = (f"product_name,post_link,stock,{header}\n"
+            "Oil,https://example.com/p1,5,1L\nOil,https://example.com/p1,5,5L\n")
+    r, products = _upload_csv(w, monkeypatch, text)
+    assert sorted(products) == ["Oil (1L)", "Oil (5L)"]
+    assert key.startswith("pack_size")
 
 
 def _submit_all(w):
