@@ -31,7 +31,6 @@ from app.modules.bot.services.schedulers import (
     flag_purge_task, lifecycle_sweep_task, order_cleanup_task, tester_purge_task,
 )
 from app.modules.pages.services.meta_compliance_service import meta_data_deletion_task
-from app.modules.admin.services.ai_health_task import ai_api_check_task
 from app.modules.ops.services import error_tracker
 from app.modules.ops.services import log_maintenance
 from app.modules.ops.services.maintenance_task import log_maintenance_task, testlab_log_purge_task
@@ -135,8 +134,6 @@ class WorkerSettings:
         # N50 — log retention (12 h system window, today + yesterday page
         # messages = the 12 AM reset), log budget and free-disk guard.
         cron(log_maintenance_task, minute={1, 11, 21, 31, 41, 51}, run_at_startup=False),
-        # AI API: check the active key every 10 minutes so a dead key shows on the dashboard even at night.
-        cron(ai_api_check_task, minute={3, 13, 23, 33, 43, 53}, run_at_startup=False),
     ]
 
     redis_settings = get_redis_settings()

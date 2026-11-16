@@ -70,11 +70,18 @@ def update_key(credential_id: uuid.UUID, body: KeyUpdate, request: Request,
     return ok(svc.update(db, credential_id, body.label, body.api_key), "Key updated.")
 
 
+@router.post("/check-active")
+def check_active_key(request: Request, admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
+    """Called by the admin panel right after the super admin logs in."""
+    _no_qa(request, db)
+    return ok(health.check_active(db), "AI API checked.")
+
+
 @router.post("/{credential_id}/check")
 def check_key(credential_id: uuid.UUID, request: Request, admin: models.Admin = Depends(_ADMIN),
               db: Session = Depends(get_db)):
     _no_qa(request, db)
-    return ok(svc.check(db, credential_id), "Key checked.")
+    return ok(health.check(db, credential_id), "Key checked.")
 
 
 @router.post("/{credential_id}/activate")

@@ -9,6 +9,7 @@ State shown to the super admin:
 """
 from __future__ import annotations
 
+import uuid
 from datetime import datetime, timedelta
 
 from sqlalchemy.orm import Session
@@ -20,6 +21,7 @@ from app.modules.admin.repositories import ai_credential_repo, ai_error_repo
 from app.modules.admin.services import ai_credential_service
 
 RETENTION_DAYS = 14
+LOGIN_CHECK_MIN_AGE = timedelta(seconds=30)    # repeated logins do not ask OpenAI again and again
 _WINDOW = timedelta(hours=1)
 _STATE = {AiStatus.WORKING: "ok", AiStatus.UNKNOWN: "unknown", AiStatus.INVALID_KEY: "down",
           AiStatus.NO_CREDIT: "down", AiStatus.RATE_LIMITED: "warning", AiStatus.PROVIDER_DOWN: "warning",
@@ -94,16 +96,31 @@ def clear_errors(db: Session) -> int:
     return n
 
 
-def run_scheduled_check(db: Session) -> str | None:
-    """Probe the active key (one tiny request), store the result, drop old errors. Returns the status."""
+def check_key(db: Session, row: models.AiCredential) -> dict:
+    """THE check: one tiny request with this key; stores the result on the key and, if it failed, in the error list.
+
+    Called from two places only: the Check button of a key row, and the super admin's login (active key).
+    Nothing runs it on a timer."""
     ai_error_repo.prune_before(db, datetime.utcnow() - timedelta(days=RETENTION_DAYS))
-    row = ai_credential_repo.get_active(db)
-    if row is None:
-        db.commit()
-        return None
     status, detail = openai_probe.probe(row.api_key)
     ai_credential_service.apply_check(row, status, detail)
     if status not in (AiStatus.WORKING, AiStatus.UNKNOWN):
         _note_error(db, row, status, None, 1)
     db.commit()
-    return status
+    return ai_credential_service.serialize(row)
+
+
+def check(db: Session, credential_id: uuid.UUID) -> dict:
+    """The Check button of one key row."""
+    return check_key(db, ai_credential_service.get_or_404(db, credential_id))
+
+
+def check_active(db: Session) -> dict:
+    """After a super admin login: check the active key (skipped when it was checked a moment ago) and return
+    the health summary the dashboard shows."""
+    row = ai_credential_repo.get_active(db)
+    if row is not None:
+        recent = row.last_checked_at and (datetime.utcnow() - row.last_checked_at) < LOGIN_CHECK_MIN_AGE
+        if not recent:
+            check_key(db, row)
+    return summary(db)
