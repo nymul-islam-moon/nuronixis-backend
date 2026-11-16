@@ -95,7 +95,7 @@ def test_an_attribute_used_by_products_cannot_be_deleted(world):
                                                                    {"attrs": {size: "2kg"}, "price": 150, "stock": 1}]), headers=w["pg"])
     assert r.status_code == 200, r.text
     refused = c.delete(f"/api/admin/attributes/{aid}", headers=w["sa"])
-    assert refused.status_code == 409 and "2 products" in refused.json()["message"] and "Switch it off" in refused.json()["message"]
+    assert refused.status_code == 409 and "used by 1 product," in refused.json()["message"]   # 2 variants, 1 product and "Switch it off" in refused.json()["message"]
     assert any(a["key"] == size for a in c.get("/api/admin/attributes", headers=w["sa"]).json()["data"]["items"])
     assert w["db"].query(models.Product).filter_by(page_id=w["page_id"]).count() == 2          # the products are untouched
 
@@ -508,3 +508,23 @@ def test_choose_hint_without_a_code_falls_back_to_the_name():
     from app.modules.bot.services.ai import executor
     hint = executor._choose_hint({"code": None, "product_name": "Honey 500g", "variants": []})
     assert "Honey 500g" in hint
+
+
+def test_page_counts_show_products_not_variant_rows(world):
+    from app.modules.catalog.services import product_service
+    w, c = world, world["c"]
+    size = _attr(w, f"Size {w['tag']}")
+    r = c.post("/api/page/uploads", json=_body(w, "Miniket Rice", [{"attrs": {size: v}, "price": 75, "stock": 1}
+                                                                   for v in ("1kg", "5kg", "10kg")]), headers=w["pg"])
+    assert r.status_code == 200, r.text
+    assert c.post("/api/page/uploads", json=_body(w, "Sugar"), headers=w["pg"]).status_code == 200
+    w["db"].query(models.Product).filter_by(page_id=w["page_id"], product_name="Miniket Rice (1kg)").update(
+        {"review_status": "live"})
+    w["db"].commit()
+    assert product_service.count_product_groups(w["db"], w["page_id"]) == 2
+    assert product_service.count_product_groups(w["db"], w["page_id"], live_only=True) == 1
+    breakdown = product_service.status_breakdown(w["db"], w["page_id"])
+    assert breakdown["total"] == 2 and breakdown["pending"] == 2 and breakdown["live"] == 1
+    details = c.get(f"/api/admin/pages/{w['page_id']}", headers=w["sa"])
+    assert details.status_code == 200, details.text
+    assert details.json()["data"]["catalog"]["products_count"] == 2

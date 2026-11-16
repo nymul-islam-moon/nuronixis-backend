@@ -171,7 +171,9 @@ def find_pages_with_live_counts(db: Session, term: str, limit: int,
     """Pages whose name or username contains `term`, each with the number of
     products the bot can serve (review_status = live)."""
     from app.constants import ReviewStatus  # noqa: PLC0415
-    live = (db.query(models.Product.page_id, func.count(models.Product.id).label("n"))
+    from sqlalchemy import Text, cast  # noqa: PLC0415
+    product_key = func.coalesce(models.Product.group_key, cast(models.Product.id, Text))   # variants count once
+    live = (db.query(models.Product.page_id, func.count(func.distinct(product_key)).label("n"))
             .filter(models.Product.review_status == ReviewStatus.LIVE)
             .group_by(models.Product.page_id).subquery())
     query = db.query(models.Page, func.coalesce(live.c.n, 0)).outerjoin(live, live.c.page_id == models.Page.id)
