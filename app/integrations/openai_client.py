@@ -14,18 +14,23 @@ Why route through here:
   request in `with subscription_context(page_id):` and `call_openai` refuses
   any page whose PageAccount.subscription_state != "active".
 """
-import os
+import hashlib
+import threading
 import uuid
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Callable, Optional, TypeVar
 
-from openai import OpenAI
+import httpx2
+from openai import DefaultHttpxClient, OpenAI
 
 from app.constants import SubscriptionState
 from app.core.circuit_breaker import CircuitBreaker, CircuitOpenError
+from app.integrations import ai_health, ai_key_store
 
 _client: OpenAI | None = None
+_client_fingerprint: str | None = None
+_client_lock = threading.Lock()
 
 # S9.M3 — per-process breaker guarding every latency-sensitive OpenAI
 # call. Threshold + cool-down match the plan's section-1 non-negotiable.
@@ -110,11 +115,44 @@ def _check_subscription_active() -> None:
         )
 
 
+class _ObservedHttpClient(DefaultHttpxClient):
+    """The SDK's own HTTP client, plus a report of every answer to the AI API health tracker."""
+
+    def send(self, request, **kwargs):
+        try:
+            response = super().send(request, **kwargs)
+        except httpx2.TransportError:
+            ai_health.observe_transport_error()
+            raise
+        code = None
+        if response.status_code == 429 and response.is_closed:
+            try:
+                code = (response.json().get("error") or {}).get("code")
+            except Exception:  # noqa: BLE001 — an unreadable body is just "no code"
+                code = None
+        ai_health.observe_response(response.status_code, code)
+        return response
+
+
+class AiNotConfiguredError(CircuitOpenError):
+    """No OpenAI key is active (none added in the AI API section, or the stored one cannot be read).
+
+    A CircuitOpenError on purpose: every place that already falls back when OpenAI is unavailable
+    (the bot's fallback reply, search, enrichment) handles this the same way."""
+
+
 def get_client() -> OpenAI:
-    global _client
-    if _client is None:
-        _client = OpenAI(api_key=os.getenv("OPEN_AI_API_KEY"))
-    return _client
+    """The shared client for the active key. Rebuilt only when the key changes (and the breaker is reset then)."""
+    global _client, _client_fingerprint
+    key = ai_key_store.get_active_key()
+    if not key:
+        raise AiNotConfiguredError("No OpenAI key is active. Add one in the admin panel: AI API.")
+    fingerprint = hashlib.sha256(key.encode()).hexdigest()[:16]
+    with _client_lock:
+        if _client is None or fingerprint != _client_fingerprint:
+            _client, _client_fingerprint = OpenAI(api_key=key, http_client=_ObservedHttpClient()), fingerprint
+            openai_breaker.reset()
+        return _client
 
 
 def get_client_with_timeout(timeout_s: float = OPENAI_CALL_TIMEOUT_S, max_retries: int | None = None) -> OpenAI:
@@ -159,4 +197,5 @@ __all__ = [
     "OPENAI_CALL_TIMEOUT_S",
     "subscription_context",
     "NoActiveSubscriptionError",
+    "AiNotConfiguredError",
 ]

@@ -4,11 +4,14 @@ from .accounts import Admin, Page, BusinessProfile, AccountDeletionRequest, Mana
 from .billing import BundlePack, GlobalConfig, PageAccount, Purchase, SubscriptionPeriod, EntitlementLedger, PageCostSummary
 from .catalog import EMBEDDING_DIM, Product, UploadJob, FailedProduct, JobTracker, StockRequest, AttributeType, ProductCode
 from .customers import ConversationSession, OrderGroup, Order, OrderItem, CustomerCheckoutInfo, FlaggedCustomer, WebhookEvent
+from .ai import AiApiError, AiCredential
 from .ops import SystemErrorGroup, OpsToken, TesterRun, OpsAccessLog
 
 __all__ = [
     "Base",
     "Admin",
+    "AiApiError",
+    "AiCredential",
     "Page",
     "BusinessProfile",
     "AccountDeletionRequest",
