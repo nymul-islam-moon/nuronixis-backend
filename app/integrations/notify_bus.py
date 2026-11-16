@@ -9,6 +9,7 @@ import json
 import logging
 
 import redis
+import redis.asyncio as aioredis
 
 from app.core.settings import settings
 
@@ -30,3 +31,23 @@ def publish_changed() -> None:
         _r().publish(CHANNEL, json.dumps({"type": "changed"}))
     except Exception as exc:  # noqa: BLE001 — never break the action that caused the notification
         logger.warning("[NOTIFY] publish failed: %s", type(exc).__name__)
+
+
+async def subscribe():
+    """(client, pubsub) for one open admin stream. The caller closes both with `close`."""
+    client = aioredis.Redis.from_url(settings.REDIS_URL, decode_responses=True)
+    try:
+        pubsub = client.pubsub()
+        await pubsub.subscribe(CHANNEL)
+    except Exception:
+        await client.aclose()
+        raise
+    return client, pubsub
+
+
+async def close(client, pubsub) -> None:
+    for step in (pubsub.unsubscribe, pubsub.aclose, client.aclose):
+        try:
+            await step()
+        except Exception:  # noqa: BLE001 — closing must never raise out of a finished stream
+            pass
