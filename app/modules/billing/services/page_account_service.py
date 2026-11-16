@@ -32,10 +32,10 @@ def get_for_page(db: Session, page_id: uuid.UUID) -> Optional[models.PageAccount
 
 
 def product_slots_used(db: Session, page_id: uuid.UUID) -> int:
-    """Slots in use = products that occupy one (pending, submitted,
-    processing, live or failed). Derived from the products themselves so the
-    subscription page always matches the upload cap — deleting a product
-    frees its slot, a rejected one doesn't hold one."""
+    """Slots in use = products sent for review (submitted, processing, live
+    or failed), each product with its variants counted once. Derived from the
+    products themselves so the subscription page always matches the review
+    cap; pending and rejected products hold no slot."""
     from app.modules.catalog.services import product_service  # local: avoids import cycle
     return product_service.count_slot_occupying_products(db, page_id)
 

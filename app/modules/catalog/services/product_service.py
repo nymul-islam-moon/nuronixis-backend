@@ -68,6 +68,14 @@ def count_slot_occupying_products(db: Session, page_id: uuid.UUID) -> int:
     return product_repo.count_slot_occupying_for_page(db, page_id)
 
 
+def count_listed_products(db: Session, page_id: uuid.UUID) -> int:
+    return product_repo.count_listed_for_page(db, page_id)
+
+
+def slot_holding_keys(db: Session, page_id: uuid.UUID, keys: set[str]) -> set[str]:
+    return product_repo.slot_holding_keys(db, page_id, keys)
+
+
 def group_exists(db: Session, page_id: uuid.UUID, group_key: str) -> bool:
     return product_repo.group_exists(db, page_id, group_key)
 
