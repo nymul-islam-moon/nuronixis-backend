@@ -146,6 +146,31 @@ def _score_keyword_match(product: models.Product, words: list[str]) -> float:
     return min(1.0, (name_hits * 3 + sem_hits) / (total * 3))
 
 
+# Variants of one product share their text and vectors, so they score alike. Search keeps the best hit of
+# each product (the bot lists every option of it anyway) and over-fetches so other products keep their places.
+VARIANT_FETCH_FACTOR = 3
+MAX_FETCH = 30
+
+
+def _one_per_product(items: list, key) -> list:
+    """Keep the first (best) item of each product, in order."""
+    seen: set = set()
+    out = []
+    for item in items:
+        k = key(item)
+        if k in seen:
+            continue
+        seen.add(k)
+        out.append(item)
+    return out
+
+
+def _one_hit_per_product(db, page_id, hits: list) -> list:
+    from app.modules.catalog.services import product_service
+    keys = product_service.group_keys_for_ids(db, page_id, [h.product_id for h in hits])
+    return _one_per_product(hits, lambda h: keys.get(str(h.product_id), str(h.product_id)))
+
+
 def _resolve_tier(
     scored: list[tuple], layer: str, found_tier: str, limit: int,
     *, budget_active: bool = False,
@@ -158,6 +183,7 @@ def _resolve_tier(
     so all remaining candidates are what the customer explicitly asked to see.
     Collapsing to a single "found" here hides options the customer wants to
     compare (see conversations.jsonl 2026-09-07 oil<৳200 case)."""
+    scored = _one_per_product(scored, lambda ps: ps[0].group_key or str(ps[0].id))
     if budget_active and len(scored) >= 2:
         results = [_serialize(p, s, layer) for p, s in scored[:limit]]
         return {"results": results, "match_layer": layer, "tier": "choose"}
@@ -254,10 +280,12 @@ async def search_products(
             return cached
 
     result = await _run_cascade(
-        db, page_id, query, category, limit, min_price, max_price, context,
+        db, page_id, query, category, min(limit * VARIANT_FETCH_FACTOR, max(MAX_FETCH, limit)),
+        min_price, max_price, context,
         attributes=attributes,
         vertical_hint=vertical_hint,
     )
+    result["results"] = result.get("results", [])[:limit]
 
     if settings.SEARCH_RESULT_CACHE_ENABLED and cache_key is not None and result.get("tier") != "none":
         from app.modules.catalog.services.search import search_cache
@@ -439,6 +467,7 @@ async def _run_cascade(
         max_price=max_price,
     )
 
+    hits = _one_hit_per_product(db, page_id, hits)
     if hits:
         # A1 — Type gate: if the top hit's type synonyms don't overlap the
         # query nouns, the vector matched on semantic similarity alone.
