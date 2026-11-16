@@ -42,6 +42,10 @@ def get_request(db: Session, request_id: uuid.UUID) -> Optional[R]:
     return db.query(R).filter(R.id == request_id).first()
 
 
+def delete_request(db: Session, row: R) -> None:
+    db.delete(row)
+
+
 def list_requests(db: Session, manager_id: Optional[uuid.UUID] = None, status: Optional[str] = None) -> list[tuple]:
     q = (db.query(R, models.Page.page_name, models.Page.page_username, A.full_name, A.email)
          .join(models.Page, models.Page.id == R.page_id)

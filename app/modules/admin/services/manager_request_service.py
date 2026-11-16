@@ -134,13 +134,16 @@ def approve(db: Session, request_id: uuid.UUID, admin: models.Admin) -> dict:
                                              page_name=page_name, data=d, approved=True)
         return {"id": str(request_id), "status": "approved", "kind": kind}
     row = manager_repo.get_request(db, request_id)
-    row.status, row.decided_by, row.decided_at = "approved", admin.email, datetime.utcnow()
-    db.commit()
+    if row is not None:                                   # None: the manager cancelled while the action ran
+        row.status, row.decided_by, row.decided_at = "approved", admin.email, datetime.utcnow()
+        db.commit()
+    else:
+        logger.warning("[AUDIT] request %s (%s) was cancelled while it was being approved; the action was applied", request_id, kind)
     notification_service.request_handled(db, request_id)
     notification_service.notify_decision(db, manager_id=manager_id, request_id=request_id, kind=kind,
                                          page_name=page_name, data=d, approved=True)
     logger.warning("[AUDIT] request %s (%s) approved by %s", request_id, kind, admin.email)
-    return _serialize(row)
+    return _serialize(row) if row is not None else {"id": str(request_id), "status": "approved", "kind": kind}
 
 
 def reject(db: Session, request_id: uuid.UUID, admin: models.Admin, note: str | None) -> dict:
@@ -154,3 +157,22 @@ def reject(db: Session, request_id: uuid.UUID, admin: models.Admin, note: str | 
                                          page_name=_page_name(db, row.page_id), data=row.data or {},
                                          approved=False, note=row.note)
     return _serialize(row)
+
+
+def cancel(db: Session, manager: models.Admin, request_id: uuid.UUID) -> dict:
+    """The manager takes a request back: a pending one is cancelled, a rejected one is deleted.
+
+    Both delete the row. An approved request is refused: it is the record of an applied payment, and its
+    transaction ID must stay used so it cannot pay for a second plan."""
+    row = manager_repo.get_request(db, request_id)
+    if row is None or row.manager_id != manager.id:        # another manager's request looks like it does not exist
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Request not found.")
+    if row.status == "approved":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail="An approved request is kept as a record and cannot be deleted.")
+    was_pending = row.status == "pending"
+    manager_repo.delete_request(db, row)
+    db.commit()
+    if was_pending:
+        notification_service.request_handled(db, request_id)       # it leaves the super admin's bell too
+    return {"id": str(request_id), "cancelled": was_pending, "deleted": True}
