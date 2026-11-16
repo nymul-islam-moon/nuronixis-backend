@@ -1,4 +1,6 @@
 import os
+import secrets
+import string
 import uuid
 import logging
 from datetime import datetime, timedelta
@@ -218,6 +220,15 @@ def _qa_token(request: Request, credentials, db: Session):
     if not qa_access.is_qa_credential(raw):
         return None
     return qa_access.authenticate(db, request, raw)
+
+
+# No look-alike characters (0/O, 1/l/I), so a password read aloud or copied by hand is not mistyped.
+_PASSWORD_ALPHABET = "".join(c for c in string.ascii_letters + string.digits if c not in "0O1lI")
+
+
+def generate_password(length: int = 12) -> str:
+    """The one generator for every password the system makes (Page register/reset, manager create/reset)."""
+    return "".join(secrets.choice(_PASSWORD_ALPHABET) for _ in range(length))
 
 
 def get_current_admin(

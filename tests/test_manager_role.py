@@ -220,3 +220,30 @@ def test_only_a_manager_can_be_deleted_and_only_by_the_super_admin(world):
     assert c.delete(f"/api/admin/managers/{w['m2_id']}", headers=w["m1"]).status_code == 403  # a manager cannot
     assert c.delete(f"/api/admin/managers/{w['m2_id']}").status_code in (401, 403)
     assert c.get("/api/manager/me", headers=w["m2"]).status_code == 200
+
+
+def test_blank_password_generates_one_and_a_typed_one_is_kept(world):
+    w, c = world, world["c"]
+    for who_url, who, extra in (("/api/manager/pages", "m1", {}), ("/api/admin/pages", "sa", {"manager_id": str(w["m1_id"])})):
+        name = f"gen{who}{w['tag']}"
+        r = c.post(who_url, json={"page_username": name, "page_password": "  ", **extra}, headers=w[who])
+        assert r.status_code == 200, r.text
+        data = r.json()["data"]
+        w["made"]["pages"].append(uuid.UUID(str(data["page_id"])))
+        pw = data["generated_password"]
+        assert pw and len(pw) >= 12 and not set(pw) & set("0O1lI")
+        page = w["db"].query(models.Page).filter_by(page_username=name).first()
+        assert auth.verify_password(pw, page.page_password_hash)
+
+        typed = f"typed{who}{w['tag']}"
+        r = c.post(who_url, json={"page_username": typed, "page_password": "MyOwn-pass-1", **extra}, headers=w[who])
+        data = r.json()["data"]
+        w["made"]["pages"].append(uuid.UUID(str(data["page_id"])))
+        assert data["generated_password"] is None
+        page = w["db"].query(models.Page).filter_by(page_username=typed).first()
+        assert auth.verify_password("MyOwn-pass-1", page.page_password_hash)
+
+
+def test_generate_password_has_no_lookalikes():
+    seen = {auth.generate_password() for _ in range(50)}
+    assert len(seen) == 50 and all(len(p) == 12 and not set(p) & set("0O1lI") for p in seen)
