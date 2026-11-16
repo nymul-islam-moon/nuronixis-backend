@@ -71,20 +71,6 @@ def active_key(db: Session) -> str | None:
     return row.api_key if row else None
 
 
-def import_legacy_key(db: Session, api_key: str) -> bool:
-    """One-time move of the old .env key into the table as the active key. Only when the table is empty."""
-    key = (api_key or "").strip()
-    if not key or repo.count(db) > 0:
-        return False
-    if not secret_box.encryption_available():
-        return False
-    repo.add(db, models.AiCredential(provider=PROVIDER, label="Imported from .env", api_key=key,
-                                     key_hint=key[-4:], is_active=True, status=AiStatus.UNKNOWN,
-                                     status_detail="Imported from the old setting. Press Check."))
-    db.commit()
-    return True
-
-
 def list_keys(db: Session) -> list[dict]:
     return [serialize(c) for c in repo.list_all(db)]
 

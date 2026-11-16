@@ -20,7 +20,6 @@ from app.bootstrap.postgres import enable_extensions, create_indexes, add_missin
 from app.bootstrap.admin import sync_admin_from_env
 from app.bootstrap.jobs import kill_orphaned_jobs
 from app.bootstrap.credentials import encrypt_plaintext_meta_credentials
-from app.bootstrap.ai_credentials import import_env_openai_key
 
 __all__ = ["enable_extensions", "run_startup"]
 
@@ -49,7 +48,6 @@ def run_startup(engine: Engine, session_factory) -> None:
     try:
         sync_admin_from_env(db)
         encrypt_plaintext_meta_credentials(db)
-        import_env_openai_key(db)
         kill_orphaned_jobs(db)
     finally:
         db.close()
