@@ -274,6 +274,54 @@ def edit_product(product_id: uuid.UUID, data: ProductCreate,
     return ok(_serialize(product), "Product updated.")
 
 
+class GroupVariantIn(BaseModel):
+    id: Optional[uuid.UUID] = None          # an existing variant row; omitted for a new value
+    attrs: dict[str, str]
+    price: Optional[float] = None
+    discount_price: Optional[float] = None
+    stock: Optional[int] = None
+
+
+class ProductGroupEdit(BaseModel):
+    """A whole product: its name, the fields every variant shares, and its variants. Without variants the
+    price / discount / stock here belong to the plain product."""
+    product_name: str
+    post_link: str
+    category: Optional[str] = None
+    description: Optional[str] = None
+    price: Optional[float] = None
+    discount_price: Optional[float] = None
+    stock: Optional[int] = None
+    variants: list[GroupVariantIn] = []
+
+
+@router.put("/{product_id}/group")
+def save_product_group(product_id: uuid.UUID, data: ProductGroupEdit,
+                       page: models.Page = Depends(get_current_page),
+                       db: Session = Depends(get_db)):
+    """Save a whole product from the edit panel. product_id is any variant row of it. Renaming it to another
+    product's name adds its variants to that product (fixes a misspelled name in an uploaded file)."""
+    from app.modules.catalog.services import product_group_service, variant_service
+    try:
+        rows = product_group_service.save(db, page.id, product_id, data.model_dump())
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail="Two variants cannot swap their values in one save. Save one change at a time.")
+    codes = variant_service.codes_for(db, page.id, [r.group_key for r in rows])
+    return ok([_serialize(r, codes.get(r.group_key)) for r in rows], "Product saved.")
+
+
+@router.delete("/{product_id}/group")
+def delete_product_group(product_id: uuid.UUID,
+                         page: models.Page = Depends(get_current_page),
+                         db: Session = Depends(get_db)):
+    """Delete a whole product (every variant not live or being processed)."""
+    from app.modules.catalog.services import product_group_service
+    n = product_group_service.delete(db, page.id, product_id)
+    return ok({"deleted": n}, f"Deleted {n} variant(s).")
+
+
 @router.post("/{product_id}/submit-for-review")
 def request_review(product_id: uuid.UUID,
                    page: models.Page = Depends(get_current_page),
