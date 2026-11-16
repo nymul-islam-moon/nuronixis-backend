@@ -175,17 +175,19 @@ def _upload_csv(w, monkeypatch, text, expect=200):
     return r, {p.product_name: p for p in rows}
 
 
-def test_demo_csv_has_one_column_per_chosen_attribute(world):
+def test_csv_template_has_only_the_column_names(world):
     w, c = world, world["c"]
     size, colour = _attr(w, f"Size {w['tag']}"), _attr(w, f"Colour {w['tag']}")
     r = c.get(f"/api/page/uploads/csv-template?attributes={size},{colour}", headers=w["pg"])
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/csv")
-    header = r.text.splitlines()[0].split(",")
-    assert header == ["product_name", "post_link", "category", "description", size, colour,
-                      "price", "discount_price", "stock"]
+    lines = r.text.splitlines()
+    assert len(lines) == 1                                               # no demo rows to delete
+    assert lines[0].split(",") == ["product_name", "post_link", "category", "description", size, colour,
+                                   "price", "discount_price", "stock"]
+    assert "products-template.csv" in r.headers["content-disposition"]
     assert c.get("/api/page/uploads/csv-template?attributes=nope", headers=w["pg"]).status_code == 400
-    plain = c.get("/api/page/uploads/csv-template", headers=w["pg"]).text.splitlines()[0]
-    assert plain == "product_name,post_link,category,description,price,discount_price,stock"
+    plain = c.get("/api/page/uploads/csv-template", headers=w["pg"]).text.splitlines()
+    assert plain == ["product_name,post_link,category,description,price,discount_price,stock"]
 
 
 def test_csv_rows_with_one_name_become_variants_of_one_product(world, monkeypatch):

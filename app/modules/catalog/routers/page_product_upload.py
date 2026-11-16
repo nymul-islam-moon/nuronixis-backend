@@ -401,8 +401,9 @@ def bulk_request_review(payload: dict,
 def csv_template(attributes: str = "",
                  page: models.Page = Depends(get_current_page),
                  db: Session = Depends(get_db)):
-    """A CSV to fill in: product name, link, category, description, one column per chosen attribute, then
-    price, discount price and stock. Rows with the same product name are variants of one product."""
+    """An empty CSV to fill in: only the column names — product name, link, category, description, one column per
+    chosen attribute, then price, discount price and stock. Rows with the same product name are variants of one
+    product."""
     from app.modules.catalog.services import attribute_service
     active = {a.key: a for a in attribute_service.list_active(db)}
     keys = [k.strip().lower() for k in attributes.split(",") if k.strip()]
@@ -411,20 +412,11 @@ def csv_template(attributes: str = "",
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
                             detail=f"Unknown attribute(s): {', '.join(unknown)}.")
     keys = list(dict.fromkeys(keys))
-    link = "https://www.facebook.com/yourpage/posts/123456789"
     out = io.StringIO()
-    writer = csv.writer(out)
-    writer.writerow(["product_name", "post_link", "category", "description", *keys,
-                     "price", "discount_price", "stock"])
-    if keys:
-        samples = [("Red", "M"), ("Red", "L"), ("Blue", "M")]
-        for i, sample in enumerate(samples):
-            values = [(sample[j % 2] if j < 2 else f"Value {j + 1}") for j in range(len(keys))]
-            writer.writerow(["Cotton T-Shirt", link, "Clothing", "Soft cotton t-shirt", *values,
-                             500 + i * 20, "", 10 + i * 5])
-    writer.writerow(["Water Bottle 1L", link, "Home", "Steel water bottle", *[""] * len(keys), 350, 320, 25])
+    csv.writer(out).writerow(["product_name", "post_link", "category", "description", *keys,
+                              "price", "discount_price", "stock"])          # the column names only, no sample rows
     return Response(content=out.getvalue(), media_type="text/csv",
-                    headers={"Content-Disposition": 'attachment; filename="products-demo.csv"'})
+                    headers={"Content-Disposition": 'attachment; filename="products-template.csv"'})
 
 
 @router.get("")
