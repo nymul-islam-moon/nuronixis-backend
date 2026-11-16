@@ -20,7 +20,7 @@ from app.core.database import get_db
 from app.core.auth import get_current_page
 from app import models
 from app.modules.catalog.repositories import product_repo
-from app.modules.catalog.services import csv_import_service, job_tracker_service, review_notices
+from app.modules.catalog.services import csv_import_service, job_tracker_service, review_notices, slot_service
 from app.modules.catalog.services.csv_import_service import MAX_REJECTED_RETURNED
 from app.modules.catalog.services.product_upload_validation import validate_product_upload
 from app.core.api_response import ok
@@ -108,12 +108,6 @@ def _serialize(product: models.Product, code: int | None = None) -> dict:
     }
 
 
-def _count_occupied_slots(db: Session, page_id: uuid.UUID) -> int:
-    """Products that occupy a plan slot (same rule as the subscription page)."""
-    from app.modules.catalog.services import product_service
-    return product_service.count_slot_occupying_products(db, page_id)
-
-
 @router.post("")
 def create_product(data: ProductCreate,
                    page: models.Page = Depends(get_current_page),
@@ -126,7 +120,8 @@ def create_product(data: ProductCreate,
     this was previously only checked at submit-for-review, so create/edit
     let unbounded text straight through).
 
-    Plan slot cap: a product group takes one slot, however many variants it has.
+    Plan slots are checked when products are sent for review (slot_service); an upload may go over the plan,
+    up to the slots + slot_service.PENDING_HEADROOM products waiting, so misspelled names can be fixed.
     """
     from app.modules.catalog.services import product_service, variant_service
 
@@ -154,13 +149,7 @@ def create_product(data: ProductCreate,
                 detail=f"Product has validation errors: {'; '.join(e.get('error','') for e in errors)}",
             )
 
-    from app.modules.billing.services import page_account_service
-    acc = page_account_service.get_for_page(db, page.id)
-    if acc is None or acc.product_slots_purchased <= 0:
-        raise HTTPException(
-            status_code=status.HTTP_402_PAYMENT_REQUIRED,
-            detail="No active subscription. Ask admin to attach a plan before uploading products.",
-        )
+    slot_service.purchased_slots(db, page.id)
     new_group = not product_service.group_exists(db, page.id, key)
     if not data.variants and not new_group:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT,
@@ -169,15 +158,7 @@ def create_product(data: ProductCreate,
             product_service.variant_count(db, page.id, key) + len(rows_in) > variant_service.MAX_VARIANTS:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
                             detail=f"A product can have at most {variant_service.MAX_VARIANTS} variants.")
-    occupied = _count_occupied_slots(db, page.id)
-    if new_group and occupied >= acc.product_slots_purchased:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=(
-                f"Product slot cap reached: {acc.product_slots_purchased} slot(s) on your plan, "
-                f"{occupied} already in use. Delete a product or ask admin to upgrade the plan."
-            ),
-        )
+    slot_service.check_room_to_add(db, page.id, 1 if new_group else 0)
 
     for r in rows_in:
         existing = product_service.find_product_by_name(db, page.id, r["name"])
@@ -321,22 +302,7 @@ def request_review(product_id: uuid.UUID,
             detail=f"Product has validation errors: {'; '.join(e.get('error','') for e in errors)}",
         )
 
-    from app.modules.billing.services import page_account_service
-    acc = page_account_service.get_for_page(db, page.id)
-    if acc is None or acc.product_slots_purchased <= 0:
-        raise HTTPException(
-            status_code=status.HTTP_402_PAYMENT_REQUIRED,
-            detail="No active subscription. Ask admin to attach a plan first.",
-        )
-    occupied = _count_occupied_slots(db, page.id)
-    if occupied > acc.product_slots_purchased:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=(
-                f"Product slot cap reached: {acc.product_slots_purchased} slot(s) on your plan, "
-                f"{occupied} already in use."
-            ),
-        )
+    slot_service.check_can_submit(db, page.id, [product])
 
     product.review_status = ReviewStatus.SUBMITTED
     db.commit()
@@ -352,6 +318,7 @@ def bulk_request_review(payload: dict,
     """Bulk send pending products for review.
 
     Request body: { "upload_ids": ["id1", "id2"] }
+    All or nothing on slots: refused (409) when the products, grouped, need more slots than are free.
     """
     raw_ids = payload.get("upload_ids", [])
     if not raw_ids:
@@ -362,15 +329,9 @@ def bulk_request_review(payload: dict,
     except ValueError:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid product ID format")
 
-    from app.modules.billing.services import page_account_service
-    acc = page_account_service.get_for_page(db, page.id)
-    if acc is None or acc.product_slots_purchased <= 0:
-        raise HTTPException(
-            status_code=status.HTTP_402_PAYMENT_REQUIRED,
-            detail="No active subscription. Ask admin to attach a plan first.",
-        )
+    slot_service.purchased_slots(db, page.id)
 
-    submitted = []
+    to_send: list[models.Product] = []
     skipped = []
     for pid in product_ids:
         product = product_repo.get_by_id_for_page(db, pid, page.id)
@@ -380,8 +341,13 @@ def bulk_request_review(payload: dict,
         if product.review_status != ReviewStatus.PENDING:
             skipped.append({"id": str(pid), "reason": f"status_{product.review_status}"})
             continue
+        to_send.append(product)
+
+    slot_service.check_can_submit(db, page.id, to_send)
+    submitted = []
+    for product in to_send:
         product.review_status = ReviewStatus.SUBMITTED
-        submitted.append(str(pid))
+        submitted.append(str(product.id))
 
     db.commit()
     if submitted:
@@ -470,47 +436,20 @@ async def upload_products_csv(
 
     CSV columns: product_name, post_link, category, description, price, discount_price, stock.
     Attribute columns (see GET /csv-template) turn rows with the same product name into variants of
-    one product. Plan slot cap is enforced per product, not per variant.
+    one product. Uploads may go over the plan (see slot_service); slots are checked when sending for review.
     """
     if not file.filename.endswith(".csv"):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="File must be CSV format")
 
-    from app.modules.billing.services import page_account_service
-    acc = page_account_service.get_for_page(db, page.id)
-    if acc is None or acc.product_slots_purchased <= 0:
-        raise HTTPException(
-            status_code=status.HTTP_402_PAYMENT_REQUIRED,
-            detail="No active subscription. Ask admin to attach a plan before uploading products.",
-        )
-    occupied = _count_occupied_slots(db, page.id)
-    available = acc.product_slots_purchased - occupied
-    if available <= 0:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=(
-                f"Product slot cap reached: {acc.product_slots_purchased} slot(s) on your plan, "
-                f"{occupied} already in use."
-            ),
-        )
+    slot_service.purchased_slots(db, page.id)
 
     try:
         content = await file.read()
         plan = csv_import_service.plan_import(db, page.id, content)
         rows, rejected, parse_errors = plan.rows, plan.rejected, plan.parse_errors
-        new_groups = plan.new_groups
-
-        # Reject the whole file if it would exceed the slot cap.
-        # Partial imports are confusing — the owner should know upfront that
-        # their plan is too small rather than discovering only some rows landed.
-        if new_groups > available:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=(
-                    f"CSV has {new_groups} new product(s) but only {available} slot(s) remaining "
-                    f"({acc.product_slots_purchased} purchased, {occupied} in use). "
-                    f"Remove some existing products first, or ask admin to upgrade your plan."
-                ),
-            )
+        # The whole file or nothing: refused only past the slots + headroom, the plan itself is
+        # checked when the products are sent for review.
+        slot_service.check_room_to_add(db, page.id, plan.new_groups)
 
         slot_ids = [f"csv-row-{r['_row_num']}" for r in rows]
         job = job_tracker_service.create_job(db, "csv_import", page.id, slot_ids)
