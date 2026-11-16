@@ -87,3 +87,21 @@ class OpsAccessLog(Base):
     path = Column(String(300), nullable=False)
     ip = Column(String(64), nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+
+
+class AdminNotification(Base):
+    """A line in the super admin's Notifications bell (top right of the panel).
+
+    Written when something needs the super admin (today: a manager's request) and removed when it is handled or
+    deleted from the bell. `ref_id` is the request it is about; there is no foreign key, so a removed request
+    simply leaves an orphan that the list cleans up."""
+    __tablename__ = "admin_notifications"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    kind = Column(String(40), nullable=False)               # request_subscription_assign | request_subscription_topup | request_page_delete
+    label = Column(String(60), nullable=False)              # the short tag shown in the bell, e.g. "Subscription request"
+    title = Column(String(200), nullable=False)
+    body = Column(Text, nullable=True)
+    link = Column(String(200), nullable=False)              # the panel the Show button opens
+    ref_id = Column(UUID(as_uuid=True), nullable=True, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
