@@ -164,3 +164,32 @@ def test_only_an_admin_can_read_it(world):
     _db, page, _l, _adm, c, _calls = world
     assert c.get(f"/api/admin/pages/{page.id}/meta-data").status_code in (401, 403)
     assert c.post(f"/api/admin/pages/{page.id}/meta-data/refresh-subscription").status_code in (401, 403)
+
+
+def test_a_manager_gets_the_same_check_for_their_own_page_only(world):
+    db, page, loose, _adm, c, calls = world
+    tag = uuid.uuid4().hex[:8]
+    m1 = models.Admin(email=f"m1-{tag}@t.local", password=auth.hash_password("pw12345678"), full_name="M1", role="manager", is_active=True)
+    m2 = models.Admin(email=f"m2-{tag}@t.local", password=auth.hash_password("pw12345678"), full_name="M2", role="manager", is_active=True)
+    db.add_all([m1, m2])
+    db.commit()
+    page.manager_id = m1.id
+    db.commit()
+    h = lambda m: {"Authorization": "Bearer " + auth.create_access_token({"email": m.email, "type": "admin"})}
+    try:
+        r = c.get(f"/api/manager/pages/{page.id}/meta-data", headers=h(m1))
+        assert r.status_code == 200, r.text
+        data = r.json()["data"]
+        assert data["status"] == "connected" and _rows(r)["page_name"]["value"] == "Nuronixis"
+        assert data["dashboard_url"] is None                                   # the developer dashboard is the app owner's
+        assert TOKEN not in r.text
+        r = c.post(f"/api/manager/pages/{page.id}/meta-data/refresh-subscription", headers=h(m1))
+        assert r.status_code == 200 and ("subscribe", page.meta_page_id) in calls
+        assert c.get(f"/api/manager/pages/{page.id}/meta-data", headers=h(m2)).status_code == 404        # not their Page
+        assert c.post(f"/api/manager/pages/{page.id}/meta-data/refresh-subscription", headers=h(m2)).status_code == 404
+        assert c.get(f"/api/manager/pages/{loose.id}/meta-data", headers=h(m1)).status_code == 404
+    finally:
+        page.manager_id = None
+        db.commit()
+        db.query(models.Admin).filter(models.Admin.id.in_([m1.id, m2.id])).delete(synchronize_session=False)
+        db.commit()

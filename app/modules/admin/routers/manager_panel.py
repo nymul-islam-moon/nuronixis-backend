@@ -18,7 +18,7 @@ from app.core import auth
 from app.core.api_response import ok
 from app.core.database import get_db
 from app.modules.admin.services import manager_request_service, manager_service, manager_view_service
-from app.modules.pages.services import bot_switch_service, page_service
+from app.modules.pages.services import bot_switch_service, meta_data_check_service, page_service
 
 router = APIRouter(prefix="/api/manager", tags=["manager"])
 _M = auth.get_current_manager
@@ -82,6 +82,25 @@ def page_connection(page_id: uuid.UUID, manager: models.Admin = Depends(_M), db:
     page_service.get_manager_page_or_404(db, page_id, manager.id)
     h = page_service.webhook_health(db, page_id)
     return ok({"status": h["status"], "message": h["message"]}, "Connection checked.")
+
+
+@router.get("/pages/{page_id}/meta-data")
+def page_meta_data(page_id: uuid.UUID, manager: models.Admin = Depends(_M), db: Session = Depends(get_db)):
+    """The same live Meta check the super admin has (what Meta itself says about the Page), for an own Page."""
+    page_service.get_manager_page_or_404(db, page_id, manager.id)
+    return ok(_for_manager(meta_data_check_service.check(db, page_id)), "Meta data read.")
+
+
+@router.post("/pages/{page_id}/meta-data/refresh-subscription")
+def page_meta_data_refresh(page_id: uuid.UUID, manager: models.Admin = Depends(_M), db: Session = Depends(get_db)):
+    """Subscribe the own Page to the webhook events again (real Meta call), then read everything back."""
+    page_service.get_manager_page_or_404(db, page_id, manager.id)
+    return ok(_for_manager(meta_data_check_service.refresh_subscription(db, page_id)), "Subscription refreshed.")
+
+
+def _for_manager(result: dict) -> dict:
+    """The Meta developer dashboard link is for the app owner (the super admin), not for managers."""
+    return {**result, "dashboard_url": None}
 
 
 @router.get("/pages/{page_id}/products")
