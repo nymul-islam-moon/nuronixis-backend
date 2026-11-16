@@ -43,6 +43,9 @@ def _build_job_data(job, final: bool = False) -> dict:
         "items_progress": job.items_progress,
         "error_message": job.error_message,
     }
+    products = job_tracker_service.product_counts(job.items_progress)
+    if products is not None:
+        data.update(products)
     if final:
         data["status"] = "done"
         data["final_status"] = job.status
