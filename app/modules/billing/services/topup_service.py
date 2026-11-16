@@ -126,6 +126,8 @@ def apply_topup(
 
     from app.integrations import subscription_cache
     subscription_cache.invalidate(page_id)
+    from app.modules.billing.services import subscription_notices   # noqa: PLC0415
+    subscription_notices.after_renewal(db, page_id)
 
     return {
         "page_account": acc,
