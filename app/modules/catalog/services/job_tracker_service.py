@@ -12,13 +12,18 @@ from app.integrations import job_progress_bus
 logger = logging.getLogger(__name__)
 
 
-def create_job(db: Session, job_type: str, page_id: uuid.UUID, upload_ids: list, admin_id: uuid.UUID = None) -> models.JobTracker:
-    """Create a new job tracker for bulk operations."""
+def create_job(db: Session, job_type: str, page_id: uuid.UUID, upload_ids: list, admin_id: uuid.UUID = None,
+               groups: dict | None = None) -> models.JobTracker:
+    """Create a new job tracker for bulk operations.
+
+    groups: {upload id: product key} — when given, each item names its product so progress can be shown per
+    product (a product with all its variants counts once), see product_counts."""
     items_progress = [
         {
             "upload_id": str(uid),
             "status": "pending",
-            "message": "Waiting to process"
+            "message": "Waiting to process",
+            **({"group": groups.get(str(uid), str(uid))} if groups is not None else {}),
         }
         for uid in upload_ids
     ]
@@ -35,6 +40,19 @@ def create_job(db: Session, job_type: str, page_id: uuid.UUID, upload_ids: list,
     db.commit()
     db.refresh(job)
     return job
+
+
+def product_counts(items: list) -> dict | None:
+    """{total_products, done_products, failed_products} over a job's items, or None when the items carry no
+    product (older jobs, CSV imports). A product is done when all its variants are finished, failed when any failed."""
+    if not items or any("group" not in i for i in items):
+        return None
+    by_product: dict[str, list[str]] = {}
+    for i in items:
+        by_product.setdefault(i["group"], []).append(i.get("status"))
+    finished = [s for s in by_product.values() if all(x in ("completed", "failed") for x in s)]
+    return {"total_products": len(by_product), "done_products": len(finished),
+            "failed_products": sum(1 for s in finished if "failed" in s)}
 
 
 def get_job(db: Session, job_id: uuid.UUID) -> models.JobTracker:
