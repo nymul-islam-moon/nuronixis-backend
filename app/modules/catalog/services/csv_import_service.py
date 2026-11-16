@@ -72,13 +72,14 @@ def plan_import(db: Session, page_id, content: bytes) -> CsvPlan:
         )
 
     from app.modules.catalog.services import variant_service
-    attr_columns = variant_service.attribute_columns(db, csv_reader.fieldnames)
+    raw_rows = list(csv_reader)
+    attr_columns = variant_service.attribute_columns(db, csv_reader.fieldnames, raw_rows)   # {column: key}
 
     total_rows = 0
     rows: list[dict] = []
     parse_errors: list[dict] = []
     rejected: list[dict] = []
-    for row_num, row in enumerate(csv_reader, start=2):
+    for row_num, row in enumerate(raw_rows, start=2):
         total_rows += 1
         try:
             payload = {
@@ -104,7 +105,7 @@ def plan_import(db: Session, page_id, content: bytes) -> CsvPlan:
             })
             continue
         rows.append({**payload, "_row_num": row_num,
-                     "attrs": {k: (row.get(k) or "").strip() for k in attr_columns}})
+                     "attrs": {key: (row.get(col) or "").strip() for col, key in attr_columns.items()}})
 
     # Rows with the same product name become variants of one product. Names are unique per page
     # (uq_products_page_product_name): a re-uploaded file, or a repeated name inside this file,

@@ -29,6 +29,11 @@ def list_active(db: Session) -> list[models.AttributeType]:
     return attribute_repo.list_active(db)
 
 
+def list_all_types(db: Session) -> list[models.AttributeType]:
+    """Every attribute, switched on or off (the CSV import tells which columns are switched off)."""
+    return attribute_repo.list_all(db)
+
+
 def list_for_page(db: Session) -> list[dict]:
     return [serialize(a) for a in attribute_repo.list_active(db)]
 

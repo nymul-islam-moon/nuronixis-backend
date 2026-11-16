@@ -80,10 +80,45 @@ def codes_for(db: Session, page_id: uuid.UUID, keys: list[str]) -> dict[str, int
     return product_code_repo.codes_for_groups(db, page_id, list({k for k in keys if k}))
 
 
-def attribute_columns(db: Session, header: list[str]) -> list[str]:
-    """The active attribute keys that appear as columns in a CSV header, in the admin's order."""
-    present = set(header)
-    return [a.key for a in attribute_service.list_active(db) if a.key in present]
+# The CSV columns that are product fields; every other column with values must be an attribute.
+STANDARD_CSV_COLUMNS = ("product_name", "post_link", "category", "description", "price", "discount_price", "stock")
+
+
+def attribute_columns(db: Session, header: list[str], rows: list[dict]) -> dict[str, str]:
+    """{CSV column: attribute key} for the attribute columns of a file.
+
+    A column matches an attribute by its key or its name ("Pack Size", "pack size" and "pack_size" are the same).
+    A column that is completely empty is ignored. A column with values that is not an attribute, or whose
+    attribute the super admin switched off or deleted, stops the upload with a clear message, before anything
+    is imported (silently ignoring it would turn the product's variants into "duplicate" rows)."""
+    by_key = {a.key: a for a in attribute_service.list_all_types(db)}
+    mapping: dict[str, str] = {}
+    unknown: list[str] = []
+    switched_off: list[str] = []
+    for col in header:
+        if not col or col in STANDARD_CSV_COLUMNS:
+            continue
+        a = by_key.get(attribute_service.slugify(col))
+        if a is not None and a.is_active:
+            mapping[col] = a.key
+            continue
+        if not any((r.get(col) or "").strip() for r in rows):
+            continue                                   # an empty extra column does no harm
+        (switched_off if a is not None else unknown).append(a.name if a is not None else col)
+    if unknown or switched_off:
+        problems = []
+        if unknown:
+            problems.append(f"{'these columns are' if len(unknown) > 1 else 'this column is'} not an attribute in the "
+                            f"system: {', '.join(unknown)}")
+        if switched_off:
+            problems.append(f"{'these attributes are' if len(switched_off) > 1 else 'this attribute is'} switched off: "
+                            f"{', '.join(switched_off)}")
+        usable = [a.name for a in attribute_service.list_active(db)]
+        raise bad_request(
+            "The file cannot be imported: " + "; ".join(problems) + ". Ask the super admin to add or switch on "
+            "the attribute in Attributes, or remove the column and upload again. Attributes you can use now: "
+            + (", ".join(usable) if usable else "none yet") + ".")
+    return mapping
 
 
 def plan_csv_rows(db: Session, page_id: uuid.UUID, rows: list[dict]) -> tuple[list[dict], list[dict], int]:
