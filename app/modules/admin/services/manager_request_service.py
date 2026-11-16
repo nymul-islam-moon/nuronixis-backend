@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from app import models
 from app.core.http_errors import bad_request
 from app.modules.admin.repositories import manager_repo
+from app.modules.admin.services import notification_service
 from app.modules.billing.services import subscription_service, topup_service
 from app.modules.pages.services import page_service
 from app.schemas_admin import SubscriptionAssignRequest
@@ -48,7 +49,7 @@ def _payment(data: dict, db: Session) -> dict:
 def create(db: Session, manager: models.Admin, page_id: uuid.UUID, kind: str, data: dict) -> dict:
     if kind not in KINDS:
         raise bad_request("Unknown request type.")
-    page_service.get_manager_page_or_404(db, page_id, manager.id)
+    page = page_service.get_manager_page_or_404(db, page_id, manager.id)
     if manager_repo.pending_exists(db, page_id, kind):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This Page already has a pending request of this type.")
     if kind == "subscription_assign":
@@ -71,6 +72,7 @@ def create(db: Session, manager: models.Admin, page_id: uuid.UUID, kind: str, da
     manager_repo.add(db, row)
     db.commit()
     db.refresh(row)
+    notification_service.notify_request(db, row, manager, page)
     return _serialize(row)
 
 
@@ -121,10 +123,12 @@ def approve(db: Session, request_id: uuid.UUID, admin: models.Admin) -> dict:
     elif kind == "page_delete":
         logger.warning("[AUDIT] manager %s's delete request %s approved by %s", manager_id, request_id, admin.email)
         page_service.delete_page(db, page_id, admin)       # the request row goes with the Page
+        notification_service.request_handled(db, request_id)
         return {"id": str(request_id), "status": "approved", "kind": kind}
     row = manager_repo.get_request(db, request_id)
     row.status, row.decided_by, row.decided_at = "approved", admin.email, datetime.utcnow()
     db.commit()
+    notification_service.request_handled(db, request_id)
     logger.warning("[AUDIT] request %s (%s) approved by %s", request_id, kind, admin.email)
     return _serialize(row)
 
@@ -135,4 +139,5 @@ def reject(db: Session, request_id: uuid.UUID, admin: models.Admin, note: str | 
     row.status, row.decided_by, row.decided_at = "rejected", admin.email, datetime.utcnow()
     row.note = (note or "").strip()[:300] or None
     db.commit()
+    notification_service.request_handled(db, request_id)
     return _serialize(row)

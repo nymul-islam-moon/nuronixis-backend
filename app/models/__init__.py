@@ -5,11 +5,12 @@ from .billing import BundlePack, GlobalConfig, PageAccount, Purchase, Subscripti
 from .catalog import EMBEDDING_DIM, Product, UploadJob, FailedProduct, JobTracker, StockRequest, AttributeType, ProductCode
 from .customers import ConversationSession, OrderGroup, Order, OrderItem, CustomerCheckoutInfo, FlaggedCustomer, WebhookEvent
 from .ai import AiApiError, AiCredential
-from .ops import SystemErrorGroup, OpsToken, TesterRun, OpsAccessLog
+from .ops import AdminNotification, SystemErrorGroup, OpsToken, TesterRun, OpsAccessLog
 
 __all__ = [
     "Base",
     "Admin",
+    "AdminNotification",
     "AiApiError",
     "AiCredential",
     "Page",

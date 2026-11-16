@@ -247,3 +247,54 @@ def test_blank_password_generates_one_and_a_typed_one_is_kept(world):
 def test_generate_password_has_no_lookalikes():
     seen = {auth.generate_password() for _ in range(50)}
     assert len(seen) == 50 and all(len(p) == 12 and not set(p) & set("0O1lI") for p in seen)
+
+
+def _bell(w):
+    return w["c"].get("/api/admin/notifications", headers=w["sa"]).json()["data"]["items"]
+
+
+def test_manager_request_lands_in_the_super_admin_bell_and_leaves_when_handled(world):
+    w, c, db = world, world["c"], world["db"]
+    db.query(models.AdminNotification).delete()
+    db.commit()
+    pid = _register(w, "m1", "n")
+    assert _bell(w) == []
+    r = c.post(f"/api/manager/pages/{pid}/requests", json={"kind": "page_delete", "data": {"note": "left us"}}, headers=w["m1"])
+    rid = r.json()["data"]["id"]
+    items = _bell(w)
+    assert len(items) == 1 and items[0]["label"] == "Page delete request" and items[0]["ref_id"] == rid
+    assert "from m1 " in items[0]["title"] and items[0]["body"] == "left us"
+    assert items[0]["link"] == f"/admin/manager-requests?highlight={rid}"
+    assert c.get("/api/admin/notifications", headers=w["m1"]).status_code == 403          # the bell is the super admin's
+    assert c.post(f"/api/admin/manager-requests/{rid}/reject", json={"note": "keep"}, headers=w["sa"]).status_code == 200
+    assert _bell(w) == []                                                                # handled: gone by itself
+
+
+def test_bell_delete_one_and_clear_all_and_orphans(world):
+    w, c, db = world, world["c"], world["db"]
+    db.query(models.AdminNotification).delete()
+    db.commit()
+    for name in ("a", "b", "c"):
+        pid = _register(w, "m1", f"bell{name}")
+        assert c.post(f"/api/manager/pages/{pid}/requests", json={"kind": "page_delete", "data": {}}, headers=w["m1"]).status_code == 200
+    items = _bell(w)
+    assert len(items) == 3
+    assert c.delete(f"/api/admin/notifications/{items[0]['id']}", headers=w["sa"]).status_code == 200
+    assert c.delete(f"/api/admin/notifications/{items[0]['id']}", headers=w["sa"]).status_code == 404
+    assert len(_bell(w)) == 2
+    # a request that disappears (its Page was deleted another way) leaves no ghost in the bell
+    victim = db.query(models.ManagerRequest).filter_by(id=items[1]["ref_id"]).first()
+    db.delete(victim)
+    db.commit()
+    assert len(_bell(w)) == 1
+    assert c.delete("/api/admin/notifications", headers=w["sa"]).json()["data"]["deleted"] == 1
+    assert _bell(w) == []
+
+
+def test_a_notification_failure_never_breaks_the_request(world, monkeypatch):
+    from app.integrations import notify_bus
+    w, c = world, world["c"]
+    pid = _register(w, "m1", "nf")
+    monkeypatch.setattr(notify_bus, "_r", lambda: (_ for _ in ()).throw(RuntimeError("redis down")))
+    r = c.post(f"/api/manager/pages/{pid}/requests", json={"kind": "page_delete", "data": {}}, headers=w["m1"])
+    assert r.status_code == 200
