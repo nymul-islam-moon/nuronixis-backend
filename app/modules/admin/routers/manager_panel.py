@@ -114,6 +114,13 @@ def my_requests(manager: models.Admin = Depends(_M), db: Session = Depends(get_d
     return ok(manager_request_service.list_for_manager(db, manager.id), "Requests retrieved.")
 
 
+@router.delete("/requests/{request_id}")
+def cancel_request(request_id: uuid.UUID, manager: models.Admin = Depends(_M), db: Session = Depends(get_db)):
+    """Cancel a pending request, or delete a rejected one. Both remove it."""
+    result = manager_request_service.cancel(db, manager, request_id)
+    return ok(result, "Request cancelled." if result["cancelled"] else "Request deleted.")
+
+
 @router.post("/pages/{page_id}/requests")
 def create_request(page_id: uuid.UUID, body: RequestBody, manager: models.Admin = Depends(_M),
                    db: Session = Depends(get_db)):

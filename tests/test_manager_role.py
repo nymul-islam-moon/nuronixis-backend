@@ -342,3 +342,57 @@ def test_deleting_a_manager_removes_their_notifications(world):
     assert db.query(models.AdminNotification).filter_by(recipient_id=w["m1_id"]).count() == 1
     assert c.delete(f"/api/admin/managers/{w['m1_id']}", headers=w["sa"]).status_code == 200
     assert db.query(models.AdminNotification).filter_by(recipient_id=w["m1_id"]).count() == 0
+
+
+def _send(w, who, pid, kind="page_delete", data=None):
+    r = w["c"].post(f"/api/manager/pages/{pid}/requests", json={"kind": kind, "data": data or {}}, headers=w[who])
+    assert r.status_code == 200, r.text
+    return r.json()["data"]["id"]
+
+
+def test_manager_cancels_a_pending_request_and_deletes_a_rejected_one(world):
+    w, c, db = world, world["c"], world["db"]
+    db.query(models.AdminNotification).delete()
+    db.commit()
+    pid = _register(w, "m1", "cx")
+    rid = _send(w, "m1", pid)
+    assert len(_bell(w)) == 1
+    assert c.delete(f"/api/manager/requests/{rid}", headers=w["m2"]).status_code == 404       # not their request
+    assert c.delete(f"/api/manager/requests/{rid}", headers=w["sa"]).status_code == 403       # the super admin decides, never cancels
+    r = c.delete(f"/api/manager/requests/{rid}", headers=w["m1"])
+    assert r.status_code == 200 and r.json()["data"]["cancelled"] is True and r.json()["message"] == "Request cancelled."
+    assert c.get("/api/manager/requests", headers=w["m1"]).json()["data"] == []               # gone from My Requests
+    assert _bell(w) == []                                                                    # and from the super admin's bell
+    assert c.get("/api/admin/manager-requests?status=pending", headers=w["sa"]).json()["data"]["pending"] >= 0
+    assert c.post(f"/api/admin/manager-requests/{rid}/approve", headers=w["sa"]).status_code == 404   # nothing left to approve
+    assert c.delete(f"/api/manager/requests/{rid}", headers=w["m1"]).status_code == 404       # already gone
+    rid2 = _send(w, "m1", pid)                                                               # the slot is free again
+    assert c.post(f"/api/admin/manager-requests/{rid2}/reject", json={"note": "no"}, headers=w["sa"]).status_code == 200
+    r = c.delete(f"/api/manager/requests/{rid2}", headers=w["m1"])
+    assert r.status_code == 200 and r.json()["data"]["cancelled"] is False and r.json()["message"] == "Request deleted."
+    assert c.get("/api/manager/requests", headers=w["m1"]).json()["data"] == []
+
+
+def test_an_approved_request_cannot_be_deleted(world):
+    w, c, db = world, world["c"], world["db"]
+    pid = _register(w, "m1", "ap")
+    rid = _send(w, "m1", pid)
+    db.query(models.ManagerRequest).filter_by(id=rid).update({"status": "approved"})
+    db.commit()
+    assert c.delete(f"/api/manager/requests/{rid}", headers=w["m1"]).status_code == 409
+    assert len(c.get("/api/manager/requests", headers=w["m1"]).json()["data"]) == 1
+
+
+def test_approving_a_request_the_manager_just_cancelled_does_not_break(world, monkeypatch):
+    from app.modules.admin.services import manager_request_service as mrs
+    w, c, db = world, world["c"], world["db"]
+    pid = _register(w, "m1", "race")
+    rid = _send(w, "m1", pid, "subscription_topup",
+                {"messages": 100, "payment_method": "cash", "amount_paid_bdt": 100})
+
+    def apply_then_cancel(*a, **k):                      # the manager cancels while the approval is being applied
+        c.delete(f"/api/manager/requests/{rid}", headers=w["m1"])
+    monkeypatch.setattr(mrs.topup_service, "apply_topup", apply_then_cancel)
+    r = c.post(f"/api/admin/manager-requests/{rid}/approve", headers=w["sa"])
+    assert r.status_code == 200, r.text
+    assert r.json()["data"]["status"] == "approved"
