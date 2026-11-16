@@ -98,6 +98,15 @@ def group_exists(db: Session, page_id: uuid.UUID, group_key: str) -> bool:
     )
 
 
+def group_rows(db: Session, page_id: uuid.UUID, group_key: str, statuses: tuple) -> list[models.Product]:
+    """The variant rows of one product group in the given review states, in creation order."""
+    return (db.query(models.Product)
+            .filter(models.Product.page_id == page_id, models.Product.group_key == group_key,
+                    models.Product.review_status.in_(statuses))
+            .order_by(models.Product.created_at, models.Product.product_name)
+            .all())
+
+
 def variant_count(db: Session, page_id: uuid.UUID, group_key: str) -> int:
     return db.query(models.Product).filter(
         models.Product.page_id == page_id, models.Product.group_key == group_key).count()

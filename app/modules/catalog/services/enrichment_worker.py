@@ -22,6 +22,8 @@ from app.constants import ReviewStatus
 
 logger = logging.getLogger(__name__)
 
+PRODUCTS_PER_BATCH = 20     # matches JobQueueManager's default concurrency
+
 
 def _to_uuid_list(raw: Iterable[Any]) -> list[uuid.UUID]:
     out = []
@@ -137,9 +139,13 @@ async def enrich_bulk_task(ctx: dict, upload_ids: list[str],
             job_tracker_service.mark_job_failed(db, job_uuid, "No products in requested status")
             return {"status": "failed", "reason": "no_requested_products"}
 
-        from app.modules.catalog.services.intelligent_batch_processor import split_into_optimal_batches
-        batches = split_into_optimal_batches(products)
-        logger.info(f"[ARQ:enrich_bulk] {len(batches)} batches for job={job_uuid}")
+        # One LLM call per PRODUCT, so a product's variant rows must stay in one batch.
+        from app.modules.catalog.services.batch_enrichment_orchestrator import group_products
+        groups = group_products(products)
+        batches = [[p for g in groups[i:i + PRODUCTS_PER_BATCH] for p in g]
+                   for i in range(0, len(groups), PRODUCTS_PER_BATCH)]
+        logger.info(f"[ARQ:enrich_bulk] {len(products)} rows, {len(groups)} products, "
+                    f"{len(batches)} batches for job={job_uuid}")
 
         # Attribution note: a bulk job is usually one page's products (the
         # router's own comment says as much), so the busy counter — like

@@ -1,6 +1,8 @@
 """Batch enrichment orchestrator.
 
 Each ARQ job calls enrich_batch() / enrich_multiple_batches().
+The unit of work is a PRODUCT: a batch's rows are grouped by product (group_key), and each product is enriched
+once for all its variant rows (product_upload_enrichment.enrich_group).
 Products within a batch are enriched in parallel using asyncio.to_thread so
 the sync OpenAI calls don't block the event loop. Every thread — enrichment
 itself and the job-tracker status writes around it — opens its own DB
@@ -8,7 +10,7 @@ session; a Session is never shared across the concurrently-gathered
 coroutines, since concurrent access to one Session is unsafe even under
 cooperative scheduling.
 
-Rate limiting (LLM + embed) is enforced inside enrich_product() via the
+Rate limiting (LLM + embed) is enforced inside enrich_group() via the
 Redis sliding-window limiter, so it is always shared across all workers and
 all concurrent jobs regardless of how many containers are running.
 
@@ -19,30 +21,36 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
-from typing import List, Optional
+from typing import List
 
 from sqlalchemy.orm import Session
 
 from app import models
-from app.constants import ReviewStatus, FailedProductErrorType
 from app.core.database import SessionLocal
-from app.modules.catalog.repositories import product_repo
-from app.modules.catalog.services import failed_product_service
 from app.modules.catalog.services import job_tracker_service
 from app.modules.catalog.services.job_queue_manager import JobQueueManager
-from app.modules.catalog.services.product_upload_enrichment import enrich_product
+from app.modules.catalog.services.product_upload_enrichment import enrich_group, record_failure
 
 logger = logging.getLogger(__name__)
 
 
 # ── Thread-pool helper ────────────────────────────────────────────────────────
 
-def _enrich_in_thread(product_id: uuid.UUID, job_id: uuid.UUID) -> Optional[models.Product]:
-    """Runs in a thread-pool worker.  Creates its own DB session so SQLAlchemy
-    sessions are never shared across threads."""
+def group_products(products: List[models.Product]) -> List[List[models.Product]]:
+    """Rows of the same product (page + group_key) together, in first-seen order; a row without a group is
+    its own product."""
+    groups: dict[tuple, List[models.Product]] = {}
+    for p in products:
+        groups.setdefault((p.page_id, p.group_key or str(p.id)), []).append(p)
+    return list(groups.values())
+
+
+def _enrich_in_thread(product_ids: List[uuid.UUID], job_id: uuid.UUID) -> int:
+    """Runs in a thread-pool worker with its own DB session. Returns how many rows went live.
+    Failed rows stay 'processing' so the retry loop can try again (see _mark_failed_isolated)."""
     db = SessionLocal()
     try:
-        return enrich_product(db, product_id, job_id=job_id)
+        return len(enrich_group(db, product_ids, job_id=job_id, mark_failed=False))
     finally:
         db.close()
 
@@ -63,38 +71,13 @@ def _update_item_status_isolated(job_id: uuid.UUID, upload_id: str, status: str,
         db.close()
 
 
-def _mark_failed_isolated(upload: models.Product, job_id: uuid.UUID, reason: str) -> None:
-    """All-retries-exhausted cleanup for one product, on its own session —
-    same concurrent-session hazard as _update_item_status_isolated above,
-    since this also runs from within a gathered coroutine."""
+def _mark_failed_isolated(group: List[models.Product], job_id: uuid.UUID, reason: str) -> None:
+    """All retries spent for one product: mark its rows failed and log them, on a session of its own
+    (this runs from within a gathered coroutine)."""
     db = SessionLocal()
     try:
-        try:
-            product = product_repo.get_by_id(db, upload.id)
-            if product and product.review_status == ReviewStatus.PROCESSING:
-                product.review_status = ReviewStatus.FAILED
-                db.commit()
-        except Exception:
-            pass
-
-        try:
-            failed_product_service.record(
-                db,
-                page_id=upload.page_id,
-                upload_id=upload.id,
-                product_name=upload.product_name,
-                category=upload.category,
-                stage="enrichment",
-                reason=reason,
-                error_type=FailedProductErrorType.TRANSIENT,
-            )
-        except Exception:
-            pass
-
-        job_tracker_service.update_item_status(
-            db, job_id, str(upload.id),
-            "failed", f"❌ {reason}",
-        )
+        record_failure(db, group[0].page_id, [(p.id, p.product_name, p.category) for p in group],
+                       f"❌ {reason}", job_id)
     finally:
         db.close()
 
@@ -117,23 +100,23 @@ class BatchEnrichmentOrchestrator:
         batch_index: int = 0,
         max_retries: int = 3,
     ) -> dict:
-        logger.info("[BATCH] batch=%d starting — %d products", batch_index, len(batch))
+        groups = group_products(batch)
+        logger.info("[BATCH] batch=%d starting — %d rows in %d products", batch_index, len(batch), len(groups))
 
         tasks = [
-            self._enrich_with_retry(p, job_id, batch_index, max_retries)
-            for p in batch
+            self._enrich_with_retry(g, job_id, batch_index, max_retries)
+            for g in groups
         ]
         results = await asyncio.gather(*tasks, return_exceptions=True)
 
         stats = {"completed": 0, "failed": 0}
-        for product, result in zip(batch, results):
+        for group, result in zip(groups, results):
             if isinstance(result, Exception):
-                logger.error("[BATCH] unexpected error for %s: %s", product.id, result)
-                stats["failed"] += 1
-            elif result:
-                stats["completed"] += 1
+                logger.error("[BATCH] unexpected error for %s: %s", group[0].id, result)
+                stats["failed"] += len(group)
             else:
-                stats["failed"] += 1
+                stats["completed"] += result
+                stats["failed"] += len(group) - result
 
         logger.info(
             "[BATCH] batch=%d done — %d ok, %d failed",
@@ -166,38 +149,34 @@ class BatchEnrichmentOrchestrator:
 
     async def _enrich_with_retry(
         self,
-        upload: models.Product,
+        group: List[models.Product],
         job_id: uuid.UUID,
         batch_index: int,
         max_retries: int,
-    ) -> bool:
+    ) -> int:
+        """Enrich one product (all its rows in this batch) with retries. Returns how many rows went live."""
+        ids = [p.id for p in group]
+        label = group[0].base_name or group[0].product_name
+
+        async def status(state: str, message: str) -> None:
+            for pid in ids:
+                await asyncio.to_thread(_update_item_status_isolated, job_id, str(pid), state, message)
 
         for attempt in range(max_retries + 1):
             await self.queue_manager.acquire_enrichment_slot()
             try:
-                await asyncio.to_thread(
-                    _update_item_status_isolated, job_id, str(upload.id),
-                    "processing", "⏳ Enriching…",
-                )
-
-                # Run sync enrichment in a thread so the event loop stays free
-                product = await asyncio.to_thread(_enrich_in_thread, upload.id, job_id)
-
-                if product:
-                    await asyncio.to_thread(
-                        _update_item_status_isolated, job_id, str(upload.id),
-                        "completed", "✅ Live & Published!",
-                    )
-                    logger.info("[ENRICH] ✅ %s — enriched", upload.product_name)
-                    return True
-
-                # enrich_product returned None — transient failure
-                raise RuntimeError("enrich_product returned None")
+                await status("processing", "⏳ Enriching…")
+                done = await asyncio.to_thread(_enrich_in_thread, ids, job_id)
+                if done:
+                    await status("completed", "✅ Live & Published!")
+                    logger.info("[ENRICH] ✅ %s — enriched once for %d row(s)", label, done)
+                    return done
+                raise RuntimeError("enrichment made no row live")
 
             except Exception as exc:
                 logger.warning(
                     "[ENRICH] attempt %d/%d failed for %s: %s",
-                    attempt + 1, max_retries + 1, upload.product_name, exc,
+                    attempt + 1, max_retries + 1, label, exc,
                 )
                 if attempt < max_retries:
                     wait = 2 ** (attempt + 1)
@@ -205,16 +184,15 @@ class BatchEnrichmentOrchestrator:
                     await asyncio.sleep(wait)
                     continue
 
-                # All retries exhausted
                 await asyncio.to_thread(
-                    _mark_failed_isolated, upload, job_id, f"Failed after {max_retries} retries",
+                    _mark_failed_isolated, group, job_id, f"Failed after {max_retries} retries",
                 )
-                return False
+                return 0
 
             finally:
                 self.queue_manager.release_enrichment_slot()
 
-        return False  # unreachable but satisfies type checker
+        return 0  # unreachable but satisfies type checker
 
 
 def get_orchestrator(db: Session) -> BatchEnrichmentOrchestrator:
