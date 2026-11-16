@@ -1,9 +1,12 @@
-"""Enrich a Product row: normalize (LLM) + embed (OpenAI) → mark review_status=live.
+"""Enrich a product: normalize (LLM) + embed (OpenAI) → mark its variant rows review_status=live.
 
-Flow: admin approves product (review_status=submitted) → enrich_product() called →
-      LLM normalise → 3×embed → update Product row in place → review_status=live.
+A product with variants is enriched ONCE: the LLM sees the product name with its options
+("Miniket Rice — Size: 1kg, 2kg, 3kg"), one embeddings request makes the vectors, and the result is written
+to every variant row being approved. Live variants of the same product get the refreshed text and vectors
+too, so a product's rows always agree. Price, discount and stock stay per variant.
 
-On failure: review_status set to 'failed' (admin can retry), FailedProduct logged.
+Flow: admin approves (review_status=submitted → processing) → enrich_group() → live.
+On failure: the product's variants are marked 'failed' together (admin can retry), FailedProduct logged.
 """
 import json
 import logging
@@ -14,7 +17,7 @@ from app.integrations.redis_rate_limiter import acquire_llm_sync, acquire_embed_
 from sqlalchemy.orm import Session
 from app import models
 from app.modules.catalog.repositories import product_repo
-from app.modules.catalog.services import failed_product_service
+from app.modules.catalog.services import attribute_service, failed_product_service
 from app.modules.pages.services import page_service
 from app.modules.catalog.services.cost_calculator import calculate_actual_costs
 from app.modules.catalog.services.attribute_schemas import schemas as _schemas
@@ -22,201 +25,226 @@ from app.constants import ReviewStatus, NormalizationTier, NormalizationStatus, 
 
 logger = logging.getLogger(__name__)
 
+ENRICHABLE = (ReviewStatus.SUBMITTED, ReviewStatus.PROCESSING)
+# Variant rows whose options the prompt lists: the ones being approved now and the ones already live.
+OPTION_SOURCES = (ReviewStatus.SUBMITTED, ReviewStatus.PROCESSING, ReviewStatus.LIVE)
+MAX_OPTIONS_PER_ATTRIBUTE = 30
+
+
+def product_options(db: Session, rows: list[models.Product]) -> dict[str, list[str]]:
+    """{attribute name: [values in first-seen order]} over a product's variant rows."""
+    names = {a.key: a.name for a in attribute_service.list_all_types(db)}
+    out: dict[str, list[str]] = {}
+    for row in rows:
+        for key, value in (row.variant_attrs or {}).items():
+            value = str(value or "").strip()
+            if not value:
+                continue
+            values = out.setdefault(names.get(key, key), [])
+            if value.lower() not in (v.lower() for v in values):
+                values.append(value)
+    return out
+
+
+def options_text(options: dict[str, list[str]]) -> str:
+    return "; ".join(f"{name}: {', '.join(values[:MAX_OPTIONS_PER_ATTRIBUTE])}" for name, values in options.items())
+
+
+def _variant_rows(db: Session, targets: list[models.Product]) -> list[models.Product]:
+    anchor = targets[0]
+    if not anchor.group_key:
+        return list(targets)
+    rows = product_repo.group_rows(db, anchor.page_id, anchor.group_key, OPTION_SOURCES)
+    seen = {r.id for r in rows}
+    return rows + [t for t in targets if t.id not in seen]
+
 
 def enrich_product(db: Session, product_id, job_id: uuid.UUID = None) -> models.Product | None:
-    """Enrich a Product row: normalize → embed → update in place → review_status=live.
+    """Enrich one row (with the options of its whole product). Kept for single-row callers."""
+    done = enrich_group(db, [product_id], job_id=job_id)
+    return done[0] if done else None
 
-    On success: product.review_status = 'live', all vector columns populated.
-    On failure: review_status set to 'failed', FailedProduct logged for admin.
+
+def enrich_group(db: Session, product_ids: list, job_id: uuid.UUID = None,
+                 mark_failed: bool = True) -> list[models.Product]:
+    """Enrich the variant rows of ONE product with a single LLM call and a single embeddings request.
+
+    All ids must belong to the same product group (or be one plain product). Returns the rows made live,
+    or [] on failure. mark_failed=False leaves failed rows in 'processing' so the caller can retry and
+    record the failure itself once its retries are spent.
     """
-    logger.info(f"[ENRICH] Starting enrichment for product {product_id}")
-    product = product_repo.get_by_id(db, product_id)
-    if not product:
-        logger.error(f"[ENRICH] Product {product_id} not found")
-        return None
+    targets = [p for p in (product_repo.get_by_id(db, i) for i in product_ids) if p is not None]
+    skipped = [p for p in targets if p.review_status not in ENRICHABLE]
+    for p in skipped:
+        logger.error(f"[ENRICH] Product {p.id} not in enrichable state (got {p.review_status})")
+    targets = [p for p in targets if p.review_status in ENRICHABLE]
+    if not targets:
+        logger.error(f"[ENRICH] Nothing to enrich for {product_ids}")
+        return []
 
-    if product.review_status not in (ReviewStatus.SUBMITTED, ReviewStatus.PROCESSING):
-        logger.error(f"[ENRICH] Product {product_id} not in enrichable state (got {product.review_status})")
-        return None
-
-    total_cost_usd = Decimal("0")
-    total_cost_bdt = Decimal("0")
-    total_input_tokens = 0
-    total_output_tokens = 0
-    total_embedding_tokens = 0
-
-    product_name = product.product_name
-    category = product.category
-    page_id = product.page_id
+    anchor = targets[0]
+    page_id = anchor.page_id
+    target_ids = [p.id for p in targets]
+    snapshot = [(p.id, p.product_name, p.category) for p in targets]
+    base_name = (anchor.base_name or anchor.product_name).strip()
+    logger.info(f"[ENRICH] Starting enrichment for {base_name!r}: {len(targets)} variant row(s)")
 
     def _update_progress(status_msg: str):
         if job_id:
             from app.modules.catalog.services import job_tracker_service
-            job_tracker_service.update_item_status(db, job_id, str(product_id), "processing", status_msg)
+            for pid in target_ids:
+                job_tracker_service.update_item_status(db, job_id, str(pid), "processing", status_msg)
 
     try:
-        _update_progress("LLM normalization in progress...")
+        rows = _variant_rows(db, targets)
+        options = options_text(product_options(db, rows))
+        description = next((r.description for r in [anchor] + rows if (r.description or "").strip()), None)
+        category = anchor.category or next((r.category for r in rows if r.category), None)
 
-        enriched_metadata, llm_cost_usd, llm_cost_bdt, llm_in, llm_out = _normalize(db, product)
-        total_cost_usd += llm_cost_usd
-        total_cost_bdt += llm_cost_bdt
-        total_input_tokens += llm_in
-        total_output_tokens += llm_out
-        logger.info(f"[ENRICH] Normalized {product_id}")
+        _update_progress("LLM normalization in progress...")
+        enriched_metadata, cost_usd, cost_bdt, _in, _out = _normalize(
+            db, anchor, name=base_name, category=category, description=description, options=options)
+        logger.info(f"[ENRICH] Normalized {base_name!r}")
         _update_progress("Generating embeddings...")
 
-        type_synonyms = enriched_metadata.get("product_type_synonyms") or []
-        type_synonyms = [str(t).strip() for t in type_synonyms if str(t).strip()]
-
-        type_prefix = " ".join(type_synonyms[:8])
-        identity_text = " | ".join(filter(None, [
-            type_prefix,
-            product.product_name,
-            product.category or "",
-        ])).strip()
-
-        # Read every synonym bucket the enrichment JSON actually populates.
-        # Earlier revisions read `synonyms_en` which the LLM never returns —
-        # semantic_text silently lost all synonym signal. Accept both key
-        # spellings for older rows that may still carry the legacy alias.
-        english_syns   = enriched_metadata.get("synonyms_english") or enriched_metadata.get("synonyms_en") or []
-        bangla_syns    = enriched_metadata.get("synonyms_bangla") or []
-        banglish_syns  = enriched_metadata.get("synonyms_banglish") or []
-        use_cases      = enriched_metadata.get("use_cases") or []
-        bangla_terms   = enriched_metadata.get("bangla_search_terms") or []
-        banglish_terms = enriched_metadata.get("banglish_search_terms") or []
-        use_case_bn    = (enriched_metadata.get("use_case_bn") or "").strip()
-        # Attributes (Phase 2 — vertical-aware) — flatten every string leaf and
-        # every array value into semantic_text so descriptor queries ("spicy",
-        # "vegan", "gaming laptop", "moisturizer for oily skin") hit the vector
-        # layer AND the keyword-contains layer via ILIKE. Deterministic filter
-        # layer reads the structured JSON directly (product_search_repo.
-        # find_by_attributes). This walk is schema-agnostic — works for grocery,
-        # electronics, medicine, or any vertical the LLM produced.
-        attributes = enriched_metadata.get("attributes") or {}
-        attr_search_terms = enriched_metadata.get("attribute_search_terms") or []
-        attr_descriptor_words: list[str] = []
-        for _v in attributes.values():
-            if isinstance(_v, list):
-                attr_descriptor_words.extend(str(x) for x in _v if x is not None)
-            elif isinstance(_v, (str, int, float, bool)) and _v not in (None, "", False):
-                attr_descriptor_words.append(str(_v))
-
-        all_synonyms = english_syns + bangla_syns + banglish_syns
-
-        semantic_text = (
-            f"{' '.join(type_synonyms)} "
-            f"{product.description or ''}. "
-            f"Synonyms: {', '.join(all_synonyms)}. "
-            f"Use cases: {', '.join(use_cases)}. "
-            f"বাংলা: {', '.join(bangla_terms + banglish_terms)}. "
-            f"Attributes: {', '.join(attr_descriptor_words)}. "
-            f"Descriptor phrases: {', '.join(attr_search_terms)}. "
-            f"{use_case_bn}"
-        ).strip()
-        full_text = (
-            f"{product.product_name} {product.category or ''} {product.description or ''} "
-            + json.dumps(enriched_metadata, ensure_ascii=False)
+        texts = _search_texts(base_name, category, description, options, enriched_metadata)
+        (vec_identity, vec_semantic, vec_full), emb_usd, emb_bdt, _tok = _embed_texts(
+            db, anchor, [texts["identity"], texts["semantic"], texts["full"]],
         )
-
-        # One embeddings request for all three vectors (S15): same tokens and
-        # cost, a third of the HTTP round trips and rate-limit slots.
-        (vec_identity, vec_semantic, vec_full), emb_usd, emb_bdt, emb_tok = _embed_texts(
-            db, product, [identity_text, semantic_text, full_text],
-        )
-        total_cost_usd += emb_usd
-        total_cost_bdt += emb_bdt
-        total_embedding_tokens += emb_tok
-        logger.info(f"[ENRICH] Embeddings generated for {product_id}")
+        cost_usd += emb_usd
+        cost_bdt += emb_bdt
+        logger.info(f"[ENRICH] Embeddings generated for {base_name!r}")
         _update_progress("Saving product...")
 
-        product.enriched_metadata = enriched_metadata
-        product.normalization_tier = NormalizationTier.NORMAL
-        product.normalization_status = NormalizationStatus.OK
-        product.identity_text = identity_text
-        product.semantic_text = semantic_text
-        product.full_text = full_text
-        product.vec_identity = vec_identity
-        product.vec_semantic = vec_semantic
-        product.vec_full = vec_full
-        product.product_type_synonyms = type_synonyms
-        # Phase 2 — persist the resolved_vertical the LLM chose (validated
-        # against the page's business_types inside _normalize). Search cascade
-        # uses this for soft same-vertical boosting.
-        _resolved_v = enriched_metadata.get("resolved_vertical")
-        if _resolved_v and isinstance(_resolved_v, str):
-            product.resolved_vertical = _resolved_v.strip().lower() or None
-        product.llm_model_used = "gpt-4o-mini"
-        product.embedding_model_used = "text-embedding-3-small"
-        product.cost_usd = total_cost_usd
-        product.cost_bdt = total_cost_bdt
-        product.review_status = ReviewStatus.LIVE
-        product.version = (product.version or 0) + 1
+        share_usd = cost_usd / len(targets)
+        share_bdt = cost_bdt / len(targets)
+        vectors = (vec_identity, vec_semantic, vec_full)
+        for row in rows:
+            if row.id in target_ids:
+                _apply(row, enriched_metadata, texts, vectors)
+                row.cost_usd, row.cost_bdt = share_usd, share_bdt
+                row.review_status = ReviewStatus.LIVE
+            elif row.review_status == ReviewStatus.LIVE:
+                _apply(row, enriched_metadata, texts, vectors)      # same product, refreshed options
         db.commit()
-        db.refresh(product)
 
         try:
             from app.modules.billing.services import cost_log_service
-            cost_log_service.record_product_cost(
-                db, page_id=page_id, product_id=product.id,
-                cost_usd=total_cost_usd, cost_bdt=total_cost_bdt,
-            )
+            for pid in target_ids:
+                cost_log_service.record_product_cost(db, page_id=page_id, product_id=pid,
+                                                     cost_usd=share_usd, cost_bdt=share_bdt)
         except Exception:  # noqa: BLE001
-            # The product row above is already committed — a cost-summary
-            # failure here must never fail the product. But a failed flush
-            # leaves the SQLAlchemy session in "pending rollback" state; any
-            # later use of this session (retries, the next product in a
-            # batch) throws "transaction has been rolled back" until we
-            # explicitly roll back here. Without this, one page_cost_summary
-            # race (two products for the same page finishing at once) used
-            # to cascade into wrongly failing the product enrichment itself.
-            logger.exception(f"[ENRICH] Failed to update page_cost_summary for {product_id}")
+            # The rows above are already committed — a cost-summary failure must never fail the product.
+            # A failed flush leaves the session in "pending rollback"; roll back so it stays usable.
+            logger.exception(f"[ENRICH] Failed to update page_cost_summary for {base_name!r}")
             db.rollback()
 
-        # C1 — the product is now searchable; drop any stale cached hits
-        # for this page. Lazy import keeps enrichment independent of the
-        # search subpackage at module load time (worker-friendly).
+        # C1 — the product is now searchable; drop stale cached hits for this page.
         try:
             from app.modules.catalog.services.search import search_cache as _search_cache
-            _search_cache.invalidate_page(str(product.page_id))
+            _search_cache.invalidate_page(str(page_id))
         except Exception:  # noqa: BLE001
             pass  # cache is a soft optimization; never fail the enrichment
 
-        logger.info(f"[ENRICH] Product {product_id} enriched and marked live.")
+        done = [p for p in (product_repo.get_by_id(db, i) for i in target_ids) if p is not None]
+        logger.info(f"[ENRICH] {base_name!r} enriched once for {len(done)} variant row(s), marked live.")
         _update_progress("Done!")
-        return product
+        return done
 
     except Exception as e:
-        logger.error(f"[ENRICH] Failed for product {product_id}: {e}")
+        logger.error(f"[ENRICH] Failed for {base_name!r} ({len(target_ids)} row(s)): {e}")
         db.rollback()
+        if mark_failed:
+            record_failure(db, page_id, snapshot, str(e), job_id,
+                           error_details={"exception": type(e).__name__, "message": str(e)})
+        return []
 
-        # Mark as failed so admin can see it and retry from the failed list.
-        try:
-            stale = product_repo.get_by_id(db, product_id)
+
+def record_failure(db: Session, page_id, snapshot: list[tuple], reason: str, job_id: uuid.UUID = None,
+                   error_details: dict | None = None) -> None:
+    """Mark a product's rows failed (only those still processing) and log each for the admin's failed list.
+    snapshot: [(product id, product name, category)]."""
+    try:
+        for pid, _name, _cat in snapshot:
+            stale = product_repo.get_by_id(db, pid)
             if stale and stale.review_status == ReviewStatus.PROCESSING:
                 stale.review_status = ReviewStatus.FAILED
-                db.commit()
-        except Exception:
-            pass
-
-        failed_product_service.record(
-            db,
-            page_id=page_id,
-            upload_id=product_id,
-            product_name=product_name,
-            category=category,
-            stage="enrichment",
-            reason=str(e),
-            error_type=FailedProductErrorType.TRANSIENT,
-            error_details={"exception": type(e).__name__, "message": str(e)},
-            upload_job_id=job_id,
-        )
-
+        db.commit()
+    except Exception:  # noqa: BLE001
+        db.rollback()
+    for pid, name, category in snapshot:
+        try:
+            failed_product_service.record(
+                db, page_id=page_id, upload_id=pid, product_name=name, category=category,
+                stage="enrichment", reason=reason, error_type=FailedProductErrorType.TRANSIENT,
+                error_details=error_details, upload_job_id=job_id,
+            )
+        except Exception:  # noqa: BLE001
+            logger.exception(f"[ENRICH] Could not record the failure of {pid}")
+            db.rollback()
         if job_id:
             from app.modules.catalog.services import job_tracker_service
-            job_tracker_service.update_item_status(db, job_id, str(product_id), "failed", str(e))
+            job_tracker_service.update_item_status(db, job_id, str(pid), "failed", reason)
 
-        return None
+
+def _search_texts(name: str, category: str | None, description: str | None, options: str,
+                  enriched_metadata: dict) -> dict:
+    """identity / semantic / full texts for the three vectors. The options go into identity and full
+    so "5kg rice" or "red polo" still matches the product."""
+    type_synonyms = [str(t).strip() for t in (enriched_metadata.get("product_type_synonyms") or []) if str(t).strip()]
+    type_prefix = " ".join(type_synonyms[:8])
+    identity = " | ".join(filter(None, [type_prefix, name, category or "", options])).strip()
+
+    # Read every synonym bucket the enrichment JSON actually populates. Accept the legacy `synonyms_en` alias.
+    english_syns   = enriched_metadata.get("synonyms_english") or enriched_metadata.get("synonyms_en") or []
+    bangla_syns    = enriched_metadata.get("synonyms_bangla") or []
+    banglish_syns  = enriched_metadata.get("synonyms_banglish") or []
+    use_cases      = enriched_metadata.get("use_cases") or []
+    bangla_terms   = enriched_metadata.get("bangla_search_terms") or []
+    banglish_terms = enriched_metadata.get("banglish_search_terms") or []
+    use_case_bn    = (enriched_metadata.get("use_case_bn") or "").strip()
+    # Attributes (vertical-aware): flatten every string leaf and array value so descriptor queries
+    # ("spicy", "vegan", "gaming laptop") hit the vector layer and the keyword layer.
+    attributes = enriched_metadata.get("attributes") or {}
+    attr_search_terms = enriched_metadata.get("attribute_search_terms") or []
+    attr_words: list[str] = []
+    for _v in attributes.values():
+        if isinstance(_v, list):
+            attr_words.extend(str(x) for x in _v if x is not None)
+        elif isinstance(_v, (str, int, float, bool)) and _v not in (None, "", False):
+            attr_words.append(str(_v))
+    all_synonyms = english_syns + bangla_syns + banglish_syns
+
+    semantic = (
+        f"{' '.join(type_synonyms)} "
+        f"{description or ''}. "
+        f"Synonyms: {', '.join(all_synonyms)}. "
+        f"Use cases: {', '.join(use_cases)}. "
+        f"বাংলা: {', '.join(bangla_terms + banglish_terms)}. "
+        f"Attributes: {', '.join(attr_words)}. "
+        f"Descriptor phrases: {', '.join(attr_search_terms)}. "
+        f"{use_case_bn}"
+    ).strip()
+    full = (f"{name} {category or ''} {description or ''} "
+            + (f"Options: {options} " if options else "")
+            + json.dumps(enriched_metadata, ensure_ascii=False))
+    return {"identity": identity, "semantic": semantic, "full": full, "type_synonyms": type_synonyms}
+
+
+def _apply(row: models.Product, enriched_metadata: dict, texts: dict, vectors: tuple) -> None:
+    row.enriched_metadata = enriched_metadata
+    row.normalization_tier = NormalizationTier.NORMAL
+    row.normalization_status = NormalizationStatus.OK
+    row.identity_text, row.semantic_text, row.full_text = texts["identity"], texts["semantic"], texts["full"]
+    row.vec_identity, row.vec_semantic, row.vec_full = vectors
+    row.product_type_synonyms = texts["type_synonyms"]
+    # The vertical the LLM chose (validated in _normalize) — the search cascade boosts same-vertical hits.
+    resolved = enriched_metadata.get("resolved_vertical")
+    if resolved and isinstance(resolved, str):
+        row.resolved_vertical = resolved.strip().lower() or None
+    row.llm_model_used = "gpt-4o-mini"
+    row.embedding_model_used = "text-embedding-3-small"
+    row.version = (row.version or 0) + 1
 
 
 _SENSITIVE_SAFETY_RULES = {
@@ -258,7 +286,9 @@ def _build_vertical_prompt(verticals: list[str]) -> str:
     return "\n\n".join(blocks) + safety
 
 
-def _normalize(db: Session, product: models.Product) -> tuple[dict, Decimal, Decimal, int, int]:
+def _normalize(db: Session, product: models.Product, *, name: str, category: str | None,
+               description: str | None, options: str = "") -> tuple[dict, Decimal, Decimal, int, int]:
+    """One LLM call for a whole product. `options` lists its variants ("Size: 1kg, 2kg; Colour: red")."""
     verticals = _resolve_page_verticals(db, product)
     single_vertical = verticals[0] if len(verticals) == 1 else None
     vertical_choice_instruction = (
@@ -269,12 +299,18 @@ def _normalize(db: Session, product: models.Product) -> tuple[dict, Decimal, Dec
     )
     schema_block = _build_vertical_prompt(verticals)
 
+    options_block = (
+        f"Options: {options}\n"
+        "This is ONE product sold in these options; the customer picks one when ordering. Describe the product "
+        "itself, true for every option. Put the option values in keywords, not in product_type_synonyms.\n"
+        if options else ""
+    )
     prompt = f"""Enrich this product with multilingual synonyms, use cases, and vertical-specific attributes.
 
-Product: {product.product_name}
-Category: {product.category}
-Description: {product.description}
-
+Product: {name}
+Category: {category}
+Description: {description}
+{options_block}
 Context (fixed platform constraints):
 - Product names are English (upload rule).
 - Customers message in English, Bangla (Bengali script), or Banglish (romanized Bangla).
@@ -368,7 +404,7 @@ listed vocab for the chosen vertical. Making up new tokens breaks deterministic 
     except (json.JSONDecodeError, AttributeError, IndexError):
         return {
             "resolved_vertical": verticals[0],
-            "synonyms_english": [product.product_name],
+            "synonyms_english": [name],
             "synonyms_bangla": [], "synonyms_banglish": [],
             "use_cases": [], "keywords": [],
         }, cost_usd, cost_bdt, input_tokens, output_tokens

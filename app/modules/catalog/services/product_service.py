@@ -72,6 +72,10 @@ def count_listed_products(db: Session, page_id: uuid.UUID) -> int:
     return product_repo.count_listed_for_page(db, page_id)
 
 
+def group_keys_for_ids(db: Session, page_id: uuid.UUID, ids: list[str]) -> dict[str, str]:
+    return product_repo.group_keys_for_ids(db, page_id, ids)
+
+
 def slot_holding_keys(db: Session, page_id: uuid.UUID, keys: set[str]) -> set[str]:
     return product_repo.slot_holding_keys(db, page_id, keys)
 
