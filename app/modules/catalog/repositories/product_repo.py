@@ -93,6 +93,13 @@ def submitted_in_group(db: Session, page_id: uuid.UUID, group_key: str) -> list[
             .all())
 
 
+def count_submitted_for_page(db: Session, page_id: uuid.UUID) -> int:
+    """Products of this Page waiting for the super admin's review."""
+    return (db.query(models.Product)
+            .filter(models.Product.page_id == page_id, models.Product.review_status == ReviewStatus.SUBMITTED)
+            .count())
+
+
 def count_live_for_page(db: Session, page_id: uuid.UUID) -> int:
     """Products the bot will actually serve — review_status = 'live'."""
     return (

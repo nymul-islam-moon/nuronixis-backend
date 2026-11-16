@@ -73,19 +73,25 @@ def raise_notice(db: Session, who: Who, *, kind: str, category: str, severity: s
                  link: str, body: Optional[str] = None, page: Optional[models.Page] = None,
                  page_id: Optional[uuid.UUID] = None, page_name: Optional[str] = None,
                  details: Optional[dict] = None, dedupe_key: Optional[str] = None,
-                 ref_id: Optional[uuid.UUID] = None) -> None:
-    """Add a line to `who`'s bell, or bump the open line with the same dedupe_key. Never raises."""
+                 ref_id: Optional[uuid.UUID] = None, quiet: bool = False) -> None:
+    """Add a line to `who`'s bell, or bump the open line with the same dedupe_key. Never raises.
+
+    quiet=True only refreshes an open line's text (e.g. a count that went down) without counting it as a new
+    occurrence or making it unread again."""
     try:
         now = datetime.utcnow()
         if page is not None:
             page_id, page_name = page.id, page.page_name or page.page_username
         row = repo.open_by_key(db, who, dedupe_key) if dedupe_key else None
         if row is not None:
-            row.occurrences = (row.occurrences or 1) + 1
-            row.updated_at, row.read_at = now, None              # it happened again: unread again
+            if not quiet:
+                row.occurrences = (row.occurrences or 1) + 1
+                row.updated_at, row.read_at = now, None          # it happened again: unread again
             row.title, row.body, row.severity, row.link = title, body, severity, link
             if details:
                 row.details = {**(row.details or {}), **details}
+        elif quiet:
+            return                                               # nothing open to refresh
         else:
             kind_, rid = who
             repo.add(db, models.AdminNotification(
