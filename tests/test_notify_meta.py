@@ -57,8 +57,8 @@ def test_connect_problem_and_reconnect(world):
     for who in (None, mgr.id):
         conn = _notices(db, page, who, "meta_connected")
         assert len(conn) == 1 and conn[0].severity == "info" and conn[0].category == "meta"
-    assert _notices(db, page, None, "meta_connected")[0].link == f"/admin/pages/{page.id}"
-    assert _notices(db, page, mgr.id, "meta_connected")[0].link == f"/manager/pages/{page.id}"
+    assert _notices(db, page, None, "meta_connected")[0].link == f"/console/pages/{page.id}"
+    assert _notices(db, page, mgr.id, "meta_connected")[0].link == f"/console/pages/{page.id}"
 
     # Meta stops accepting the token
     assert page_service.mark_meta_disconnected(meta_id, "Error validating access token", db=db) == 1

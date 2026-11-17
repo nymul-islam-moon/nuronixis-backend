@@ -41,7 +41,7 @@ def test_request_then_reject_then_ask_again_then_approve(world):
     db, page = world["db"], world["page"]
     row = drs.request(db, page.id)
     n = _line(db, page)
-    assert n.kind == "account_deletion_request" and n.severity == "warning" and n.link == "/admin/deletion-requests"
+    assert n.kind == "account_deletion_request" and n.severity == "warning" and n.link == "/console/deletion-requests"
     drs.request(db, page.id)                                         # asking twice while pending: still one line
     assert db.query(models.AdminNotification).filter_by(dedupe_key=f"deletion:{page.id}").count() == 1
     drs.reject(db, row.id, "sa@x", "Pay the open invoice first")

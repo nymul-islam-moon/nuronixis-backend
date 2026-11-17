@@ -48,7 +48,7 @@ def test_a_new_order_is_announced(world):
     db.commit()
     owner_notices.new_order(db, page, g)
     n = _mine(db, page, "order_new")[0]
-    assert n.title == f"New order {g.order_code}" and "Rahima · ৳960" in n.body and n.link == "/page/orders"
+    assert n.title == f"New order {g.order_code}" and "Rahima · ৳960" in n.body and n.link == "/shop/orders"
     assert n.details["Phone"] == "01711111111" and n.category == "orders"
 
 
@@ -57,7 +57,7 @@ def test_a_waiting_customer_is_announced_once_and_done_resolves_it(world):
     assert flag_service.start_handoff(db, page.id, "psid-1", "asked for a human", "Can I talk to someone?")
     flag_service.start_handoff(db, page.id, "psid-1", "asked again", "Hello?")      # still waiting: no second line
     rows = _mine(db, page, "customer_waiting")
-    assert len(rows) == 1 and rows[0].severity == "warning" and rows[0].link == "/page/waiting"
+    assert len(rows) == 1 and rows[0].severity == "warning" and rows[0].link == "/shop/waiting"
     assert rows[0].body == "Last message: Can I talk to someone?"
     hid = db.query(models.FlaggedCustomer).filter_by(page_id=page.id, psid="psid-1").one().id
     assert flag_service.finish_handoff(db, page.id, hid)

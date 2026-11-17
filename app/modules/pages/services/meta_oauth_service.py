@@ -34,7 +34,7 @@ def _dashboard(meta: str, reason: str | None = None) -> str:
     params = {"meta": meta}
     if reason:
         params["reason"] = reason
-    return _frontend("/page/dashboard", **params)
+    return _frontend("/shop", **params)
 
 
 def _bind_result_redirect(result: dict) -> str:
@@ -99,7 +99,7 @@ def handle_callback(db: Session, code: str | None, state: str | None, error: str
         "picture": meta_graph.picture_data(p),
     } for p in usable]
     sid = meta_oauth_store.save_selection(str(page.id), fb_user_id, candidates, businesses)
-    return _frontend("/page/meta/select-page", sid=sid)
+    return _frontend("/shop/connect/facebook", sid=sid)
 
 
 def _owned_selection(sid: str | None, page: models.Page) -> dict:

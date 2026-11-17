@@ -50,8 +50,8 @@ def test_products_approved_and_rejected(world):
     review_notices.tell_owner(db, page.id, approved=True, names=[f"Item {i}" for i in range(7)])
     review_notices.tell_owner(db, page.id, approved=False, names=["Bad photo shirt"], reason="Photo is blurry")
     ok_, bad = _mine(db, page, "products_approved")[0], _mine(db, page, "products_rejected")[0]
-    assert ok_.title == "7 products approved" and ok_.details["Products"].endswith("and 2 more") and ok_.link == "/page/products"
-    assert bad.severity == "warning" and bad.body == "Reason: Photo is blurry" and bad.link == "/page/upload"
+    assert ok_.title == "7 products approved" and ok_.details["Products"].endswith("and 2 more") and ok_.link == "/shop/products"
+    assert bad.severity == "warning" and bad.body == "Reason: Photo is blurry" and bad.link == "/shop/products/upload"
     review_notices.tell_owner(db, page.id, approved=True, names=[])        # nothing to say
     assert len(_mine(db, page, "products_approved")) == 1
 
@@ -80,7 +80,7 @@ def test_plan_assigned_topped_up_and_ending(world):
     db.commit()
     sn.check(db, acc, page)
     ending = _mine(db, page, "subscription_ending")
-    assert len(ending) == 1 and ending[0].link == "/page/subscription" and ending[0].title == "Plan ends soon"
+    assert len(ending) == 1 and ending[0].link == "/shop/plan" and ending[0].title == "Plan ends soon"
     acc.server_paid_until = datetime.utcnow() + timedelta(days=30)
     db.commit()
     sn.check(db, acc, page)
@@ -93,7 +93,7 @@ def test_deletion_request_decisions(world):
     row = drs.request(db, page.id)
     drs.reject(db, row.id, "sa@x", "Unpaid invoice")
     rej = _mine(db, page, "account_deletion_rejected")[0]
-    assert rej.body == "Reason: Unpaid invoice" and rej.link == "/page/privacy-data"
+    assert rej.body == "Reason: Unpaid invoice" and rej.link == "/shop/privacy"
     row = drs.request(db, page.id)
     drs.approve(db, row.id, "sa@x")
     assert _mine(db, page, "account_deletion_approved")[0].details["Valid until"]

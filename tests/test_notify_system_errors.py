@@ -44,7 +44,7 @@ def test_first_time_only_and_not_for_browser_reports(tag):
     error_tracker.record({**ev, "message": "boom 2"})                     # the same error again
     rows = _notices(tag)
     assert len(rows) == 1 and rows[0].severity == "critical" and rows[0].category == "system"
-    assert rows[0].link == "/admin/system?tab=errors" and rows[0].details["Where"] == f"app/x.py:{tag}"
+    assert rows[0].link == "/console/system?tab=errors" and rows[0].details["Where"] == f"app/x.py:{tag}"
     error_tracker.record({"source": "frontend", "error_type": f"TypeError{tag}", "message": "x", "location": None})
     assert len(_notices(tag)) == 1
 

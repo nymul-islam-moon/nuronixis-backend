@@ -211,7 +211,7 @@ def test_an_ai_problem_raises_one_notice_and_working_again_resolves_it(world):
     h.record_error(db, AiStatus.NO_CREDIT, 429)
     rows = _ai_notices(db)
     assert len(rows) == 1 and rows[0].occurrences == 2 and rows[0].severity == "critical" and rows[0].category == "ai"
-    assert rows[0].details["Problem"] == "No credit" and rows[0].link == "/admin/ai-api" and rows[0].resolved_at is None
+    assert rows[0].details["Problem"] == "No credit" and rows[0].link == "/console/ai-api" and rows[0].resolved_at is None
     h.record_success(db)
     db.refresh(rows[0])
     assert rows[0].resolved_at is not None and rows[0].details["Outcome"] == "The AI API works again"
