@@ -9,7 +9,7 @@ from app.core.api_response import ok
 from app.core.database import get_db
 from app.core.rate_limiting import LOGIN_RATE_LIMIT, limiter
 from app.modules.site.services import company_service, legal_service, meta_review_service
-from app.schemas import CompanyUpdate, LegalPageUpdate, MetaReviewUnlock
+from app.schemas import CompanyUpdate, LegalPageUpdate
 
 router = APIRouter(tags=["site"])
 _ADMIN = auth.get_current_admin
@@ -20,10 +20,11 @@ def get_branding(db: Session = Depends(get_db)):
     return ok({"company": company_service.get_company(db)}, "Branding retrieved.")
 
 
-@router.post("/api/site/meta-review", summary="Unlock the Meta review guide (demo sign-ins)")
+@router.get("/api/site/meta-review", include_in_schema=False)
 @limiter.limit(LOGIN_RATE_LIMIT)
-def unlock_meta_review(request: Request, data: MetaReviewUnlock):
-    return ok(meta_review_service.unlock(data.password), "Guide unlocked.")
+def meta_review_logins(request: Request):
+    """The demo sign-ins for the /meta-review guide (no password). Hidden from the API docs."""
+    return ok(meta_review_service.logins(), "Guide sign-ins.")
 
 
 @router.put("/api/admin/site/company", summary="Update the company details shown on the website")

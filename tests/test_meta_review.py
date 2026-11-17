@@ -1,10 +1,9 @@
-"""The /meta-review guide hands out the demo sign-ins only for the right password."""
+"""The /meta-review guide's demo sign-ins need no password, and the endpoint is hidden from the API docs."""
 import pytest
 
 try:
     from fastapi.testclient import TestClient
     import app.main as main
-    from app.modules.site.services.meta_review_service import GUIDE_PASSWORD
     OK = True
 except Exception:  # noqa: BLE001
     OK = False
@@ -12,9 +11,9 @@ except Exception:  # noqa: BLE001
 pytestmark = pytest.mark.skipif(not OK, reason="app not importable here")
 
 
-def test_guide_needs_the_right_password():
+def test_guide_sign_ins_open_without_a_password():
     c = TestClient(main.app)
-    assert c.post("/api/site/meta-review", json={"password": "wrong"}).status_code == 403
-    r = c.post("/api/site/meta-review", json={"password": GUIDE_PASSWORD})
-    assert r.status_code == 200
-    assert set(r.json()["data"]) == {"manager", "page"}
+    r = c.get("/api/site/meta-review")
+    assert r.status_code == 200 and set(r.json()["data"]) == {"manager", "page"}
+    assert c.post("/api/site/meta-review", json={"password": "x"}).status_code == 405     # the password route is gone
+    assert "/api/site/meta-review" not in c.get("/openapi.json").text
