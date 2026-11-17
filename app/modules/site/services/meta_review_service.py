@@ -1,12 +1,8 @@
-"""The demo sign-ins shown on the /meta-review guide, handed out only to someone who knows the guide password."""
-import hmac
+"""The demo sign-ins shown on the /meta-review guide.
 
-from fastapi import HTTPException, status
-
-
-# Password of the /meta-review guide; shown in the review video and in the reviewer instructions.
-GUIDE_PASSWORD = "Nx-Meta-Review-2026"
-
+The guide has no password: the reviewer opens it from the link in the review video, and nothing on the site links to
+it. The sign-ins still come from the server (not the frontend bundle).
+"""
 # Throwaway accounts made for Meta's reviewers; the super admin creates them (see the guide's setup notes).
 REVIEW_LOGINS = {
     "manager": {"email": "reviewer@nuronixis.com", "password": "Nx-Review-2026!"},
@@ -14,7 +10,5 @@ REVIEW_LOGINS = {
 }
 
 
-def unlock(password: str) -> dict:
-    if not hmac.compare_digest((password or "").encode(), GUIDE_PASSWORD.encode()):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Wrong password.")
+def logins() -> dict:
     return REVIEW_LOGINS
