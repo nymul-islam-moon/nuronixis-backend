@@ -102,6 +102,10 @@ class BulkProductAction(BaseModel):
 # BusinessProfile — flattened schemas moved below; see BusinessInfoUpdate/BusinessInfoResponse
 
 
+class InboxTyping(BaseModel):
+    on: bool = True
+
+
 class InboxReply(BaseModel):
     text: str = Field(min_length=1, max_length=1000)
 

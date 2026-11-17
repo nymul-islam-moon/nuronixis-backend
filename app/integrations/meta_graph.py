@@ -105,6 +105,24 @@ def send_text_from_page(page_id: str, access_token: str, recipient_psid: str, te
     return result
 
 
+SENDER_ACTIONS = ("typing_on", "typing_off", "mark_seen")
+
+
+def send_sender_action(page_id: str, access_token: str, recipient_psid: str, action: str) -> bool:
+    """Show "typing…" (typing_on / typing_off) to the person, or mark their messages seen (mark_seen).
+    Uses the Send API with the Page's existing pages_messaging permission: no message, no credit, no new webhook
+    field. Best effort: returns False on any failure and never raises."""
+    if action not in SENDER_ACTIONS:
+        raise ValueError(f"unknown sender action {action!r}")
+    try:
+        with httpx.Client(timeout=5) as client:
+            resp = client.post(_graph_url(f"{page_id}/messages"), params={"access_token": access_token},
+                               json={"recipient": {"id": recipient_psid}, "sender_action": action})
+        return resp.status_code == 200
+    except Exception:  # noqa: BLE001 — a typing or seen signal is optional
+        return False
+
+
 def valid_webhook_signature(raw: bytes, signature_header: str, app_secret: str) -> bool:
     """HMAC-SHA256 verification for Meta webhook payloads."""
     import hmac
