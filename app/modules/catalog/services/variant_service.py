@@ -80,6 +80,15 @@ def codes_for(db: Session, page_id: uuid.UUID, keys: list[str]) -> dict[str, int
     return product_code_repo.codes_for_groups(db, page_id, list({k for k in keys if k}))
 
 
+def codes_for_products(db: Session, page_id: uuid.UUID, product_ids) -> dict[str, int]:
+    """{product id: its product's short code} for these product ids (one lookup each for keys and codes).
+    A product without a code (an older row without a group) is left out."""
+    from app.modules.catalog.services import product_service    # noqa: PLC0415 — product_service imports this module
+    keys = product_service.group_keys_for_ids(db, page_id, [str(p) for p in product_ids if p])
+    codes = codes_for(db, page_id, list(keys.values()))
+    return {pid: codes[key] for pid, key in keys.items() if key in codes}
+
+
 # The CSV columns that are product fields; every other column with values must be an attribute.
 STANDARD_CSV_COLUMNS = ("product_name", "post_link", "category", "description", "price", "discount_price", "stock")
 
@@ -265,6 +274,22 @@ def _hit_price(hit: dict) -> float:
 def group_key_for_code(db: Session, page_id: uuid.UUID, code: int) -> str | None:
     row = product_code_repo.get_by_code(db, page_id, code)
     return row.group_key if row is not None else None
+
+
+def group_named_at_start(db: Session, page_id: uuid.UUID, text: str) -> tuple[str, str | None] | None:
+    """(group_key, the rest of the text) when `text` starts with a sellable product's name (case and spacing
+    ignored, whole words), the longest name winning; else None. `Miniket Rice 1kg` -> (key, "1kg")."""
+    norm = lambda s: " ".join((s or "").lower().split())      # noqa: E731
+    t = norm(text)
+    best = None
+    for key, name in product_lookup_repo.sellable_group_names(db, page_id):
+        n = norm(name)
+        if n and (t == n or t.startswith(n + " ")) and (best is None or len(n) > len(best[1])):
+            best = (key, n)
+    if best is None:
+        return None
+    rest = t[len(best[1]):].strip()
+    return best[0], rest or None
 
 
 def sellable_variants(db: Session, page_id: uuid.UUID, group_key: str) -> list:

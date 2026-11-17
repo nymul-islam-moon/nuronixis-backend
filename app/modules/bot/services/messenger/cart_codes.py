@@ -1,10 +1,12 @@
-"""Cart commands typed with a product code, and "remove <name>" — no AI call.
+"""Cart commands typed with a product code or name, and "remove <name>" — no AI call.
 
     P104           the product with code 104
     P104 10        ten of it (a product with no options)
     P104 1kg       its 1kg variant, quantity 1
     P104 1kg 2     two of them
     P104 1kg 0     remove it from the cart
+    [P104] 1kg 2   the same, copied from a list with its brackets
+    Miniket Rice 1kg 2 / Sugar 3   the same with the product's name instead of its code (quantity at the end)
     104, #104      the older way: the same, but a bare number is a code only right after a list was shown
     remove rice    removes the one cart item whose name has "rice" in it
 
@@ -141,7 +143,7 @@ def resolve(db, page, session_row, text: str) -> Resolution | None:
 
     parsed = command_gate.parse_code_command(text)
     if parsed is None:
-        return None
+        return _by_name(db, page, session_row, psid, text)
     code, option, qty = parsed
     prefixed = command_gate.has_p_prefix(text)
     if option is None and qty is None and not prefixed and not (session_row is not None and session_row.last_search_results):
@@ -149,6 +151,25 @@ def resolve(db, page, session_row, text: str) -> Resolution | None:
     if prefixed and qty is None and option is not None and option.isdigit():
         option, qty = None, int(option)  # `P104 10`: ten of it (an option is a word like 1kg, or answered by number)
     key = variant_service.group_key_for_code(db, page.id, code)
+    return _for_group(db, page, session_row, psid, key, option, qty)
+
+
+def _by_name(db, page, session_row, psid, text: str) -> Resolution | None:
+    """`Miniket Rice 1kg 2` / `Sugar 3`: the same as the code, typed with the product's name. Only when the
+    message starts with one of the Page's product names and ends with a quantity; anything else goes on as before."""
+    shaped = command_gate.parse_name_command(text)
+    if shaped is None:
+        return None
+    body, qty = shaped
+    named = variant_service.group_named_at_start(db, page.id, body)
+    if named is None:
+        return None
+    key, option = named
+    return _for_group(db, page, session_row, psid, key, option, qty)
+
+
+def _for_group(db, page, session_row, psid, key, option, qty) -> Resolution | None:
+    """Add `qty` of the product `key` (its variant named by `option`), or ask which option."""
     variants = variant_service.sellable_variants(db, page.id, key) if key else []
     if not variants:
         return None
