@@ -22,7 +22,6 @@ from app.modules.admin.repositories.notification_repo import ADMIN
 from app.modules.admin.services import ai_credential_service, notification_service
 
 RETENTION_DAYS = 14
-LOGIN_CHECK_MIN_AGE = timedelta(seconds=30)    # repeated logins do not ask OpenAI again and again
 _WINDOW = timedelta(hours=1)
 _STATE = {AiStatus.WORKING: "ok", AiStatus.UNKNOWN: "unknown", AiStatus.INVALID_KEY: "down",
           AiStatus.NO_CREDIT: "down", AiStatus.RATE_LIMITED: "warning", AiStatus.PROVIDER_DOWN: "warning",
@@ -126,8 +125,8 @@ def clear_errors(db: Session) -> int:
 def check_key(db: Session, row: models.AiCredential) -> dict:
     """THE check: one tiny request with this key; stores the result on the key and, if it failed, in the error list.
 
-    Called from two places only: the Check button of a key row, and the super admin's login (active key).
-    Nothing runs it on a timer."""
+    Called from one place only: the Check button of a key row. Nothing else (login, saving or activating a key,
+    a timer) contacts OpenAI to check a key."""
     ai_error_repo.prune_before(db, datetime.utcnow() - timedelta(days=RETENTION_DAYS))
     status, detail = openai_probe.probe(row.api_key)
     ai_credential_service.apply_check(row, status, detail)
@@ -145,14 +144,3 @@ def check_key(db: Session, row: models.AiCredential) -> dict:
 def check(db: Session, credential_id: uuid.UUID) -> dict:
     """The Check button of one key row."""
     return check_key(db, ai_credential_service.get_or_404(db, credential_id))
-
-
-def check_active(db: Session) -> dict:
-    """After a super admin login: check the active key (skipped when it was checked a moment ago) and return
-    the health summary the dashboard shows."""
-    row = ai_credential_repo.get_active(db)
-    if row is not None:
-        recent = row.last_checked_at and (datetime.utcnow() - row.last_checked_at) < LOGIN_CHECK_MIN_AGE
-        if not recent:
-            check_key(db, row)
-    return summary(db)
