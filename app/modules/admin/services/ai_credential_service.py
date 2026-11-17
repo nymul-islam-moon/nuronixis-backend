@@ -1,7 +1,8 @@
 """Super admin: the OpenAI keys stored in the system (instead of .env).
 
-Rules: keys are encrypted and never returned (only the last 4 characters); a key becomes active only after a
-passing check; only one key is active; the active key cannot be deleted.
+Rules: keys are encrypted and never returned (only the last 4 characters); only one key is active; the active key
+cannot be deleted. OpenAI is contacted only by the Check button (ai_health_service.check); saving or activating a key
+never calls it. Live messages keep the active key's status current on their own (integrations/ai_health).
 """
 from __future__ import annotations
 
@@ -13,7 +14,7 @@ from sqlalchemy.orm import Session
 from app import models
 from app.core import secret_box
 from app.core.http_errors import bad_request
-from app.integrations import ai_key_store, openai_probe
+from app.integrations import ai_key_store
 from app.integrations.openai_probe import AiStatus
 from app.modules.admin.repositories import ai_credential_repo as repo
 from app.modules.admin.repositories.notification_repo import ADMIN
@@ -21,6 +22,7 @@ from app.modules.admin.services import notification_service
 
 PROVIDER = "openai"      # the only provider the code supports today
 _MIN_KEY = 20
+NOT_CHECKED = "Not checked yet. Press Check to test this key."
 
 
 def serialize(c: models.AiCredential) -> dict:
@@ -80,8 +82,8 @@ def list_keys(db: Session) -> list[dict]:
 def create(db: Session, label: str, api_key: str) -> dict:
     label, key = _clean_label(label), _clean_key(api_key)
     _need_encryption()
-    row = models.AiCredential(provider=PROVIDER, label=label, api_key=key, key_hint=key[-4:], is_active=False)
-    apply_check(row, *openai_probe.probe(key))
+    row = models.AiCredential(provider=PROVIDER, label=label, api_key=key, key_hint=key[-4:], is_active=False,
+                              status=AiStatus.UNKNOWN, status_detail=NOT_CHECKED)
     repo.add(db, row)
     db.commit()
     return serialize(row)
@@ -95,7 +97,7 @@ def update(db: Session, credential_id: uuid.UUID, label: str | None, api_key: st
         key = _clean_key(api_key)
         _need_encryption()
         row.api_key, row.key_hint = key, key[-4:]
-        apply_check(row, *openai_probe.probe(key))
+        row.status, row.status_detail = AiStatus.UNKNOWN, NOT_CHECKED     # a new key value: the old result no longer holds
     db.commit()
     if row.is_active:
         ai_key_store.bump()
@@ -103,18 +105,14 @@ def update(db: Session, credential_id: uuid.UUID, label: str | None, api_key: st
 
 
 def activate(db: Session, credential_id: uuid.UUID) -> dict:
-    """Make this key the only active one — but only if it works right now."""
+    """Make this key the only active one. No check here: press Check, or live messages will show whether it works."""
     row = get_or_404(db, credential_id)
-    status, detail = openai_probe.probe(row.api_key)
-    apply_check(row, status, detail)
-    if status != AiStatus.WORKING:
-        db.commit()
-        raise bad_request(f"This key was not activated. {detail}", 400)
     repo.clear_active(db)
     row.is_active = True
     db.commit()
     ai_key_store.bump()
-    notification_service.resolve(db, ADMIN, "ai:down", f"A working key was activated: {row.label}")
+    # The open "AI API down" alarm was about the previous key; this key gets its own once it fails.
+    notification_service.resolve(db, ADMIN, "ai:down", f"Another key was activated: {row.label}")
     return serialize(row)
 
 
