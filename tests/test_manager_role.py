@@ -194,6 +194,8 @@ def test_manager_can_check_the_connection_of_own_page_only(world):
     assert r.status_code == 200 and r.json()["data"]["status"] == "not_connected"      # no Meta call for an unconnected Page
     assert set(r.json()["data"]) == {"status", "message"}                              # no token details
     assert c.get(f"/api/manager/pages/{pid}/connection", headers=w["m2"]).status_code == 404
+    meta = c.get(f"/api/manager/pages/{pid}/meta-data", headers=w["m1"]).json()["data"]
+    assert meta["dashboard_url"] is None and meta["page_url"] is None      # not connected: nothing to open
     assert c.get(f"/api/admin/pages/{pid}/verify-meta", headers=w["sa"]).status_code in (404, 405)   # the old check is gone
 
 

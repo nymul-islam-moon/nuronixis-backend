@@ -51,10 +51,14 @@ def _dashboard_url() -> str | None:
 
 def check(db: Session, page_id) -> dict:
     page = _connected_page(db, page_id)
-    base = {"page_id": str(page.id), "dashboard_url": _dashboard_url(),
+    # Links only for a connected Page: the Page itself on Facebook, and (super admin) the app's Webhooks settings.
+    # With nothing connected there is nothing to verify, so no link opens someone's own Meta dashboard.
+    base = {"page_id": str(page.id), "dashboard_url": None, "page_url": None,
             "checked_at": datetime.now(timezone.utc).isoformat(), "rows": []}
     if not (page.is_meta_connected and page.meta_page_id and page.meta_page_access_token):
         return {**base, "status": "not_connected", "message": "Meta is not connected yet."}
+    base["dashboard_url"] = _dashboard_url()
+    base["page_url"] = f"https://www.facebook.com/{page.meta_page_id}"
     pid, token = page.meta_page_id, page.meta_page_access_token
     rows = base["rows"]
 
