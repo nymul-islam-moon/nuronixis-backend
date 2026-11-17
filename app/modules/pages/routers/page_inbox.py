@@ -28,6 +28,18 @@ def reply(psid: str, body: schemas.InboxReply, page: models.Page = Depends(auth.
     return ok(inbox_service.reply(db, page, psid, body.text), "Message sent.")
 
 
+@router.post("/{psid}/typing", response_model=ApiResponse)
+def typing(psid: str, body: schemas.InboxTyping, page: models.Page = Depends(auth.get_current_page)):
+    """The owner is typing (on: true) or stopped (on: false): Messenger shows the customer "typing…"."""
+    return ok(inbox_service.typing(page, psid, body.on), "Typing signal.")
+
+
+@router.post("/{psid}/seen", response_model=ApiResponse)
+def seen(psid: str, page: models.Page = Depends(auth.get_current_page)):
+    """The owner opened the conversation: Messenger shows the customer their messages were seen."""
+    return ok(inbox_service.mark_seen(page, psid), "Seen signal.")
+
+
 @router.post("/{psid}/pause", response_model=ApiResponse)
 def pause(psid: str, body: schemas.InboxPause, page: models.Page = Depends(auth.get_current_page)):
     return ok(inbox_service.pause(page, psid, body.minutes), "The bot is paused for this customer.")

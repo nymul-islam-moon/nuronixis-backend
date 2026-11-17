@@ -145,3 +145,34 @@ def test_a_disconnected_page_is_told_to_connect(world):
 
 def test_a_page_must_be_logged_in(world):
     assert world[5].get("/api/page/inbox").status_code in (401, 403)
+
+
+def test_owner_typing_and_seen_reach_messenger_once_in_a_while_and_only_inside_24_hours(world, monkeypatch):
+    _db, page, hdr, _o, other_hdr, c, _s = world
+    actions = []
+    monkeypatch.setattr(meta_graph, "send_sender_action",
+                        lambda pid, tok, psid, action: actions.append((pid, psid, action)) or True)
+    mp = page.meta_page_id
+    inbox.add_message(mp, "c1", "customer", "price?")
+    assert c.post("/api/page/inbox/c1/typing", json={"on": True}, headers=hdr).json()["data"]["sent"] is True
+    assert c.post("/api/page/inbox/c1/typing", json={"on": True}, headers=hdr).json()["data"]["sent"] is False  # a moment ago
+    assert c.post("/api/page/inbox/c1/typing", json={"on": False}, headers=hdr).json()["data"]["sent"] is True
+    assert c.post("/api/page/inbox/c1/seen", headers=hdr).json()["data"]["sent"] is True
+    assert c.post("/api/page/inbox/c1/seen", headers=hdr).json()["data"]["sent"] is False             # once per 10 s
+    assert actions == [(mp, "c1", "typing_on"), (mp, "c1", "typing_off"), (mp, "c1", "mark_seen")]
+    # a customer who is gone (outside 24 hours) and another Page's customer get nothing
+    assert c.post("/api/page/inbox/nobody/typing", json={"on": True}, headers=hdr).json()["data"]["sent"] is False
+    assert c.post("/api/page/inbox/c1/typing", json={"on": True}, headers=other_hdr).json()["data"]["sent"] is False
+    assert len(actions) == 3
+
+
+def test_send_sender_action_is_best_effort(monkeypatch):
+    class Boom:
+        def __init__(self, *a, **k): pass
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def post(self, *a, **k): raise RuntimeError("network down")
+    monkeypatch.setattr(meta_graph.httpx, "Client", Boom)
+    assert meta_graph.send_sender_action("p", "t", "c", "typing_on") is False
+    with pytest.raises(ValueError):
+        meta_graph.send_sender_action("p", "t", "c", "dance")

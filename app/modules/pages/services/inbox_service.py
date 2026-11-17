@@ -71,6 +71,31 @@ def reply(db: Session, page: models.Page, psid: str, text: str) -> dict:
     return get_chat(page, psid)
 
 
+# Meta shows "typing…" for about 20 seconds after one typing_on, so one signal every few seconds is enough.
+TYPING_EVERY_SECONDS = 4
+SEEN_EVERY_SECONDS = 10
+
+
+def typing(page: models.Page, psid: str, on: bool) -> dict:
+    """The owner is typing (on) or stopped (off) in the Messages screen: the customer sees Messenger's "typing…".
+    Only inside the 24-hour window (the customer is still in the inbox). Best effort."""
+    meta_id = _connected(page)
+    if live_inbox.get_chat(meta_id, psid) is None:
+        return {"sent": False}
+    if on and not live_inbox.once_per(meta_id, psid, "typing", TYPING_EVERY_SECONDS):
+        return {"sent": False}                # sent a moment ago: Meta still shows it
+    action = "typing_on" if on else "typing_off"
+    return {"sent": meta_graph.send_sender_action(meta_id, page.meta_page_access_token, psid, action)}
+
+
+def mark_seen(page: models.Page, psid: str) -> dict:
+    """The owner opened the conversation: the customer sees their messages as Seen, as in Messenger."""
+    meta_id = _connected(page)
+    if live_inbox.get_chat(meta_id, psid) is None or not live_inbox.once_per(meta_id, psid, "seen", SEEN_EVERY_SECONDS):
+        return {"sent": False}
+    return {"sent": meta_graph.send_sender_action(meta_id, page.meta_page_access_token, psid, "mark_seen")}
+
+
 def pause(page: models.Page, psid: str, minutes: int) -> dict:
     meta_id = _connected(page)
     if not live_inbox.pause(meta_id, psid, minutes):

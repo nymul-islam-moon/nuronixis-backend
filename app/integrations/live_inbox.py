@@ -215,6 +215,15 @@ def bot_is_silenced(page_id, psid: str) -> bool:
         return False
 
 
+def once_per(page_id, psid: str, what: str, seconds: int) -> bool:
+    """True the first time `what` is asked for this customer within `seconds` (a rate limit for signals sent to
+    Meta). On a Redis problem it answers True: a lost limit only means one extra signal."""
+    try:
+        return bool(_r().set(f"{_base(page_id, psid)}:once:{what}", "1", nx=True, ex=max(1, int(seconds))))
+    except Exception:  # noqa: BLE001
+        return True
+
+
 def delete_customer(page_id, psid: str) -> None:
     """Erase the customer: messages, name, pause, hold and the place in the list."""
     try:
