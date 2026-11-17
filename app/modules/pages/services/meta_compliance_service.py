@@ -80,7 +80,7 @@ def create_deletion_request(db: Session, fb_user_id: str) -> models.MetaDeletion
         label="Meta data deletion", title=f"Meta data deletion request · {affected} Page{'s' if affected != 1 else ''}",
         body="A Facebook user asked Meta to delete their data. Their Pages were disconnected and the stored "
              "tokens erased; the rest is finished automatically.",
-        link="/admin/notifications", dedupe_key=f"meta-deletion:{req.id}",
+        link="/console/notifications", dedupe_key=f"meta-deletion:{req.id}",
         details={"Confirmation code": req.confirmation_code, "Pages affected": affected})
     return req
 

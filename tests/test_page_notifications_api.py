@@ -41,7 +41,7 @@ def test_page_owner_sees_and_manages_only_their_own(world):
     db, c = world["db"], world["c"]
     for p in (world["p1"], world["p2"]):
         ns.raise_notice(db, ns.page_owner(p.id), kind="products_approved", category="products", severity="info",
-                        label="Products approved", title=f"{p.page_name} · 2 products are live", link="/page/products")
+                        label="Products approved", title=f"{p.page_name} · 2 products are live", link="/shop/products")
     ns.raise_notice(db, ns.ADMIN, kind="x", category="system", severity="info", label="x", title="admin only", link="/")
     r = c.get("/api/page/notifications", headers=world["h1"])
     assert r.status_code == 200, r.text

@@ -55,7 +55,7 @@ def test_failures_add_up_then_clearing_the_list_resolves(world):
     n = _line(db, page)
     assert n.title.endswith("2 products failed") and n.occurrences == 2 and n.severity == "warning"
     assert n.details["Last product"] == "Najirshail 2kg" and n.details["Reason"] == "OpenAI timed out"
-    assert n.link == f"/admin/page-accounts?page={page.id}"
+    assert n.link == f"/console/accounts?page={page.id}"
     assert c.delete(f"/api/admin/pages/{page.id}/failed-products/{a.id}", headers=hdr).status_code == 200
     db.refresh(n)
     assert n.resolved_at is None                                           # one is still there

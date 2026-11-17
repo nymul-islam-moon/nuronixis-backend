@@ -59,7 +59,7 @@ def _alarm(db: Session, row: models.AiCredential, kind: str, http_status: int | 
         db, ADMIN, kind="ai_api_problem", category="ai", severity="critical" if critical else "warning",
         label="AI API problem", title=f"AI API: {_LABEL.get(kind, 'Error').lower()}",
         body=openai_probe.detail_for(kind) + (" The bot cannot use AI until this is fixed." if critical else ""),
-        link="/admin/ai-api", dedupe_key=ALARM_KEY,
+        link="/console/ai-api", dedupe_key=ALARM_KEY,
         details={"Key": f"{row.label} (…{row.key_hint})", "Problem": _LABEL.get(kind, "Error"),
                  "HTTP status": str(http_status) if http_status else None})
 

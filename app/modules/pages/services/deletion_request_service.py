@@ -58,7 +58,7 @@ def _notify_new(db: Session, page_id: uuid.UUID) -> None:
         db, notification_service.ADMIN, kind="account_deletion_request", category="requests", severity="warning",
         label="Account deletion request", title=f"{name} · wants to delete the account",
         body="The Page owner asked to delete their account and all its data. Approve or reject it.",
-        link="/admin/deletion-requests", page=page, dedupe_key=_key(page_id))
+        link="/console/deletion-requests", page=page, dedupe_key=_key(page_id))
 
 
 def request(db: Session, page_id: uuid.UUID) -> R:
@@ -117,7 +117,7 @@ def approve(db: Session, request_id: uuid.UUID, admin_email: str | None) -> R:
         db, notification_service.page_owner(row.page_id), kind="account_deletion_approved", category="requests",
         severity="warning", label="Deletion approved", title="Your account deletion was approved",
         body=f"You can now delete your account from Privacy & data. The approval is valid for {APPROVAL_DAYS} days.",
-        link="/page/privacy-data", page_id=row.page_id,
+        link="/shop/privacy", page_id=row.page_id,
         details={"Valid until": row.expires_at.strftime("%d %b %Y") if row.expires_at else None})
     return row
 
@@ -133,5 +133,5 @@ def reject(db: Session, request_id: uuid.UUID, admin_email: str | None, note: st
         db, notification_service.page_owner(row.page_id), kind="account_deletion_rejected", category="requests",
         severity="info", label="Deletion rejected", title="Your account deletion request was rejected",
         body=f"Reason: {row.note}" if row.note else "No reason was given.",
-        link="/page/privacy-data", page_id=row.page_id, details={"Reason": row.note})
+        link="/shop/privacy", page_id=row.page_id, details={"Reason": row.note})
     return row

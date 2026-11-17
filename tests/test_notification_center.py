@@ -49,7 +49,7 @@ def world():
 
 def _raise(db, who=None, key="k1", **kw):
     args = dict(kind="test_kind", category="meta", severity="warning", label="Meta disconnected",
-                title="Shop · Meta disconnected", link="/admin/pages", dedupe_key=key)
+                title="Shop · Meta disconnected", link="/console/pages", dedupe_key=key)
     args.update(kw)
     ns.raise_notice(db, who or ADMIN, **args)
 

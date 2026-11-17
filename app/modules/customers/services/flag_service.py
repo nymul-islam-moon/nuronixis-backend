@@ -192,7 +192,7 @@ def start_handoff(db: Session, page_id: uuid.UUID, psid: str, reason: str, last_
         db, notification_service.page_owner(page_id), kind="customer_waiting", category="orders",
         severity="warning", label="Customer waiting", title="A customer is waiting for you",
         body=f"Last message: {text}" if text else "The bot handed the conversation to you.",
-        link="/page/waiting", page_id=page_id, dedupe_key=f"handoff:{psid}",
+        link="/shop/waiting", page_id=page_id, dedupe_key=f"handoff:{psid}",
         details={"Why": reason[:200], "Last message": text,
                  "Bot silent until": (now + timedelta(hours=HANDOFF_HOURS)).strftime("%d %b %H:%M UTC")})
     return True

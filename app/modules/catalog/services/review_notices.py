@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.modules.admin.services import notification_service
 from app.modules.catalog.repositories import product_repo
 
-REVIEW_LINK = "/admin/product-uploads"
+REVIEW_LINK = "/console/reviews"
 
 
 def refresh(db: Session, page_id: uuid.UUID, *, submitted_now: bool = False) -> None:
@@ -56,10 +56,10 @@ def tell_owner(db: Session, page_id: uuid.UUID, *, approved: bool, names: list[s
             db, owner, kind="products_approved", category="products", severity="info", label="Products approved",
             title=f"{n} product{'s' if n != 1 else ''} approved",
             body="They are being prepared and go live for your customers in a few minutes.",
-            link="/page/products", page_id=page_id, details={"Products": shown, **extra})
+            link="/shop/products", page_id=page_id, details={"Products": shown, **extra})
     else:
         notification_service.raise_notice(
             db, owner, kind="products_rejected", category="products", severity="warning", label="Products rejected",
             title=f"{n} product{'s' if n != 1 else ''} rejected",
             body=f"Reason: {reason}" if reason else "Fix them and send them for review again.",
-            link="/page/upload", page_id=page_id, details={"Products": shown, **extra, "Reason": reason})
+            link="/shop/products/upload", page_id=page_id, details={"Products": shown, **extra, "Reason": reason})

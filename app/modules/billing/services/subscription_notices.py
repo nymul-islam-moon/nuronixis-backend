@@ -29,7 +29,7 @@ def _say(db, page, key, *, kind, severity, label, body, details) -> None:
                                           dedupe_key=key, details=details)
     notification_service.raise_notice(db, notification_service.page_owner(page.id), kind=kind,
                                       category="subscription", severity=severity, label=label, title=label,
-                                      body=body, link="/page/subscription", page=page, dedupe_key=key,
+                                      body=body, link="/shop/plan", page=page, dedupe_key=key,
                                       details=details)
 
 
@@ -46,13 +46,13 @@ def tell_owner_plan(db: Session, page_id, *, plan: str | None = None, until: dat
         notification_service.raise_notice(
             db, owner, kind="messages_topped_up", category="subscription", severity="info",
             label="Messages added", title=f"{messages_added} messages added",
-            body="Your message balance was topped up.", link="/page/subscription", page_id=page_id,
+            body="Your message balance was topped up.", link="/shop/plan", page_id=page_id,
             details={"Added": messages_added})
     else:
         notification_service.raise_notice(
             db, owner, kind="plan_assigned", category="subscription", severity="info",
             label="Plan active", title=f"Plan active: {plan or 'your plan'}",
-            body="Your plan is active and the bot answers your customers.", link="/page/subscription",
+            body="Your plan is active and the bot answers your customers.", link="/shop/plan",
             page_id=page_id, details={"Plan": plan, "Until": until.strftime("%d %b %Y") if until else None})
 
 

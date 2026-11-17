@@ -264,7 +264,7 @@ def test_manager_request_lands_in_the_super_admin_bell_and_leaves_when_handled(w
     items = _bell(w)
     assert len(items) == 1 and items[0]["label"] == "Page delete request" and items[0]["ref_id"] == rid
     assert "from m1 " in items[0]["title"] and items[0]["body"] == "left us"
-    assert items[0]["link"] == f"/admin/manager-requests?highlight={rid}"
+    assert items[0]["link"] == f"/console/requests?highlight={rid}"
     assert c.get("/api/admin/notifications", headers=w["m1"]).status_code == 403          # the bell is the super admin's
     assert c.post(f"/api/admin/manager-requests/{rid}/reject", json={"note": "keep"}, headers=w["sa"]).status_code == 200
     assert _bell(w) == []                                                                # handled: gone by itself
@@ -317,7 +317,7 @@ def test_manager_is_told_when_a_request_is_approved_or_rejected(world, monkeypat
     mine = _mbell(w)
     assert len(mine) == 1 and mine[0]["label"] == "Request rejected" and mine[0]["kind"] == "decision_rejected"
     assert mine[0]["body"] == "Reason: Keep this Page" and "Page delete request" in mine[0]["title"]
-    assert mine[0]["link"] == f"/manager/requests?highlight={rid}"
+    assert mine[0]["link"] == f"/console/requests?highlight={rid}"
     assert _bell(w) == []                                                          # and it left the super admin's bell
     assert _mbell(w, "m2") == []                                                   # another manager sees nothing
     assert c.delete(f"/api/manager/notifications/{mine[0]['id']}", headers=w["m2"]).status_code == 404   # not theirs to delete
@@ -328,7 +328,7 @@ def test_manager_is_told_when_a_request_is_approved_or_rejected(world, monkeypat
     labels = [n["label"] for n in _mbell(w)]
     assert labels == ["Request approved", "Request rejected"]                        # newest first, and the notice survives the Page
     approved = _mbell(w)[0]
-    assert approved["link"] == "/manager/pages"
+    assert approved["link"] == "/console/pages"
     assert c.delete(f"/api/manager/notifications/{approved['id']}", headers=w["m1"]).status_code == 200
     assert c.delete("/api/manager/notifications", headers=w["m1"]).json()["data"]["deleted"] == 1
     assert _mbell(w) == []
