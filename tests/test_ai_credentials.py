@@ -47,9 +47,12 @@ db_only = pytest.mark.skipif(not DB_OK, reason="needs the local test database")
 def world(monkeypatch):
     from app.core import secret_box
     monkeypatch.setattr(secret_box, "encryption_available", lambda: True)
-    state = {"result": AiStatus.WORKING}
-    monkeypatch.setattr(openai_probe, "probe",
-                        lambda key: (state["result"], openai_probe.detail_for(state["result"])))
+    state = {"result": AiStatus.WORKING, "calls": 0}
+
+    def fake_probe(key):
+        state["calls"] += 1
+        return state["result"], openai_probe.detail_for(state["result"])
+    monkeypatch.setattr(openai_probe, "probe", fake_probe)
     db = SessionLocal()
     tag = uuid.uuid4().hex[:8]
     sa = models.Admin(email=f"sa-{tag}@t.local", password=auth.hash_password("pw12345678"),
@@ -84,7 +87,7 @@ def _add(w, label="Main", key="sk-test-" + "a" * 30):
 @db_only
 def test_create_never_returns_the_key_and_stores_it_encrypted(world):
     d = _add(world, key="sk-secret-" + "z" * 30)
-    assert "api_key" not in d and d["key_hint"] == "zzzz" and d["status"] == "working"
+    assert "api_key" not in d and d["key_hint"] == "zzzz" and d["status"] == "unknown"     # saved, not checked
     listed = world["c"].get("/api/admin/ai-api", headers=world["sa"]).text
     assert "sk-secret" not in listed
 
@@ -95,7 +98,7 @@ def test_only_super_admin(world):
 
 
 @db_only
-def test_activate_needs_a_working_key_and_keeps_one_active(world):
+def test_activate_keeps_one_active_key(world):
     a, b = _add(world, "A"), _add(world, "B")
     c = world["c"]
     assert c.post(f"/api/admin/ai-api/{a['id']}/activate", headers=world["sa"]).status_code == 200
@@ -103,11 +106,22 @@ def test_activate_needs_a_working_key_and_keeps_one_active(world):
     items = c.get("/api/admin/ai-api", headers=world["sa"]).json()["data"]["items"]
     active = [i["id"] for i in items if i["is_active"]]
     assert active == [b["id"]]
-    world["state"]["result"] = AiStatus.NO_CREDIT
-    r = c.post(f"/api/admin/ai-api/{a['id']}/activate", headers=world["sa"])
-    assert r.status_code == 400 and "credit" in r.json()["message"].lower()
-    items = c.get("/api/admin/ai-api", headers=world["sa"]).json()["data"]["items"]
-    assert [i["id"] for i in items if i["is_active"]] == [b["id"]]
+
+
+@db_only
+def test_only_the_check_button_contacts_openai(world):
+    c, sa = world["c"], world["sa"]
+    a = _add(world, "A")                                                            # save
+    c.put(f"/api/admin/ai-api/{a['id']}", json={"api_key": "sk-other-" + "b" * 30}, headers=sa)   # new key value
+    c.put(f"/api/admin/ai-api/{a['id']}", json={"label": "Renamed"}, headers=sa)
+    c.post(f"/api/admin/ai-api/{a['id']}/activate", headers=sa)                     # activate
+    c.get("/api/admin/ai-api/health", headers=sa)                                   # the panel's status poll
+    assert world["state"]["calls"] == 0
+    row = c.get("/api/admin/ai-api", headers=sa).json()["data"]["items"]
+    assert [i["status"] for i in row if i["id"] == a["id"]] == ["unknown"]
+    c.post(f"/api/admin/ai-api/{a['id']}/check", headers=sa)                        # the Check button
+    assert world["state"]["calls"] == 1
+    assert c.post("/api/admin/ai-api/check-active", headers=sa).status_code in (404, 405)    # no check at login
 
 
 @db_only

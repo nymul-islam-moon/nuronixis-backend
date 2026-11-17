@@ -1,6 +1,5 @@
 """AI API health: every real OpenAI answer is classified and reported; the dashboard summary and error list."""
 import uuid
-from datetime import datetime, timedelta
 
 import httpx2
 import openai
@@ -188,35 +187,6 @@ def test_check_key_updates_the_key_and_lists_the_error(world, monkeypatch):
     assert h.check_key(db, row)["status"] == AiStatus.WORKING
     db.refresh(row)
     assert row.status == "working"
-
-
-@db_only
-def test_check_active_after_login_skips_a_recent_check_and_handles_no_key(world, monkeypatch):
-    from app.modules.admin.services import ai_health_service as h
-    db = world["db"]
-    assert h.check_active(db)["state"] == "not_configured"          # no key: nothing to check, no error
-    row = _active(db)
-    calls = []
-    monkeypatch.setattr(openai_probe, "probe", lambda key: (calls.append(1) or AiStatus.NO_CREDIT, "x"))
-    assert h.check_active(db)["state"] == "down" and len(calls) == 1
-    assert h.check_active(db)["state"] == "down" and len(calls) == 1   # checked a moment ago: not asked again
-    db.refresh(row)
-    row.last_checked_at = datetime.utcnow() - timedelta(minutes=5)
-    db.commit()
-    h.check_active(db)
-    assert len(calls) == 2
-
-
-@db_only
-def test_check_active_endpoint_and_check_button_use_the_same_check(world, monkeypatch):
-    db, c, hdr = world["db"], world["c"], world["hdr"]
-    row = _active(db)
-    monkeypatch.setattr(openai_probe, "probe", lambda key: (AiStatus.NO_CREDIT, openai_probe.detail_for(AiStatus.NO_CREDIT)))
-    assert c.post("/api/admin/ai-api/check-active", headers=hdr).json()["data"]["status"] == "no_credit"
-    row.last_checked_at = None
-    db.commit()
-    assert c.post(f"/api/admin/ai-api/{row.id}/check", headers=hdr).json()["data"]["status"] == "no_credit"
-    assert c.get("/api/admin/ai-api/errors", headers=hdr).json()["data"]["count"] == 1   # same error group, counted twice
 
 
 def test_nothing_checks_the_key_on_a_timer():
