@@ -44,12 +44,15 @@ def _group_address(group: models.OrderGroup) -> str:
     })
 
 
-def _serialize_section(order: models.Order, product_stocks: dict) -> dict:
+def _serialize_section(order: models.Order, product_stocks: dict, codes: dict | None = None) -> dict:
     """Serialize one section (normal or preorder) under a group. For
     preorder sections we attach current per-line stock + a `can_convert`
     flag so the UI can gate the Convert button without a second call."""
+    codes = codes or {}
     items = [
-        {"product_name": oi.product_name, "price": oi.price, "quantity": oi.quantity}
+        {"product_name": oi.product_name, "price": oi.price, "quantity": oi.quantity,
+         "product_id": str(oi.product_id) if oi.product_id else None,
+         "code": codes.get(str(oi.product_id)) if oi.product_id else None}     # the code customers type, e.g. 101 → P101
         for oi in order.items
     ]
     row = {
@@ -76,8 +79,8 @@ def _serialize_section(order: models.Order, product_stocks: dict) -> dict:
 
 
 def _serialize_group(group: models.OrderGroup, product_stocks: dict,
-                     window_seconds: Optional[int]) -> dict:
-    """Serialize an OrderGroup with its sections nested underneath."""
+                     window_seconds: Optional[int], codes: dict | None = None) -> dict:
+    """Serialize an OrderGroup with its sections nested underneath. codes: {product id: product code}."""
     return {
         "id": group.id,
         "order_code": group.order_code,
@@ -103,7 +106,7 @@ def _serialize_group(group: models.OrderGroup, product_stocks: dict,
         "created_at": group.created_at,
         "updated_at": group.updated_at,
         "messaging_window_remaining_seconds": window_seconds,
-        "sections": [_serialize_section(s, product_stocks) for s in group.sections],
+        "sections": [_serialize_section(s, product_stocks, codes) for s in group.sections],
     }
 
 
@@ -131,6 +134,10 @@ def list_orders(
     from app.modules.catalog.services import product_service
     stock_by_pid = product_service.stock_by_ids(db, pids)
 
+    from app.modules.catalog.services import variant_service
+    codes = variant_service.codes_for_products(
+        db, page.id, {oi.product_id for g in groups for sec in g.sections for oi in sec.items if oi.product_id})
+
     payload = []
     for g in groups:
         # Meta 24h window is per-conversation; compute once per group.
@@ -145,7 +152,7 @@ def list_orders(
             bot_intent.meta_window_remaining_seconds(db, g.psid, g.page_id)
             if needs_window else None
         )
-        payload.append(_serialize_group(g, stock_by_pid, window_seconds))
+        payload.append(_serialize_group(g, stock_by_pid, window_seconds, codes))
 
     return ok({"count": len(payload), "groups": payload}, "Orders retrieved.")
 

@@ -381,8 +381,8 @@ def test_search_hits_collapse_to_one_line_per_product_with_code_and_options(worl
     rice = groups[0]
     assert rice["code"] == 101 and (rice["min_price"], rice["max_price"]) == (75, 370)
     assert [v["name"] for v in rice["variants"]] == ["Miniket Rice (1kg)", "Miniket Rice (2kg)", "Miniket Rice (5kg)"]  # held 9kg hidden
-    assert group_line(rice) == "P101 Miniket Rice - ৳75-370 (1kg, 2kg · স্টক আউট, 5kg)"
-    assert group_line(groups[1]) == "P102 Sugar (৳100)"
+    assert group_line(rice) == "[P101] Miniket Rice - ৳75-370 (1kg, 2kg · স্টক আউট, 5kg)"
+    assert group_line(groups[1]) == "[P102] Sugar (৳100)"
 
 
 def test_code_command_parser():
@@ -400,9 +400,19 @@ def test_code_command_parser():
     assert parse_code_command("P111 10") == (111, "10", None)
     assert parse_code_command("P104 1kg 2") == (104, "1kg", 2)
     assert parse_code_command("P১০৪ ১০") == (104, "10", None)
+    assert parse_code_command("[P104] 1kg 2") == (104, "1kg", 2)               # copied from a list, brackets and all
+    assert parse_code_command("[P104]") == (104, None, None)
     for not_a_code in ("01712345678", "12", "123456", "104 1kg\n2", "Rice (2)", "hello", "P12", "P123456", "Pran 104", "P"):
         assert parse_code_command(not_a_code) is None, not_a_code
     assert parse_remove_by_name("remove rice") == "rice" and parse_remove_by_name("rice") is None
+
+
+def test_name_command_parser():
+    from app.modules.bot.services.ai.command_gate import parse_name_command
+    assert parse_name_command("Miniket Rice 1kg 2") == ("Miniket Rice 1kg", 2)
+    assert parse_name_command("Sugar ৩") == ("Sugar", 3)                         # Bangla digits
+    for not_one in ("Miniket Rice", "Miniket Rice (2)", "2", "100 200", "rice\n2", "01712345678", "Rice 1000"):
+        assert parse_name_command(not_one) is None, not_one
 
 
 def _live_world(w):
@@ -465,6 +475,25 @@ def test_cart_by_code_asks_for_the_option_adds_updates_and_removes(world):
     assert run("remove sugar") is None                                            # nothing left to match -> normal flow
 
 
+def test_cart_by_name_works_like_the_code(world):
+    from app.modules.bot.services.messenger import cart_codes
+    w = world
+    session = _live_world(w)
+    page = w["db"].get(models.Page, w["page_id"])
+
+    def run(text):
+        w["db"].refresh(session)
+        return cart_codes.resolve(w["db"], page, session, text)
+
+    assert run("Miniket Rice 1kg 2").rewrite == "Miniket Rice (1kg) (2)"
+    assert run("miniket  rice 2kg 1").rewrite == "Miniket Rice (2kg) (1)"           # case and spacing ignored
+    assert run("Sugar 3").rewrite == "Sugar (3)"
+    assert "Miniket Rice" in run("Miniket Rice 2").reply                           # which option? asked, not guessed
+    assert run("[P101] 2kg 4").rewrite == "Miniket Rice (2kg) (4)"                 # the code copied with brackets
+    for normal in ("Basmati Rice 1kg 2", "I want 2", "rice 1kg 2", "Miniket Rice", "Miniket Rice er dam koto"):
+        assert run(normal) is None, normal                                         # not a product name: the AI decides
+
+
 def test_product_lists_carry_the_code_and_variant_values(world):
     from app.modules.admin.services import manager_view_service
     w, c = world, world["c"]
@@ -500,8 +529,8 @@ def test_a_list_of_products_tells_the_customer_to_type_the_code(world, monkeypat
                                  access_token="t", decision=Decision(action="show_products", products=ids, label="shopping"),
                                  products=products, text="rice", is_new_session=False))
     reply = sent[-1]
-    assert "P101 Miniket Rice" in reply and "P102 Sugar" in reply        # one line per product, with its code
-    assert "P101 1kg 2" in reply                                         # the hint shows how to order by code
+    assert "[P101] Miniket Rice" in reply and "[P102] Sugar" in reply    # one line per product, the code set apart
+    assert "P101 1kg 2" in reply and "Miniket Rice 1kg 2" in reply       # the hint shows both ways: code or name
 
 
 def test_choose_hint_without_a_code_falls_back_to_the_name():
@@ -528,3 +557,31 @@ def test_page_counts_show_products_not_variant_rows(world):
     details = c.get(f"/api/admin/pages/{w['page_id']}", headers=w["sa"])
     assert details.status_code == 200, details.text
     assert details.json()["data"]["catalog"]["products_count"] == 2
+
+
+def test_shop_orders_show_each_items_product_code(world):
+    from decimal import Decimal
+    w, c = world, world["c"]
+    _live_world(w)
+    rice = w["db"].query(models.Product).filter_by(page_id=w["page_id"], product_name="Miniket Rice (2kg)").one()
+    g = models.OrderGroup(page_id=w["page_id"], psid="p1", order_code=f"N{w['tag'][:6]}", customer_name="Rahima",
+                          customer_phone="01711111111", subtotal=Decimal("300"), delivery_charge=Decimal("60"),
+                          total_price=Decimal("360"), payment_method="cod")
+    w["db"].add(g)
+    w["db"].flush()
+    o = models.Order(page_id=w["page_id"], group_id=g.id, section="normal", total_price=Decimal("300"))
+    w["db"].add(o)
+    w["db"].flush()
+    w["db"].add_all([models.OrderItem(order_id=o.id, product_id=rice.id, product_name=rice.product_name, price=150, quantity=2),
+                     models.OrderItem(order_id=o.id, product_id=None, product_name="Deleted product", price=10, quantity=1)])
+    w["db"].commit()
+    try:
+        groups = c.get("/api/page/orders", headers=w["pg"]).json()["data"]["groups"]
+        items = {i["product_name"]: i for i in groups[0]["sections"][0]["items"]}
+        assert items["Miniket Rice (2kg)"]["code"] == 101 and items["Miniket Rice (2kg)"]["product_id"] == str(rice.id)
+        assert items["Deleted product"]["code"] is None and items["Deleted product"]["product_id"] is None
+    finally:
+        w["db"].query(models.OrderItem).filter_by(order_id=o.id).delete()
+        w["db"].query(models.Order).filter_by(id=o.id).delete()
+        w["db"].query(models.OrderGroup).filter_by(id=g.id).delete()
+        w["db"].commit()

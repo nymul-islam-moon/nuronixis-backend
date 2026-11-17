@@ -44,11 +44,12 @@ class Executed:
 
 
 def _choose_hint(group: dict) -> str:
-    """How to order from the list: type the product's code (plus an option and a quantity)."""
+    """How to order from the list: the product's code or its name, plus an option and a quantity."""
     if not group.get("code"):
         return _hint_choose(group["product_name"])
     option = ", ".join(group["variants"][0]["attrs"].values())
-    return msg.get("hint.choose_code", example=" ".join(p for p in (f"P{group['code']}", option, "2") if p))
+    example = lambda first: " ".join(p for p in (first, option, "2") if p)      # noqa: E731
+    return msg.get("hint.choose_code", example=example(f"P{group['code']}"), example_name=example(group["product_name"]))
 
 
 async def execute(*, db, page, session_row, psid: str, page_id: str, access_token: str,
