@@ -49,7 +49,7 @@ def test_waiting_count_goes_up_and_down_then_resolves(world):
     a, b = _product(db, page, 1), _product(db, page, 2)
     review_notices.refresh(db, page.id, submitted_now=True)
     n = _line(db, page)
-    assert n.title.endswith("2 products waiting for review") and n.category == "products" and n.link == "/admin/product-uploads"
+    assert n.title.endswith("2 products waiting for review") and n.category == "products" and n.link == "/console/reviews"
     n.read_at = n.created_at
     db.commit()
     _product(db, page, 3)

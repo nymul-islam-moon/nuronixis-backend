@@ -35,8 +35,8 @@ LABELS = {
     "subscription_topup": "Top-up request",
     "page_delete": "Page delete request",
 }
-ADMIN_REQUESTS_LINK = "/admin/manager-requests"
-MANAGER_REQUESTS_LINK = "/manager/requests"
+ADMIN_REQUESTS_LINK = "/console/requests"
+MANAGER_REQUESTS_LINK = "/console/requests"
 
 
 def manager(manager_id: uuid.UUID) -> Who:
@@ -128,9 +128,9 @@ def resolve(db: Session, who: Who, dedupe_key: str, outcome: Optional[str] = Non
 
 def to_page_watchers(db: Session, page: models.Page, **notice) -> None:
     """raise_notice for the super admin and the Page's manager (each with a link into their own panel)."""
-    raise_notice(db, ADMIN, link=f"/admin/pages/{page.id}", page=page, **notice)
+    raise_notice(db, ADMIN, link=f"/console/pages/{page.id}", page=page, **notice)
     if page.manager_id:
-        raise_notice(db, manager(page.manager_id), link=f"/manager/pages/{page.id}", page=page, **notice)
+        raise_notice(db, manager(page.manager_id), link=f"/console/pages/{page.id}", page=page, **notice)
 
 
 def resolve_page_watchers(db: Session, page: models.Page, dedupe_key: str, outcome: str) -> None:
@@ -188,7 +188,7 @@ def notify_decision(db: Session, *, manager_id: uuid.UUID, request_id: uuid.UUID
     what = LABELS.get(kind, "Request")
     if approved:
         body = _short(kind, data) or "Done."
-        link = "/manager/pages" if kind == "page_delete" else f"{MANAGER_REQUESTS_LINK}?highlight={request_id}"
+        link = "/console/pages" if kind == "page_delete" else f"{MANAGER_REQUESTS_LINK}?highlight={request_id}"
     else:
         body = f"Reason: {note}" if note else "No reason was given."
         link = f"{MANAGER_REQUESTS_LINK}?highlight={request_id}"

@@ -54,7 +54,7 @@ def _notify_new_error(db, fp: str, source: str, error_type: str, message: str, l
     notification_service.raise_notice(
         db, notification_service.ADMIN, kind="system_error", category="system", severity="critical",
         label="New error", title=f"{source.capitalize()} · {error_type}", body=(message or "")[:300] or None,
-        link="/admin/system?tab=errors", dedupe_key=f"error:{fp}",
+        link="/console/system?tab=errors", dedupe_key=f"error:{fp}",
         details={"Where": location, "Source": source, "Type": error_type})
 
 

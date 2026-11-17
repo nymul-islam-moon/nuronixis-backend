@@ -40,7 +40,7 @@ def _notify(db: Session, page_id, fp: models.FailedProduct) -> None:
         db, notification_service.ADMIN, kind="products_failed", category="products", severity="warning",
         label="Products failed", title=f"{name} · {count} product{'s' if count != 1 else ''} failed",
         body=f"Last: {fp.product_name} — {fp.reason}"[:300],
-        link=f"/admin/page-accounts?page={page_id}", page=page, dedupe_key=_key(page_id),
+        link=f"/console/accounts?page={page_id}", page=page, dedupe_key=_key(page_id),
         details={"Failed": count, "Last product": fp.product_name, "Stage": fp.stage,
                  "Reason": (fp.reason or "")[:300], "Can retry": "yes" if fp.can_retry else "no"})
 
