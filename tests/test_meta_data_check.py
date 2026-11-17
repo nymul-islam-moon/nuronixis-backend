@@ -73,6 +73,7 @@ def test_every_row_is_read_from_meta_and_says_where_from(world):
     assert "messenger_greeting" not in rows and "messenger_get_started" not in rows
     assert all(row["ok"] for row in rows.values())
     assert r.json()["data"]["dashboard_url"] == "https://developers.facebook.com/apps/555/webhooks/"
+    assert r.json()["data"]["page_url"].startswith("https://www.facebook.com/")
 
 
 def test_a_row_meta_refuses_shows_metas_error_and_the_others_still_load(world, monkeypatch):
@@ -156,6 +157,7 @@ def test_a_page_without_meta_has_no_rows_and_cannot_refresh(world):
     _db, _p, loose, adm, c, calls = world
     data = c.get(f"/api/admin/pages/{loose.id}/meta-data", headers=adm).json()["data"]
     assert data["status"] == "not_connected" and data["rows"] == []
+    assert data["dashboard_url"] is None and data["page_url"] is None       # no link to anyone's Meta dashboard
     assert c.post(f"/api/admin/pages/{loose.id}/meta-data/refresh-subscription", headers=adm).status_code == 409
     assert calls == []
 
