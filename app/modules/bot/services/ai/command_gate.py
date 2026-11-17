@@ -26,8 +26,11 @@ _DIGITS_ONLY_RE = re.compile(r"^\s*\d+\s*$")
 _BANGLA_DIGITS = str.maketrans("০১২৩৪৫৬৭৮৯", "0123456789")
 # `P104`, `P104 10`, `P104 1kg 2`, `P104 1kg 0`: a product code, then an option and/or a quantity. The code is the
 # letter P and 3-5 digits (also `p104`, `P-104`, `P 104`); the older `104` and `#104` still work.
-_CODE_RE = re.compile(r"^(?:#|P[\s-]?)?(\d{3,5})(?:\s+(\S.*))?$", re.IGNORECASE)
-_P_PREFIX_RE = re.compile(r"^P[\s-]?\d", re.IGNORECASE)
+# A code copied from a list keeps its brackets: `[P104] 1kg 2` works too.
+_CODE_RE = re.compile(r"^\[?(?:#|P[\s-]?)?(\d{3,5})\]?(?:\s+(\S.*))?$", re.IGNORECASE)
+_P_PREFIX_RE = re.compile(r"^\[?P[\s-]?\d", re.IGNORECASE)
+# `Miniket Rice 1kg 2`, `Sugar 3`: a product's name, maybe an option, and a quantity at the end.
+_NAME_QTY_RE = re.compile(r"^(\S.*?)\s+(\d{1,3})$")
 _REMOVE_RE = re.compile(r"^(?:remove|delete|বাদ\s+দাও|বাদ|মুছে\s+দাও)\s+(\S.*)$", re.IGNORECASE)
 
 
@@ -56,6 +59,18 @@ def parse_code_command(text: str | None) -> tuple[int, str | None, int | None] |
     if len(tokens) >= 2 and tokens[-1].isdigit():
         return int(m.group(1)), " ".join(tokens[:-1]), int(tokens[-1])
     return int(m.group(1)), rest, None
+
+
+def parse_name_command(text: str | None) -> tuple[str, int] | None:
+    """(name and option text, quantity) for a one-line `Product name [option] <quantity>` message, else None.
+    Only a shape: the caller checks that the text really starts with one of the Page's product names."""
+    t = (text or "").strip().translate(_BANGLA_DIGITS)
+    if not t or "\n" in t or len(t) > 80 or "(" in t:
+        return None
+    m = _NAME_QTY_RE.match(t)
+    if not m or m.group(1).strip().isdigit():
+        return None
+    return m.group(1).strip(), int(m.group(2))
 
 
 def parse_remove_by_name(text: str | None) -> str | None:
