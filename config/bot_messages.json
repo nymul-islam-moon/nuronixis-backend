@@ -117,6 +117,9 @@
     "payable_cod": "💵 আগাম পরিশোধযোগ্য (ডেলিভারি চার্জ): {delivery_label}\nবাকিটা (৳{product_total}) পণ্য হাতে পেয়ে পরিশোধ করবেন।",
     "payable_no_cod": "💵 আগাম পরিশোধযোগ্য মোট: ৳{advance_amount}\n(পণ্য ৳{product_total} + ডেলিভারি {delivery_label})\nএই পেজে ক্যাশ-অন-ডেলিভারি চালু নেই — সম্পূর্ণ টাকা আগাম পাঠাতে হবে।",
     "approved_confirmation": "আপনার পেমেন্ট নিশ্চিত হয়েছে! ✅\nআনুমানিক {days} দিনের মধ্যে ডেলিভারি হবে।\nডেলিভারি ঠিকানা: {address}\n{contact_line}ধন্যবাদ {page_name}-এর সাথে থাকার জন্য! 😊",
+    "moved_to_shop": "🧾 অর্ডার আইডি {order_code}\nএই অর্ডারটি এখন দোকানের অর্ডার রেকর্ডে আছে, তাই এখানে স্ট্যাটাস দেখানো যাচ্ছে না।\n{contact}",
+    "moved_contact_phone": "📞 অর্ডারের খবর জানতে কল করুন: {contact_phone}",
+    "moved_contact_page": "অর্ডারের খবর জানতে পেজে সরাসরি মেসেজ করুন। 🙏",
     "cancelled_notice": "আপনার অর্ডারটি বাতিল করা হয়েছে। ❌\n🧾 অর্ডার আইডি: {order_code}\n{contact_line}{page_name}-এর সাথে যোগাযোগের জন্য ধন্যবাদ। 🙏",
     "approved_contact_line": "\n📞 অর্ডার বা বাতিল সংক্রান্ত যেকোনো প্রশ্নের জন্য কল করুন: {contact_phone}\n",
     "digits_short": "অর্ডারের স্ট্যাটাস দেখতে ১১-সংখ্যার অর্ডার আইডি পাঠান। 🙏\nপণ্য কিনতে লিখুন: পণ্যের নাম (সংখ্যা), যেমন: Pran Chinigura Rice 1kg (2)"

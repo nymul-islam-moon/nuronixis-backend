@@ -126,6 +126,23 @@ async def place_order_stage(ctx) -> bool:
     return False
 
 
+def _moved_code(text: str | None) -> str | None:
+    """An order code in the text (11 digits, valid check digit, not a phone number)."""
+    from app.shared import order_code
+    for candidate in _ORDER_CODE_RE.findall(text or ""):
+        if order_code.is_valid_format(candidate) and not candidate.startswith("01"):
+            return candidate
+    return None
+
+
+def _moved_reply(db, page, code: str) -> str:
+    """The order left the system at the daily export (it is in the shop's records): send the shop's contact."""
+    profile = business_profile_service.get_by_page_id(db, page.id)
+    phone = profile.contact_phone if profile else None
+    contact = msg.get("order.moved_contact_phone", contact_phone=phone) if phone else msg.get("order.moved_contact_page")
+    return msg.get("order.moved_to_shop", order_code=code, contact=contact)
+
+
 async def order_code_stage(ctx) -> bool:
     access_token = ctx.access_token
     db = ctx.db
@@ -155,6 +172,14 @@ async def order_code_stage(ctx) -> bool:
             logger.info(f"[REPLY] to={mask_psid(sender_psid)} query={summarize_text(text)} intent=order_status_lookup order={_order.group.order_code} reply={summarize_text(reply)}")
             await send_text_message(sender_psid, reply, page_id, access_token)
             return True
+    # An order code that is no longer here: it moved to the shop's records at the daily export.
+    _code = _moved_code(text)
+    if _code is not None:
+        reply = _moved_reply(db, page, _code)
+        llm_cost_tracker.set_path("intent:order_status_lookup:moved")
+        logger.info(f"[REPLY] to={mask_psid(sender_psid)} query={summarize_text(text)} intent=order_status_lookup:moved reply={summarize_text(reply)}")
+        await send_text_message(sender_psid, reply, page_id, access_token)
+        return True
     return False
 
 
