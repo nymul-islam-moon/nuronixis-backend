@@ -253,3 +253,18 @@ def bulk_action(db: Session, action: str, product_ids: list[uuid.UUID]) -> dict:
         "succeeded": succeeded,
         "failed": failed,
     }
+
+
+def example_names(db: Session, page_id: uuid.UUID, n: int = 10) -> list[str]:
+    """Up to n product names, taken in turn from each category, so a customer sees what kinds the shop has."""
+    from app.modules.catalog.repositories import product_lookup_repo
+    by_cat: dict[str, list[str]] = {}
+    for cat, name in product_lookup_repo.sellable_names_by_category(db, page_id):
+        by_cat.setdefault(cat, []).append(name)
+    out: list[str] = []
+    lists = [sorted(v) for _, v in sorted(by_cat.items(), key=lambda kv: -len(kv[1]))]
+    while len(out) < n and any(lists):
+        for lst in lists:
+            if lst and len(out) < n:
+                out.append(lst.pop(0))
+    return out

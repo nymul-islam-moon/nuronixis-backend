@@ -51,7 +51,8 @@ class Outcome:
 
 async def _candidates(db, page_id, query: str, limit: int | None = None, **filters) -> list[dict]:
     try:
-        result = await search.search_products(db, page_id, query, limit=limit or ai_context.MAX_CANDIDATES, **filters)
+        result = await search.search_products(db, page_id, query, limit=limit or ai_context.MAX_CANDIDATES,
+                                              wide=True, **filters)
     except Exception as exc:  # noqa: BLE001 — search trouble must not stop the reply
         logger.warning("[AI] candidate search failed: %s", type(exc).__name__)
         return []
@@ -210,6 +211,51 @@ def _apply_brand_guard(db, page, text: str, decision) -> None:
         decision.say = ""      # the list can hold several kinds of product: no AI header that names one
 
 
+# A customer who names only a KIND of product ("rice", "chal ache?", "what kind of rice do you have?", "other
+# varieties of dal") sees every product of that kind. The kind is the product name's last word ("Miniket Rice",
+# "Mung Dal"), so "Rice Bran Oil" is oil, not rice.
+_KIND_WORDS = {"chal": "rice", "চাল": "rice", "dal": "dal", "daal": "dal", "ডাল": "dal", "tel": "oil", "তেল": "oil",
+               "chini": "sugar", "চিনি": "sugar", "lobon": "salt", "লবণ": "salt", "dim": "eggs", "ডিম": "eggs",
+               "cha": "tea", "চা": "tea", "dudh": "milk", "দুধ": "milk", "ata": "flour", "atta": "flour",
+               "আটা": "flour", "lentil": "dal", "lentils": "dal"}
+_KIND_FILLER = frozenset({
+    "what", "which", "kind", "kinds", "type", "types", "sort", "variety", "varieties", "other", "others", "more",
+    "of", "do", "does", "you", "have", "has", "got", "any", "some", "is", "are", "there", "your", "the", "a", "an",
+    "show", "me", "see", "want", "need", "i", "we", "please", "available", "in", "stock", "sell", "list", "all",
+    "ache", "ase", "achhe", "ki", "kono", "konta", "kon", "dekhan", "dekhao", "lagbe", "chai", "amar", "r", "ar",
+    "আছে", "কি", "কী", "কোন", "আর", "দেখান", "লাগবে", "চাই", "আমার", "কোনো",
+})
+
+
+def _kind_word(text: str) -> str | None:
+    words = [w for w in re.findall(r"[\w\u0980-\u09FF]+", (text or "").lower()) if w not in _KIND_FILLER]
+    if len(words) != 1:
+        return None
+    return _KIND_WORDS.get(words[0], words[0])
+
+
+def _head(name: str) -> str:
+    base = re.sub(r"\s*\(.*?\)\s*$", "", name or "").strip().lower()
+    return base.split()[-1] if base else ""
+
+
+def _apply_kind_guard(text: str, decision, pool: list[dict]) -> None:
+    """Every candidate of the kind the customer named, instead of the AI's subset (or its question)."""
+    kind = _kind_word(text)
+    if not kind or decision.action not in ("show_products", "ask_clarify") or decision.sort:
+        return
+    forms = {kind, kind + "s", kind.rstrip("s")}
+    same = [str(p["id"]) for p in pool if _head(p.get("product_name")) in forms]
+    if not same or same[:5] == decision.products[:5]:
+        return
+    tester_context.trace("ai_kind_guard", kind=kind, products=[p.get("product_name") for p in pool
+                                                                 if str(p["id"]) in same][:5])
+    if decision.action == "ask_clarify":
+        decision.say = ""
+    decision.action = "show_products"
+    decision.products = same[:5]
+
+
 _CART_WORD = re.compile(r"cart|কার্ট", re.IGNORECASE)
 _CART_VIEW = re.compile(r"\bki\b|কি|কী|ache|আছে|dekh|দেখ|show|what|koto|কত|list|total", re.IGNORECASE)
 _CART_CHANGE = re.compile(
@@ -313,6 +359,11 @@ async def handle(*, db, page, session_row, psid: str, page_id: str, access_token
                                       session_info["is_new_session"], only_if_found=True)
 
     _apply_brand_guard(db, page, text, decision)
+    kind = _kind_word(text)
+    if kind and decision.action in ("show_products", "ask_clarify") and not decision.sort \
+            and not any(_head(p.get("product_name")) in (kind, kind + "s") for p in sort_pool):
+        sort_pool = [*await _candidates(db, page.id, kind), *sort_pool]      # "chal" → search "rice"
+    _apply_kind_guard(text, decision, list(sort_pool))
     if decision.action == "show_products" and decision.sort:
         await _apply_sort(db, page, decision, list(sort_pool))
     new_level = await asyncio.to_thread(behavior.record, page.id, psid, decision.label)

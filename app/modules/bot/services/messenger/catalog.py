@@ -96,6 +96,9 @@ def _get_catalog_summary(db, page_id) -> str:
         summary = build_description(page.business_profile.business_types, "bn")
     else:
         summary = msg.get("catalog.default_summary")
+    examples = product_service.example_names(db, page_id)
+    if examples:
+        summary += msg.get("catalog.examples", names=", ".join(examples))
 
     page_url = None
     if page:
