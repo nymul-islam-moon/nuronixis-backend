@@ -4,7 +4,6 @@ from app.modules.bot.messages import msg
 from app.modules.bot.repositories import conversation_session_repo
 from app.modules.bot.services import intent
 from app.modules.catalog.services import product_service
-from app.modules.customers.services import checkout_info_service
 
 from .cart import _get_cart, _format_wishlist_summary
 from .form_builder import build_form_body
@@ -111,31 +110,11 @@ async def _reply_with_direct_product(
 
 
 def _payment_form_lines(db, page_id, sender_psid: str) -> tuple[str, str]:
-    """Build the payment form's header + body. Returning customers (any
-    approved order in the past) see their saved name/phone/address/payer
-    phone pre-filled; the header switches to a "review and confirm" tone.
-    First-time customers see the original blank template with the standard
-    "copy and fill" header. Transaction ID is always blank — it's per-order."""
+    """The payment form's header + body. Every order starts from a blank form: customer details are not
+    kept between orders (they go to the owner's Google Sheet with the order)."""
     profile = business_profile_service.get_by_page_id(db, page_id)
     address_config = profile.address_field_config if profile else None
-
-    saved = (checkout_info_service.get_for_psid(db, page_id, sender_psid)
-             if profile is None or profile.remember_customers else None)
-    if saved is None:
-        return msg.get("form.copy_header"), build_form_body(address_config)
-
-    saved_dict = {
-        "customer_name": saved.customer_name,
-        "phone": saved.contact_phone,
-        "payment_phone": saved.payment_phone,
-        "district": saved.district,
-        "upazila": saved.upazila,
-        "union_area": saved.union_area,
-        "post_code": saved.post_code,
-        "street_address": saved.street_address,
-        "landmark": saved.landmark,
-    }
-    return msg.get("form.saved_header"), build_form_body(address_config, saved=saved_dict)
+    return msg.get("form.copy_header"), build_form_body(address_config)
 
 
 def _empty_cart_reply_for(session_row) -> str:

@@ -15,7 +15,6 @@ logger = logging.getLogger(__name__)
 
 
 LIFECYCLE_SWEEP_INTERVAL_SECONDS = 24 * 60 * 60
-ORDER_CLEANUP_INTERVAL_SECONDS = 60 * 60  # hourly — respects 24h deadline within ~1h
 MESSAGE_RETENTION_INTERVAL_SECONDS = 6 * 60 * 60
 
 
@@ -46,28 +45,10 @@ def run_lifecycle_sweep() -> None:
         db.close()
 
 
-def run_order_cleanup_sweep() -> None:
-    """Hourly sweep: deletes every order group whose 24h window has elapsed."""
-    from app.modules.customers.services import order_cleanup
-
-    db = SessionLocal()
-    try:
-        summary = order_cleanup.sweep_cleanup_orders(db)
-        logger.info(f"[SCHEDULER] order cleanup sweep complete: {summary}")
-    except Exception as exc:  # noqa: BLE001
-        logger.warning(f"[SCHEDULER] order cleanup sweep failed: {exc}")
-    finally:
-        db.close()
-
-
 # ── ARQ cron entry points (registered in worker_settings.WorkerSettings) ───
 
 async def lifecycle_sweep_task(ctx: dict) -> None:
     await asyncio.to_thread(run_lifecycle_sweep)
-
-
-async def order_cleanup_task(ctx: dict) -> None:
-    await asyncio.to_thread(run_order_cleanup_sweep)
 
 
 def run_tester_purge_sweep() -> None:
@@ -115,12 +96,6 @@ async def _subscription_lifecycle_loop():
         await asyncio.sleep(LIFECYCLE_SWEEP_INTERVAL_SECONDS)
 
 
-async def _order_cleanup_loop():
-    while True:
-        await asyncio.to_thread(run_order_cleanup_sweep)
-        await asyncio.sleep(ORDER_CLEANUP_INTERVAL_SECONDS)
-
-
 async def _message_retention_loop():
     """Every 6 h: delete old webhook audit rows (see services/retention.py)."""
     from app.modules.bot.services import retention
@@ -149,5 +124,4 @@ def start_all():
         logger.info("[SCHEDULER] sweeps run in the ARQ worker (set RUN_SCHEDULERS_IN_API=1 to run them here)")
         return
     asyncio.create_task(_subscription_lifecycle_loop())
-    asyncio.create_task(_order_cleanup_loop())
     asyncio.create_task(_message_retention_loop())
