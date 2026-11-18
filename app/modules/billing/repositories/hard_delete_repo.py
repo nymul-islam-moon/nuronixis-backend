@@ -41,9 +41,6 @@ def wipe_for_page(db: Session, page_id: uuid.UUID) -> dict[str, int]:
     counts["order_groups"] = _bulk_delete(
         db, delete(models.OrderGroup).where(models.OrderGroup.page_id == page_id)
     )
-    counts["customer_checkout_info"] = _bulk_delete(
-        db, delete(models.CustomerCheckoutInfo).where(models.CustomerCheckoutInfo.page_id == page_id)
-    )
     counts["stock_requests"] = _bulk_delete(
         db, delete(models.StockRequest).where(models.StockRequest.page_id == page_id)
     )

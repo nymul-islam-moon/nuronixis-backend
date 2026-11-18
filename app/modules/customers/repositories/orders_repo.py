@@ -215,19 +215,49 @@ def list_groups_by_psid_like(db: Session, psid_like: str, created_before=None,
     return q.all()
 
 
-def list_expired_groups(db: Session, limit: int = 500) -> list[models.OrderGroup]:
-    """OrderGroups whose 24h cleanup_at has passed, oldest first."""
-    from sqlalchemy import func
-    return (
-        db.query(models.OrderGroup)
-        .filter(
-            models.OrderGroup.cleanup_at.isnot(None),
-            models.OrderGroup.cleanup_at <= func.now(),
-        )
-        .order_by(models.OrderGroup.cleanup_at.asc())
-        .limit(limit)
-        .all()
-    )
+TEST_PSID_LIKE = "test-%"      # the Bot Tester's customers: their orders never leave for a sheet
+
+
+def page_ids_with_orders(db: Session) -> list[uuid.UUID]:
+    """Pages that have real (non-test) orders in the system."""
+    rows = (db.query(models.OrderGroup.page_id)
+            .filter(~models.OrderGroup.psid.like(TEST_PSID_LIKE)).distinct().all())
+    return [r[0] for r in rows]
+
+
+def groups_for_page(db: Session, page_id: uuid.UUID) -> list[models.OrderGroup]:
+    """Every real order of the Page with its sections and items, oldest first."""
+    from sqlalchemy.orm import selectinload
+    return (db.query(models.OrderGroup)
+            .options(selectinload(models.OrderGroup.sections).selectinload(models.Order.items))
+            .filter(models.OrderGroup.page_id == page_id, ~models.OrderGroup.psid.like(TEST_PSID_LIKE))
+            .order_by(models.OrderGroup.created_at.asc()).all())
+
+
+def groups_without_saved_customer(db: Session) -> list[models.OrderGroup]:
+    """Real orders whose customer has not reached the super admin's Customers sheet yet, oldest first."""
+    return (db.query(models.OrderGroup)
+            .filter(models.OrderGroup.customer_saved_at.is_(None), ~models.OrderGroup.psid.like(TEST_PSID_LIKE))
+            .order_by(models.OrderGroup.created_at.asc()).all())
+
+
+def mark_customers_saved(db: Session, group_ids: list[uuid.UUID], when) -> None:
+    if group_ids:
+        (db.query(models.OrderGroup).filter(models.OrderGroup.id.in_(group_ids))
+         .update({models.OrderGroup.customer_saved_at: when}, synchronize_session=False))
+
+
+def existing_codes(db: Session, page_id: uuid.UUID, codes: Iterable[str]) -> set[str]:
+    codes = [c for c in codes if c]
+    if not codes:
+        return set()
+    rows = (db.query(models.OrderGroup.order_code)
+            .filter(models.OrderGroup.page_id == page_id, models.OrderGroup.order_code.in_(codes)).all())
+    return {r[0] for r in rows}
+
+
+def add(db: Session, row) -> None:
+    db.add(row)
 
 
 def count_sections(db: Session, group_id: uuid.UUID) -> int:

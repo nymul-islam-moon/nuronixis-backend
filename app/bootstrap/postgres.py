@@ -86,8 +86,6 @@ def add_missing_columns(engine: Engine) -> None:
         "ADD COLUMN IF NOT EXISTS backorder_enabled BOOLEAN NOT NULL DEFAULT false",
         "ALTER TABLE business_profiles "
         "ADD COLUMN IF NOT EXISTS backorder_extra_days INTEGER NOT NULL DEFAULT 7",
-        "ALTER TABLE business_profiles "
-        "ADD COLUMN IF NOT EXISTS remember_customers BOOLEAN NOT NULL DEFAULT true",
         # Preorder becomes an Order status (not a line-item kind). Add the
         # enum value; add parent_order_id on orders. The item_kind column is
         # dropped further down after the backfill copies preorder line items
@@ -140,12 +138,6 @@ def add_missing_columns(engine: Engine) -> None:
         "ALTER TABLE orders RENAME COLUMN payer_phone TO payment_phone; "
         "END IF; "
         "END $$",
-        "DO $$ BEGIN "
-        "IF EXISTS (SELECT 1 FROM information_schema.columns "
-        "WHERE table_name='customer_checkout_info' AND column_name='payer_phone') THEN "
-        "ALTER TABLE customer_checkout_info RENAME COLUMN payer_phone TO payment_phone; "
-        "END IF; "
-        "END $$",
         # Order cancellation audit + retention infra dropped: cancellations
         # now happen out-of-band (phone), and 24h auto-cleanup replaces the
         # retention sweep. Delete any leftover cancelled orders + related
@@ -186,42 +178,6 @@ def add_missing_columns(engine: Engine) -> None:
         #    order_status_enum shrink to 4 values.
         # Purge unmappable statuses BEFORE the enum rebuild.
         "DELETE FROM orders WHERE status::text IN ('draft','pending','rejected')",
-        "ALTER TABLE orders ADD COLUMN IF NOT EXISTS cleanup_at TIMESTAMP",
-        "CREATE INDEX IF NOT EXISTS ix_orders_cleanup_at ON orders (cleanup_at)",
-        # Backfill cleanup_at from cleanup_orders (if that table still exists).
-        "DO $$ BEGIN "
-        "IF EXISTS (SELECT 1 FROM information_schema.tables "
-        "WHERE table_name='cleanup_orders') THEN "
-        "UPDATE orders SET cleanup_at = c.clean_up_time "
-        "FROM cleanup_orders c WHERE c.order_id = orders.id "
-        "AND orders.cleanup_at IS NULL; "
-        "END IF; "
-        "END $$",
-        # Safety net for any lingering orders lacking cleanup_at: give them
-        # 24h from created_at.
-        "UPDATE orders SET cleanup_at = created_at + INTERVAL '24 hours' "
-        "WHERE cleanup_at IS NULL",
-        "DROP TABLE IF EXISTS cleanup_orders",
-        # customer_checkout_info: audit link + rename.
-        "ALTER TABLE customer_checkout_info "
-        "ADD COLUMN IF NOT EXISTS order_id UUID",
-        "CREATE INDEX IF NOT EXISTS ix_customer_checkout_info_order_id "
-        "ON customer_checkout_info (order_id)",
-        "DO $$ BEGIN "
-        "IF NOT EXISTS (SELECT 1 FROM information_schema.table_constraints "
-        "WHERE constraint_name='customer_checkout_info_order_id_fkey' "
-        "AND table_name='customer_checkout_info') THEN "
-        "ALTER TABLE customer_checkout_info ADD CONSTRAINT "
-        "customer_checkout_info_order_id_fkey "
-        "FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE SET NULL; "
-        "END IF; "
-        "END $$",
-        "DO $$ BEGIN "
-        "IF EXISTS (SELECT 1 FROM information_schema.columns "
-        "WHERE table_name='customer_checkout_info' AND column_name='phone') THEN "
-        "ALTER TABLE customer_checkout_info RENAME COLUMN phone TO contact_phone; "
-        "END IF; "
-        "END $$",
         # Enum rebuild: order_status_enum → 4 values.
         "DO $$ BEGIN "
         "IF NOT EXISTS (SELECT 1 FROM pg_enum e "
@@ -234,7 +190,7 @@ def add_missing_columns(engine: Engine) -> None:
         "AND e.enumlabel IN ('draft','pending','rejected')) THEN "
         "CREATE TYPE order_status_enum_new AS ENUM "
         "('awaiting_admin_review','awaiting_payment_correction',"
-        "'preorder','confirmed'); "
+        "'preorder','confirmed','cancelled'); "
         "ALTER TABLE orders ALTER COLUMN status DROP DEFAULT; "
         "ALTER TABLE orders ALTER COLUMN status TYPE order_status_enum_new "
         "USING status::text::order_status_enum_new; "
@@ -321,6 +277,18 @@ def add_missing_columns(engine: Engine) -> None:
         "ALTER TABLE flagged_customers ADD COLUMN IF NOT EXISTS last_notice_at TIMESTAMP",
         "ALTER TABLE flagged_customers ADD COLUMN IF NOT EXISTS last_message TEXT",
         "ALTER TABLE flagged_customers ADD COLUMN IF NOT EXISTS last_message_at TIMESTAMP",
+        # Order records move to Google Sheets: saved customer details and the 24h order TTL are gone,
+        # orders can be cancelled, and orders fetched back from a sheet hold no stock until approved.
+        "DROP TABLE IF EXISTS customer_checkout_info",
+        "ALTER TABLE business_profiles DROP COLUMN IF EXISTS remember_customers",
+        "ALTER TABLE order_groups DROP COLUMN IF EXISTS cleanup_at",
+        "ALTER TABLE orders DROP COLUMN IF EXISTS cleanup_at",
+        "ALTER TABLE order_groups ADD COLUMN IF NOT EXISTS from_sheet_at TIMESTAMP",
+        "ALTER TABLE order_groups ADD COLUMN IF NOT EXISTS customer_saved_at TIMESTAMP",
+        "ALTER TYPE order_status_enum ADD VALUE IF NOT EXISTS 'cancelled'",
+        "ALTER TABLE orders ADD COLUMN IF NOT EXISTS stock_held BOOLEAN NOT NULL DEFAULT true",
+        "UPDATE orders SET stock_held = false WHERE status = 'preorder' AND stock_held",
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_google_sheet_links_admin ON google_sheet_links (is_admin) WHERE is_admin",
     ]
     # Each statement runs in its own transaction. `ALTER TYPE ... ADD VALUE`
     # commits before the newly-added enum value becomes usable in subsequent

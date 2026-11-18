@@ -151,10 +151,6 @@ class BusinessProfile(Base):
     # Invariant: required implies enabled; at least one enabled entry.
     address_field_config = Column(JSONB, default=list)
 
-    # Remember returning customers' name, phone and address (from APPROVED orders) so the
-    # order form is pre-filled next time. The owner can switch it off and clean it up.
-    remember_customers = Column(Boolean, default=True, nullable=False)
-
     # Terms & Conditions acceptance. Save is gated on this being True. Once
     # accepted, stays accepted; timestamp records the first acceptance.
     terms_accepted = Column(Boolean, default=False, nullable=False)

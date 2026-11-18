@@ -1,0 +1,351 @@
+"""Orders → Google Sheets: cancel, approve with stock, the daily export, fetch back, the scheduler.
+
+Google is replaced by an in-memory spreadsheet. Runs against the local test database (DATABASE_URL);
+skipped when there is none."""
+import json
+import uuid
+from datetime import datetime, timedelta
+from decimal import Decimal
+
+import pytest
+
+try:
+    from fastapi.testclient import TestClient
+    import app.main as main
+    from app import models
+    from app.core import auth
+    from app.core.database import SessionLocal
+    with SessionLocal() as _db:
+        _db.execute(models.GoogleSheetLink.__table__.select().limit(1))
+    DB_OK = True
+except Exception:  # noqa: BLE001
+    DB_OK = False
+
+pytestmark = pytest.mark.skipif(not DB_OK, reason="needs the local test database")
+
+
+class FakeGoogle:
+    """Spreadsheets as {id: {tab: [rows]}} (row 0 = header); tab ids are positions."""
+
+    def __init__(self):
+        self.sheets: dict = {}
+        self.calls = 0
+        self.fail = False
+
+    def _tabs(self, sid):
+        return self.sheets.setdefault(sid, {})
+
+    def tab_ids(self, token, sid):
+        self.calls += 1
+        if self.fail:
+            from app.integrations.google_sheets import GoogleError
+            raise GoogleError("Google Sheets error 403: The caller does not have permission", 403, revoked=True)
+        tabs = self._tabs(sid)
+        return {t: i for i, t in enumerate(tabs)}
+
+    def batch_get(self, token, sid, ranges):
+        self.calls += 1
+        out = []
+        for r in ranges:
+            tab, cols = r.split("!")
+            rows = self._tabs(sid).get(tab, [])[1:]
+            width = 2 if cols.endswith(":B") else 99
+            out.append([[("" if v is None else str(v)) for v in row[:width]] for row in rows])
+        return out
+
+    def batch_update(self, token, sid, requests):
+        self.calls += 1
+        tabs = self._tabs(sid)
+        names = list(tabs)
+        for req in requests:
+            if "addSheet" in req:
+                tabs[req["addSheet"]["properties"]["title"]] = []
+                names = list(tabs)
+            elif "deleteDimension" in req:
+                rng = req["deleteDimension"]["range"]
+                del tabs[names[rng["sheetId"]]][rng["startIndex"]]
+            elif "appendCells" in req:
+                tab = names[req["appendCells"]["sheetId"]]
+                for row in req["appendCells"]["rows"]:
+                    tabs[tab].append([next(iter(c["userEnteredValue"].values())) for c in row["values"]])
+        return {}
+
+    def append_values(self, token, sid, tab, rows):
+        self.calls += 1
+        self._tabs(sid).setdefault(tab, [["header"]]).extend(rows)
+        return {}
+
+    def add_sheet(self, sid, tabs, header):
+        self.sheets[sid] = {t: [list(header)] for t in tabs}
+
+
+@pytest.fixture()
+def world(monkeypatch):
+    from app.integrations import google_sheets as gs
+    from app.modules.sheets.services import sheet_layout as L
+    fake = FakeGoogle()
+    for name in ("tab_ids", "batch_get", "batch_update", "append_values"):
+        monkeypatch.setattr(gs, name, getattr(fake, name))
+    monkeypatch.setattr(gs, "access_token", lambda rt: "token")
+
+    db = SessionLocal()
+    tag = uuid.uuid4().hex[:8]
+    page = models.Page(page_username=f"os{tag}", page_name=f"Shop {tag}", page_password_hash=auth.hash_password("pw12345678"))
+    db.add(page)
+    db.commit()
+    rice = models.Product(page_id=page.id, product_name="Rice 1kg", base_name="Rice 1kg", group_key=f"rice-{tag}",
+                          price=Decimal("100"), stock=10, review_status="live")
+    db.add(rice)
+    db.commit()
+    sid = f"sheet-{tag}"
+    fake.add_sheet(sid, L.PAGE_TABS, L.PAGE_HEADER)
+    link = models.GoogleSheetLink(page_id=page.id, refresh_token="rt", spreadsheet_id=sid, spreadsheet_url="https://x/s")
+    db.add(link)
+    db.commit()
+    tok = auth.create_access_token({"page_id": str(page.id), "type": "page", "session_epoch": page.session_epoch or 0})
+    ctx = dict(db=db, tag=tag, page=page, rice=rice, sid=sid, fake=fake, link=link, c=TestClient(main.app),
+               pg={"Authorization": "Bearer " + tok})
+    yield ctx
+    db.rollback()
+    db.query(models.OrderGroup).filter_by(page_id=page.id).delete()
+    db.query(models.GoogleSheetLink).filter_by(page_id=page.id).delete()
+    db.query(models.AdminNotification).filter(models.AdminNotification.page_id == page.id).delete()
+    db.query(models.Product).filter_by(page_id=page.id).delete()
+    db.query(models.Page).filter_by(id=page.id).delete()
+    db.commit()
+    db.close()
+
+
+def _order(w, status="awaiting_admin_review", qty=2, held=True, section="normal", created=None, code=None):
+    """An order as the bot makes it: a normal order reserves its stock at checkout."""
+    db, rice = w["db"], w["rice"]
+    if held and status != "preorder":
+        rice.stock -= qty
+    g = models.OrderGroup(page_id=w["page"].id, psid=f"p-{uuid.uuid4().hex[:6]}",
+                          order_code=code or str(uuid.uuid4().int)[:11], customer_name="Rahima",
+                          customer_phone="01711111111", district="Dhaka", street_address="Road 1",
+                          subtotal=Decimal(100 * qty), delivery_charge=Decimal("60"),
+                          total_price=Decimal(100 * qty + 60), payment_method="bkash",
+                          created_at=created or datetime.utcnow())
+    db.add(g)
+    db.flush()
+    o = models.Order(page_id=w["page"].id, group_id=g.id, section=section, status=status,
+                     total_price=Decimal(100 * qty), stock_held=held and status != "preorder")
+    db.add(o)
+    db.flush()
+    db.add(models.OrderItem(order_id=o.id, product_id=rice.id, product_name="Rice 1kg", price=100, quantity=qty))
+    db.commit()
+    return g, o
+
+
+def _stock(w):
+    w["db"].expire_all()
+    return w["db"].get(models.Product, w["rice"].id).stock
+
+
+def _tab(w, name):
+    return w["fake"].sheets[w["sid"]][name][1:]
+
+
+def _export(w, now=None, **opts):
+    from app.modules.customers.services import order_sheet_export
+    w["db"].expire_all()
+    return order_sheet_export.run(w["db"], opts, now=now, only_pages=[w["page"].id])
+
+
+def _groups(w):
+    w["db"].expire_all()
+    return w["db"].query(models.OrderGroup).filter_by(page_id=w["page"].id).all()
+
+
+# ── Owner actions ──────────────────────────────────────────────────────────────────
+
+def test_cancel_gives_the_stock_back_and_keeps_the_order(world):
+    w = world
+    _g, o = _order(w, qty=3)
+    assert _stock(w) == 7
+    r = w["c"].post(f"/api/page/orders/{o.id}/cancel", headers=w["pg"])
+    assert r.status_code == 200, r.text
+    assert _stock(w) == 10
+    assert [s.status for g in _groups(w) for s in g.sections] == ["cancelled"]
+    assert w["c"].post(f"/api/page/orders/{o.id}/cancel", headers=w["pg"]).status_code == 404     # only once
+    assert w["c"].delete(f"/api/page/orders/{o.id}", headers=w["pg"]).status_code in (404, 405)   # no Delete any more
+
+
+def test_approving_an_order_without_held_stock_takes_it_or_refuses(world):
+    w = world
+    _g, pre = _order(w, status="preorder", qty=4, section="preorder")
+    assert _stock(w) == 10
+    assert w["c"].post(f"/api/page/orders/{pre.id}/approve", headers=w["pg"]).status_code == 200
+    assert _stock(w) == 6                                                    # taken at approval
+    _g2, big = _order(w, qty=50, held=False)                                 # like a fetched order
+    r = w["c"].post(f"/api/page/orders/{big.id}/approve", headers=w["pg"])
+    assert r.status_code == 409 and "Not enough stock" in r.json()["message"]
+    assert _stock(w) == 6
+    _g3, held = _order(w, qty=2)                                              # a normal order: stock already taken
+    assert _stock(w) == 4
+    assert w["c"].post(f"/api/page/orders/{held.id}/approve", headers=w["pg"]).status_code == 200
+    assert _stock(w) == 4
+
+
+# ── Daily export ─────────────────────────────────────────────────────────────────
+
+def test_export_moves_every_order_to_its_tab_and_cleans_the_system(world):
+    w = world
+    _order(w, status="confirmed", qty=1, code="11111111111")
+    _order(w, qty=2, code="22222222222")                                      # unconfirmed, holds 2
+    _order(w, status="preorder", qty=5, section="preorder", code="33333333333")
+    _order(w, status="cancelled", qty=1, held=False, code="44444444444")
+    assert _stock(w) == 7
+    s = _export(w)
+    assert s["orders_saved"] == 4 and s["rows_written"] == 4 and _groups(w) == []
+    assert _stock(w) == 9                                                     # the unconfirmed order's stock went back
+    assert [r[0] for r in _tab(w, "Confirmed")] == ["11111111111"]
+    assert [r[0] for r in _tab(w, "Unconfirmed")] == ["22222222222"]
+    assert [r[0] for r in _tab(w, "Preorders")] == ["33333333333"]
+    assert [r[0] for r in _tab(w, "Cancelled")] == ["44444444444"]
+    row = _tab(w, "Unconfirmed")[0]
+    assert row[2] == "Waiting for approval" and "Rice 1kg × 2" in row[7] and row[10] == 200.0
+    assert json.loads(row[-1])["group"]["customer_name"] == "Rahima"
+
+
+def test_without_a_sheet_orders_stay_until_they_are_too_old(world):
+    w = world
+    w["db"].delete(w["link"])
+    w["db"].commit()
+    _order(w, qty=1, created=datetime.utcnow() - timedelta(days=3))
+    _order(w, qty=1)
+    s = _export(w, keep_unconnected_days=2)
+    assert s["orders_deleted_unsaved"] == 1 and s["orders_kept"] == 1 and len(_groups(w)) == 1
+
+
+def test_a_failing_sheet_keeps_the_orders_and_tells_the_owner(world):
+    w = world
+    _order(w, qty=1)
+    w["fake"].fail = True
+    s = _export(w)
+    assert s["failed_pages"] == [str(w["page"].id)] and len(_groups(w)) == 1
+    w["db"].expire_all()
+    assert "permission" in w["db"].get(models.GoogleSheetLink, w["link"].id).last_error
+    kinds = [n.kind for n in w["db"].query(models.AdminNotification).filter_by(page_id=w["page"].id)]
+    assert "order_sheet_failed" in kinds
+
+
+def test_customers_go_to_the_admin_sheet_once(world):
+    w = world
+    admin = w["db"].query(models.GoogleSheetLink).filter_by(is_admin=True).first()
+    if admin is None:
+        admin = models.GoogleSheetLink(is_admin=True, refresh_token="rt", spreadsheet_id="admin-sheet")
+        w["db"].add(admin)
+        w["db"].commit()
+    try:
+        w["fake"].sheets[admin.spreadsheet_id] = {"Customers": [["header"]]}
+        g, _o = _order(w, qty=1)
+        _export(w)
+        rows = [r for r in w["fake"].sheets[admin.spreadsheet_id]["Customers"][1:] if r[6] == g.psid]
+        assert len(rows) == 1 and rows[0][2] == "Rahima" and rows[0][1] == f"Shop {w['tag']}"
+    finally:
+        w["db"].query(models.GoogleSheetLink).filter_by(id=admin.id, spreadsheet_id="admin-sheet").delete()
+        w["db"].commit()
+
+
+# ── Fetch back ───────────────────────────────────────────────────────────────────
+
+def test_fetch_brings_orders_back_and_the_next_export_replaces_their_rows(world):
+    w = world
+    _order(w, qty=2, code="55555555555")
+    _order(w, status="preorder", qty=3, section="preorder", code="66666666666")
+    _order(w, status="confirmed", qty=1, code="77777777777")
+    _export(w)
+    assert _stock(w) == 9
+
+    r = w["c"].post("/api/page/orders/fetch-from-sheet", headers=w["pg"])
+    assert r.status_code == 200 and r.json()["data"]["orders"] == 2, r.text
+    assert _tab(w, "Unconfirmed") == [] and _tab(w, "Preorders") == [] and len(_tab(w, "Confirmed")) == 1
+    groups = {g.order_code: g for g in _groups(w)}
+    assert set(groups) == {"55555555555", "66666666666"}
+    assert all(g.from_sheet_at and not s.stock_held for g in groups.values() for s in g.sections)
+    assert w["c"].post("/api/page/orders/fetch-from-sheet", headers=w["pg"]).status_code == 429    # once per 24 h
+
+    # The export right after the fetch leaves them (hold time); approving takes the stock now.
+    assert _export(w)["orders_kept"] == 2 and len(_groups(w)) == 2
+    sec = groups["55555555555"].sections[0]
+    assert w["c"].post(f"/api/page/orders/{sec.id}/approve", headers=w["pg"]).status_code == 200
+    assert _stock(w) == 7
+
+    # A day later they go back: the approved one is now in Confirmed, no duplicate rows anywhere.
+    _export(w, now=datetime.utcnow() + timedelta(hours=25))
+    assert _groups(w) == []
+    assert sorted(r[0] for r in _tab(w, "Confirmed")) == ["55555555555", "77777777777"]
+    assert [r[0] for r in _tab(w, "Preorders")] == ["66666666666"] and _tab(w, "Unconfirmed") == []
+
+
+# ── Scheduler ────────────────────────────────────────────────────────────────────
+
+def test_scheduler_time_settings_and_tick(world, monkeypatch):
+    from app.modules.ops.services import scheduler_service as svc
+    db = world["db"]
+    row = svc._row(db, svc.ORDER_EXPORT)
+    saved = (row.daily_time, dict(row.options or {}), row.next_run_at)
+    try:
+        noon = datetime(2026, 11, 18, 5, 0)                     # 11:00 in Bangladesh
+        assert svc.next_run_after("00:00", noon) == datetime(2026, 11, 18, 18, 0)      # 12 AM next night
+        assert svc.next_run_after("12:30", noon) == datetime(2026, 11, 18, 6, 30)      # later today
+        with pytest.raises(Exception):
+            svc.update(db, svc.ORDER_EXPORT, "25:00", None)
+        with pytest.raises(Exception):
+            svc.update(db, svc.ORDER_EXPORT, None, {"keep_unconnected_days": 99})
+        out = svc.update(db, svc.ORDER_EXPORT, "01:15", {"keep_unconnected_days": 3})
+        assert out["daily_time"] == "01:15" and svc.options(db, svc.ORDER_EXPORT)["keep_unconnected_days"] == 3
+
+        ran = []
+        monkeypatch.setitem(svc.JOBS[svc.ORDER_EXPORT], "run", lambda d, o: ran.append(o) or {"orders_saved": 0})
+        row = svc._row(db, svc.ORDER_EXPORT)
+        row.next_run_at, row.running_since = datetime.utcnow() - timedelta(minutes=1), None
+        db.commit()
+        assert svc.tick(db) == [svc.ORDER_EXPORT] and len(ran) == 1
+        db.expire_all()
+        row = svc._row(db, svc.ORDER_EXPORT)
+        assert row.last_status == "ok" and row.next_run_at > datetime.utcnow() and row.running_since is None
+        assert svc.tick(db) == []                                # not due again until tomorrow
+    finally:
+        row = svc._row(db, svc.ORDER_EXPORT)
+        row.daily_time, row.options, row.next_run_at = saved
+        row.running_since = None
+        db.commit()
+
+
+# ── Connecting Google ──────────────────────────────────────────────────────────────
+
+def test_connect_creates_the_page_sheet_and_status_shows_it(world, monkeypatch):
+    from app.core.settings import settings
+    from app.integrations import google_sheets as gs
+    w = world
+    w["db"].delete(w["link"])
+    w["db"].commit()
+    for k, v in (("GOOGLE_OAUTH_CLIENT_ID", "cid"), ("GOOGLE_OAUTH_CLIENT_SECRET", "sec"),
+                 ("GOOGLE_OAUTH_REDIRECT_URI", "https://api.test/api/google/oauth/callback")):
+        monkeypatch.setattr(settings, k, v)
+    made = {}
+    monkeypatch.setattr(gs, "exchange_code", lambda code: {"refresh_token": "rt-new", "access_token": "at", "email": "o@x.com"})
+    monkeypatch.setattr(gs, "create_spreadsheet", lambda tok, title, tabs: made.update(title=title, tabs=[t for t, _ in tabs])
+                        or {"id": "new-sheet", "url": "https://docs.google.com/new", "tabs": {t: i for i, (t, _) in enumerate(tabs)}})
+
+    url = w["c"].get("/api/page/google/connect", headers=w["pg"]).json()["data"]["url"]
+    assert "drive.file" in url and "access_type=offline" in url
+    state = url.split("state=")[1].split("&")[0]
+    r = w["c"].get(f"/api/google/oauth/callback?code=abc&state={state}", follow_redirects=False)
+    assert r.status_code == 302 and r.headers["location"].endswith("/shop/orders?google=connected")
+    assert made == {"title": f"Shop_{w['tag']}_order_records", "tabs": ["Confirmed", "Unconfirmed", "Preorders", "Cancelled"]}
+    # the state works once
+    again = w["c"].get(f"/api/google/oauth/callback?code=abc&state={state}", follow_redirects=False)
+    assert "google=error" in again.headers["location"]
+
+    d = w["c"].get("/api/page/google", headers=w["pg"]).json()["data"]
+    assert d["connected"] and d["sheet_url"] == "https://docs.google.com/new" and d["email"] == "o@x.com"
+    assert d["keep_unconnected_days"] >= 1 and len(d["export_time"]) == 5 and d["next_fetch_at"] is None
+    assert "refresh_token" not in json.dumps(d)
+
+    monkeypatch.setattr(gs, "revoke", lambda rt: None)
+    assert w["c"].delete("/api/page/google", headers=w["pg"]).status_code == 200
+    assert w["c"].post("/api/page/orders/fetch-from-sheet", headers=w["pg"]).status_code == 400

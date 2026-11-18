@@ -59,6 +59,7 @@ class OrderStatus(str, Enum):
     AWAITING_PAYMENT_CORRECTION = "awaiting_payment_correction"
     PREORDER                    = "preorder"
     CONFIRMED                   = "confirmed"
+    CANCELLED                   = "cancelled"
 
 
 class UploadJobStatus(str, Enum):

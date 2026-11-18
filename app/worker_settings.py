@@ -28,12 +28,13 @@ from app.modules.bot.services.webhook_worker import (
 )
 from app.modules.catalog.services.enrichment_reaper import reap_stale_processing_task
 from app.modules.bot.services.schedulers import (
-    flag_purge_task, lifecycle_sweep_task, order_cleanup_task, tester_purge_task,
+    flag_purge_task, lifecycle_sweep_task, tester_purge_task,
 )
 from app.modules.pages.services.meta_compliance_service import meta_data_deletion_task
 from app.modules.ops.services import error_tracker
 from app.modules.ops.services import log_maintenance
 from app.modules.ops.services.maintenance_task import log_maintenance_task, testlab_log_purge_task
+from app.modules.ops.services.scheduler_service import run_scheduled_job_task, scheduler_tick_task
 
 # N50 — this process's logs go to logs/system/worker/, its errors (including
 # failed jobs, which ARQ logs with logger.exception) to the error tracker.
@@ -113,6 +114,7 @@ class WorkerSettings:
         # Waits while the customer keeps typing (each wait is one Retry).
         func(flush_combined_messages_task, max_tries=200),
         meta_data_deletion_task,
+        func(run_scheduled_job_task, timeout=3600),
     ]
 
     # S8b — every 15 minutes, fail products stuck in `processing` (lost
@@ -123,7 +125,9 @@ class WorkerSettings:
         # sweep runs once per tick across all containers (ARQ cron jobs get
         # a unique id per scheduled time). No run_at_startup: that is NOT
         # de-duplicated, so every worker container would run it.
-        cron(order_cleanup_task, minute={7, 37}, run_at_startup=False),
+        # Console → System → Schedulers: every minute, start the jobs whose daily time has come
+        # (the order export: orders → Google Sheets).
+        cron(scheduler_tick_task, minute=set(range(60)), run_at_startup=False, timeout=3600),
         cron(lifecycle_sweep_task, hour=0, minute=17, run_at_startup=False),
         # Bot Tester — drop test customers' sessions older than 24 h.
         cron(tester_purge_task, minute={23}, run_at_startup=False),

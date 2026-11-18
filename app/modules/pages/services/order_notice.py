@@ -1,4 +1,4 @@
-"""The message a customer gets when the owner approves their order.
+"""The messages a customer gets when the owner approves or cancels their order.
 
 One place, used by the owner's real approval (pages router) and by the Bot Tester's
 test approval, so the two can never differ."""
@@ -34,6 +34,20 @@ def approved_notice(db: Session, page: models.Page, group: models.OrderGroup) ->
         "order.approved_confirmation",
         days=str(max_days) if max_days else "কয়েক",
         address=_address(group) or "—",
+        contact_line=contact_line,
+        page_name=page.page_name or "আমাদের পেজ",
+    )
+
+
+def cancelled_notice(db: Session, page: models.Page, group: models.OrderGroup) -> str:
+    bp = page_operator_repo.get_business_profile(db, page.id)
+    contact_line = (
+        msg.get("order.approved_contact_line", contact_phone=bp.contact_phone)
+        if bp and bp.contact_phone else ""
+    )
+    return msg.get(
+        "order.cancelled_notice",
+        order_code=group.order_code or "—",
         contact_line=contact_line,
         page_name=page.page_name or "আমাদের পেজ",
     )

@@ -213,7 +213,8 @@ JOB_LABELS = {
     "import_csv_rows_task": "CSV product import",
     "meta_data_deletion_task": "Meta data deletion",
     "reap_stale_processing_task": "Stale job reaper",
-    "order_cleanup_task": "Order cleanup",
+    "scheduler_tick_task": "Scheduled jobs",
+    "run_scheduled_job_task": "Scheduled job (run now)",
     "lifecycle_sweep_task": "Subscription sweep",
     "log_maintenance_task": "Log maintenance",
 }
