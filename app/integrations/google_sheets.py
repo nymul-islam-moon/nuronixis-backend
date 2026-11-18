@@ -183,6 +183,14 @@ def tab_ids(token: str, spreadsheet_id: str) -> dict:
     return {s["properties"]["title"]: s["properties"]["sheetId"] for s in out.get("sheets", [])}
 
 
+def sheet_info(token: str, spreadsheet_id: str) -> dict:
+    """{tab title: {"id": sheetId, "styled": has alternating colors}} in one call."""
+    out = _call("GET", f"{_SHEETS}/{spreadsheet_id}", token,
+                params={"fields": "sheets(properties(sheetId,title),bandedRanges(bandedRangeId))"})
+    return {s["properties"]["title"]: {"id": s["properties"]["sheetId"], "styled": bool(s.get("bandedRanges"))}
+            for s in out.get("sheets", [])}
+
+
 def batch_get(token: str, spreadsheet_id: str, ranges: list[str]) -> list[list[list[str]]]:
     """Values of each range (rows of cells), in the same order as `ranges`."""
     out = _call("GET", f"{_SHEETS}/{spreadsheet_id}/values:batchGet", token,
