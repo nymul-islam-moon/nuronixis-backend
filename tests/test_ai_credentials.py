@@ -109,6 +109,20 @@ def test_activate_keeps_one_active_key(world):
 
 
 @db_only
+def test_every_key_can_be_turned_off(world):
+    a, b = _add(world, "A"), _add(world, "B")
+    c, sa = world["c"], world["sa"]
+    c.post(f"/api/admin/ai-api/{a['id']}/activate", headers=sa)
+    r = c.post(f"/api/admin/ai-api/{a['id']}/deactivate", headers=sa)
+    assert r.status_code == 200 and r.json()["data"]["is_active"] is False
+    assert c.post(f"/api/admin/ai-api/{b['id']}/deactivate", headers=sa).status_code == 200     # already off: no change
+    items = c.get("/api/admin/ai-api", headers=sa).json()["data"]["items"]
+    assert not any(i["is_active"] for i in items)
+    assert c.delete(f"/api/admin/ai-api/{a['id']}", headers=sa).status_code == 200            # off, so deletable
+    assert world["state"]["calls"] == 0                                                      # no OpenAI call
+
+
+@db_only
 def test_only_the_check_button_contacts_openai(world):
     c, sa = world["c"], world["sa"]
     a = _add(world, "A")                                                            # save
