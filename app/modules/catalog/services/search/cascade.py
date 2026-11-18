@@ -16,6 +16,7 @@ Entry point:
     search_products(db, page_id, query, category=None, limit=5,
                     min_price=None, max_price=None) -> dict
 """
+import contextvars
 import re
 
 from app import models
@@ -54,6 +55,14 @@ def _has_bangla_script(text: str) -> bool:
     return any(_BENGALI_RANGE_START <= ord(c) <= _BENGALI_RANGE_END for c in text or "")
 
 # Stop words stripped when extracting product-type nouns for Layer 0 / type gate.
+# Words that ask HOW or WHICH, not WHAT: "what kind of rice", "other varieties of dal", "anything to eat".
+# Left in, they make one product look like a better match than the rest of its kind.
+_FILLER_WORDS = frozenset({
+    "kind", "kinds", "type", "types", "sort", "sorts", "variety", "varieties", "other", "others",
+    "some", "something", "anything", "available", "show", "which", "more", "all", "item", "items",
+    "product", "products", "got", "options", "option", "ache", "ase", "ki", "kono", "kichu",
+})
+
 _NOUN_STOP_WORDS = frozenset({
     "the", "are", "you", "have", "want", "sell", "selling", "looking", "for",
     "any", "what", "can", "get", "give", "did", "does", "do", "is", "was",
@@ -62,7 +71,10 @@ _NOUN_STOP_WORDS = frozenset({
     "from", "about", "there", "here", "been", "being", "please", "need",
     "want", "like", "also", "just", "আছে", "আছেন", "কি", "কী", "আপনার",
     "কোনো", "কোন", "দিন", "দেন", "বলুন", "চাই", "চাও", "নেই",
-})
+}) | _FILLER_WORDS
+
+# The AI picks among the products itself, so it asks for every good match ("wide"), not just the top one.
+_WIDE: contextvars.ContextVar[bool] = contextvars.ContextVar("search_wide", default=False)
 
 
 def _serialize(product: models.Product, relevance_score: float, match_layer: str) -> dict:
@@ -184,7 +196,7 @@ def _resolve_tier(
     Collapsing to a single "found" here hides options the customer wants to
     compare (see conversations.jsonl 2026-09-07 oil<৳200 case)."""
     scored = _one_per_product(scored, lambda ps: ps[0].group_key or str(ps[0].id))
-    if budget_active and len(scored) >= 2:
+    if (budget_active or _WIDE.get()) and len(scored) >= 2:
         results = [_serialize(p, s, layer) for p, s in scored[:limit]]
         return {"results": results, "match_layer": layer, "tier": "choose"}
 
@@ -216,7 +228,9 @@ def _resolve_multi_vector_hits(
     result is rendered as "choose". Same rationale as _resolve_tier — the
     price filter has already narrowed the pool to what they want to compare.
     """
-    if budget_active and len(hits) >= 2:
+    if (budget_active or _WIDE.get()) and len(hits) >= 2:
+        if not budget_active:            # wide: every reasonable hit, the AI decides
+            hits = [h for h in hits if h.combined_score >= 0.55] or hits[:1]
         return {
             "results": [_serialize_hit(h, "adaptive") for h in hits[:limit]],
             "match_layer": "adaptive",
@@ -254,8 +268,11 @@ async def search_products(
     max_price: float | None = None,
     attributes: dict | None = None,
     vertical_hint: str | None = None,
+    wide: bool = False,
 ) -> dict:
     """Public entry — thin wrapper around _run_cascade that owns caching.
+
+    wide=True returns every good match instead of collapsing to one clear winner (the AI chooses among them).
 
     `attributes` is a schema-typed dict of structured filters extracted upstream
     by the query analyzer (taste, dietary, cuisine, meal, spice/sweet ranges,
@@ -273,18 +290,23 @@ async def search_products(
     cache_key = None
     if settings.SEARCH_RESULT_CACHE_ENABLED:
         from app.modules.catalog.services.search import search_cache
-        cache_key = search_cache.build_key(query, category, min_price, max_price, attributes, vertical_hint)
+        cache_key = search_cache.build_key(query + ("\x00wide" if wide else ""), category, min_price, max_price,
+                                           attributes, vertical_hint)
         cached = search_cache.get(str(page_id), cache_key)
         if cached is not None:
             context["cache_hit"] = True
             return cached
 
-    result = await _run_cascade(
-        db, page_id, query, category, min(limit * VARIANT_FETCH_FACTOR, max(MAX_FETCH, limit)),
-        min_price, max_price, context,
-        attributes=attributes,
-        vertical_hint=vertical_hint,
-    )
+    token = _WIDE.set(wide)
+    try:
+        result = await _run_cascade(
+            db, page_id, query, category, min(limit * VARIANT_FETCH_FACTOR, max(MAX_FETCH, limit)),
+            min_price, max_price, context,
+            attributes=attributes,
+            vertical_hint=vertical_hint,
+        )
+    finally:
+        _WIDE.reset(token)
     result["results"] = result.get("results", [])[:limit]
 
     if settings.SEARCH_RESULT_CACHE_ENABLED and cache_key is not None and result.get("tier") != "none":
@@ -320,6 +342,7 @@ async def _run_cascade(
         if len(w) >= 3
         and w not in ("the", "are", "you", "have", "want", "sell", "selling",
                       "looking", "for", "any", "what", "can", "get", "give")
+        and w not in _FILLER_WORDS
     ]
 
     # Extract product-type nouns (includes bigrams) for the type synonym layer and type gate.
