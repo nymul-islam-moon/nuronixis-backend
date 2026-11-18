@@ -116,7 +116,11 @@ def handle_callback(db: Session, code: str | None, state: str | None, error: str
 def _save(db: Session, page_id, tokens: dict, title: str, tabs: list) -> models.GoogleSheetLink:
     token = tokens["access_token"] or gs.access_token(tokens["refresh_token"])
     sheet = gs.create_spreadsheet(token, title, tabs)
-    gs.batch_update(token, sheet["id"], sheet_layout.hide_data_column(sheet["tabs"]))
+    try:
+        gs.batch_update(token, sheet["id"], [r for title, sid in sheet["tabs"].items()
+                                             for r in sheet_layout.style_requests(title, sid)])
+    except gs.GoogleError as exc:          # looks only; the next export styles it
+        logger.warning("[GOOGLE] could not style the new sheet: %s", exc)
     old = repo.admin(db) if page_id is None else repo.for_page(db, page_id)
     if old is not None:
         if old.refresh_token != tokens["refresh_token"]:
