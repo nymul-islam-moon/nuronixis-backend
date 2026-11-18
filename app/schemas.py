@@ -237,7 +237,6 @@ class OrderGroupResponse(BaseModel):
     transaction_id: Optional[str] = None
     payment_phone: Optional[str] = None
     payment_method: Optional[str] = None
-    cleanup_at: Optional[datetime] = None
     normal_confirmed_at: Optional[datetime] = None
     created_at: datetime
     updated_at: datetime
