@@ -41,7 +41,6 @@ JOBS = {
         "options": {
             "keep_unconnected_days": ("Keep orders of Pages without a Google Sheet", 2, 1, 30, "days"),
             "fetched_hold_hours": ("Orders fetched back from a sheet stay at least", 24, 1, 72, "hours"),
-            "fetch_every_hours": ("A shop owner may fetch from the sheet once every", 24, 1, 72, "hours"),
         },
         "run": _run_order_export,
     },

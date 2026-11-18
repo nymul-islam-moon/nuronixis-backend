@@ -35,7 +35,8 @@ META_MESSAGING_WINDOW = timedelta(hours=24)
 
 
 class NotEnoughStock(Exception):
-    """Approving would take more stock than the product has (preorders and fetched orders take it at approval)."""
+    """Approving would take more stock than the product has, or a product of the order no longer exists
+    (preorders and fetched orders take their stock at approval)."""
 
 
 # Sections whose items hold reserved stock (when stock_held): cancelling or exporting gives it back.
@@ -51,10 +52,14 @@ def holds_stock(order: models.Order) -> bool:
 def _take_stock(db: Session, order: models.Order) -> None:
     """Take this section's quantities from stock now, all or nothing (raises NotEnoughStock)."""
     for item in order.items:
-        if item.product_id is None or not item.quantity:
+        if not item.quantity:
             continue
-        product = inventory_repo.get_product_for_update(db, item.product_id)
-        have = max(0, int(product.stock or 0)) if product else 0
+        product = inventory_repo.get_product_for_update(db, item.product_id) if item.product_id else None
+        if product is None:
+            db.rollback()
+            raise NotEnoughStock(f'"{item.product_name}" no longer exists in your products, so this order '
+                                 f"cannot be approved. Cancel it instead.")
+        have = max(0, int(product.stock or 0))
         if have < int(item.quantity):
             db.rollback()
             raise NotEnoughStock(f'Not enough stock for "{item.product_name}": {have} left, '
