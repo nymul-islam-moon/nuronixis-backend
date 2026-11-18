@@ -247,6 +247,13 @@ def mark_customers_saved(db: Session, group_ids: list[uuid.UUID], when) -> None:
          .update({models.OrderGroup.customer_saved_at: when}, synchronize_session=False))
 
 
+def phones_for_psid(db: Session, page_id: uuid.UUID, psid: str) -> list[str]:
+    rows = (db.query(models.OrderGroup.customer_phone)
+            .filter(models.OrderGroup.page_id == page_id, models.OrderGroup.psid == psid,
+                    models.OrderGroup.customer_phone.isnot(None)).distinct().all())
+    return [r[0] for r in rows]
+
+
 def existing_codes(db: Session, page_id: uuid.UUID, codes: Iterable[str]) -> set[str]:
     codes = [c for c in codes if c]
     if not codes:

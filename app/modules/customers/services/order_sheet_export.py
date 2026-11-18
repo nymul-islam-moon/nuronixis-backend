@@ -165,8 +165,59 @@ def write_page(db: Session, link, groups: list[models.OrderGroup], now: datetime
 
 # ── Customers sheet (super admin) ─────────────────────────────────────────────────────
 
+def phone_key(phone: str | None) -> str:
+    """A phone number as one key: digits only, Bangladesh numbers as 01XXXXXXXXX."""
+    digits = "".join(ch for ch in (phone or "") if ch.isdigit())
+    if digits.startswith("880"):
+        digits = "0" + digits[3:]
+    return digits[-11:] if len(digits) >= 11 else digits
+
+
+def _row_request(sheet_id: int, row_index: int, values: list) -> dict:
+    return {"updateCells": {"start": {"sheetId": sheet_id, "rowIndex": row_index, "columnIndex": 0},
+                            "rows": [{"values": [_cell(v) for v in values]}], "fields": "userEnteredValue"}}
+
+
+def merge_customers(sheet_rows: list[list], header: list, groups: list, names: dict) -> tuple[list, set, bool]:
+    """Fold the orders' customers into the sheet rows, one row per phone (the latest order wins).
+    Returns (rows, indexes of changed rows, whether the whole tab must be rewritten: an old layout)."""
+    rewrite = header != L.ADMIN_HEADER
+    if rewrite:                           # older sheets had Date ... Order code, Customer ID: keep 5 columns
+        pos = {name: header.index(name) for name in ("Page", "Customer", "Phone", "Address") if name in header}
+        sheet_rows = [[(r[0] if r else "")] +
+                      [(r[pos[n]] if n in pos and len(r) > pos[n] else "") for n in ("Page", "Customer", "Phone", "Address")]
+                      for r in sheet_rows]
+        merged, seen = [], {}
+        for r in sheet_rows:              # an old sheet could hold a phone twice: the lower (newer) row wins
+            k = phone_key(r[L.ADMIN_PHONE_COL])
+            if k and k in seen:
+                merged[seen[k]] = r
+            else:
+                if k:
+                    seen[k] = len(merged)
+                merged.append(r)
+        sheet_rows = merged
+    rows = [list(r) + [""] * (len(L.ADMIN_HEADER) - len(r)) for r in sheet_rows]
+    index = {phone_key(r[L.ADMIN_PHONE_COL]): i for i, r in enumerate(rows) if phone_key(r[L.ADMIN_PHONE_COL])}
+    changed = set()
+    for g in groups:                      # oldest first, so the latest order's details stay
+        key = phone_key(g.customer_phone)
+        if not key:
+            continue
+        new = [bd_time(g.created_at), names.get(g.page_id) or "", g.customer_name or "", key, address_of(g)]
+        if key in index:
+            rows[index[key]] = new
+            changed.add(index[key])
+        else:
+            index[key] = len(rows)
+            rows.append(new)
+            changed.add(len(rows) - 1)
+    return rows, changed, rewrite
+
+
 def save_customers(db: Session, now: datetime) -> dict:
-    """Add the customer of every order not saved yet. {"connected", "saved", "error"}."""
+    """Save the customer of every order not saved yet: one row per phone number, updated by a repeat order.
+    {"connected", "saved", "error"} — saved = customers added or updated."""
     link = connect.admin_link(db)
     if link is None or not link.spreadsheet_id:
         return {"connected": False, "saved": 0, "error": None}
@@ -175,11 +226,27 @@ def save_customers(db: Session, now: datetime) -> dict:
         return {"connected": True, "saved": 0, "error": None}
     from app.modules.pages.services import page_service
     names = page_service.names_by_id(db)
-    rows = [[bd_time(g.created_at), names.get(g.page_id) or "", g.customer_name or "", g.customer_phone or "",
-             address_of(g), g.order_code or "", g.psid] for g in groups]
     try:
         token = connect.token_for(db, link)
-        gs.append_values(token, link.spreadsheet_id, L.CUSTOMERS, rows)
+        info = gs.sheet_info(token, link.spreadsheet_id)
+        if L.CUSTOMERS not in info:
+            gs.batch_update(token, link.spreadsheet_id, [{"addSheet": {"properties": {"title": L.CUSTOMERS}}}])
+            info = gs.sheet_info(token, link.spreadsheet_id)
+        sid = info[L.CUSTOMERS]["id"]
+        values = gs.batch_get(token, link.spreadsheet_id, [f"{L.CUSTOMERS}!A1:Z"])[0]
+        header, current = (values[0] if values else []), values[1:]
+        rows, changed, rewrite = merge_customers(current, header, groups, names)
+        if rewrite:
+            requests = [{"updateCells": {"range": {"sheetId": sid}, "fields": "userEnteredValue"}},   # clear
+                        _row_request(sid, 0, L.ADMIN_HEADER)]
+            if len(header) > len(L.ADMIN_HEADER):                   # drop the old Order code / Customer ID columns
+                requests.append({"deleteDimension": {"range": {"sheetId": sid, "dimension": "COLUMNS",
+                                                               "startIndex": len(L.ADMIN_HEADER),
+                                                               "endIndex": len(header)}}})
+            requests += [_row_request(sid, i + 1, r) for i, r in enumerate(rows)]
+        else:
+            requests = [_row_request(sid, i + 1, rows[i]) for i in sorted(changed)]
+        gs.batch_update(token, link.spreadsheet_id, requests)
         _style_customers(token, link.spreadsheet_id)
     except gs.GoogleError as exc:
         connect.record_error(db, link, str(exc))
@@ -187,7 +254,7 @@ def save_customers(db: Session, now: datetime) -> dict:
     orders_repo.mark_customers_saved(db, [g.id for g in groups], now)
     link.last_export_at, link.last_error = now, None
     db.commit()
-    return {"connected": True, "saved": len(rows), "error": None}
+    return {"connected": True, "saved": len(changed), "error": None}
 
 
 def _style(token: str, sheet_id: str, requests: list[dict]) -> None:
@@ -206,16 +273,18 @@ def _style_customers(token: str, sheet_id: str) -> None:
         logger.warning("[ORDER EXPORT] could not style the Customers tab: %s", exc)
 
 
-def erase_customer_rows(db: Session, page_id, psid: str) -> int:
-    """Remove a customer's rows from the Customers sheet (data deletion request). Best effort."""
+def erase_customer_rows(db: Session, phones: list[str]) -> int:
+    """Remove the rows of these phone numbers from the Customers sheet (data deletion request). Best effort."""
+    keys = {phone_key(p) for p in phones if phone_key(p)}
     link = connect.admin_link(db)
-    if link is None or not link.spreadsheet_id or not psid:
+    if link is None or not link.spreadsheet_id or not keys:
         return 0
     try:
         token = connect.token_for(db, link)
         tabs = gs.tab_ids(token, link.spreadsheet_id)
-        rows = gs.batch_get(token, link.spreadsheet_id, [f"{L.CUSTOMERS}!A2:G"])[0]
-        hits = [i + 1 for i, r in enumerate(rows) if len(r) > L.ADMIN_PSID_COL and r[L.ADMIN_PSID_COL] == psid]
+        rows = gs.batch_get(token, link.spreadsheet_id, [f"{L.CUSTOMERS}!A2:{L.ADMIN_LAST_COL}"])[0]
+        hits = [i + 1 for i, r in enumerate(rows)
+                if len(r) > L.ADMIN_PHONE_COL and phone_key(r[L.ADMIN_PHONE_COL]) in keys]
         if hits and L.CUSTOMERS in tabs:
             gs.batch_update(token, link.spreadsheet_id, delete_rows_requests(tabs, {L.CUSTOMERS: hits}))
         return len(hits)

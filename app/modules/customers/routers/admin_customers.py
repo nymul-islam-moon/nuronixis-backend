@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from app import models
@@ -22,15 +22,16 @@ router = APIRouter(prefix="/api/admin", tags=["admin-customers"])
 def erase_customer_data(
     page_id: uuid.UUID,
     psid: str,
+    phone: list[str] = Query(default=[]),
     admin: models.Admin = Depends(auth.get_current_admin),
     db: Session = Depends(get_db),
 ):
-    """Erase the customer's orders, conversation data and waiting lists, and their rows in the
-    super admin's Customers sheet."""
+    """Erase the customer's orders, conversation data and waiting lists, and their row in the super admin's
+    Customers sheet (found by the phone numbers of their orders still in the system, plus any `phone` given)."""
     from app.modules.customers.services import customer_erasure
     from app.modules.pages.services import page_service
     page = page_service.get_page(db, page_id)
     if not page:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found.")
-    summary = customer_erasure.erase_customer(db, page, psid)
+    summary = customer_erasure.erase_customer(db, page, psid, phone)
     return ok(summary, "Customer data erased.")
