@@ -227,6 +227,34 @@ _KIND_FILLER = frozenset({
 })
 
 
+# A meal or "something to eat" names no product: the code searches the typical products for it.
+_MEALS = (
+    (re.compile(r"breakfast|nasta|nashta|নাস্তা|সকালের", re.I), "eggs paratha bread butter tea milk honey"),
+    (re.compile(r"\bsnacks?\b|tiffin|টিফিন", re.I), "chips chanachur noodles biscuit juice"),
+    (re.compile(r"(anything|something|kichu|কিছু)\s+(to\s+)?(eat|khabar|khawar|খাবার|খাওয়ার)|\bfood\b|khabar|খাবার", re.I),
+     "rice dal oil noodles snacks juice"),
+)
+
+
+def _meal_query(text: str) -> str | None:
+    for pattern, query in _MEALS:
+        if pattern.search(text or ""):
+            return query
+    return None
+
+
+def _one_per_kind(pool: list[dict], n: int = 5) -> list[str]:
+    seen, out = set(), []
+    for p in pool:
+        head = _head(p.get("product_name"))
+        if head and head not in seen:
+            seen.add(head)
+            out.append(str(p["id"]))
+        if len(out) == n:
+            break
+    return out
+
+
 def _kind_word(text: str) -> str | None:
     words = [w for w in re.findall(r"[\w\u0980-\u09FF]+", (text or "").lower()) if w not in _KIND_FILLER]
     if len(words) != 1:
@@ -364,6 +392,13 @@ async def handle(*, db, page, session_row, psid: str, page_id: str, access_token
             and not any(_head(p.get("product_name")) in (kind, kind + "s") for p in sort_pool):
         sort_pool = [*await _candidates(db, page.id, kind), *sort_pool]      # "chal" → search "rice"
     _apply_kind_guard(text, decision, list(sort_pool))
+    meal = _meal_query(text)
+    if meal and not decision.sort and (decision.action in ("ask_clarify", "catalog_overview")
+                                       or (decision.action == "show_products" and not decision.products)):
+        found = _one_per_kind(await _candidates(db, page.id, meal, limit=12))
+        if found:
+            tester_context.trace("ai_meal", query=meal, products=found)
+            decision.action, decision.products, decision.say = "show_products", found, ""
     if decision.action == "show_products" and decision.sort:
         await _apply_sort(db, page, decision, list(sort_pool))
     new_level = await asyncio.to_thread(behavior.record, page.id, psid, decision.label)

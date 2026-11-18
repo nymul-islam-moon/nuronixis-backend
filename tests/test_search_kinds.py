@@ -75,3 +75,19 @@ def test_wide_search_returns_every_rice_not_one_winner():
         db.query(models.Page).filter_by(id=page.id).delete()
         db.commit()
         db.close()
+
+
+@pytest.mark.parametrize("text,has", [
+    ("something for breakfast", "eggs"), ("nasta te ki ache?", "eggs"), ("সকালের নাস্তা", "eggs"),
+    ("do you have anything to eat?", "rice"), ("kichu khabar ache?", "rice"), ("snacks", "chips"),
+    ("rice", None), ("hi", None), ("Miniket rice 1kg 2", None),
+])
+def test_meals_are_searched_by_typical_products(text, has):
+    q = engine._meal_query(text)
+    assert (q is None) if has is None else (has in q)
+
+
+def test_one_product_per_kind():
+    pool = [{"id": 1, "product_name": "Farm Eggs (6 pcs)"}, {"id": 2, "product_name": "Farm Eggs (12 pcs)"},
+            {"id": 3, "product_name": "Frozen Paratha (10 pcs)"}, {"id": 4, "product_name": "Black Tea (200g)"}]
+    assert engine._one_per_kind(pool) == ["1", "3", "4"]
