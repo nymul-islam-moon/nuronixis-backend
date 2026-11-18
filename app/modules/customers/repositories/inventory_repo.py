@@ -77,6 +77,8 @@ def preorder_lines_for_product(db: Session, product_id) -> list:
             models.Order.section == "preorder",
             models.Order.status == "preorder",
             models.OrderItem.product_id == product_id,
+            # Orders fetched back from the sheet wait for the owner's Approve instead.
+            models.OrderGroup.from_sheet_at.is_(None),
         )
         .order_by(models.OrderGroup.created_at.asc(), models.OrderItem.id.asc())
         .all()

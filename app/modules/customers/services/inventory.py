@@ -209,6 +209,7 @@ def promote_preorders(db: Session, product_id) -> int:
             _recompute_group_totals(db, group)
         else:
             preorder_section.status = "awaiting_admin_review"
+            preorder_section.stock_held = True
             db.add(preorder_section)
         promoted += 1
 
