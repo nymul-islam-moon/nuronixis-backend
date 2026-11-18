@@ -289,9 +289,10 @@ def test_customers_sheet_has_one_row_per_phone(world):
         mine = [r for r in rows if r[3] == "01711111111"]
         assert len(mine) == 1 and mine[0][2] == "Rahima Khatun" and "Lake Road 9" in mine[0][4]
 
-        from app.modules.customers.services import order_sheet_export
-        assert order_sheet_export.erase_customer_rows(w["db"], ["01711111111"]) == 1
-        assert not any(r[3] == "01711111111" for r in w["fake"].sheets[sid]["Customers"][1:])
+        # Erasing a customer's data in the system never touches the Customers sheet (a separate record).
+        from app.modules.customers.services import customer_erasure
+        customer_erasure.erase_customer(w["db"], w["page"], g2.psid)
+        assert any(r[3] == "01711111111" for r in w["fake"].sheets[sid]["Customers"][1:])
     finally:
         if made:
             w["db"].query(models.GoogleSheetLink).filter_by(id=admin.id).delete()
@@ -314,7 +315,8 @@ def test_fetch_brings_orders_back_and_the_next_export_replaces_their_rows(world)
     groups = {g.order_code: g for g in _groups(w)}
     assert set(groups) == {"55555555555", "66666666666"}
     assert all(g.from_sheet_at and not s.stock_held for g in groups.values() for s in g.sections)
-    assert w["c"].post("/api/page/orders/fetch-from-sheet", headers=w["pg"]).status_code == 429    # once per 24 h
+    again = w["c"].post("/api/page/orders/fetch-from-sheet", headers=w["pg"])          # any time: nothing left
+    assert again.status_code == 200 and again.json()["data"]["orders"] == 0
 
     # The export right after the fetch leaves them (hold time); approving takes the stock now.
     assert _export(w)["orders_kept"] == 2 and len(_groups(w)) == 2
@@ -392,7 +394,7 @@ def test_connect_creates_the_page_sheet_and_status_shows_it(world, monkeypatch):
 
     d = w["c"].get("/api/page/google", headers=w["pg"]).json()["data"]
     assert d["connected"] and d["sheet_url"] == "https://docs.google.com/new" and d["email"] == "o@x.com"
-    assert d["keep_unconnected_days"] >= 1 and len(d["export_time"]) == 5 and d["next_fetch_at"] is None
+    assert d["keep_unconnected_days"] >= 1 and len(d["export_time"]) == 5 and "next_fetch_at" not in d
     assert "refresh_token" not in json.dumps(d)
 
     monkeypatch.setattr(gs, "revoke", lambda rt: None)
@@ -415,3 +417,60 @@ def test_tabs_get_their_colors_once(world):
     assert any("updateDimensionProperties" in r and r["updateDimensionProperties"]["properties"].get("hiddenByUser")
                for r in reqs)                                  # data column stays hidden
     assert not any("hiddenByUser" in str(r) for r in L.style_requests(L.CUSTOMERS, 1))
+
+
+def test_fetched_preorder_takes_stock_and_removed_products_are_named(world):
+    w = world
+    _order(w, status="preorder", qty=4, section="preorder", code="81111111111")
+    gone = models.Product(page_id=w["page"].id, product_name="Old Soap", base_name="Old Soap",
+                          group_key=f"soap-{w['tag']}", price=Decimal("50"), stock=5, review_status="live")
+    w["db"].add(gone)
+    w["db"].commit()
+    g, o = _order(w, qty=1, code="82222222222")
+    w["db"].query(models.OrderItem).filter_by(order_id=o.id).update({"product_id": gone.id, "product_name": "Old Soap"})
+    w["db"].commit()
+    _export(w)
+    w["db"].query(models.Product).filter_by(id=gone.id).delete()          # the product is removed later
+    w["db"].commit()
+
+    r = w["c"].post("/api/page/orders/fetch-from-sheet", headers=w["pg"]).json()
+    assert r["data"]["orders"] == 2 and r["data"]["removed_products"] == ["Old Soap"]
+    assert "Old Soap" in r["message"] and "only be cancelled" in r["message"]
+    groups = {x.order_code: x for x in _groups(w)}
+    stock_before = _stock(w)
+    pre = groups["81111111111"].sections[0]
+    assert w["c"].post(f"/api/page/orders/{pre.id}/approve", headers=w["pg"]).status_code == 200
+    assert _stock(w) == stock_before - 4                                 # a fetched preorder takes its stock
+    soap = groups["82222222222"].sections[0]
+    bad = w["c"].post(f"/api/page/orders/{soap.id}/approve", headers=w["pg"])
+    assert bad.status_code == 409 and "no longer exists" in bad.json()["message"]
+    assert w["c"].post(f"/api/page/orders/{soap.id}/cancel", headers=w["pg"]).status_code == 200
+
+
+def test_incomplete_rows_are_skipped_and_confirmed_can_be_cleared(world):
+    w = world
+    _order(w, qty=1, code="91111111111")
+    _order(w, status="confirmed", qty=1, code="92222222222")
+    _order(w, status="confirmed", qty=1, code="93333333333")
+    _export(w)
+    w["fake"].sheets[w["sid"]]["Unconfirmed"].append(["99999999999", "Ready to ship", "edited by hand"])   # no data
+    r = w["c"].post("/api/page/orders/fetch-from-sheet", headers=w["pg"]).json()
+    assert r["data"]["orders"] == 1 and r["data"]["skipped_rows"] == 1 and "1 incomplete row was skipped" in r["message"]
+    assert len(_tab(w, "Confirmed")) == 2
+    for _ in range(2):                                                   # as often as the owner likes
+        c = w["c"].post("/api/page/google/clear-confirmed", headers=w["pg"])
+        assert c.status_code == 200
+    assert _tab(w, "Confirmed") == [] and w["fake"].sheets[w["sid"]]["Confirmed"][0][0] == "Order code"
+
+
+def test_order_code_that_moved_to_the_sheet_gets_the_shops_contact(world):
+    from types import SimpleNamespace
+    from app.modules.bot.services.messenger.pipeline import checkout_commands as cc
+    from app.shared import order_code
+    code = order_code.generate()
+    while code.startswith("01"):
+        code = order_code.generate()
+    assert cc._moved_code(f"amar order {code} er ki obostha?") == code
+    assert cc._moved_code("01711111111") is None                         # a phone number, not an order code
+    reply = cc._moved_reply(world["db"], SimpleNamespace(id=world["page"].id), code)
+    assert code in reply and "দোকানের অর্ডার রেকর্ডে" in reply
