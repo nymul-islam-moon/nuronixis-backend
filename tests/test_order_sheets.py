@@ -55,7 +55,7 @@ class FakeGoogle:
         out = []
         for r in ranges:
             tab, cols = r.split("!")
-            rows = self._tabs(sid).get(tab, [])[1:]
+            rows = self._tabs(sid).get(tab, [])[(0 if cols.startswith("A1") else 1):]
             width = 2 if cols.endswith(":B") else 99
             out.append([[("" if v is None else str(v)) for v in row[:width]] for row in rows])
         return out
@@ -70,7 +70,21 @@ class FakeGoogle:
                 names = list(tabs)
             elif "deleteDimension" in req:
                 rng = req["deleteDimension"]["range"]
-                del tabs[names[rng["sheetId"]]][rng["startIndex"]]
+                if rng["dimension"] == "ROWS":
+                    del tabs[names[rng["sheetId"]]][rng["startIndex"]]
+                else:
+                    for row in tabs[names[rng["sheetId"]]]:
+                        del row[rng["startIndex"]:rng["endIndex"]]
+            elif "updateCells" in req:
+                u = req["updateCells"]
+                if "range" in u:                                   # clear the tab
+                    tabs[names[u["range"]["sheetId"]]][:] = []
+                else:
+                    tab = tabs[names[u["start"]["sheetId"]]]
+                    i = u["start"]["rowIndex"]
+                    while len(tab) <= i:
+                        tab.append([])
+                    tab[i] = [next(iter(c["userEnteredValue"].values())) for c in u["rows"][0]["values"]]
             elif "addBanding" in req:
                 self.style_requests += 1
                 self.styled.setdefault(sid, set()).add(req["addBanding"]["bandedRange"]["range"]["sheetId"])
@@ -241,22 +255,47 @@ def test_a_failing_sheet_keeps_the_orders_and_tells_the_owner(world):
     assert "order_sheet_failed" in kinds
 
 
-def test_customers_go_to_the_admin_sheet_once(world):
+def test_customers_sheet_has_one_row_per_phone(world):
+    from app.modules.sheets.services import sheet_layout as L
     w = world
     admin = w["db"].query(models.GoogleSheetLink).filter_by(is_admin=True).first()
-    if admin is None:
+    made = admin is None
+    if made:
         admin = models.GoogleSheetLink(is_admin=True, refresh_token="rt", spreadsheet_id="admin-sheet")
         w["db"].add(admin)
         w["db"].commit()
+    sid = admin.spreadsheet_id
     try:
-        w["fake"].sheets[admin.spreadsheet_id] = {"Customers": [["header"]]}
-        g, _o = _order(w, qty=1)
+        # An older sheet layout (Date ... Order code, Customer ID) with the same customer twice.
+        w["fake"].sheets[sid] = {"Customers": [
+            ["Date", "Page", "Customer", "Phone", "Address", "Order code", "Customer ID"],
+            ["01 Nov", "Old Shop", "Rahim", "01800000000", "Old road", "111", "psid-a"],
+            ["02 Nov", "Old Shop", "Rahim Uddin", "+8801800000000", "New road", "222", "psid-a"]]}
+        g1, _ = _order(w, qty=1)                                     # Rahima 01711111111
         _export(w)
-        rows = [r for r in w["fake"].sheets[admin.spreadsheet_id]["Customers"][1:] if r[6] == g.psid]
-        assert len(rows) == 1 and rows[0][2] == "Rahima" and rows[0][1] == f"Shop {w['tag']}"
-    finally:
-        w["db"].query(models.GoogleSheetLink).filter_by(id=admin.id, spreadsheet_id="admin-sheet").delete()
+        rows = w["fake"].sheets[sid]["Customers"]
+        assert rows[0] == L.ADMIN_HEADER
+        assert sorted(r[3] for r in rows[1:]) == ["+8801800000000", "01711111111"]          # one row per phone
+        assert next(r for r in rows[1:] if r[3].endswith("1800000000"))[2] == "Rahim Uddin"   # the newer one kept
+        assert all(len(r) == 5 for r in rows)                        # Order code and Customer ID are gone
+
+        # The same customer orders again with a new name and address: their row is updated, not added.
+        g2, _ = _order(w, qty=1)
+        w["db"].query(models.OrderGroup).filter_by(id=g2.id).update(
+            {"customer_name": "Rahima Khatun", "street_address": "Lake Road 9", "customer_phone": "+880 1711-111111"})
         w["db"].commit()
+        _export(w)
+        rows = w["fake"].sheets[sid]["Customers"][1:]
+        mine = [r for r in rows if r[3] == "01711111111"]
+        assert len(mine) == 1 and mine[0][2] == "Rahima Khatun" and "Lake Road 9" in mine[0][4]
+
+        from app.modules.customers.services import order_sheet_export
+        assert order_sheet_export.erase_customer_rows(w["db"], ["01711111111"]) == 1
+        assert not any(r[3] == "01711111111" for r in w["fake"].sheets[sid]["Customers"][1:])
+    finally:
+        if made:
+            w["db"].query(models.GoogleSheetLink).filter_by(id=admin.id).delete()
+            w["db"].commit()
 
 
 # ── Fetch back ───────────────────────────────────────────────────────────────────
