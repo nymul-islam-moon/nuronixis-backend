@@ -126,6 +126,15 @@ def sellable_group_names(db: Session, page_id: uuid.UUID) -> list[tuple[str, str
     return [(k, n) for k, n in rows if k and n]
 
 
+def sellable_names_by_category(db: Session, page_id: uuid.UUID) -> list[tuple[str, str]]:
+    """(category, base name) of every product a customer can order, one row per product."""
+    from sqlalchemy import func
+    rows = (db.query(models.Product.category, func.coalesce(models.Product.base_name, models.Product.product_name))
+            .filter(models.Product.page_id == page_id, *sellable_filter())
+            .distinct().order_by(models.Product.category).all())
+    return [(c or "", n) for c, n in rows if n]
+
+
 def get_sellable_by_ids(db: Session, page_id: uuid.UUID, ids: list[str]) -> list[models.Product]:
     """Sellable products (live, not on hold) of a page by id, in the order given.
     Unknown, other-page or unsellable ids are simply absent from the result."""
