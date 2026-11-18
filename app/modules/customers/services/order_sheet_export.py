@@ -32,7 +32,7 @@ from app.modules.sheets.services import google_connect_service as connect, sheet
 logger = logging.getLogger(__name__)
 
 BD_OFFSET = timedelta(hours=6)            # Bangladesh time, no daylight saving
-DEFAULTS = {"keep_unconnected_days": 2, "fetched_hold_hours": 24, "fetch_every_hours": 24}
+DEFAULTS = {"keep_unconnected_days": 2, "fetched_hold_hours": 24}
 
 STATUS_LABEL = {
     OrderStatus.AWAITING_ADMIN_REVIEW: "Waiting for approval",
@@ -271,26 +271,6 @@ def _style_customers(token: str, sheet_id: str) -> None:
         gs.batch_update(token, sheet_id, L.style_unstyled(gs.sheet_info(token, sheet_id), (L.CUSTOMERS,)))
     except gs.GoogleError as exc:      # looks only: the customers are already saved
         logger.warning("[ORDER EXPORT] could not style the Customers tab: %s", exc)
-
-
-def erase_customer_rows(db: Session, phones: list[str]) -> int:
-    """Remove the rows of these phone numbers from the Customers sheet (data deletion request). Best effort."""
-    keys = {phone_key(p) for p in phones if phone_key(p)}
-    link = connect.admin_link(db)
-    if link is None or not link.spreadsheet_id or not keys:
-        return 0
-    try:
-        token = connect.token_for(db, link)
-        tabs = gs.tab_ids(token, link.spreadsheet_id)
-        rows = gs.batch_get(token, link.spreadsheet_id, [f"{L.CUSTOMERS}!A2:{L.ADMIN_LAST_COL}"])[0]
-        hits = [i + 1 for i, r in enumerate(rows)
-                if len(r) > L.ADMIN_PHONE_COL and phone_key(r[L.ADMIN_PHONE_COL]) in keys]
-        if hits and L.CUSTOMERS in tabs:
-            gs.batch_update(token, link.spreadsheet_id, delete_rows_requests(tabs, {L.CUSTOMERS: hits}))
-        return len(hits)
-    except gs.GoogleError as exc:
-        logger.warning("[ORDER EXPORT] could not erase customer rows: %s", exc)
-        return 0
 
 
 # ── The daily run ────────────────────────────────────────────────────────────────────
