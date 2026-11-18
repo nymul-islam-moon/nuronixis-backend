@@ -1,7 +1,7 @@
 """Super admin: the OpenAI keys stored in the system (instead of .env).
 
-Rules: keys are encrypted and never returned (only the last 4 characters); only one key is active; the active key
-cannot be deleted. OpenAI is contacted only by the Check button (ai_health_service.check); saving or activating a key
+Rules: keys are encrypted and never returned (only the last 4 characters); at most one key is active, and the super
+admin may turn every key off (the bot then answers without AI); the active key cannot be deleted. OpenAI is contacted only by the Check button (ai_health_service.check); saving or activating a key
 never calls it. Live messages keep the active key's status current on their own (integrations/ai_health).
 """
 from __future__ import annotations
@@ -116,9 +116,20 @@ def activate(db: Session, credential_id: uuid.UUID) -> dict:
     return serialize(row)
 
 
+def deactivate(db: Session, credential_id: uuid.UUID) -> dict:
+    """Turn this key off. With no active key the system uses no AI: the bot falls back to its replies without AI."""
+    row = get_or_404(db, credential_id)
+    if row.is_active:
+        row.is_active = False
+        db.commit()
+        ai_key_store.bump()
+        notification_service.resolve(db, ADMIN, "ai:down", f"The AI key was turned off: {row.label}")
+    return serialize(row)
+
+
 def delete(db: Session, credential_id: uuid.UUID) -> None:
     row = get_or_404(db, credential_id)
     if row.is_active:
-        raise bad_request("This key is active. Activate another key first, then delete this one.", 409)
+        raise bad_request("This key is on. Turn it off first, then delete it.", 409)
     repo.delete(db, row)
     db.commit()
