@@ -34,13 +34,18 @@ def test_policy_states_server_log_hours():
     assert f"kept for {log_maintenance.SYSTEM_WINDOW_HOURS} hours" in _policy()
 
 
-def test_policy_states_order_hours():
-    assert f"{legal._ORDER_RETENTION_HOURS} hours after the order is placed" in _policy()
+def test_policy_states_orders_leave_for_the_owners_google_sheet():
+    from app.models import customers as order_models
+    assert not hasattr(order_models.OrderGroup, "cleanup_at")          # no fixed 24 h order TTL any more
+    p = _policy()
+    assert "daily order export" in p and "own Google Sheet" in p and "deleted after a few days" in p
+    assert "Google (Google Sheets)" in p                                # listed as a processor
 
 
-def test_terms_state_same_hours():
+def test_terms_state_message_hours_and_the_order_export():
     terms = legal.terms_of_service(COMPANY, chat_memory.TTL_HOURS)
-    assert f"after {chat_memory.TTL_HOURS} hours and order records after {legal._ORDER_RETENTION_HOURS} hours" in terms
+    assert f"deleted automatically after {chat_memory.TTL_HOURS} hours" in terms
+    assert "Orders leave Nuronixis at the daily order export" in terms
 
 
 def test_turns_expire_and_are_capped():
@@ -63,9 +68,11 @@ def test_clear_and_page_purge():
     assert chat_memory.get_turns("p2", "u1") != []
 
 
-def test_policy_states_saved_customers_are_optional_and_not_permanent():
+def test_policy_states_customer_details_are_never_reused():
+    from app import models as m
+    assert not hasattr(m, "CustomerCheckoutInfo")                       # nothing pre-fills a later order
     p = _policy()
-    assert "chosen to store customers" in p and "not kept permanently" in p
+    assert "never kept to fill in a later order" in p and "Customers spreadsheet" in p
 
 
 def test_policy_and_terms_state_self_service_delete():
