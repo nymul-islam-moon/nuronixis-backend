@@ -5,7 +5,7 @@ Confirmed, Unconfirmed (waiting for approval or a payment fix), Preorders and Ca
 order part (ready-to-ship or pre-order). The last column (hidden) holds the order's data so an
 unconfirmed order or preorder can be fetched back into the system exactly.
 
-The super admin's "Nuronixis_customer_records" has one Customers tab: one row per order's customer."""
+The super admin's "Nuronixis_customer_records" has one Customers tab: one row per customer (phone number)."""
 from __future__ import annotations
 
 import re
@@ -20,8 +20,10 @@ DATA_COL = len(PAGE_HEADER) - 1                       # hidden column with the o
 LAST_COL = "P"                                        # column letter of DATA_COL
 
 CUSTOMERS = "Customers"
-ADMIN_HEADER = ["Date", "Page", "Customer", "Phone", "Address", "Order code", "Customer ID"]
-ADMIN_PSID_COL = len(ADMIN_HEADER) - 1
+# One row per customer, by phone number: a repeat order updates the name, address, Page and date.
+ADMIN_HEADER = ["Last order", "Page", "Customer", "Phone", "Address"]
+ADMIN_PHONE_COL = 3
+ADMIN_LAST_COL = "E"
 ADMIN_TITLE = "Nuronixis_customer_records"
 
 
@@ -63,7 +65,7 @@ COLORS = {  # tab: (header and tab color, light row shade)
 }
 # Column widths in pixels, in header order.
 PAGE_WIDTHS = [125, 110, 175, 165, 150, 120, 260, 320, 95, 110, 105, 125, 125, 140, 165, 100]
-ADMIN_WIDTHS = [165, 170, 160, 125, 300, 125, 180]
+ADMIN_WIDTHS = [165, 170, 160, 125, 320]
 _MONEY = {"type": "NUMBER", "pattern": '"৳"#,##0.##'}
 _WRAP_PAGE = (6, 7)                     # Address, Products
 _MONEY_PAGE = (8, 9, 10)                # Items total, Delivery charge, Order total
