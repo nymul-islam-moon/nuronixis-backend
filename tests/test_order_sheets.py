@@ -31,6 +31,8 @@ class FakeGoogle:
         self.sheets: dict = {}
         self.calls = 0
         self.fail = False
+        self.styled: dict = {}             # sheet id → tab ids that got alternating colors
+        self.style_requests = 0
 
     def _tabs(self, sid):
         return self.sheets.setdefault(sid, {})
@@ -42,6 +44,11 @@ class FakeGoogle:
             raise GoogleError("Google Sheets error 403: The caller does not have permission", 403, revoked=True)
         tabs = self._tabs(sid)
         return {t: i for i, t in enumerate(tabs)}
+
+    def sheet_info(self, token, sid):
+        ids = self.tab_ids(token, sid)
+        done = self.styled.get(sid, set())
+        return {t: {"id": i, "styled": i in done} for t, i in ids.items()}
 
     def batch_get(self, token, sid, ranges):
         self.calls += 1
@@ -64,6 +71,9 @@ class FakeGoogle:
             elif "deleteDimension" in req:
                 rng = req["deleteDimension"]["range"]
                 del tabs[names[rng["sheetId"]]][rng["startIndex"]]
+            elif "addBanding" in req:
+                self.style_requests += 1
+                self.styled.setdefault(sid, set()).add(req["addBanding"]["bandedRange"]["range"]["sheetId"])
             elif "appendCells" in req:
                 tab = names[req["appendCells"]["sheetId"]]
                 for row in req["appendCells"]["rows"]:
@@ -84,7 +94,7 @@ def world(monkeypatch):
     from app.integrations import google_sheets as gs
     from app.modules.sheets.services import sheet_layout as L
     fake = FakeGoogle()
-    for name in ("tab_ids", "batch_get", "batch_update", "append_values"):
+    for name in ("tab_ids", "sheet_info", "batch_get", "batch_update", "append_values"):
         monkeypatch.setattr(gs, name, getattr(fake, name))
     monkeypatch.setattr(gs, "access_token", lambda rt: "token")
 
@@ -349,3 +359,20 @@ def test_connect_creates_the_page_sheet_and_status_shows_it(world, monkeypatch):
     monkeypatch.setattr(gs, "revoke", lambda rt: None)
     assert w["c"].delete("/api/page/google", headers=w["pg"]).status_code == 200
     assert w["c"].post("/api/page/orders/fetch-from-sheet", headers=w["pg"]).status_code == 400
+
+
+def test_tabs_get_their_colors_once(world):
+    from app.modules.sheets.services import sheet_layout as L
+    w = world
+    _order(w, qty=1)
+    _export(w)
+    assert w["fake"].style_requests == 4                      # Confirmed, Unconfirmed, Preorders, Cancelled
+    _order(w, qty=1)
+    _export(w)
+    assert w["fake"].style_requests == 4                      # already styled: not again
+    reqs = L.style_requests(L.CONFIRMED, 7)
+    header = next(r for r in reqs if "repeatCell" in r)["repeatCell"]["cell"]["userEnteredFormat"]
+    assert header["textFormat"]["bold"] and header["backgroundColor"]["green"] > 0.5      # green header
+    assert any("updateDimensionProperties" in r and r["updateDimensionProperties"]["properties"].get("hiddenByUser")
+               for r in reqs)                                  # data column stays hidden
+    assert not any("hiddenByUser" in str(r) for r in L.style_requests(L.CUSTOMERS, 1))

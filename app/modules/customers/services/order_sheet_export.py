@@ -103,19 +103,18 @@ def section_row(group: models.OrderGroup, sec: models.Order, codes: dict, now: d
             group.transaction_id or "", bd_time(now), section_data(group, sec)]
 
 
-def _ensure_tabs(token: str, sheet_id: str) -> dict:
-    """Tab ids of the order tabs; a tab the owner deleted is made again."""
-    tabs = gs.tab_ids(token, sheet_id)
-    missing = [t for t in L.PAGE_TABS if t not in tabs]
+def _ensure_tabs(token: str, sheet_id: str) -> tuple[dict, list[dict]]:
+    """({tab: sheetId}, styling requests for tabs not styled yet). A tab the owner deleted is made again."""
+    info = gs.sheet_info(token, sheet_id)
+    missing = [t for t in L.PAGE_TABS if t not in info]
     if missing:
-        gs.batch_update(token, sheet_id, [{"addSheet": {"properties": {
-            "title": t, "gridProperties": {"frozenRowCount": 1}}}} for t in missing])
-        tabs = gs.tab_ids(token, sheet_id)
+        gs.batch_update(token, sheet_id, [{"addSheet": {"properties": {"title": t}}} for t in missing])
+        info = gs.sheet_info(token, sheet_id)
         header = {"values": [_cell(h) for h in L.PAGE_HEADER]}
         gs.batch_update(token, sheet_id, [
-            {"appendCells": {"sheetId": tabs[t], "fields": "userEnteredValue", "rows": [header]}} for t in missing]
-            + L.hide_data_column({t: tabs[t] for t in missing}))
-    return tabs
+            {"appendCells": {"sheetId": info[t]["id"], "fields": "userEnteredValue", "rows": [header]}}
+            for t in missing])
+    return {t: v["id"] for t, v in info.items()}, L.style_unstyled(info, L.PAGE_TABS)
 
 
 def existing_rows(token: str, sheet_id: str, tabs: tuple) -> dict:
@@ -142,7 +141,7 @@ def write_page(db: Session, link, groups: list[models.OrderGroup], now: datetime
     (a fetched order going back) are replaced. Returns how many rows were written."""
     from app.modules.catalog.services import variant_service
     token = connect.token_for(db, link)
-    tabs = _ensure_tabs(token, link.spreadsheet_id)
+    tabs, styling = _ensure_tabs(token, link.spreadsheet_id)
     codes = variant_service.codes_for_products(
         db, link.page_id, {i.product_id for g in groups for s in g.sections for i in s.items if i.product_id})
     by_tab: dict[str, list] = {}
@@ -155,6 +154,7 @@ def write_page(db: Session, link, groups: list[models.OrderGroup], now: datetime
         return 0
     old = existing_rows(token, link.spreadsheet_id, L.PAGE_TABS)
     stale = {t: [i for i, code, part in rows if (code, part) in keys] for t, rows in old.items()}
+    _style(token, link.spreadsheet_id, styling)
     requests = delete_rows_requests(tabs, stale)
     for tab, rows in by_tab.items():
         requests.append({"appendCells": {"sheetId": tabs[tab], "fields": "userEnteredValue",
@@ -180,6 +180,7 @@ def save_customers(db: Session, now: datetime) -> dict:
     try:
         token = connect.token_for(db, link)
         gs.append_values(token, link.spreadsheet_id, L.CUSTOMERS, rows)
+        _style_customers(token, link.spreadsheet_id)
     except gs.GoogleError as exc:
         connect.record_error(db, link, str(exc))
         return {"connected": True, "saved": 0, "error": str(exc)}
@@ -187,6 +188,22 @@ def save_customers(db: Session, now: datetime) -> dict:
     link.last_export_at, link.last_error = now, None
     db.commit()
     return {"connected": True, "saved": len(rows), "error": None}
+
+
+def _style(token: str, sheet_id: str, requests: list[dict]) -> None:
+    """Colors are looks only: a styling error never stops orders from being saved."""
+    try:
+        gs.batch_update(token, sheet_id, requests)
+    except gs.GoogleError as exc:
+        logger.warning("[ORDER EXPORT] could not style the sheet: %s", exc)
+
+
+def _style_customers(token: str, sheet_id: str) -> None:
+    """Colors on the Customers tab, once (sheets made before styling existed get it at their next run)."""
+    try:
+        gs.batch_update(token, sheet_id, L.style_unstyled(gs.sheet_info(token, sheet_id), (L.CUSTOMERS,)))
+    except gs.GoogleError as exc:      # looks only: the customers are already saved
+        logger.warning("[ORDER EXPORT] could not style the Customers tab: %s", exc)
 
 
 def erase_customer_rows(db: Session, page_id, psid: str) -> int:
