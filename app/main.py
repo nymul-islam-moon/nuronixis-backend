@@ -35,7 +35,8 @@ from app.modules.bot.routers import webhook as bot_webhook
 from app.modules.pages.routers import meta_public
 from app.modules.admin.routers import admin_ai_api, admin_deletion_requests, admin_managers, admin_notifications, manager_notifications, manager_panel
 from app.modules.site.routers import site as site_routes
-from app.modules.ops.routers import ops as ops_routes, admin_ops, tester as tester_routes, tester_lab as tester_lab_routes
+from app.modules.ops.routers import ops as ops_routes, admin_ops, admin_schedulers, tester as tester_routes, tester_lab as tester_lab_routes
+from app.modules.sheets.routers import google_routes
 from app.modules.bot.services import schedulers
 
 
@@ -126,7 +127,7 @@ app.include_router(admin_product_costs.router)  # /api/admin/pages/{id}/products
 app.include_router(page_products.router)        # /api/page/products/*
 app.include_router(job_tracking.router)         # /api/page/jobs/*, /api/admin/jobs/*
 app.include_router(admin_inventory.router)      # /api/inventory/adjust/*
-app.include_router(admin_customers.router)      # /api/admin/customers, /api/admin/pages/{id}/customers
+app.include_router(admin_customers.router)      # /api/admin/pages/{id}/customers/{psid}/data (erase)
 from app.modules.pages.routers import page_bot
 app.include_router(page_bot.router)             # /api/page/bot — owner pauses the bot
 app.include_router(page_handoffs.router)        # /api/page/handoffs — customers waiting for an expert
@@ -139,6 +140,10 @@ app.include_router(admin_managers.router)             # /api/admin/managers, /ap
 app.include_router(manager_panel.router)             # /api/manager/* (manager accounts only)
 app.include_router(admin_deletion_requests.router)  # /api/admin/deletion-requests
 app.include_router(meta_public.router)          # /api/meta/oauth/callback, /deauthorize, /data-deletion (public)
+app.include_router(google_routes.public)        # /api/google/oauth/callback (public)
+app.include_router(google_routes.page_router)   # /api/page/google, /api/page/orders/fetch-from-sheet
+app.include_router(google_routes.admin_router)  # /api/admin/google (Customers sheet)
+app.include_router(admin_schedulers.router)     # /api/admin/schedulers
 app.include_router(site_routes.router)          # /api/site/branding (public company details)
 app.include_router(ops_routes.router)           # /api/ops/* — System Monitor (admin JWT or read-only token)
 app.include_router(admin_ops.router)            # /api/admin/ops/* — tokens, log budget, cleanup

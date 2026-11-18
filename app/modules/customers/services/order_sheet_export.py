@@ -1,0 +1,276 @@
+"""The daily order export: every order leaves the system for Google Sheets.
+
+Run by the "Order export" scheduled job (Console → System → Schedulers) at its daily time:
+
+1. Customers sheet (super admin): each order's customer (name, phone, address, Page) is added once.
+2. For every Page with orders:
+   - Sheet connected: every order part (confirmed, unconfirmed, preorder, cancelled) is written to its tab in
+     the owner's "<Page>_order_records" in one batch, then deleted from the system. Stock still reserved by a
+     part that was never approved goes back. Orders the owner fetched back from the sheet stay until their
+     hold time has passed, so a fetch right before the run is not lost.
+   - No sheet (or the sheet failed): orders stay until they are `keep_unconnected_days` old, then are deleted.
+
+Google gets one call per sheet (plus one read), never one per order. The Meta 24-hour reply window is why
+orders do not wait longer in the system: after it the Page cannot message the customer anyway.
+"""
+from __future__ import annotations
+
+import json
+import logging
+from datetime import datetime, timedelta
+from decimal import Decimal
+
+from sqlalchemy.orm import Session
+
+from app import models
+from app.constants import OrderStatus
+from app.integrations import google_sheets as gs
+from app.modules.customers.repositories import orders_repo
+from app.modules.customers.services import order_cleanup, orders
+from app.modules.sheets.services import google_connect_service as connect, sheet_layout as L
+
+logger = logging.getLogger(__name__)
+
+BD_OFFSET = timedelta(hours=6)            # Bangladesh time, no daylight saving
+DEFAULTS = {"keep_unconnected_days": 2, "fetched_hold_hours": 24, "fetch_every_hours": 24}
+
+STATUS_LABEL = {
+    OrderStatus.AWAITING_ADMIN_REVIEW: "Waiting for approval",
+    OrderStatus.AWAITING_PAYMENT_CORRECTION: "Payment fix requested",
+    OrderStatus.PREORDER: "Pre-order (waiting for stock)",
+    OrderStatus.CONFIRMED: "Confirmed",
+    OrderStatus.CANCELLED: "Cancelled",
+}
+PART_LABEL = {"normal": "Ready to ship", "preorder": "Pre-order"}
+
+
+def tab_for(status: str) -> str:
+    return {OrderStatus.CONFIRMED: L.CONFIRMED, OrderStatus.CANCELLED: L.CANCELLED,
+            OrderStatus.PREORDER: L.PREORDERS}.get(status, L.UNCONFIRMED)
+
+
+def bd_time(d: datetime | None) -> str:
+    return (d + BD_OFFSET).strftime("%d %b %Y, %I:%M %p") if d else ""
+
+
+def _num(v):
+    return float(v) if isinstance(v, Decimal) else v
+
+
+def _iso(d):
+    return d.isoformat() if d else None
+
+
+def address_of(group: models.OrderGroup) -> str:
+    return orders.compose_address({k: getattr(group, k) for k in
+                                   ("district", "upazila", "union_area", "post_code", "street_address", "landmark")})
+
+
+_GROUP_FIELDS = ("order_code", "psid", "customer_name", "customer_phone", "district", "upazila", "union_area",
+                 "post_code", "street_address", "landmark", "subtotal", "delivery_zone", "delivery_charge",
+                 "total_price", "transaction_id", "payment_phone", "payment_method")
+
+
+def section_data(group: models.OrderGroup, sec: models.Order) -> str:
+    """Everything needed to bring this part back into the system (the hidden column)."""
+    g = {k: _num(getattr(group, k)) for k in _GROUP_FIELDS}
+    g.update(normal_confirmed_at=_iso(group.normal_confirmed_at), created_at=_iso(group.created_at))
+    return json.dumps({
+        "v": 1, "group": g,
+        "section": {"section": sec.section, "status": sec.status, "total_price": _num(sec.total_price),
+                    "delivery_charge": _num(sec.delivery_charge), "admin_note": sec.admin_note,
+                    "created_at": _iso(sec.created_at)},
+        "items": [{"product_id": str(i.product_id) if i.product_id else None, "product_name": i.product_name,
+                   "price": _num(i.price), "quantity": i.quantity} for i in sec.items],
+    }, ensure_ascii=False, default=str)
+
+
+def _cell(v) -> dict:
+    if isinstance(v, (int, float, Decimal)) and not isinstance(v, bool):
+        return {"userEnteredValue": {"numberValue": float(v)}}
+    return {"userEnteredValue": {"stringValue": "" if v is None else str(v)}}
+
+
+def section_row(group: models.OrderGroup, sec: models.Order, codes: dict, now: datetime) -> list:
+    def product_line(i):
+        code = codes.get(str(i.product_id)) if i.product_id else None
+        return f"{f'[P{code}] ' if code else ''}{i.product_name} × {i.quantity} · ৳{_num(i.price):g}"
+    items_total = sum(_num(i.price) * int(i.quantity or 0) for i in sec.items)
+    return [group.order_code or "", PART_LABEL.get(sec.section, sec.section), STATUS_LABEL.get(sec.status, sec.status),
+            bd_time(group.created_at), group.customer_name or "", group.customer_phone or "", address_of(group),
+            "\n".join(product_line(i) for i in sec.items), items_total, _num(sec.delivery_charge) or 0,
+            _num(sec.total_price) or 0, group.payment_method or "", group.payment_phone or "",
+            group.transaction_id or "", bd_time(now), section_data(group, sec)]
+
+
+def _ensure_tabs(token: str, sheet_id: str) -> dict:
+    """Tab ids of the order tabs; a tab the owner deleted is made again."""
+    tabs = gs.tab_ids(token, sheet_id)
+    missing = [t for t in L.PAGE_TABS if t not in tabs]
+    if missing:
+        gs.batch_update(token, sheet_id, [{"addSheet": {"properties": {
+            "title": t, "gridProperties": {"frozenRowCount": 1}}}} for t in missing])
+        tabs = gs.tab_ids(token, sheet_id)
+        header = {"values": [_cell(h) for h in L.PAGE_HEADER]}
+        gs.batch_update(token, sheet_id, [
+            {"appendCells": {"sheetId": tabs[t], "fields": "userEnteredValue", "rows": [header]}} for t in missing]
+            + L.hide_data_column({t: tabs[t] for t in missing}))
+    return tabs
+
+
+def existing_rows(token: str, sheet_id: str, tabs: tuple) -> dict:
+    """{tab: [(row index, order code, part label)]} for rows below the header."""
+    values = gs.batch_get(token, sheet_id, [f"{t}!A2:B" for t in tabs])
+    out = {}
+    for t, rows in zip(tabs, values):
+        out[t] = [(i + 1, (r[0] if r else ""), (r[1] if len(r) > 1 else "")) for i, r in enumerate(rows)]
+    return out
+
+
+def delete_rows_requests(tab_ids: dict, rows_by_tab: dict) -> list[dict]:
+    """deleteDimension requests, bottom row first so the indexes stay right."""
+    reqs = []
+    for tab, idxs in rows_by_tab.items():
+        for idx in sorted(set(idxs), reverse=True):
+            reqs.append({"deleteDimension": {"range": {"sheetId": tab_ids[tab], "dimension": "ROWS",
+                                                       "startIndex": idx, "endIndex": idx + 1}}})
+    return reqs
+
+
+def write_page(db: Session, link, groups: list[models.OrderGroup], now: datetime) -> int:
+    """Write these orders to the owner's sheet in one batch. Rows of the same order part already in the sheet
+    (a fetched order going back) are replaced. Returns how many rows were written."""
+    from app.modules.catalog.services import variant_service
+    token = connect.token_for(db, link)
+    tabs = _ensure_tabs(token, link.spreadsheet_id)
+    codes = variant_service.codes_for_products(
+        db, link.page_id, {i.product_id for g in groups for s in g.sections for i in s.items if i.product_id})
+    by_tab: dict[str, list] = {}
+    keys = set()
+    for g in groups:
+        for s in g.sections:
+            by_tab.setdefault(tab_for(s.status), []).append(section_row(g, s, codes, now))
+            keys.add((g.order_code or "", PART_LABEL.get(s.section, s.section)))
+    if not by_tab:
+        return 0
+    old = existing_rows(token, link.spreadsheet_id, L.PAGE_TABS)
+    stale = {t: [i for i, code, part in rows if (code, part) in keys] for t, rows in old.items()}
+    requests = delete_rows_requests(tabs, stale)
+    for tab, rows in by_tab.items():
+        requests.append({"appendCells": {"sheetId": tabs[tab], "fields": "userEnteredValue",
+                                         "rows": [{"values": [_cell(v) for v in row]} for row in rows]}})
+    gs.batch_update(token, link.spreadsheet_id, requests)
+    return sum(len(r) for r in by_tab.values())
+
+
+# ── Customers sheet (super admin) ─────────────────────────────────────────────────────
+
+def save_customers(db: Session, now: datetime) -> dict:
+    """Add the customer of every order not saved yet. {"connected", "saved", "error"}."""
+    link = connect.admin_link(db)
+    if link is None or not link.spreadsheet_id:
+        return {"connected": False, "saved": 0, "error": None}
+    groups = orders_repo.groups_without_saved_customer(db)
+    if not groups:
+        return {"connected": True, "saved": 0, "error": None}
+    from app.modules.pages.services import page_service
+    names = page_service.names_by_id(db)
+    rows = [[bd_time(g.created_at), names.get(g.page_id) or "", g.customer_name or "", g.customer_phone or "",
+             address_of(g), g.order_code or "", g.psid] for g in groups]
+    try:
+        token = connect.token_for(db, link)
+        gs.append_values(token, link.spreadsheet_id, L.CUSTOMERS, rows)
+    except gs.GoogleError as exc:
+        connect.record_error(db, link, str(exc))
+        return {"connected": True, "saved": 0, "error": str(exc)}
+    orders_repo.mark_customers_saved(db, [g.id for g in groups], now)
+    link.last_export_at, link.last_error = now, None
+    db.commit()
+    return {"connected": True, "saved": len(rows), "error": None}
+
+
+def erase_customer_rows(db: Session, page_id, psid: str) -> int:
+    """Remove a customer's rows from the Customers sheet (data deletion request). Best effort."""
+    link = connect.admin_link(db)
+    if link is None or not link.spreadsheet_id or not psid:
+        return 0
+    try:
+        token = connect.token_for(db, link)
+        tabs = gs.tab_ids(token, link.spreadsheet_id)
+        rows = gs.batch_get(token, link.spreadsheet_id, [f"{L.CUSTOMERS}!A2:G"])[0]
+        hits = [i + 1 for i, r in enumerate(rows) if len(r) > L.ADMIN_PSID_COL and r[L.ADMIN_PSID_COL] == psid]
+        if hits and L.CUSTOMERS in tabs:
+            gs.batch_update(token, link.spreadsheet_id, delete_rows_requests(tabs, {L.CUSTOMERS: hits}))
+        return len(hits)
+    except gs.GoogleError as exc:
+        logger.warning("[ORDER EXPORT] could not erase customer rows: %s", exc)
+        return 0
+
+
+# ── The daily run ────────────────────────────────────────────────────────────────────
+
+def _notify_failure(db: Session, page_id, message: str) -> None:
+    from app.modules.admin.services import notification_service as ns
+    from app.modules.pages.services import page_service
+    page = page_service.get_page(db, page_id)
+    if page is None:
+        return
+    notice = dict(kind="order_sheet_failed", category="orders", severity="warning", label="Google Sheet",
+                  title="Orders could not be saved to your Google Sheet",
+                  body=f"{message} They stay in the system and are tried again at the next run. "
+                       "Reconnect Google Sheet on the Orders screen if this keeps happening.",
+                  dedupe_key=f"order_sheet:{page_id}")
+    ns.raise_notice(db, ns.page_owner(page_id), link="/shop/orders", page=page, **notice)
+    ns.raise_notice(db, ns.ADMIN, link=f"/console/pages/{page_id}", page=page,
+                    **{**notice, "title": f"{page.page_name or 'A Page'}: orders could not reach its Google Sheet"})
+
+
+def _resolve_failure(db: Session, page_id) -> None:
+    from app.modules.admin.services import notification_service as ns
+    ns.resolve(db, ns.page_owner(page_id), f"order_sheet:{page_id}", "Saved at the next run")
+    ns.resolve(db, ns.ADMIN, f"order_sheet:{page_id}", "Saved at the next run")
+
+
+def run(db: Session, options: dict | None = None, now: datetime | None = None, only_pages=None) -> dict:
+    """The whole export. only_pages limits it to some Pages (tests)."""
+    opts = {**DEFAULTS, **(options or {})}
+    now = now or datetime.utcnow()
+    hold_since = now - timedelta(hours=int(opts["fetched_hold_hours"]))
+    stale_before = now - timedelta(days=int(opts["keep_unconnected_days"]))
+
+    customers = save_customers(db, now)
+    customers_blocked = customers["connected"] and customers["error"] is not None
+    summary = {"customers_saved": customers["saved"], "customers_error": customers["error"],
+               "pages": 0, "orders_saved": 0, "rows_written": 0, "orders_deleted_unsaved": 0,
+               "orders_kept": 0, "failed_pages": []}
+
+    page_ids = [p for p in orders_repo.page_ids_with_orders(db) if only_pages is None or p in only_pages]
+    links = connect.links_for_pages(db, page_ids)
+    for page_id in page_ids:
+        groups = orders_repo.groups_for_page(db, page_id)
+        due = [g for g in groups if not (g.from_sheet_at and g.from_sheet_at > hold_since)]
+        if customers_blocked:
+            due = [g for g in due if g.customer_saved_at is not None]     # their customer must reach the sheet first
+        summary["orders_kept"] += len(groups) - len(due)
+        if not due:
+            continue
+        summary["pages"] += 1
+        link = links.get(page_id)
+        if link is not None and link.spreadsheet_id:
+            try:
+                summary["rows_written"] += write_page(db, link, due, now)
+                link.last_export_at, link.last_error = now, None
+                db.commit()
+                summary["orders_saved"] += order_cleanup.delete_groups(db, due)["deleted"]
+                _resolve_failure(db, page_id)
+                continue
+            except gs.GoogleError as exc:
+                db.rollback()
+                connect.record_error(db, link, str(exc))
+                summary["failed_pages"].append(str(page_id))
+                _notify_failure(db, page_id, str(exc))
+                logger.warning("[ORDER EXPORT] page %s failed: %s", page_id, exc)
+        stale = [g for g in due if g.created_at and g.created_at < stale_before]
+        summary["orders_deleted_unsaved"] += order_cleanup.delete_groups(db, stale)["deleted"]
+        summary["orders_kept"] += len(due) - len(stale)
+    return summary

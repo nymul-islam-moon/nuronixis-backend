@@ -3,8 +3,9 @@ from app.core.database import Base  # noqa: F401 - models.Base
 from .accounts import Admin, Page, BusinessProfile, AccountDeletionRequest, ManagerRequest, MetaDeletionRequest
 from .billing import BundlePack, GlobalConfig, PageAccount, Purchase, SubscriptionPeriod, EntitlementLedger, PageCostSummary
 from .catalog import EMBEDDING_DIM, Product, UploadJob, FailedProduct, JobTracker, StockRequest, AttributeType, ProductCode
-from .customers import ConversationSession, OrderGroup, Order, OrderItem, CustomerCheckoutInfo, FlaggedCustomer, WebhookEvent
+from .customers import ConversationSession, OrderGroup, Order, OrderItem, FlaggedCustomer, WebhookEvent
 from .ai import AiApiError, AiCredential
+from .sheets import GoogleSheetLink, ScheduledJob
 from .ops import AdminNotification, SystemErrorGroup, OpsToken, TesterRun, OpsAccessLog
 
 __all__ = [
@@ -37,7 +38,8 @@ __all__ = [
     "OrderGroup",
     "Order",
     "OrderItem",
-    "CustomerCheckoutInfo",
+    "GoogleSheetLink",
+    "ScheduledJob",
     "FlaggedCustomer",
     "WebhookEvent",
     "SystemErrorGroup",
