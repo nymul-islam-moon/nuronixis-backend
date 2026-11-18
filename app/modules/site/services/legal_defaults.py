@@ -6,13 +6,15 @@ them everywhere, and they describe what the system actually does:
 
   - the last few messages of a conversation, shown to the Page owner in the Messages screen, are kept in memory only (never in a
     database or on disk) and expire after chat_memory.TTL_HOURS (24);
-  - order records are deleted automatically 24 hours after they are placed;
-  - approved orders save the customer's name, phone and address only if the Page
-    keeps the setting on; admin can clean them up any time; at most 1000 per Page;
+  - orders stay in the system until the daily order export (a time the admin sets): then they go to the
+    Page owner's own Google Sheet (if connected) and are deleted from the system; orders of a Page without
+    a sheet are deleted after a few days (admin setting, 2 by default); the customer's name, phone and
+    address of each order also go to the operator's Customers sheet; customer details are never re-used
+    to pre-fill a later order;
   - technical server logs are kept for 12 hours (no per-Page conversation logs);
   - Page access tokens are stored encrypted;
-  - data is processed by Meta (Messenger), the hosting provider, Cloudflare and
-    an AI service provider;
+  - data is processed by Meta (Messenger), the hosting provider, Cloudflare,
+    an AI service provider and Google (Google Sheets);
   - deleting a Page deletes all of its data; the owner requests it in the app (Privacy & data),
     the admin approves (7-day window, usually 2 business days, always within 30 days), then the
     owner deletes immediately; no refund of a running period.
@@ -23,8 +25,7 @@ from __future__ import annotations
 
 from html import escape
 
-EFFECTIVE_DATE = "October 26, 2026"
-_ORDER_RETENTION_HOURS = 24
+EFFECTIVE_DATE = "November 18, 2026"
 _LOG_RETENTION_HOURS = 12
 
 
@@ -92,6 +93,7 @@ def privacy_policy(company: dict, retention_hours: int) -> str:
 <li><strong>Our hosting provider</strong>, which runs the servers.</li>
 <li><strong>Cloudflare</strong>, which protects the network and provides the human check on login.</li>
 <li><strong>Our AI service provider</strong>, as described above.</li>
+<li><strong>Google (Google Sheets)</strong>: order records are saved to a spreadsheet in the Page owner's own Google account when the owner connects one, and each order's customer name, phone number and address to the operator's Customers spreadsheet.</li>
 <li><strong>The Page owner</strong>, who sees their own customers' messages and orders.</li>
 <li><strong>Our sales team</strong>, who register Pages for Page owners. A sales team member can see only the Pages they registered: the Page's name, its Facebook connection and subscription status, and its product list. They cannot see customers, messages or orders.</li>
 </ul>
@@ -101,8 +103,8 @@ def privacy_policy(company: dict, retention_hours: int) -> str:
 <ul>
 <li>The last few messages of a customer's conversation are kept in memory only, never written to a database or disk, for at most {retention_hours} hours after the last message so the assistant can follow the conversation. They are then deleted automatically.</li>
 <li>The Page owner sees the same messages, with the customer's name and profile picture from Messenger (the picture is loaded from Facebook, we do not store it), in their Messages screen: what the customer wrote, what the assistant answered and what the Page owner wrote. They disappear from that screen and from our memory together, {retention_hours} hours after the customer's last message. Nothing older is fetched from Meta; older history stays in Messenger.</li>
-<li>Order records are deleted automatically {_ORDER_RETENTION_HOURS} hours after the order is placed. Page owners should review and confirm orders within that time and keep their own records.</li>
-<li>If the Page owner has chosen to store customers (a setting in the business settings, which they can switch off at any time), then when they approve an order the customer's name, phone number and delivery address are saved for that Page so a returning customer does not need to type them again. These details are not kept permanently: we may delete them at any time for system purposes, and they are deleted with the Page's data.</li>
+<li>Orders stay in {p} until the daily order export, usually within a day. The export saves them to the Page owner's own Google Sheet (when the owner has connected one) and deletes them from {p}; orders of a Page without a sheet are deleted after a few days. From then on the Page owner keeps the order records in their own Google account.</li>
+<li>Each order's customer name, phone number and delivery address are also saved to the operator's Customers spreadsheet in Google Sheets. A customer can ask us to delete them (see "Your choices and rights"). Customer details are never kept to fill in a later order: customers type them for every order.</li>
 <li>If a Page owner flags a customer for repeatedly placing fake orders, we keep that customer's Messenger ID, name, phone numbers (phone numbers only in scrambled form, for matching), delivery address and the owner's note for that Page only, for the number of days the owner chose, and then delete them. The owner can remove the flag at any time. While it lasts, the assistant does not reply to that customer.</li>
 <li>Technical server logs (errors and request records, with tokens and long numbers masked) are kept for {_LOG_RETENTION_HOURS} hours and then deleted automatically.</li>
 <li>When a Page is deleted from {p}, all of its data is deleted: products, orders, customer data, logs and cached data. When a subscription ends we keep the data for a limited grace period and then delete it.</li>
@@ -153,7 +155,7 @@ def terms_of_service(company: dict, retention_hours: int) -> str:
 <p>{p} is sold as packages with a number of messages, product slots and days of service, as shown when you buy. Access lasts for the period you paid for. When it ends the assistant stops replying; we keep your data for a limited grace period and then delete it, as described in the <a href="/privacy-policy">Privacy Policy</a>.</p>
 
 <h2>6. Customer data</h2>
-<p>You are responsible for using your customers' information lawfully. We process it on your behalf to run the assistant, as described in the <a href="/privacy-policy">Privacy Policy</a>. Customers' recent message text is deleted automatically after {retention_hours} hours and order records after {_ORDER_RETENTION_HOURS} hours.</p>
+<p>You are responsible for using your customers' information lawfully. We process it on your behalf to run the assistant, as described in the <a href="/privacy-policy">Privacy Policy</a>. Customers' recent message text is deleted automatically after {retention_hours} hours. Orders leave {p} at the daily order export: they go to your own Google Sheet when you connect one (you keep those records and are responsible for them), otherwise they are deleted after a few days.</p>
 
 <h2>7. Availability</h2>
 <p>We work to keep {p} running but cannot promise it will always be available or error-free. The service depends on Meta's platform and other providers, and may be interrupted by their outages or by maintenance.</p>

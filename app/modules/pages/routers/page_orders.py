@@ -63,6 +63,7 @@ def _serialize_section(order: models.Order, product_stocks: dict, codes: dict | 
         "total_price": order.total_price,
         "delivery_charge": order.delivery_charge,
         "status": order.status,
+        "stock_held": order.stock_held,
         "admin_note": order.admin_note,
         "reviewed_at": order.reviewed_at,
         "created_at": order.created_at,
@@ -101,7 +102,7 @@ def _serialize_group(group: models.OrderGroup, product_stocks: dict,
         "transaction_id": group.transaction_id,
         "payment_phone": group.payment_phone,
         "payment_method": group.payment_method,
-        "cleanup_at": group.cleanup_at,
+        "from_sheet_at": group.from_sheet_at,
         "normal_confirmed_at": group.normal_confirmed_at,
         "created_at": group.created_at,
         "updated_at": group.updated_at,
@@ -194,16 +195,19 @@ async def approve_section(
     page: models.Page = Depends(auth.get_current_page),
     db: Session = Depends(get_db),
 ):
-    """Approve one section under an OrderGroup. The section stays as
-    `confirmed` (with its products and quantities) so the owner can still
-    view the order; the 24h cleanup sweep removes the whole group later."""
+    """Approve one section under an OrderGroup. It stays as `confirmed` until the daily order export
+    moves it to the owner's Google Sheet. A preorder, or an order fetched back from the sheet, takes its
+    stock now (409 when there is not enough)."""
     from app.modules.customers.services import order_review
     qa_access.guard_test_target(request, db, page_id=page.id, order_id=order_id)
-    order = order_review.approve_for_page(db, order_id, page.id)
+    try:
+        order = order_review.approve_for_page(db, order_id, page.id)
+    except order_review.NotEnoughStock as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
     if order is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="Order not found or not in awaiting_admin_review state.",
+            detail="Order not found or it cannot be approved now.",
         )
     group = order.group
     notify_text = order_notice.approved_notice(db, page, group)
@@ -256,17 +260,21 @@ async def mark_payment_correction(
     )
 
 
-@router.delete("/orders/{order_id}", response_model=ApiResponse)
-def delete_order(
+@router.post("/orders/{order_id}/cancel", response_model=ApiResponse)
+async def cancel_section(
+    request: Request,
     order_id: uuid.UUID,
     page: models.Page = Depends(auth.get_current_page),
     db: Session = Depends(get_db),
 ):
-    """Owner-initiated full delete: order + order_items + matching
-    customer_checkout_info row (only the row this order created; a
-    returning customer's prior row is untouched)."""
+    """Cancel one section that is not approved yet. Its reserved stock goes back; it stays (as cancelled)
+    until the daily export moves it to the owner's sheet. The customer is told when Meta still allows it."""
     from app.modules.customers.services import order_review
-    ok_deleted = order_review.delete_order(db, order_id, page.id)
-    if not ok_deleted:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Order not found")
-    return ok({"deleted_order_id": str(order_id)}, "Order deleted.")
+    qa_access.guard_test_target(request, db, page_id=page.id, order_id=order_id)
+    order = order_review.cancel_for_page(db, order_id, page.id)
+    if order is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
+                            detail="Order not found or it cannot be cancelled now.")
+    group = order.group
+    notified = await _notify_customer(db, page, group, order_notice.cancelled_notice(db, page, group))
+    return ok({"id": str(order_id), "group_id": str(group.id), "notified": notified}, "Order cancelled.")

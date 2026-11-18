@@ -78,9 +78,11 @@ class OrderGroup(Base):
     transaction_id = Column(Text, nullable=True)
     payment_phone = Column(Text, nullable=True)
     payment_method = Column(Text, nullable=True)
-    # 24h TTL from creation. The hourly cleanup loop deletes groups past
-    # cleanup_at; sections cascade via FK.
-    cleanup_at = Column(DateTime, nullable=True, index=True)
+    # Set when the owner brought this order back from their Google Sheet (Fetch). The daily export leaves
+    # it in the system for the hold time first, so the owner has time to work on it.
+    from_sheet_at = Column(DateTime, nullable=True)
+    # Set once the customer's details reached the super admin's Customers sheet (written once per order).
+    customer_saved_at = Column(DateTime, nullable=True)
     # Timestamp of when this group's Normal section was approved. Set by
     # the approve endpoint before the section row is deleted. Used by
     # the preorder auto-promotion job to distinguish "Normal was
@@ -150,13 +152,19 @@ class Order(Base):
     #   awaiting_admin_review     — waiting for owner approval
     #   awaiting_payment_correction — owner clicked "Wrong Payment"
     #   preorder                  — preorder section waiting for stock
-    #   confirmed                 — approved (section is deleted right after)
+    #   confirmed                 — approved by the owner
+    #   cancelled                 — cancelled by the owner (its reserved stock went back)
+    # Every section leaves the system at the daily order export (to the owner's Google Sheet).
     status = Column(
         SAEnum("awaiting_admin_review", "awaiting_payment_correction",
-               "preorder", "confirmed",
+               "preorder", "confirmed", "cancelled",
                name="order_status_enum"),
         default="awaiting_admin_review",
     )
+    # Whether this section's items hold reserved stock. True for a normal order placed in Messenger;
+    # False for preorders and for orders fetched back from the sheet (their stock went back at export),
+    # so approving those takes the stock at that moment.
+    stock_held = Column(Boolean, nullable=False, default=True, server_default="true")
     admin_note = Column(Text, nullable=True)
     reviewed_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
@@ -189,44 +197,6 @@ class OrderItem(Base):
     quantity = Column(Integer, default=1, nullable=False)
 
     order = relationship("Order", back_populates="items")
-
-
-class CustomerCheckoutInfo(Base):
-    """Saved checkout details per (page, psid). Written on order approval,
-    read on Place Order / checkout_intent to pre-fill the payment form so
-    returning customers don't retype name/phone/address/payer phone.
-
-    One row per (page, psid) — always reflects the customer's most recent
-    APPROVED order. Rejected/pending orders never populate this table."""
-    __tablename__ = "customer_checkout_info"
-    __table_args__ = (
-        UniqueConstraint("page_id", "psid", name="uq_customer_checkout_info_page_psid"),
-    )
-
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
-    page_id = Column(UUID(as_uuid=True), ForeignKey("pages.id", ondelete="CASCADE"),
-                     nullable=False, index=True)
-    psid = Column(Text, nullable=False, index=True)
-    # Audit link back to the Order that created this row. FK sets NULL when
-    # that Order is 24h-purged so the customer identity survives.
-    order_id = Column(
-        UUID(as_uuid=True),
-        ForeignKey("orders.id", ondelete="SET NULL"),
-        nullable=True, index=True,
-    )
-    customer_name = Column(Text, nullable=False)
-    contact_phone = Column(Text, nullable=False)          # 11 digits (D2) — delivery callback
-    # Structured BD address — mirrors Order fields; nullable individually
-    # because the enabled/required set is driven per-page.
-    district = Column(Text, nullable=True)
-    upazila = Column(Text, nullable=True)
-    union_area = Column(Text, nullable=True)
-    post_code = Column(String(4), nullable=True)
-    street_address = Column(Text, nullable=True)
-    landmark = Column(Text, nullable=True)
-    payment_phone = Column(Text, nullable=False)    # 11 digits (D2) — bKash / Nagad
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
 class FlaggedCustomer(Base):

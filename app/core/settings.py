@@ -47,6 +47,11 @@ class Settings(BaseSettings):
     META_LOGIN_CONFIG_ID: str | None = None
     META_OAUTH_REDIRECT_URI: str | None = None  # must match the dashboard entry exactly
     FRONTEND_URL: str = "https://nuronixis.com"
+    # Google Sheets (order records): one OAuth client of the Nuronixis Google Cloud project. Shop owners and the
+    # super admin press "Connect Google Sheet"; the app may only touch files it created (drive.file scope).
+    GOOGLE_OAUTH_CLIENT_ID: str | None = None
+    GOOGLE_OAUTH_CLIENT_SECRET: str | None = None
+    GOOGLE_OAUTH_REDIRECT_URI: str | None = None  # e.g. https://api.nuronixis.com/api/google/oauth/callback
     # Root of uploaded files (docker-compose mounts ./media here). Only the
     # media/site/ subtree (website branding) is served publicly.
     MEDIA_ROOT: str = "media"

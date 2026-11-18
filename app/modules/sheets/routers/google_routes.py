@@ -1,0 +1,88 @@
+"""Google Sheet connection and order fetch.
+
+- GET    /api/google/oauth/callback         Google's redirect target (public; always a 302 back to the panel)
+- GET    /api/page/google                   the shop's connection, export time and fetch limit
+- GET    /api/page/google/connect           URL of Google's consent screen
+- DELETE /api/page/google                   disconnect (the spreadsheet stays in the owner's Drive)
+- POST   /api/page/orders/fetch-from-sheet  bring unconfirmed orders and preorders back
+- GET/DELETE /api/admin/google, GET /api/admin/google/connect   the super admin's Customers sheet
+"""
+from __future__ import annotations
+
+from datetime import datetime
+
+from fastapi import APIRouter, Depends, Query, status
+from fastapi.responses import RedirectResponse
+from sqlalchemy.orm import Session
+
+from app import models
+from app.core import auth
+from app.core.api_response import ok
+from app.core.database import get_db
+from app.modules.ops.services import scheduler_service
+from app.modules.sheets.services import google_connect_service as svc
+
+public = APIRouter(prefix="/api/google", tags=["google"])
+page_router = APIRouter(prefix="/api/page", tags=["page:google"])
+admin_router = APIRouter(prefix="/api/admin/google", tags=["admin:google"])
+
+
+@public.get("/oauth/callback", include_in_schema=False)
+def oauth_callback(code: str | None = Query(None), state: str | None = Query(None),
+                   error: str | None = Query(None), db: Session = Depends(get_db)):
+    return RedirectResponse(svc.handle_callback(db, code, state, error), status_code=status.HTTP_302_FOUND)
+
+
+# ── Shop owner ──────────────────────────────────────────────────────────────────────
+
+@page_router.get("/google")
+def page_google(page: models.Page = Depends(auth.get_current_page), db: Session = Depends(get_db)):
+    from app.modules.customers.services import order_sheet_fetch
+    key = scheduler_service.ORDER_EXPORT
+    opts = scheduler_service.options(db, key)
+    job = scheduler_service.describe(db, key)
+    link = svc.link_for_page(db, page.id)
+    nxt = order_sheet_fetch.next_fetch_at(link, opts["fetch_every_hours"])
+    return ok({**svc.describe(link), "export_time": job["daily_time"], "next_export_at": job["next_run_at"],
+               "keep_unconnected_days": opts["keep_unconnected_days"],
+               "fetched_hold_hours": opts["fetched_hold_hours"], "fetch_every_hours": opts["fetch_every_hours"],
+               "next_fetch_at": nxt.isoformat() + "Z" if nxt and nxt > datetime.utcnow() else None},
+              "Google Sheet status retrieved.")
+
+
+@page_router.get("/google/connect")
+def page_google_connect(page: models.Page = Depends(auth.get_current_page)):
+    return ok({"url": svc.start_url_for_page(page)}, "Google sign-in URL created.")
+
+
+@page_router.delete("/google")
+def page_google_disconnect(page: models.Page = Depends(auth.get_current_page), db: Session = Depends(get_db)):
+    svc.disconnect(db, svc.link_for_page(db, page.id))
+    return ok({"connected": False}, "Google Sheet disconnected. The spreadsheet stays in your Google Drive.")
+
+
+@page_router.post("/orders/fetch-from-sheet")
+def fetch_from_sheet(page: models.Page = Depends(auth.get_current_page), db: Session = Depends(get_db)):
+    from app.modules.customers.services import order_sheet_fetch
+    result = order_sheet_fetch.fetch(db, page, scheduler_service.options(db, scheduler_service.ORDER_EXPORT))
+    n = result["orders"]
+    return ok(result, f"{n} order{'s' if n != 1 else ''} fetched from your Google Sheet." if n
+              else "No unconfirmed orders or preorders in your Google Sheet.")
+
+
+# ── Super admin (Customers sheet) ─────────────────────────────────────────────────────
+
+@admin_router.get("")
+def admin_google(admin: models.Admin = Depends(auth.get_current_admin), db: Session = Depends(get_db)):
+    return ok(svc.describe(svc.admin_link(db)), "Customers sheet status retrieved.")
+
+
+@admin_router.get("/connect")
+def admin_google_connect(admin: models.Admin = Depends(auth.get_current_admin)):
+    return ok({"url": svc.start_url_for_admin()}, "Google sign-in URL created.")
+
+
+@admin_router.delete("")
+def admin_google_disconnect(admin: models.Admin = Depends(auth.get_current_admin), db: Session = Depends(get_db)):
+    svc.disconnect(db, svc.admin_link(db))
+    return ok({"connected": False}, "Customers sheet disconnected. The spreadsheet stays in your Google Drive.")
