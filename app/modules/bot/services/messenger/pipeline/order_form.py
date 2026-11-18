@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime
 from decimal import Decimal
 
 from sqlalchemy.exc import IntegrityError
@@ -311,7 +311,6 @@ async def order_form_stage(ctx) -> bool:
                 _group_subtotal = _normal_subtotal + _preorder_subtotal
                 _group_total = _group_subtotal + Decimal(str(charge))
                 _any_preorder = bool(_preorder_lines)
-                _cleanup_at = datetime.utcnow() + timedelta(hours=24)
                 _group_code = order_code_util.generate()
 
                 group = models.OrderGroup(
@@ -333,7 +332,6 @@ async def order_form_stage(ctx) -> bool:
                     transaction_id=_txn,
                     payment_phone=_parsed_form.get("payment_phone"),
                     payment_method=_parsed_form.get("payment_method"),
-                    cleanup_at=_cleanup_at,
                 )
                 db.add(group)
                 db.flush()
