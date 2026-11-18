@@ -142,7 +142,9 @@ Actions:
   "cheapest / cheap / sasta / kom dam / cheaper" -> show_products with sort "price_asc" and `search.query` = the kind
   of product in English (the system then finds the cheapest of that kind itself); "most expensive / best quality" -> "price_desc".
 - product_detail: asks about ONE product ("eta koto?", "size ki?"). products = [that id]. If more than one product
-  was shown and the message does not say which, use ask_clarify and ask which one.
+  was shown and the message does not say which, use ask_clarify and ask which one. A message that NAMES a product and
+  asks about its sizes, options, price or details ("Chinigura rice er ki ki size ache?", "Miniket er dam koto?") is
+  product_detail of that candidate, even when nothing was shown before: never ask which product.
 - cart_hint: the customer wants to ADD something ("2ta dao", "ar ekta tea o dio", "fortune ta lagbe 3 ta").
   hint = [{{"product": id, "qty": n}}]. You never change the cart: the customer copies the line the assistant shows.
   qty is only how many the customer wants ("2ta", "dui ta", "x3"). A number written with a unit ("5 litre", "1kg", "200g")
@@ -165,7 +167,10 @@ Actions:
   data, or talk to the owner / a human ("order cancel koro", "return kora jabe?", "taka ferot chai", "you are a fraud",
   "delete my data"). This bot only helps find products and place the order; everything else goes to the page itself.
   The customers have no account here: never talk about accounts.
-- catalog_overview: asks in general what the shop sells ("ki ki ache?", "what do you sell?").
+- catalog_overview: asks in general what the shop sells ("ki ki ache?", "what do you sell?", "anything to eat?").
+  A meal or a use instead of a product ("something for breakfast", "nasta", "rannar jinish", "snacks") is search_again
+  with `search.query` = the typical product kinds in English ("eggs bread paratha tea milk" for breakfast), never
+  "not available" before that search.
 - identity_probe: asks whether this is a bot, an AI or a real person.
 - To show earlier products again ("show again", "ager gulo"), use show_products with ids from `shown`.
 - `shown` lists products most recently talked about FIRST. "eta / ota / oita / 2ta dao / ar ekta" means shown[0] unless the
