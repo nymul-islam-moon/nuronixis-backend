@@ -256,13 +256,18 @@ def bulk_action(db: Session, action: str, product_ids: list[uuid.UUID]) -> dict:
 
 
 def example_names(db: Session, page_id: uuid.UUID, n: int = 10) -> list[str]:
-    """Up to n product names, taken in turn from each category, so a customer sees what kinds the shop has."""
+    """Up to n product names: the shop's main category first (half of them), then the others in turn."""
     from app.modules.catalog.repositories import product_lookup_repo
     by_cat: dict[str, list[str]] = {}
     for cat, name in product_lookup_repo.sellable_names_by_category(db, page_id):
         by_cat.setdefault(cat, []).append(name)
-    out: list[str] = []
     lists = [sorted(v) for _, v in sorted(by_cat.items(), key=lambda kv: -len(kv[1]))]
+    out: list[str] = []
+    if lists:
+        main = lists[0]
+        step = max(1, len(main) // max(1, n // 2))          # spread over the main category, not just "A…"
+        out = main[::step][: n // 2 if len(lists) > 1 else n]
+        lists[0] = [x for x in main if x not in out]
     while len(out) < n and any(lists):
         for lst in lists:
             if lst and len(out) < n:
