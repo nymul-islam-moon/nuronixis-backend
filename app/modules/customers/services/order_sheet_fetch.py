@@ -4,15 +4,18 @@
   the sheet (they go back, with their new status, at the next export).
 - Fetched orders hold no stock: approving one takes the stock at that moment (refused when there is not
   enough). The Meta 24-hour window is over for them, so approving or cancelling sends the customer nothing.
-- An owner may fetch once every `fetch_every_hours`. Fetched orders stay in the system for at least
-  `fetched_hold_hours`, so a fetch just before the daily export is not sent straight back.
+- The owner may fetch any time (Google's own limits on their account apply). Only complete rows are fetched
+  (their hidden data column is intact); others are skipped and counted. Fetched orders stay in the system for
+  at least `fetched_hold_hours`, so a fetch just before the daily export is not sent straight back.
+- A product deleted since the order went to the sheet is named in the result; such an order can be cancelled
+  but not approved.
 """
 from __future__ import annotations
 
 import json
 import logging
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime
 from decimal import Decimal
 
 from sqlalchemy.exc import IntegrityError
@@ -29,12 +32,6 @@ from app.modules.sheets.services import google_connect_service as connect, sheet
 logger = logging.getLogger(__name__)
 
 
-def next_fetch_at(link, every_hours: int) -> datetime | None:
-    if link is None or link.last_fetch_at is None:
-        return None
-    return link.last_fetch_at + timedelta(hours=int(every_hours))
-
-
 def _dt(v):
     try:
         return datetime.fromisoformat(v) if v else None
@@ -46,19 +43,22 @@ def _dec(v):
     return None if v is None or v == "" else Decimal(str(v))
 
 
-def parse_rows(values_by_tab: dict) -> dict:
-    """{order code: {"group": {...}, "sections": [(tab, row index, data)]}} from the sheet rows."""
+def parse_rows(values_by_tab: dict, skipped: list | None = None) -> dict:
+    """{order code: {"group": {...}, "sections": [(tab, row index, data)]}} from the sheet rows.
+    Rows that are not complete (no readable data column) go to `skipped` as (tab, row index)."""
     out: dict = {}
+    skipped = skipped if skipped is not None else []
     for tab, rows in values_by_tab.items():
         for i, row in enumerate(rows):
-            if len(row) <= L.DATA_COL or not row[L.DATA_COL]:
-                continue
+            if not any(str(c).strip() for c in row):
+                continue                                          # an empty row
             try:
-                data = json.loads(row[L.DATA_COL])
+                data = json.loads(row[L.DATA_COL]) if len(row) > L.DATA_COL and row[L.DATA_COL] else None
             except ValueError:
-                continue
-            code = (data.get("group") or {}).get("order_code")
+                data = None
+            code = ((data or {}).get("group") or {}).get("order_code")
             if not code or not data.get("section"):
+                skipped.append((tab, i + 1))
                 continue
             entry = out.setdefault(code, {"group": data["group"], "sections": []})
             entry["sections"].append((tab, i + 1, data))
@@ -103,11 +103,6 @@ def fetch(db: Session, page: models.Page, options: dict) -> dict:
     if link is None or not link.spreadsheet_id:
         raise bad_request("Connect your Google Sheet first.")
     now = datetime.utcnow()
-    every = int(options.get("fetch_every_hours", export.DEFAULTS["fetch_every_hours"]))
-    allowed_at = next_fetch_at(link, every)
-    if allowed_at and allowed_at > now:
-        raise bad_request(f"You can fetch once every {every} hours. Next fetch: "
-                          f"{export.bd_time(allowed_at)} (Bangladesh time).", 429)
     try:
         token = connect.token_for(db, link)
         tabs = gs.tab_ids(token, link.spreadsheet_id)
@@ -116,11 +111,13 @@ def fetch(db: Session, page: models.Page, options: dict) -> dict:
     except gs.GoogleError as exc:
         raise bad_request(f"Could not read your Google Sheet: {exc}", 502)
 
-    found = parse_rows(dict(zip(present, values)))
+    skipped: list = []
+    found = parse_rows(dict(zip(present, values)), skipped)
     already = orders_repo.existing_codes(db, page.id, found.keys())
     from app.modules.catalog.services import product_service
     pids = {it.get("product_id") for e in found.values() for _t, _i, d in e["sections"] for it in d.get("items") or []}
     known = {str(p) for p in product_service.stock_by_ids(db, [uuid.UUID(p) for p in pids if p])}
+    removed_products: set = set()
 
     fetched, parts, remove = 0, 0, {}
     for code, entry in found.items():
@@ -132,6 +129,7 @@ def fetch(db: Session, page: models.Page, options: dict) -> dict:
                     orders_repo.add(db, group)
                 fetched += 1
                 parts += len(group.sections)
+                removed_products |= {i.product_name for sec in group.sections for i in sec.items if i.product_id is None}
             except IntegrityError:
                 logger.warning("[ORDER FETCH] order %s could not be restored (duplicate)", code)
                 continue
@@ -146,5 +144,26 @@ def fetch(db: Session, page: models.Page, options: dict) -> dict:
         except gs.GoogleError as exc:
             # The next export replaces these rows anyway (same order code and part).
             logger.warning("[ORDER FETCH] rows stayed in the sheet: %s", exc)
-    return {"orders": fetched, "parts": parts,
-            "next_fetch_at": (now + timedelta(hours=every)).isoformat() + "Z"}
+    return {"orders": fetched, "parts": parts, "skipped_rows": len(skipped),
+            "removed_products": sorted(removed_products)}
+
+
+def clear_confirmed(db: Session, page: models.Page) -> int:
+    """Remove every row of the Confirmed tab (the owner keeps the sheet tidy; as often as they like).
+    Returns how many rows were removed."""
+    link = connect.link_for_page(db, page.id)
+    if link is None or not link.spreadsheet_id:
+        raise bad_request("Connect your Google Sheet first.")
+    try:
+        token = connect.token_for(db, link)
+        tabs = gs.tab_ids(token, link.spreadsheet_id)
+        if L.CONFIRMED not in tabs:
+            return 0
+        rows = gs.batch_get(token, link.spreadsheet_id, [f"{L.CONFIRMED}!A2:A"])[0]
+        n = len(rows)
+        if n:
+            gs.batch_update(token, link.spreadsheet_id, [{"deleteDimension": {"range": {
+                "sheetId": tabs[L.CONFIRMED], "dimension": "ROWS", "startIndex": 1, "endIndex": n + 1}}}])
+        return n
+    except gs.GoogleError as exc:
+        raise bad_request(f"Could not clean your Google Sheet: {exc}", 502)

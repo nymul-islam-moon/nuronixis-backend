@@ -4,12 +4,11 @@
 - GET    /api/page/google                   the shop's connection, export time and fetch limit
 - GET    /api/page/google/connect           URL of Google's consent screen
 - DELETE /api/page/google                   disconnect (the spreadsheet stays in the owner's Drive)
-- POST   /api/page/orders/fetch-from-sheet  bring unconfirmed orders and preorders back
+- POST   /api/page/orders/fetch-from-sheet  bring unconfirmed orders and preorders back (any time)
+- POST   /api/page/google/clear-confirmed   empty the Confirmed tab (any time)
 - GET/DELETE /api/admin/google, GET /api/admin/google/connect   the super admin's Customers sheet
 """
 from __future__ import annotations
-
-from datetime import datetime
 
 from fastapi import APIRouter, Depends, Query, status
 from fastapi.responses import RedirectResponse
@@ -37,16 +36,13 @@ def oauth_callback(code: str | None = Query(None), state: str | None = Query(Non
 
 @page_router.get("/google")
 def page_google(page: models.Page = Depends(auth.get_current_page), db: Session = Depends(get_db)):
-    from app.modules.customers.services import order_sheet_fetch
     key = scheduler_service.ORDER_EXPORT
     opts = scheduler_service.options(db, key)
     job = scheduler_service.describe(db, key)
     link = svc.link_for_page(db, page.id)
-    nxt = order_sheet_fetch.next_fetch_at(link, opts["fetch_every_hours"])
     return ok({**svc.describe(link), "export_time": job["daily_time"], "next_export_at": job["next_run_at"],
                "keep_unconnected_days": opts["keep_unconnected_days"],
-               "fetched_hold_hours": opts["fetched_hold_hours"], "fetch_every_hours": opts["fetch_every_hours"],
-               "next_fetch_at": nxt.isoformat() + "Z" if nxt and nxt > datetime.utcnow() else None},
+               "fetched_hold_hours": opts["fetched_hold_hours"]},
               "Google Sheet status retrieved.")
 
 
@@ -66,8 +62,22 @@ def fetch_from_sheet(page: models.Page = Depends(auth.get_current_page), db: Ses
     from app.modules.customers.services import order_sheet_fetch
     result = order_sheet_fetch.fetch(db, page, scheduler_service.options(db, scheduler_service.ORDER_EXPORT))
     n = result["orders"]
-    return ok(result, f"{n} order{'s' if n != 1 else ''} fetched from your Google Sheet." if n
-              else "No unconfirmed orders or preorders in your Google Sheet.")
+    msg = (f"{n} order{'s' if n != 1 else ''} fetched from your Google Sheet." if n
+           else "No unconfirmed orders or preorders in your Google Sheet.")
+    if result["removed_products"]:
+        msg += (" These products no longer exist: " + ", ".join(result["removed_products"])
+                + ". Orders with them can only be cancelled.")
+    if result["skipped_rows"]:
+        msg += f" {result['skipped_rows']} incomplete row{'s were' if result['skipped_rows'] != 1 else ' was'} skipped."
+    return ok(result, msg)
+
+
+@page_router.post("/google/clear-confirmed")
+def clear_confirmed(page: models.Page = Depends(auth.get_current_page), db: Session = Depends(get_db)):
+    from app.modules.customers.services import order_sheet_fetch
+    n = order_sheet_fetch.clear_confirmed(db, page)
+    return ok({"removed": n}, f"{n} confirmed order row{'s' if n != 1 else ''} removed from your Google Sheet."
+              if n else "The Confirmed tab is already empty.")
 
 
 # ── Super admin (Customers sheet) ─────────────────────────────────────────────────────

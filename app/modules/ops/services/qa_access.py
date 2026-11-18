@@ -27,7 +27,7 @@ _READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 _READ_DENIED = ("/api/admin/ops/tokens",)
 _UUID = r"[0-9a-fA-F-]{36}"
 _TEST_WRITES = (
-    ("POST", re.compile(rf"^/api/page/orders/{_UUID}/(approve|mark-payment-correction)$")),
+    ("POST", re.compile(rf"^/api/page/orders/{_UUID}/(approve|cancel|mark-payment-correction)$")),
     ("POST", re.compile(r"^/api/page/flags$")),
     ("DELETE", re.compile(rf"^/api/page/flags/{_UUID}$")),
 )
