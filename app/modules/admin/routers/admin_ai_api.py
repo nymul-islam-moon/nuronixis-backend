@@ -60,7 +60,7 @@ def clear_ai_errors(request: Request, admin: models.Admin = Depends(_ADMIN), db:
 def create_key(body: KeyCreate, request: Request, admin: models.Admin = Depends(_ADMIN),
                db: Session = Depends(get_db)):
     _no_qa(request, db)
-    return ok(svc.create(db, body.label, body.api_key), "Key added and checked.")
+    return ok(svc.create(db, body.label, body.api_key), "Key added. Press Check to test it.")
 
 
 @router.put("/{credential_id}")
@@ -82,6 +82,13 @@ def activate_key(credential_id: uuid.UUID, request: Request, admin: models.Admin
                  db: Session = Depends(get_db)):
     _no_qa(request, db)
     return ok(svc.activate(db, credential_id), "This key is now active.")
+
+
+@router.post("/{credential_id}/deactivate")
+def deactivate_key(credential_id: uuid.UUID, request: Request, admin: models.Admin = Depends(_ADMIN),
+                   db: Session = Depends(get_db)):
+    _no_qa(request, db)
+    return ok(svc.deactivate(db, credential_id), "This key is now off. The bot uses no AI until a key is turned on.")
 
 
 @router.delete("/{credential_id}")
