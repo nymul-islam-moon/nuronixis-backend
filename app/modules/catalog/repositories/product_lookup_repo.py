@@ -54,40 +54,6 @@ def get_any_by_name_for_page(db: Session, page_id: uuid.UUID, name: str,
     return q.first()
 
 
-def sellable_starting_with(db: Session, page_id: uuid.UUID, word: str, limit: int = 8) -> list[models.Product]:
-    """Sellable products whose name starts with `word` (a brand such as "ACI"), cheapest first."""
-    clean = (word or "").replace("%", "").replace("_", "").strip()
-    if len(clean) < 2:
-        return []
-    return (
-        db.query(models.Product)
-        .filter(models.Product.page_id == page_id, models.Product.product_name.ilike(f"{clean}%"), *sellable_filter())
-        .order_by(models.Product.product_name.asc())
-        .limit(limit)
-        .all()
-    )
-
-
-def names_containing_any(db: Session, page_id: uuid.UUID, words: list[str], limit: int = 50) -> list[str]:
-    """Names of this page's live products (on Hold or not) that contain any of
-    `words`. Used only as a vocabulary of product-name words, never shown."""
-    from sqlalchemy import or_
-    clean = [w.replace("%", "").replace("_", "") for w in words[:8] if len(w) >= 2]
-    if not clean:
-        return []
-    rows = (
-        db.query(models.Product.product_name)
-        .filter(
-            models.Product.page_id == page_id,
-            models.Product.review_status == ReviewStatus.LIVE,
-            or_(*[models.Product.product_name.ilike(f"%{w}%") for w in clean]),
-        )
-        .limit(limit)
-        .all()
-    )
-    return [r[0] for r in rows]
-
-
 def get_by_name_for_page(
     db: Session, page_id: uuid.UUID, product_name: str, *, live_only: bool = True
 ) -> models.Product | None:
