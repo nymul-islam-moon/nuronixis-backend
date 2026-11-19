@@ -277,6 +277,7 @@ class BusinessInfoUpdate(BaseModel):
     cod_enabled: Optional[bool] = None
     accepted_payment_methods: Optional[list] = None
     business_types: Optional[list] = None
+    main_products: Optional[str] = Field(default=None, max_length=300)
     backorder_enabled: Optional[bool] = None
     backorder_extra_days: Optional[int] = None
     # [{"key": <address_key>, "enabled": bool, "required": bool}, ...]
@@ -298,6 +299,7 @@ class BusinessInfoResponse(BaseModel):
     cod_enabled: bool = False
     accepted_payment_methods: list = []
     business_types: list = []
+    main_products: Optional[str] = None
     address_field_config: list = []
     terms_accepted: bool = False
     terms_accepted_at: Optional[datetime] = None

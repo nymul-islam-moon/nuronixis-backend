@@ -134,6 +134,9 @@ class BusinessProfile(Base):
     # Keys must match app.services.business_types.BUSINESS_TYPES[*]["key"].
     # e.g. ["clothing_fashion", "electronics"]
     business_types = Column(JSONB, default=list)
+    # Optional, in the owner's words: "What do you mainly sell?" ("tea", "rice, oil and spices"). Helps the AI
+    # read customers' questions; the products themselves still decide every answer.
+    main_products = Column(String(300), nullable=True)
 
 
     # Backorder — when true, an order that asks for more than available stock

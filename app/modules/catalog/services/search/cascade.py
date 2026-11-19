@@ -75,6 +75,12 @@ _NOUN_STOP_WORDS = frozenset({
 
 # The AI picks among the products itself, so it asks for every good match ("wide"), not just the top one.
 _WIDE: contextvars.ContextVar[bool] = contextvars.ContextVar("search_wide", default=False)
+# Wide multi-vector results: keep the hits within _WIDE_SPREAD of the best one, never below _WIDE_FLOOR, so a
+# strong match does not drag in loosely related products and a modest best match still keeps its neighbours.
+_WIDE_FLOOR = 0.45
+_WIDE_SPREAD = 0.12
+# Typo matching (pg_trgm) needs a few letters: "hi" or "ok" are near many short names.
+_FUZZY_MIN_CHARS = 4
 
 
 def _serialize(product: models.Product, relevance_score: float, match_layer: str) -> dict:
@@ -229,8 +235,9 @@ def _resolve_multi_vector_hits(
     price filter has already narrowed the pool to what they want to compare.
     """
     if (budget_active or _WIDE.get()) and len(hits) >= 2:
-        if not budget_active:            # wide: every reasonable hit, the AI decides
-            hits = [h for h in hits if h.combined_score >= 0.55] or hits[:1]
+        if not budget_active:            # wide: every hit close to the best one, the AI decides
+            floor = max(_WIDE_FLOOR, hits[0].combined_score - _WIDE_SPREAD)
+            hits = [h for h in hits if h.combined_score >= floor] or hits[:1]
         return {
             "results": [_serialize_hit(h, "adaptive") for h in hits[:limit]],
             "match_layer": "adaptive",
@@ -417,7 +424,7 @@ async def _run_cascade(
     # ---- Layer 2: FUZZY (pg_trgm) ----
     fuzzy_matches = product_search_repo.find_fuzzy(
         db, page_id, normalized, category, min_price, max_price, FUZZY_THRESHOLD, limit
-    )
+    ) if len(normalized.replace(" ", "")) >= _FUZZY_MIN_CHARS else []
     if fuzzy_matches:
         scored = [(p, float(sim)) for p, sim in fuzzy_matches]
         return _resolve_tier(scored, "fuzzy", "found", limit, budget_active=budget_active)

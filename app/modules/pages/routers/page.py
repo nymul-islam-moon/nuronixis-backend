@@ -51,6 +51,7 @@ def _business_info_payload(bp: models.BusinessProfile) -> dict:
         "cod_enabled": bp.cod_enabled,
         "accepted_payment_methods": bp.accepted_payment_methods or [],
         "business_types": bp.business_types or [],
+        "main_products": bp.main_products,
         "address_field_config": _addr_fields.normalize_config(bp.address_field_config),
         "backorder_enabled": bp.backorder_enabled,
         "backorder_extra_days": bp.backorder_extra_days,
@@ -268,6 +269,8 @@ def update_business_info(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="You must accept the Terms & Conditions to save your business profile.",
         )
+    if "main_products" in payload:
+        payload["main_products"] = " ".join((payload["main_products"] or "").split()) or None
     if incoming_terms is True and not bp.terms_accepted:
         bp.terms_accepted_at = datetime.utcnow()
     for field, value in payload.items():
