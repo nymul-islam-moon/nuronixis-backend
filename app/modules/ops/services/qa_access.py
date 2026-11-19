@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 
 from app import models
 from app.modules.bot.services import tester_context
-from app.modules.customers.services import flag_service, order_review
+from app.modules.customers.services import order_review
 from app.modules.ops.repositories import ops_repo
 from app.modules.ops.services import token_service
 
@@ -75,15 +75,12 @@ def bound_page(db: Session, token: models.OpsToken) -> models.Page:
 
 
 def guard_test_target(request: Request, db: Session, *, page_id: uuid.UUID,
-                      psid: str | None = None, order_id: uuid.UUID | None = None,
-                      flag_id: uuid.UUID | None = None) -> None:
-    """Called by the four writable routes. No-op for the normal logins; for a QA token the target must be
-    a Bot Tester customer's order / flag."""
+                      psid: str | None = None, order_id: uuid.UUID | None = None) -> None:
+    """Called by the writable routes. No-op for the normal logins; for a QA token the target must be
+    a Bot Tester customer's order."""
     if getattr(request.state, "qa_token_id", None) is None:
         return
     if order_id is not None:
         psid = order_review.psid_of_order(db, order_id)
-    elif flag_id is not None:
-        psid = flag_service.psid_of_flag(db, flag_id, page_id)
     if not tester_context.is_test_psid(psid):
         raise _forbidden("A QA token can only change test customers' data (Messenger id starting with 'test-').")

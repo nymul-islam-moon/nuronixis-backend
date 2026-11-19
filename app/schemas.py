@@ -3,7 +3,7 @@ import uuid
 from datetime import datetime
 from decimal import Decimal
 from pydantic import BaseModel, ConfigDict, field_validator, Field
-from typing import Literal, Optional, List
+from typing import Optional, List
 
 
 class AdminLogin(BaseModel):
@@ -117,8 +117,8 @@ class InboxReply(BaseModel):
         return v.strip()
 
 
-class InboxPause(BaseModel):
-    minutes: Literal[15, 30, 60, 120] = 30
+class InboxRule(BaseModel):
+    on: bool
 
 
 class ProductResponse(BaseModel):

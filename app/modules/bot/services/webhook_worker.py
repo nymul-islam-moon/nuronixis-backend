@@ -14,7 +14,6 @@ import time
 import uuid
 
 from app.core import log_portal
-from app.integrations import customer_behavior
 from app.modules.bot.services import combiner
 from app.modules.bot.services.messenger import process_messaging_event
 from app.modules.bot.services.messenger.send import send_typing_indicator
@@ -47,7 +46,7 @@ async def process_webhook_event_task(ctx: dict, event: dict, page_id: str,
     # Quick free-text messages wait for their neighbours and are answered once
     # (AI engine only). The flush job below sends them back as one event.
     if redis is not None and await combiner.try_buffer(
-            redis, event, page_id, typing=send_typing_indicator, quiet_for=customer_behavior.quiet_for):
+            redis, event, page_id, typing=send_typing_indicator):
         await _close_audit_row(event_row_id, "processed", None)
         return {"ok": True, "page_id": page_id, "buffered": True}
 

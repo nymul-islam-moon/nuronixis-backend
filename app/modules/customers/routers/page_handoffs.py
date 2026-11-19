@@ -1,6 +1,6 @@
 """Page panel: customers waiting for an expert — /api/page/handoffs.
 
-The bot handed the conversation over (see customers/services/flag_service). The owner sees who waits and
+The bot handed the conversation over (see customers/services/waiting_service). The owner sees who waits and
 why, replies in the Facebook inbox, and presses Done to let the bot answer that customer again.
 """
 from __future__ import annotations
@@ -15,7 +15,7 @@ from app import models
 from app.core import auth
 from app.core.api_response import ok
 from app.core.database import get_db
-from app.modules.customers.services import flag_service
+from app.modules.customers.services import waiting_service
 
 router = APIRouter(prefix="/api/page/handoffs", tags=["page-handoffs"])
 
@@ -36,12 +36,12 @@ def _serialize(row: models.FlaggedCustomer) -> dict:
 
 @router.get("")
 def list_handoffs(page: models.Page = Depends(auth.get_current_page), db: Session = Depends(get_db)):
-    rows = flag_service.list_handoffs(db, page.id)
+    rows = waiting_service.list_waiting(db, page.id)
     return ok({"items": [_serialize(r) for r in rows], "count": len(rows)}, "Waiting customers retrieved.")
 
 
 @router.delete("/{handoff_id}")
 def done(handoff_id: uuid.UUID, page: models.Page = Depends(auth.get_current_page), db: Session = Depends(get_db)):
-    if not flag_service.finish_handoff(db, page.id, handoff_id):
+    if not waiting_service.finish(db, page.id, handoff_id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="This customer is not waiting any more.")
     return ok(None, "Done. The bot will answer this customer again.")

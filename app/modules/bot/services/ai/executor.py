@@ -140,14 +140,10 @@ async def execute(*, db, page, session_row, psid: str, page_id: str, access_toke
         return await send(reply, "(shop information)", next_step=True)
 
     if action in ("contact_page", "complaint"):
-        # The bot only helps find products and place the order: cancel, return, refund, complaints and
-        # anything else go to the page itself, by its contact number.
-        phone = page.business_profile.contact_phone if page.business_profile else None
-        if not phone:      # no number to call: an expert answers in the inbox instead
-            await handoff.hand_over(db, page, psid, page_id, access_token, action, text)
-            return Executed(bot_turn="(handed to an expert)")
-        return await send(msg.get("contact.page_with_phone", contact_phone=phone), "(sent the page's contact number)",
-                          next_step=True)
+        # The bot only helps find products and place the order: cancel, return, refund, complaints and anything
+        # it cannot answer go to the Page owner ("Waiting for you"); the bot holds until the owner replies.
+        await handoff.hand_over(db, page, psid, page_id, access_token, action, text)
+        return Executed(bot_turn="(handed to the page owner)")
 
     def clean_block() -> str:
         """The clean business message: greeting, what the shop sells (from the business setup page, so the page
@@ -164,9 +160,8 @@ async def execute(*, db, page, session_row, psid: str, page_id: str, access_toke
         return await send(_get_catalog_summary(db, page.id) + msg.get("catalog.overview_suffix"), "(what the shop sells)")
 
     if action == "identity_probe":
-        # Neither "I am a person" nor "I am a bot": the customer is told we are here for the order, and an expert follows.
-        await handoff.hand_over(db, page, psid, page_id, access_token, "identity_probe", text, "handoff.who")
-        return Executed(bot_turn="(handed to an expert)")
+        # An honest answer: this is the shop's automated assistant; the page team answers anything else.
+        return await send(msg.get("identity.assistant"), "(said it is the shop's assistant)", next_step=True)
 
     if action == "small_talk":
         kind = decision.kind or "chitchat"

@@ -70,16 +70,16 @@ async def tester_purge_task(ctx: dict) -> None:
 
 
 def run_flag_purge_sweep() -> None:
-    """Hourly: erase the owner's fake-order flags whose days have ended."""
-    from app.modules.customers.services import flag_service
+    """Hourly: erase "Waiting for you" rows whose 24 hours have ended."""
+    from app.modules.customers.services import waiting_service
 
     db = SessionLocal()
     try:
-        n = flag_service.purge_expired(db)
+        n = waiting_service.purge_expired(db)
         if n:
-            logger.info(f"[SCHEDULER] expired flags erased: {n}")
+            logger.info(f"[SCHEDULER] ended waits erased: {n}")
     except Exception as exc:  # noqa: BLE001
-        logger.warning(f"[SCHEDULER] flag purge failed: {exc}")
+        logger.warning(f"[SCHEDULER] wait purge failed: {exc}")
     finally:
         db.close()
 

@@ -1,11 +1,10 @@
-"""Repository for FlaggedCustomer (the Page owner's fake-order flags)."""
+"""Repository for FlaggedCustomer rows: customers waiting for the Page owner (source "handoff")."""
 from __future__ import annotations
 
 import uuid
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app import models
@@ -25,31 +24,6 @@ def get_active_for_psid(db: Session, page_id: uuid.UUID, psid: str, now: datetim
     return db.query(F).filter(F.page_id == page_id, F.psid == psid, F.ends_at > now).first()
 
 
-def get_active_by_phone_hashes(db: Session, page_id: uuid.UUID, hashes: list[str], now: datetime) -> Optional[F]:
-    if not hashes:
-        return None
-    return (
-        db.query(F)
-        .filter(F.page_id == page_id, F.ends_at > now,
-                or_(F.phone_hash.in_(hashes), F.payer_phone_hash.in_(hashes)))
-        .order_by(F.ends_at.desc())
-        .first()
-    )
-
-
-def list_active(db: Session, page_id: uuid.UUID, now: datetime) -> list[F]:
-    return db.query(F).filter(F.page_id == page_id, F.ends_at > now).order_by(F.flagged_at.desc()).all()
-
-
-def count_auto(db: Session, page_id: uuid.UUID, now: datetime) -> int:
-    return db.query(F).filter(F.page_id == page_id, F.source == "auto", F.ends_at > now).count()
-
-
-def mark_notice(db: Session, row: F, now: datetime) -> None:
-    row.last_notice_at = now
-    db.commit()
-
-
 def add(db: Session, row: F) -> F:
     db.add(row)
     db.commit()
@@ -59,12 +33,6 @@ def add(db: Session, row: F) -> F:
 
 def delete(db: Session, row: F) -> None:
     db.delete(row)
-    db.commit()
-
-
-def count_attempt(db: Session, row: F, now: datetime) -> None:
-    row.blocked_attempts = (row.blocked_attempts or 0) + 1
-    row.last_blocked_at = now
     db.commit()
 
 
