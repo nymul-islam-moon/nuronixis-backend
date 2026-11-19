@@ -110,10 +110,18 @@ def _without_broad_kinds(rows, kinds: list[str]) -> list:
     return kept if len(kept) >= 2 else rows
 
 
+def purpose_word(kind: str) -> str:
+    """What a kind is for: its name without the last word ("dishwashing bar" -> "dishwashing", "toilet cleaner"
+    -> "toilet"); a one-word kind is itself ("detergent"). Kinds with one purpose share it."""
+    words = (kind or "").lower().split()
+    return " ".join(words[:-1]) if len(words) > 1 else (words[0] if words else "")
+
+
 def one_per_use(rows, n: int = MAX) -> list:
     """A family ("cleaning products"): one product per purpose (toilet, floor, dishes, clothes…), read from the
-    profiles' `uses`, so two narrow kinds with one purpose ("dishwashing bar", "dishwashing liquid") take one
-    place. A use most products share ("cleaning") says nothing and is ignored. The rest is filled one per kind."""
+    profiles' `uses` and the kind's purpose word, so two narrow kinds with one purpose ("dishwashing bar",
+    "dishwashing liquid") take one place. A use most products share ("cleaning") says nothing and is ignored.
+    The rest is filled one per kind."""
     uses_of = {id(r): set(_profile(r).get("uses") or []) for r in rows}
     count: dict[str, int] = {}
     for u in uses_of.values():
@@ -124,9 +132,9 @@ def one_per_use(rows, n: int = MAX) -> list:
     seen_kinds: set[str] = set()
     out = []
     for r in rows:
-        uses = uses_of[id(r)] - common
         kind = _profile(r).get("kind") or r.product_name
-        if not uses or uses & seen_uses or kind in seen_kinds:
+        uses = (uses_of[id(r)] - common) | {"purpose:" + purpose_word(kind)}
+        if uses & seen_uses or kind in seen_kinds:
             continue
         out.append(r)
         seen_uses |= uses
