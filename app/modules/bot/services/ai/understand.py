@@ -38,7 +38,7 @@ TIMEOUT_S = 6.0
 TYPES = ("product", "kind", "group", "eat", "drink", "meal", "brand", "browse", "cart", "followup", "other")
 MEALS = ("breakfast", "lunch", "dinner", "snack")
 RECIPE_TYPES = frozenset({"product", "kind", "group", "eat", "drink", "meal", "brand", "browse"})
-_CACHE_PREFIX = "understand:v3:"
+_CACHE_PREFIX = "understand:v4:"
 
 _SYSTEM = """You read one message a customer sent to an online shop on Messenger (English, Bangla or Banglish)
 and map it onto THIS shop's catalog. Answer with JSON only:
@@ -55,8 +55,8 @@ and map it onto THIS shop's catalog. Answer with JSON only:
 Rules:
 - product: the customer names one specific product (a product name, or brand + kind): put their words in
   "product" and its kind in "kinds" when the shop has that kind.
-- kind: they ask for a kind of product, in any language or spelling (translate Bangla and Banglish words
-  yourself): list every kind of the shop that is that kind, including narrower kinds whose parent it is.
+- kind: they ask for a kind of product, in any language or spelling (each kind's "also_called" lists its
+  Bangla and Banglish names; translate other spellings yourself): list every kind of the shop that is that kind, including narrower kinds whose parent it is.
 - group: they ask for a big family of products: "group" = the shop's group, and "kinds" = the shop's kinds in it.
 - eat: they want food to eat, in any words: "kinds" = the shop's ready-to-eat kinds. drink: something to drink.
 - meal: a meal or snack time is named, in any language.
@@ -75,7 +75,8 @@ Rules:
 
 
 def _shop_block(tax: dict, main_products: str | None) -> str:
-    kinds = [{"kind": k["kind"], "parent": k["parent_kind"], "group": k["group"], "food": k["food_state"]}
+    kinds = [{"kind": k["kind"], "also_called": [n for n in (k.get("kind_bn"), k.get("kind_banglish")) if n],
+              "parent": k["parent_kind"], "group": k["group"], "food": k["food_state"]}
              for k in tax.get("kinds", [])[:120]]
     return json.dumps({"shop_sells": main_products or None, "kinds": kinds,
                        "groups": tax.get("groups", [])[:40], "brands": tax.get("brands", [])[:60]},
