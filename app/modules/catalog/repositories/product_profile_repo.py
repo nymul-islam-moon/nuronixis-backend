@@ -20,7 +20,7 @@ def _field(name: str):
 
 
 def taxonomy_rows(db: Session, page_id: uuid.UUID) -> list[tuple]:
-    """(kind, parent_kind, group, brand, food_state, number of products, kind in Bengali) for the Page's catalog.
+    """(kind, parent_kind, group, brand, food_state, number of products, kind in Bengali, in Banglish) for the Page's catalog.
     A product with several variants counts once."""
     product = func.coalesce(P.group_key, P.base_name, P.product_name)
     rows = (db.query(_PROFILE, product)
@@ -28,13 +28,15 @@ def taxonomy_rows(db: Session, page_id: uuid.UUID) -> list[tuple]:
             .all())
     counts: dict[tuple, set] = {}
     bengali: dict[tuple, str] = {}
+    banglish: dict[tuple, str] = {}
     for profile, key in rows:
         profile = profile or {}
         low = lambda f: (str(profile.get(f) or "").strip().lower() or None)      # noqa: E731
         k = (low("kind"), low("parent_kind"), low("group"), profile.get("brand") or None, low("food_state"))
         counts.setdefault(k, set()).add(key)
         bengali[k] = bengali.get(k) or profile.get("kind_bn") or None
-    return [(*k, len(keys), bengali.get(k)) for k, keys in counts.items()]
+        banglish[k] = banglish.get(k) or profile.get("kind_banglish") or None
+    return [(*k, len(keys), bengali.get(k), banglish.get(k)) for k, keys in counts.items()]
 
 
 def products_by_profile(db: Session, page_id: uuid.UUID, *, kinds: list[str] | None = None,
