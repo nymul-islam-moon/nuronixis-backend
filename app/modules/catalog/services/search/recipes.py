@@ -75,11 +75,26 @@ def query_vector(page_id, text: str) -> list[float] | None:
 
 
 def _rank(db, rows, vec: list[float] | None) -> list:
+    """One row per product, best match first; within that, a product whose name says its own kind ("Harpic
+    Toilet Cleaner" for kind "toilet cleaner") comes before an accessory saved under the same kind."""
     rows = _one_row_per_product(rows)
-    if not vec or len(rows) < 2:
-        return rows
-    scores = product_profile_repo.similarity(db, [r.id for r in rows], vec)
-    return sorted(rows, key=lambda r: -scores.get(str(r.id), 0.0))
+    if vec and len(rows) >= 2:
+        scores = product_profile_repo.similarity(db, [r.id for r in rows], vec)
+        rows = sorted(rows, key=lambda r: -scores.get(str(r.id), 0.0))
+    return sorted(rows, key=lambda r: not names_its_kind(r))      # stable: the match order stays inside
+
+
+def _stem(word: str) -> str:
+    """Plural to singular only ("chips" -> "chip"): "cleaner" and "cleaning" stay different words."""
+    for end in ("es", "s"):
+        if word.endswith(end) and len(word) - len(end) >= 3 and not word.endswith("ss"):
+            return word[: -len(end)]
+    return word
+
+
+def names_its_kind(row) -> bool:
+    kind = {_stem(w) for w in _words(_profile(row).get("kind") or "")}
+    return bool(kind) and kind <= {_stem(w) for w in _words(row.product_name)}
 
 
 def main_kinds_first(rows, preferred: list[str] | None = None, *, size_first: bool = False) -> list:
@@ -253,7 +268,9 @@ def answer(db, page_id, req: dict, text: str, candidates: list[dict] | None = No
         if not groups and not kinds:
             return Plan("group")
         rows = product_profile_repo.products_by_profile(db, page_id, groups=groups or None,
-                                                        kinds=None if groups else kinds, **prices)
+                                                        kinds=kinds or None, **prices)
+        if not rows and groups and kinds:                # the AI's kinds were outside the group: the group alone
+            rows = product_profile_repo.products_by_profile(db, page_id, groups=groups, **prices)
         picked = one_per_use(main_kinds_first(_rank(db, rows, vec), kinds, size_first=True))
         return Plan("group", [_serialize(r) for r in _sorted(picked, req.get("sort"))])
     if t in ("eat", "drink"):
