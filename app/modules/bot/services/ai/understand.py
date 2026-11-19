@@ -36,7 +36,7 @@ TIMEOUT_S = 6.0
 TYPES = ("product", "kind", "group", "eat", "drink", "meal", "brand", "browse", "followup", "other")
 MEALS = ("breakfast", "lunch", "dinner", "snack")
 RECIPE_TYPES = frozenset({"product", "kind", "group", "eat", "drink", "meal", "brand", "browse"})
-_CACHE_PREFIX = "understand:v1:"
+_CACHE_PREFIX = "understand:v2:"
 
 _SYSTEM = """You read one message a customer sent to an online shop on Messenger (English, Bangla or Banglish)
 and map it onto THIS shop's catalog. Answer with JSON only:
@@ -55,17 +55,22 @@ Rules:
   of the shop that is that kind, including narrower kinds whose parent it is.
 - group: they ask for a big family ("cleaning products", "kitchen items"): "group" = the shop's group, and
   "kinds" = the shop's kinds in it.
-- eat: they want something to eat (not drink) now; drink: something to drink; meal: a meal time is named.
-- brand: only a brand is named. browse: they ask what the shop sells or for anything / everything.
+- eat: they want food to eat, in any words ("anything to eat?", "kichu khabar ache?", "khawar ki ache",
+  "something to eat"): "kinds" = the shop's ready-to-eat kinds. drink: something to drink.
+- meal: a meal time is named ("breakfast", "nasta", "lunch", "snacks", "tiffin").
+- brand: only a brand is named.
+- browse: ONLY a general question about what the shop sells ("what do you sell?", "ki ki pawa jay?").
+  Asking for food, drinks, a kind or a group is never browse.
 - followup: the message refers to products already shown, the cart, an order, or a price of "this one".
 - other: greetings, thanks, chit-chat, complaints, questions about the shop, anything else.
 - "cheap / sasta / kom dam" -> sort price_asc; "under 500 / 500 takar moddhe" -> max_price 500.
-- Use only kinds, groups and brands that appear in the shop's lists; never invent one. A kind the shop does not
+- Copy each kind exactly as its "kind" value in the shop's list, most fitting first. Use only kinds, groups
+  and brands that appear in the shop's lists; never invent one. A kind the shop does not
   sell gives an empty "kinds" list."""
 
 
 def _shop_block(tax: dict, main_products: str | None) -> str:
-    kinds = [f'{k["kind"]} ({k["parent_kind"]}, {k["group"]}, {k["food_state"].replace("_", " ")})'
+    kinds = [{"kind": k["kind"], "parent": k["parent_kind"], "group": k["group"], "food": k["food_state"]}
              for k in tax.get("kinds", [])[:120]]
     return json.dumps({"shop_sells": main_products or None, "kinds": kinds,
                        "groups": tax.get("groups", [])[:40], "brands": tax.get("brands", [])[:60]},
@@ -82,7 +87,9 @@ def _clean(raw: str, tax: dict) -> dict | None:
     known_kinds = {k["kind"] for k in tax.get("kinds", [])}
     known_groups = set(tax.get("groups", []))
     known_brands = {b.lower(): b for b in tax.get("brands", [])}
-    kinds = [str(k).strip().lower() for k in (data.get("kinds") or []) if str(k).strip().lower() in known_kinds]
+    asked = [k.get("kind") if isinstance(k, dict) else k for k in (data.get("kinds") or [])]
+    names = [re.sub(r"\s*\(.*$", "", str(k or "")).strip().lower() for k in asked]     # "rice (grain, food)" -> rice
+    kinds = [k for k in names if k in known_kinds]
     group = str(data.get("group") or "").strip().lower() or None
     brand = known_brands.get(str(data.get("brand") or "").strip().lower())
 
