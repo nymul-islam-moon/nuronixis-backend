@@ -34,11 +34,11 @@ from app.shared import llm_cost_tracker
 logger = logging.getLogger(__name__)
 
 MODEL = "gpt-4o-mini"
-TIMEOUT_S = 6.0
+TIMEOUT_S = 8.0
 TYPES = ("product", "kind", "group", "eat", "drink", "meal", "brand", "browse", "cart", "followup", "other")
 MEALS = ("breakfast", "lunch", "dinner", "snack")
 RECIPE_TYPES = frozenset({"product", "kind", "group", "eat", "drink", "meal", "brand", "browse"})
-_CACHE_PREFIX = "understand:v4:"
+_CACHE_PREFIX = "understand:v5:"
 
 _SYSTEM = """You read one message a customer sent to an online shop on Messenger (English, Bangla or Banglish)
 and map it onto THIS shop's catalog. Answer with JSON only:
@@ -61,7 +61,10 @@ Rules:
 - eat: they want food to eat, in any words: "kinds" = the shop's ready-to-eat kinds. drink: something to drink.
 - meal: a meal or snack time is named, in any language.
 - brand: only a brand is named.
-- browse: ONLY a general question about what the shop sells. Asking for food, drinks, a kind or a group is
+- product: ONLY a specific product name or brand. A description of a kind ("cooking oil", "toilet cleaner",
+  "something sweet") is kind, never product.
+- browse: ONLY a general question about what the shop sells. Asking whether there is something to eat or
+  drink, a kind or a group is
   never browse.
 - cart: they ask what is in their cart (not adding or removing anything).
 - followup: the message refers to products already shown or an order, asks the price of "this one", or adds,
@@ -105,7 +108,7 @@ def _clean(raw: str, tax: dict) -> dict | None:
         except (TypeError, ValueError):
             return None
 
-    return {
+    request = {
         "type": data["type"],
         "kinds": list(dict.fromkeys(kinds)),
         "group": group if group in known_groups else None,
@@ -117,6 +120,20 @@ def _clean(raw: str, tax: dict) -> dict | None:
         "min_price": num(data.get("min_price")),
         "sort": data.get("sort") if data.get("sort") in ("price_asc", "price_desc") else None,
     }
+    if request["type"] == "browse" and request["group"]:
+        request["type"] = _browse_with_group(request["group"], tax)
+    return request
+
+
+def _browse_with_group(group: str, tax: dict) -> str:
+    """The AI said "what do you sell" but named a family: the customer asked for that family. A family of food
+    with ready-to-eat kinds is a request for something to eat; a family of drinks for something to drink."""
+    states = {k.get("food_state") for k in tax.get("kinds", []) if k.get("group") == group}
+    if states and states <= {"ready_to_eat", "needs_cooking", "ingredient"} and "ready_to_eat" in states:
+        return "eat"
+    if states == {"drink"}:
+        return "drink"
+    return "group"
 
 
 def _call(system: str, user: str) -> tuple[str, int, int]:
