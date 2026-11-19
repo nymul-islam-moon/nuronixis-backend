@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from app.shared import llm_cost_tracker
 from app.modules.bot.repositories import conversation_session_repo
-from app.modules.customers.services import flag_service
+from app.modules.customers.services import waiting_service
 from app.modules.catalog.services import product_service
 from app.modules.bot.services import tester_context
 from app.integrations import chat_memory
@@ -29,13 +29,13 @@ async def waiting_customer_stage(ctx) -> bool:
 
     # A customer waiting for an expert: no AI answers and no product replies, only system commands
     # (checkout, cart lines, order code). They get one short static message every 6 hours.
-    _waiting = flag_service.handoff_active(db, page.id, sender_psid)
+    _waiting = waiting_service.is_waiting(db, page.id, sender_psid)
     if _waiting and not (
         command_gate.system_command(text) or command_gate.parse_code_command(text)
         or command_gate.parse_remove_by_name(text)
     ):
         llm_cost_tracker.set_path("gated:handoff")
-        notice_due = flag_service.handoff_message_seen(db, page.id, sender_psid, text)
+        notice_due = waiting_service.message_seen(db, page.id, sender_psid, text)
         if notice_due:
             await send_text_message(sender_psid, msg.get("handoff.still_waiting"), page_id, access_token)
         return True

@@ -1,15 +1,15 @@
 """What the page owner sees in the Messages screen: each customer's recent messages, live.
 
 Kept in the memory-only Redis (`redis-chat`, see chat_memory.py), never in the database, so customer
-text is never written to disk. Everything about one customer (the messages, the name, the pause and
-the hold) disappears together TTL_HOURS after the customer's LAST message; replies from the bot or the
+text is never written to disk. Everything about one customer (the messages, the name and the
+Stop-replies hold) disappears together TTL_HOURS after the customer's LAST message; replies from the bot or the
 owner do not extend it. The Privacy Policy says so (it reads chat_memory.TTL_HOURS).
 
 Per Page the newest MAX_CUSTOMERS customers are kept, and per customer the newest MAX_MESSAGES messages
 of at most MAX_TEXT_CHARS characters each, so a Page can never use more than a few megabytes.
 
 Keys are by the Meta page id. Per customer: `inbox:v1:{page}:{psid}:m` (list of messages) and `...:h` (hash: name,
-last_customer_at, pause_until, hold_until); per Page `inbox:v1:{page}:idx` (customers by last message).
+last_customer_at, hold_until); per Page `inbox:v1:{page}:idx` (customers by last message).
 """
 from __future__ import annotations
 
@@ -24,9 +24,7 @@ logger = logging.getLogger(__name__)
 MAX_CUSTOMERS = 50
 MAX_MESSAGES = 30
 MAX_TEXT_CHARS = 2000           # Messenger's own limit: the owner sees the whole reply
-HOLD_SECONDS = 60                 # the bot stays silent this long after an owner message
-PAUSE_MINUTES = (15, 30, 60, 120)
-DEFAULT_PAUSE_MINUTES = 30
+HOLD_SECONDS = 600                # "Stop replies": the bot is silent 10 minutes after the owner's last message
 
 WRITERS = ("customer", "auto", "owner_panel", "owner_messenger")
 _PREFIX = "inbox:v1:"
@@ -121,13 +119,12 @@ def needs_name(page_id, psid: str) -> bool:
 
 def _info(psid: str, h: dict) -> dict:
     now = _now()
-    until = max(float(h.get("pause_until") or 0), float(h.get("hold_until") or 0))
+    until = float(h.get("hold_until") or 0)
     return {
         "psid": psid,
         "name": h.get("name") or None,
         "picture": h.get("pic") or None,
         "last_customer_at": float(h.get("last_customer_at") or 0),
-        "paused_until": float(h["pause_until"]) if float(h.get("pause_until") or 0) > now else None,
         "silenced_until": until if until > now else None,
         "expires_at": _expires_at(float(h.get("last_customer_at") or now)),
     }
@@ -182,24 +179,18 @@ def _set_until(page_id, psid: str, field: str, seconds: float) -> bool:
 
 
 def hold(page_id, psid: str) -> bool:
-    """The owner just wrote: the bot stays silent until HOLD_SECONDS after this moment."""
+    """The owner just wrote (or turned Stop replies on): the bot is silent until HOLD_SECONDS from now."""
     return _set_until(page_id, psid, "hold_until", HOLD_SECONDS)
 
 
-def pause(page_id, psid: str, minutes: int = DEFAULT_PAUSE_MINUTES) -> bool:
-    if minutes not in PAUSE_MINUTES:
-        raise ValueError(f"pause must be one of {PAUSE_MINUTES} minutes")
-    return _set_until(page_id, psid, "pause_until", minutes * 60)
-
-
 def resume(page_id, psid: str) -> bool:
-    """Cancel both the pause and the hold: the bot answers again."""
+    """Stop replies turned off: the bot answers again."""
     try:
         r = _r()
         key = f"{_base(page_id, psid)}:h"
         if not r.exists(key):
             return False
-        r.hdel(key, "pause_until", "hold_until")
+        r.hdel(key, "hold_until")
         return True
     except Exception as exc:  # noqa: BLE001
         logger.warning("[LIVE INBOX] resume failed: %s", type(exc).__name__)
@@ -207,10 +198,9 @@ def resume(page_id, psid: str) -> bool:
 
 
 def bot_is_silenced(page_id, psid: str) -> bool:
-    """True while the owner's pause or hold is running. A Redis problem means: not silenced."""
+    """True while Stop replies is on (the owner wrote in the last 10 minutes). A Redis problem: not silenced."""
     try:
-        h = _r().hmget(f"{_base(page_id, psid)}:h", "pause_until", "hold_until")
-        return max(float(h[0] or 0), float(h[1] or 0)) > _now()
+        return float(_r().hget(f"{_base(page_id, psid)}:h", "hold_until") or 0) > _now()
     except Exception:  # noqa: BLE001
         return False
 
@@ -225,7 +215,7 @@ def once_per(page_id, psid: str, what: str, seconds: int) -> bool:
 
 
 def delete_customer(page_id, psid: str) -> None:
-    """Erase the customer: messages, name, pause, hold and the place in the list."""
+    """Erase the customer: messages, name, hold and the place in the list."""
     try:
         r = _r()
         base = _base(page_id, psid)

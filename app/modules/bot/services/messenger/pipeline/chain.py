@@ -1,7 +1,6 @@
 """The order of the stages."""
 from .entry_gates import bot_off_gate
 from .entry_gates import owner_hold_gate
-from .entry_gates import owner_flag_gate
 from .entry_gates import subscription_gate
 from .entry_gates import hard_length_gate
 from .links_and_media import post_link_stage
@@ -20,7 +19,6 @@ from .routing import ai_fallback_stage
 ENTRY_STAGES = (
     bot_off_gate,
     owner_hold_gate,
-    owner_flag_gate,
     subscription_gate,
     hard_length_gate,
     post_link_stage,

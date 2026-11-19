@@ -12,22 +12,24 @@ router = APIRouter(prefix="/api/page/inbox", tags=["page-inbox"])
 
 
 @router.get("", response_model=ApiResponse)
-def list_customers(page: models.Page = Depends(auth.get_current_page)):
-    customers = inbox_service.list_customers(page)
+def list_customers(page: models.Page = Depends(auth.get_current_page), db: Session = Depends(get_db)):
+    """Customers of the last 24 hours, each with `rules_on`: the rules that are on for them."""
+    customers = inbox_service.list_customers(page, db)
     return ok({"count": len(customers), "customers": customers}, "Customers retrieved.")
 
 
 @router.get("/{psid}", response_model=ApiResponse)
 def get_chat(psid: str, page: models.Page = Depends(auth.get_current_page), db: Session = Depends(get_db)):
-    """The conversation, with `rules`: everything that stops or limits the bot for this customer now."""
+    """The conversation, with `rules`: Slow replies, Stop replies and Waiting for you, each on or off."""
     return ok(inbox_service.get_chat(page, psid, db), "Conversation retrieved.")
 
 
-@router.post("/{psid}/rules/{key}/undo", response_model=ApiResponse)
-def undo_rule(psid: str, key: str, page: models.Page = Depends(auth.get_current_page),
-              db: Session = Depends(get_db)):
-    """Lift one rule (waiting, flagged, restricted, behaviour, paused): the bot answers this customer again."""
-    return ok(inbox_service.undo_rule(db, page, psid, key), "Done. The bot answers this customer again.")
+@router.post("/{psid}/rules/{key}", response_model=ApiResponse)
+def set_rule(psid: str, key: str, body: schemas.InboxRule, page: models.Page = Depends(auth.get_current_page),
+             db: Session = Depends(get_db)):
+    """Switch one rule on or off for this customer: slow (Slow replies), stop (Stop replies, 10 minutes),
+    waiting (Waiting for you: can only be switched off)."""
+    return ok(inbox_service.set_rule(db, page, psid, key, body.on), "Rule updated.")
 
 
 @router.post("/{psid}/reply", response_model=ApiResponse)
@@ -48,17 +50,8 @@ def seen(psid: str, page: models.Page = Depends(auth.get_current_page)):
     return ok(inbox_service.mark_seen(page, psid), "Seen signal.")
 
 
-@router.post("/{psid}/pause", response_model=ApiResponse)
-def pause(psid: str, body: schemas.InboxPause, page: models.Page = Depends(auth.get_current_page)):
-    return ok(inbox_service.pause(page, psid, body.minutes), "The bot is paused for this customer.")
-
-
-@router.post("/{psid}/resume", response_model=ApiResponse)
-def resume(psid: str, page: models.Page = Depends(auth.get_current_page)):
-    return ok(inbox_service.resume(page, psid), "The bot answers this customer again.")
-
-
 @router.delete("/{psid}", response_model=ApiResponse)
-def delete(psid: str, page: models.Page = Depends(auth.get_current_page)):
-    inbox_service.delete(page, psid)
-    return ok({"deleted": True}, "Conversation deleted.")
+def delete(psid: str, page: models.Page = Depends(auth.get_current_page), db: Session = Depends(get_db)):
+    """Delete everything about this customer except their orders; their next message starts fresh."""
+    inbox_service.delete(db, page, psid)
+    return ok({"deleted": True}, "Customer deleted.")

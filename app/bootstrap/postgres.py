@@ -289,6 +289,8 @@ def add_missing_columns(engine: Engine) -> None:
         "ALTER TABLE orders ADD COLUMN IF NOT EXISTS stock_held BOOLEAN NOT NULL DEFAULT true",
         # "What do you mainly sell?" (optional) on the business setup
         "ALTER TABLE business_profiles ADD COLUMN IF NOT EXISTS main_products VARCHAR(300)",
+        # Only "Waiting for you" rows remain: the owner's flags and automatic restrictions are gone
+        "DELETE FROM flagged_customers WHERE source IS DISTINCT FROM 'handoff'",
         "UPDATE orders SET stock_held = false WHERE status = 'preorder' AND stock_held",
         "CREATE UNIQUE INDEX IF NOT EXISTS uq_google_sheet_links_admin ON google_sheet_links (is_admin) WHERE is_admin",
     ]

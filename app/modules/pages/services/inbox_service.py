@@ -13,7 +13,8 @@ from datetime import datetime
 from app import models
 from app.integrations import customer_behavior as behavior
 from app.integrations import live_inbox, meta_graph
-from app.modules.customers.services import flag_service
+from app.modules.bot.services import combiner, customer_data_service
+from app.modules.customers.services import waiting_service
 from app.modules.pages.services import page_service
 
 _NAMES_PER_LOOKUP = 5      # profiles (name and picture address) fetched from Meta per list call, so one screen refresh stays quick
@@ -46,10 +47,12 @@ def _fill_names(page: models.Page, customers: list[dict]) -> None:
             c["name"], c["picture"] = profile["name"], profile["picture"]
 
 
-def list_customers(page: models.Page) -> list[dict]:
+def list_customers(page: models.Page, db: Session | None = None) -> list[dict]:
     meta_id = _connected(page)
     customers = live_inbox.list_customers(meta_id)
     _fill_names(page, customers)
+    if db is not None:
+        active_rules(db, page, customers)
     return [_public(c) for c in customers]
 
 
@@ -64,64 +67,87 @@ def get_chat(page: models.Page, psid: str, db: Session | None = None) -> dict:
     return out
 
 
-# ── rules the system put on a customer, shown at the top of their chat with Undo ──
+# ── the rules on a customer: shown in Messages, each with an on/off switch ──
+#   slow     Slow replies: noisy customers are answered later (15 min x 3 per step)
+#   stop     Stop replies: the bot is silent 10 minutes after the owner's last message
+#   waiting  Waiting for you: the bot holds until the owner replies (it cannot help with this request)
+
+RULE_KEYS = ("slow", "stop", "waiting")
+
 
 def _iso(dt: datetime | None) -> str | None:
     return dt.isoformat() + "Z" if dt else None
 
 
-def rules(db: Session, page: models.Page, psid: str, chat: dict | None = None) -> list[dict]:
-    """Everything that stops or limits the bot for this customer now. Each can be undone by the owner."""
-    out: list[dict] = []
-    row = flag_service.active_for_psid(db, page.id, psid)
-    if row is not None:
-        if row.source == "handoff":
-            out.append({"key": "waiting", "title": "Waiting for you",
-                        "detail": "The bot handed this customer to you and does not answer them (order commands "
-                                  "still work). It answers again when the wait ends or you press Undo.",
-                        "until": _iso(row.ends_at)})
-        elif row.source == "auto":
-            out.append({"key": "restricted", "title": "Restricted",
-                        "detail": "This customer sent many pointless messages, so the bot does not answer them.",
-                        "until": None})
-        else:
-            out.append({"key": "flagged", "title": "Flagged by you",
-                        "detail": "You flagged this customer: the bot does not answer them and their orders are "
-                                  "refused.", "until": _iso(row.ends_at)})
+def _ts(seconds: float | None) -> str | None:
+    return datetime.utcfromtimestamp(seconds).isoformat() + "Z" if seconds else None
+
+
+def _slow_state(page: models.Page, psid: str) -> dict:
     try:
-        lvl = behavior.level(page.id, psid)
+        return behavior.state(page.id, psid)
     except Exception:  # noqa: BLE001 — Redis trouble must not hide the chat
-        lvl = "normal"
-    if lvl == "noisy":
-        out.append({"key": "behaviour", "title": "Slow replies",
-                    "detail": "Many off-topic messages: the bot waits longer and answers more briefly.", "until": None})
-    elif lvl == "abusive":
-        out.append({"key": "behaviour", "title": "One reply a minute",
-                    "detail": "Many abusive or off-topic messages: the bot answers at most once a minute, briefly.",
-                    "until": None})
-    silenced = (chat or {}).get("silenced_until")
-    if silenced:
-        out.append({"key": "paused", "title": "Bot paused",
-                    "detail": "The bot is paused for this customer (by you, or for a minute after your reply).",
-                    "until": datetime.utcfromtimestamp(silenced).isoformat() + "Z"})
-    return out
+        return {"step": 0, "delay_minutes": 0, "reason": None, "by_owner": False}
 
 
-RULE_KEYS = ("waiting", "flagged", "restricted", "behaviour", "paused")
+def rules(db: Session, page: models.Page, psid: str, chat: dict | None = None) -> list[dict]:
+    """All three rules for this customer, on or off, with why and until when."""
+    slow = _slow_state(page, psid)
+    stop_until = (chat or {}).get("silenced_until")
+    wait = waiting_service.active(db, page.id, psid)
+    return [
+        {"key": "slow", "title": "Slow replies", "on": slow["step"] > 0, "auto": not slow["by_owner"],
+         "step": slow["step"], "delay_minutes": slow["delay_minutes"],
+         "reason": slow["reason"], "until": None,
+         "detail": "The bot answers this customer later: 15 min, then x3 each step (45 min, 2 h 15, 6 h 45, "
+                   "20 h 15 at most)."},
+        {"key": "stop", "title": "Stop replies", "on": bool(stop_until), "auto": True,
+         "reason": "you are writing to this customer" if stop_until else None, "until": _ts(stop_until),
+         "detail": "The bot is silent for 10 minutes after your last message to this customer."},
+        {"key": "waiting", "title": "Waiting for you", "on": wait is not None, "auto": True,
+         "reason": (wait.note or "the bot could not help") if wait else None,
+         "until": _iso(wait.ends_at) if wait else None,
+         "detail": "The bot could not help with this request and holds until you reply (at most 24 hours)."},
+    ]
 
 
-def undo_rule(db: Session, page: models.Page, psid: str, key: str) -> dict:
-    """The owner lifts one rule: the bot answers this customer normally again."""
+def active_rules(db: Session, page: models.Page, customers: list[dict]) -> None:
+    """Fill each customer of the list with the keys of the rules that are on (for the badges)."""
+    waiting = waiting_service.waiting_psids(db, page.id)
+    for c in customers:
+        on = []
+        if _slow_state(page, c["psid"])["step"] > 0:
+            on.append("slow")
+        if c.get("silenced_until"):
+            on.append("stop")
+        if c["psid"] in waiting:
+            on.append("waiting")
+        c["rules_on"] = on
+
+
+def set_rule(db: Session, page: models.Page, psid: str, key: str, on: bool) -> dict:
+    """The owner switches one rule on or off for this customer."""
     meta_id = _connected(page)
     if key not in RULE_KEYS:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown rule.")
-    if key in ("waiting", "flagged", "restricted"):
-        flag_service.lift_for_psid(db, page.id, psid)
-    elif key == "behaviour":
-        behavior.forget(page.id, psid)            # score, pointless-message and bad-answer counts start over
+    if key == "slow":
+        behavior.set_slow(page.id, psid, on)
+    elif key == "stop":
+        if on:
+            live_inbox.hold(meta_id, psid)
+        else:
+            live_inbox.resume(meta_id, psid)
+    elif on:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="Waiting for you starts by itself when the bot cannot help; it can only be ended.")
     else:
-        live_inbox.resume(meta_id, psid)
+        waiting_service.finish_for_psid(db, page.id, psid)
     return get_chat(page, psid, db)
+
+
+def owner_wrote(db: Session, page_id, psid: str) -> None:
+    """The owner answered the customer (panel, Messenger or Business Suite): their wait ends."""
+    waiting_service.finish_for_psid(db, page_id, psid, "Answered")
 
 
 def reply(db: Session, page: models.Page, psid: str, text: str) -> dict:
@@ -134,8 +160,9 @@ def reply(db: Session, page: models.Page, psid: str, text: str) -> dict:
     except meta_graph.MetaTokenError as exc:
         page_service.mark_meta_disconnected(meta_id, meta_graph.describe_token_error(exc.code, exc.subcode), db=db)
         raise
-    live_inbox.hold(meta_id, psid)            # the bot waits a minute after the owner's message
-    return get_chat(page, psid)
+    live_inbox.hold(meta_id, psid)            # Stop replies: the bot is silent 10 minutes after the owner's message
+    owner_wrote(db, page.id, psid)            # the owner answered: a wait ends
+    return get_chat(page, psid, db)
 
 
 # Meta shows "typing…" for about 20 seconds after one typing_on, so one signal every few seconds is enough.
@@ -163,18 +190,15 @@ def mark_seen(page: models.Page, psid: str) -> dict:
     return {"sent": meta_graph.send_sender_action(meta_id, page.meta_page_access_token, psid, "mark_seen")}
 
 
-def pause(page: models.Page, psid: str, minutes: int) -> dict:
+def delete(db: Session, page: models.Page, psid: str) -> None:
+    """Delete everything about this customer except their orders: messages, chat memory, cart and session, the
+    rules on them and any wait. Their next message starts as a brand-new customer."""
     meta_id = _connected(page)
-    if not live_inbox.pause(meta_id, psid, minutes):
-        get_chat(page, psid)                  # raises "gone"
-    return get_chat(page, psid)
-
-
-def resume(page: models.Page, psid: str) -> dict:
-    meta_id = _connected(page)
-    live_inbox.resume(meta_id, psid)
-    return get_chat(page, psid)
-
-
-def delete(page: models.Page, psid: str) -> None:
-    live_inbox.delete_customer(_connected(page), psid)
+    customer_data_service.erase_conversation_data(db, page, psid)     # inbox, chat memory, session, cart
+    db.commit()
+    waiting_service.erase(db, page.id, psid)
+    try:
+        behavior.forget(page.id, psid)
+        combiner.forget(meta_id, psid)
+    except Exception:  # noqa: BLE001 — Redis keys expire on their own
+        pass

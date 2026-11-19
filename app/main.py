@@ -30,7 +30,7 @@ from app.modules.catalog.routers import (
     admin_failed_products, admin_adaptive, page_product_upload, admin_attributes, page_attributes,
     admin_product_upload, admin_product_costs, page_products, job_tracking,
 )
-from app.modules.customers.routers import admin_inventory, admin_customers, page_flags, page_handoffs
+from app.modules.customers.routers import admin_inventory, admin_customers, page_handoffs
 from app.modules.bot.routers import webhook as bot_webhook
 from app.modules.pages.routers import meta_public
 from app.modules.admin.routers import admin_ai_api, admin_deletion_requests, admin_managers, admin_notifications, manager_notifications, manager_panel
@@ -131,7 +131,6 @@ app.include_router(admin_customers.router)      # /api/admin/pages/{id}/customer
 from app.modules.pages.routers import page_bot
 app.include_router(page_bot.router)             # /api/page/bot — owner pauses the bot
 app.include_router(page_handoffs.router)        # /api/page/handoffs — customers waiting for an expert
-app.include_router(page_flags.router)           # /api/page/flags/* — owner's fake-order flags
 app.include_router(bot_webhook.router)          # /webhook, /webhook/test-message, /webhook/messages, /admin/webhook/events
 app.include_router(admin_ai_api.router)                 # /api/admin/ai-api
 app.include_router(admin_notifications.router)          # /api/admin/notifications

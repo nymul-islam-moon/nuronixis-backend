@@ -6,6 +6,10 @@ customer has been quiet for a moment, everything in the buffer is processed
 together: one AI call, one reply, one package credit. System commands are never
 buffered. The AI engine only; `BOT_COMBINE_QUIET_SECONDS=0` turns it off.
 
+Slow replies (integrations/customer_behavior): a noisy customer's messages wait the delay of their step
+(15 min x 3 per step), counted from the first message of the batch, and are then answered together. Commands,
+order forms and links are never delayed.
+
 Redis keys (all expire on their own, so nothing can be stuck):
     nuronixis:combine:buf:{page}:{psid}      list of {"text", "mid"} (oldest first)
     nuronixis:combine:last:{page}:{psid}     time of the newest message
@@ -25,7 +29,8 @@ from app.core.database import SessionLocal
 from app.core.settings import settings
 from app.modules.bot.services.ai import command_gate
 from app.modules.catalog.services import product_service
-from app.modules.customers.services import flag_service, orders
+from app.integrations import customer_behavior
+from app.modules.customers.services import orders
 from app.modules.pages.services import page_service
 
 _PREFIX = "nuronixis:combine:"
@@ -44,10 +49,11 @@ class Plan:
     buffer: bool
     quiet: float = 0.0
     access_token: str | None = None
+    slow: bool = False          # a slow-replies customer: answer `quiet` seconds after the first message
 
 
-def _plan(page_id: str, psid: str, text: str, level_quiet) -> Plan:
-    """Sync part (database): may this message wait for its neighbours?"""
+def _plan(page_id: str, psid: str, text: str) -> Plan:
+    """Sync part (database): may this message wait for its neighbours, and how long?"""
     db = SessionLocal()
     try:
         page = page_service.get_page_by_meta_id(db, page_id)
@@ -55,11 +61,18 @@ def _plan(page_id: str, psid: str, text: str, level_quiet) -> Plan:
             return Plan(False)
         if page.bot_off_by:
             return Plan(False)   # the bot is off: the normal path drops it
-        if flag_service.is_flagged(db, page.id, psid, count=False):
-            return Plan(False)   # flagged: the normal path drops it, nothing to wait for
+        try:
+            customer_behavior.note_message(page.id, psid)            # a burst of messages is noise
+            slow = customer_behavior.slow_delay_seconds(page.id, psid)
+        except Exception:  # noqa: BLE001 — Redis trouble never delays a customer
+            slow = 0.0
+        if slow > 0:
+            return Plan(True, slow, page.meta_page_access_token, slow=True)
+        if settings.BOT_COMBINE_QUIET_SECONDS <= 0:
+            return Plan(False)
         if product_service.find_product_by_name(db, page.id, text) is not None:
             return Plan(False)   # an exact product name is a command: answer at once
-        return Plan(True, level_quiet(page.id, psid), page.meta_page_access_token)
+        return Plan(True, settings.BOT_COMBINE_QUIET_SECONDS, page.meta_page_access_token)
     finally:
         db.close()
 
@@ -79,33 +92,35 @@ def is_free_text(event: dict) -> str | None:
     return text
 
 
-async def try_buffer(redis, event: dict, page_id: str, *, quiet_for=None, typing=None) -> bool:
+async def try_buffer(redis, event: dict, page_id: str, *, typing=None) -> bool:
     """Put the event in the customer's buffer and schedule the flush. Returns True
     when the event was buffered (the caller must not process it now)."""
-    if settings.BOT_COMBINE_QUIET_SECONDS <= 0 or event.get("_combined"):
+    if event.get("_combined"):
         return False
     psid = (event.get("sender") or {}).get("id")
     text = is_free_text(event)
     if not psid or text is None:
         return False
 
-    default_quiet = lambda _page, _psid: settings.BOT_COMBINE_QUIET_SECONDS  # noqa: E731
-    plan = await asyncio.to_thread(_plan, page_id, psid, text, quiet_for or default_quiet)
+    plan = await asyncio.to_thread(_plan, page_id, psid, text)
     if not plan.buffer:
         return False
 
     now = time.time()
+    ttl = int(max(_KEY_TTL, plan.quiet + _KEY_TTL))          # a slow batch must outlive its delay
     mid = (event.get("message") or {}).get("mid")
     buf = _key("buf", page_id, psid)
     await redis.rpush(buf, json.dumps({"text": text, "mid": mid}))
-    await redis.expire(buf, _KEY_TTL)
-    await redis.set(_key("last", page_id, psid), repr(now), ex=_KEY_TTL)
-    await redis.set(_key("first", page_id, psid), repr(now), ex=_KEY_TTL, nx=True)
-    await redis.set(_key("quiet", page_id, psid), repr(plan.quiet), ex=_KEY_TTL)
+    await redis.expire(buf, ttl)
+    await redis.set(_key("last", page_id, psid), repr(now), ex=ttl)
+    first_is_new = await redis.set(_key("first", page_id, psid), repr(now), ex=ttl, nx=True)
+    if first_is_new or not plan.slow:
+        await redis.set(_key("quiet", page_id, psid), repr(plan.quiet), ex=ttl)
+        await redis.set(_key("slow", page_id, psid), "1" if plan.slow else "0", ex=ttl)
 
-    if typing is not None:
+    if typing is not None and not plan.slow:
         await typing(psid, page_id, plan.access_token)
-    if await redis.set(_key("pending", page_id, psid), "1", ex=_KEY_TTL, nx=True):
+    if await redis.set(_key("pending", page_id, psid), "1", ex=ttl, nx=True):
         await redis.enqueue_job("flush_combined_messages_task", page_id, psid, _defer_by=plan.quiet)
     return True
 
@@ -117,16 +132,22 @@ async def take_ready(redis, page_id: str, psid: str) -> tuple[list[dict], float]
     last = float(await redis.get(_key("last", page_id, psid)) or 0)
     first = float(await redis.get(_key("first", page_id, psid)) or now)
     quiet = float(await redis.get(_key("quiet", page_id, psid)) or settings.BOT_COMBINE_QUIET_SECONDS)
-    quiet_left = quiet - (now - last)
-    patience_left = quiet * MAX_WAIT_FACTOR - (now - first)
+    slow = (await redis.get(_key("slow", page_id, psid))) == "1"
     buf_len = await redis.llen(_key("buf", page_id, psid))
-    if quiet_left > 0.05 and patience_left > 0 and buf_len < MAX_BATCH:
-        return [], min(quiet_left, patience_left)
+    if slow:                                     # slow replies: the delay counts from the first message
+        left = quiet - (now - first)
+        if left > 0.05:
+            return [], left
+    else:
+        quiet_left = quiet - (now - last)
+        patience_left = quiet * MAX_WAIT_FACTOR - (now - first)
+        if quiet_left > 0.05 and patience_left > 0 and buf_len < MAX_BATCH:
+            return [], min(quiet_left, patience_left)
 
     await redis.delete(_key("pending", page_id, psid))
     raw = await redis.lrange(_key("buf", page_id, psid), 0, -1)
     await redis.delete(_key("buf", page_id, psid), _key("first", page_id, psid),
-                       _key("last", page_id, psid), _key("quiet", page_id, psid))
+                       _key("last", page_id, psid), _key("quiet", page_id, psid), _key("slow", page_id, psid))
     return [json.loads(r) for r in raw], 0.0
 
 
@@ -150,3 +171,10 @@ def combined_event(psid: str, messages: list[dict]) -> dict:
         "message": {"mid": (messages[-1].get("mid") or uuid.uuid4().hex), "text": "\n".join(reversed(kept))},
         "_combined": True,
     }
+
+
+def forget(page_id: str, psid: str) -> None:
+    """The customer was deleted: drop anything still waiting in their buffer (sync; `page_id` is Meta's)."""
+    import redis as redis_sync
+    r = redis_sync.Redis.from_url(settings.REDIS_URL)
+    r.delete(*[_key(k, page_id, psid) for k in ("buf", "first", "last", "quiet", "slow", "pending")])
