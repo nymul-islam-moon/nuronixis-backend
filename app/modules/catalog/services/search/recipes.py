@@ -82,10 +82,10 @@ def _rank(db, rows, vec: list[float] | None) -> list:
     return sorted(rows, key=lambda r: -scores.get(str(r.id), 0.0))
 
 
-def main_kinds_first(rows, preferred: list[str] | None = None) -> list:
+def main_kinds_first(rows, preferred: list[str] | None = None, *, size_first: bool = False) -> list:
     """The same products, ordered so a one-per-kind pick shows the shop's main kinds: first the kinds in the
-    order the question understanding listed them, then the kinds with more products. Within a kind the order
-    given (best match first) is kept."""
+    order the question understanding listed them, then the kinds with more products (with size_first, the kinds
+    with more products come first). Within a kind the order given (best match first) is kept."""
     order = {k: i for i, k in enumerate(preferred or [])}
     size: dict[str, int] = {}
     for r in rows:
@@ -93,7 +93,7 @@ def main_kinds_first(rows, preferred: list[str] | None = None) -> list:
         size[k] = size.get(k, 0) + 1
     def key(r):
         k = _profile(r).get("kind") or r.product_name
-        return (order.get(k, len(order)), -size[k])
+        return (-size[k], order.get(k, len(order))) if size_first else (order.get(k, len(order)), -size[k])
     return sorted(rows, key=key)                       # sorted() is stable: the best match stays first per kind
 
 
@@ -185,6 +185,21 @@ def name_matches(asked: str, product_name: str) -> bool:
     return len(want & have) / len(want) >= 0.6
 
 
+def describes_kind(asked: str, rows) -> bool:
+    """Every word the customer asked with is part of these products' own description (kind, parent kind, group,
+    uses, search words): "cooking oil" describes the shop's oils, "Fanta" names a product it does not have."""
+    vocab: set[str] = set()
+    for r in rows:
+        p = _profile(r)
+        for name in ("kind", "parent_kind", "group", "kind_banglish"):
+            vocab |= _words(p.get(name) or "")
+        for name in ("uses", "search_terms"):
+            for term in p.get(name) or []:
+                vocab |= _words(term)
+    want = _words(asked)
+    return bool(want) and want <= vocab
+
+
 def _exact(db, page_id, req: dict, text: str, candidates: list[dict], vec) -> Plan:
     asked = req.get("product") or text
     found_row = None
@@ -196,7 +211,11 @@ def _exact(db, page_id, req: dict, text: str, candidates: list[dict], vec) -> Pl
                 break
     if found_row is None:
         kinds = req.get("kinds") or []
-        alts = _rank(db, product_profile_repo.products_by_profile(db, page_id, kinds=kinds), vec) if kinds else []
+        rows = product_profile_repo.products_by_profile(db, page_id, kinds=kinds) if kinds else []
+        if rows and describes_kind(asked, rows):         # "cooking oil": a kind, not a missing product
+            ranked = _rank(db, rows, vec)
+            return Plan("kind", [_serialize(r) for r in ranked[:MAX]])
+        alts = _rank(db, rows, vec)
         return Plan("product", [_serialize(r) for r in alts[:MAX_CHEAPER]], missing=asked)
     kind = _profile(found_row).get("kind")
     ceiling = _price(found_row)
@@ -235,7 +254,7 @@ def answer(db, page_id, req: dict, text: str, candidates: list[dict] | None = No
             return Plan("group")
         rows = product_profile_repo.products_by_profile(db, page_id, groups=groups or None,
                                                         kinds=None if groups else kinds, **prices)
-        picked = one_per_use(main_kinds_first(_rank(db, rows, vec), kinds))
+        picked = one_per_use(main_kinds_first(_rank(db, rows, vec), kinds, size_first=True))
         return Plan("group", [_serialize(r) for r in _sorted(picked, req.get("sort"))])
     if t in ("eat", "drink"):
         states = ["ready_to_eat"] if t == "eat" else ["drink"]
