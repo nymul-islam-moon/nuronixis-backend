@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 
 MAX_CUSTOMERS = 50
 MAX_MESSAGES = 30
-MAX_TEXT_CHARS = 600
+MAX_TEXT_CHARS = 2000           # Messenger's own limit: the owner sees the whole reply
 HOLD_SECONDS = 60                 # the bot stays silent this long after an owner message
 PAUSE_MINUTES = (15, 30, 60, 120)
 DEFAULT_PAUSE_MINUTES = 30
