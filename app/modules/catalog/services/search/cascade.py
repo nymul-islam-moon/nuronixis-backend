@@ -57,21 +57,6 @@ def _has_bangla_script(text: str) -> bool:
 # Stop words stripped when extracting product-type nouns for Layer 0 / type gate.
 # Words that ask HOW or WHICH, not WHAT: "what kind of rice", "other varieties of dal", "anything to eat".
 # Left in, they make one product look like a better match than the rest of its kind.
-_FILLER_WORDS = frozenset({
-    "kind", "kinds", "type", "types", "sort", "sorts", "variety", "varieties", "other", "others",
-    "some", "something", "anything", "available", "show", "which", "more", "all", "item", "items",
-    "product", "products", "got", "options", "option", "ache", "ase", "ki", "kono", "kichu",
-})
-
-_NOUN_STOP_WORDS = frozenset({
-    "the", "are", "you", "have", "want", "sell", "selling", "looking", "for",
-    "any", "what", "can", "get", "give", "did", "does", "do", "is", "was",
-    "has", "had", "will", "would", "could", "should", "may", "might",
-    "your", "our", "their", "this", "that", "these", "those", "with",
-    "from", "about", "there", "here", "been", "being", "please", "need",
-    "want", "like", "also", "just", "আছে", "আছেন", "কি", "কী", "আপনার",
-    "কোনো", "কোন", "দিন", "দেন", "বলুন", "চাই", "চাও", "নেই",
-}) | _FILLER_WORDS
 
 # The AI picks among the products itself, so it asks for every good match ("wide"), not just the top one.
 _WIDE: contextvars.ContextVar[bool] = contextvars.ContextVar("search_wide", default=False)
@@ -127,7 +112,7 @@ def _extract_query_nouns(query: str) -> list[str]:
     normalized = query.strip().lower()
     # Strip punctuation characters that shouldn't be part of a synonym
     normalized = re.sub(r"[?!.,;:'\"]", "", normalized)
-    tokens = [w for w in normalized.split() if len(w) >= 2 and w not in _NOUN_STOP_WORDS]
+    tokens = [w for w in normalized.split() if len(w) >= 2]
     terms = list(tokens)
     # Add bigrams so "ice cream", "black tea", "dark chocolate" match as a phrase
     for i in range(len(tokens) - 1):
@@ -344,16 +329,14 @@ async def _run_cascade(
         v not in (None, "", [], {}) for v in attributes.values()
     )
     normalized = query.strip().lower()
-    query_words = [
-        w for w in normalized.split()
-        if len(w) >= 3
-        and w not in ("the", "are", "you", "have", "want", "sell", "selling",
-                      "looking", "for", "any", "what", "can", "get", "give")
-        and w not in _FILLER_WORDS
-    ]
+    # The words of the message this Page's catalog uses ("what kind of rice do you have" -> "rice"): the shop's
+    # own product names and type words decide, not a list of filler words.
+    raw_words = [re.sub(r"[?!.,;:'\"]", "", w) for w in normalized.split()]
+    used = product_search_repo.catalog_words(db, page_id, [w for w in raw_words if len(w) >= 2])
+    query_words = [w for w in raw_words if len(w) >= 3 and w in used]
 
     # Extract product-type nouns (includes bigrams) for the type synonym layer and type gate.
-    query_nouns = _extract_query_nouns(query)
+    query_nouns = [n for n in _extract_query_nouns(query) if " " in n or n in used]
 
     # B2 — resolve expansion once so keyword layers can reuse it AND
     # Layer 3 avoids computing it a second time. Only feeds keyword layers

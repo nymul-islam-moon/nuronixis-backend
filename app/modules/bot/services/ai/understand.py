@@ -2,20 +2,22 @@
 
 One small AI call (gpt-4o-mini) reads the message, the last turns and the Page's own taxonomy (its kinds, groups
 and brands, read from its products) and answers with a structured request. Nothing here knows any product,
-brand or shop: "chal", "cleaning products", "nasta" or "kichu khabar" are mapped by the AI onto whatever this
-Page sells. Cached per Page (the cache is dropped whenever the Page's products change).
+brand or shop: whatever the customer writes, in any language or spelling, is mapped by the AI onto whatever
+this Page sells. Cached per Page (the cache is dropped whenever the Page's products change).
 
 Request types:
-    product   a specific product (a name or a brand + kind): "Coca-Cola", "Miniket rice 5kg"
-    kind      a kind of product: "rice", "what kind of rice", "toilet cleaner", "chal ache?"
-    group     a big family: "cleaning products", "skin care"
-    eat       something to eat now ("anything to eat", "kichu khabar ache?")
+    product   a specific product (a name, or a brand + kind)
+    kind      a kind of product
+    group     a big family of products
+    eat       something to eat now
     drink     something to drink
-    meal      a meal: "breakfast", "nasta", "snacks"
-    brand     only a brand: "ACI", "Pran products"
+    meal      a meal or snack time
+    brand     only a brand
     browse    what does the shop sell
-    followup  refers to earlier products, the cart or an order ("eta koto", "2ta dao", "cart e ki ache")
+    cart      what is in my cart
+    followup  refers to earlier products or an order, or adds / removes something
     other     greetings, thanks, chit-chat, complaints, anything else
+Every request also carries "search": the product words in English, for the product search.
 """
 from __future__ import annotations
 
@@ -33,10 +35,10 @@ logger = logging.getLogger(__name__)
 
 MODEL = "gpt-4o-mini"
 TIMEOUT_S = 6.0
-TYPES = ("product", "kind", "group", "eat", "drink", "meal", "brand", "browse", "followup", "other")
+TYPES = ("product", "kind", "group", "eat", "drink", "meal", "brand", "browse", "cart", "followup", "other")
 MEALS = ("breakfast", "lunch", "dinner", "snack")
 RECIPE_TYPES = frozenset({"product", "kind", "group", "eat", "drink", "meal", "brand", "browse"})
-_CACHE_PREFIX = "understand:v2:"
+_CACHE_PREFIX = "understand:v3:"
 
 _SYSTEM = """You read one message a customer sent to an online shop on Messenger (English, Bangla or Banglish)
 and map it onto THIS shop's catalog. Answer with JSON only:
@@ -46,24 +48,27 @@ and map it onto THIS shop's catalog. Answer with JSON only:
  "meal": one of %(meals)s or null,
  "brand": a brand from the shop's list or null,
  "product": the product words the customer wrote (for type product), else null,
+ "search": the product the customer is looking for, in short English words without question words or
+           greetings (a kind, a name, a brand, a size), or null when they look for no product,
  "max_price": number or null, "min_price": number or null,
  "sort": "price_asc" | "price_desc" | null}
 Rules:
 - product: the customer names one specific product (a product name, or brand + kind): put their words in
   "product" and its kind in "kinds" when the shop has that kind.
-- kind: they ask for a kind of product in any language or spelling ("chal" = rice, "tel" = oil): list every kind
-  of the shop that is that kind, including narrower kinds whose parent it is.
-- group: they ask for a big family ("cleaning products", "kitchen items"): "group" = the shop's group, and
-  "kinds" = the shop's kinds in it.
-- eat: they want food to eat, in any words ("anything to eat?", "kichu khabar ache?", "khawar ki ache",
-  "something to eat"): "kinds" = the shop's ready-to-eat kinds. drink: something to drink.
-- meal: a meal time is named ("breakfast", "nasta", "lunch", "snacks", "tiffin").
+- kind: they ask for a kind of product, in any language or spelling (translate Bangla and Banglish words
+  yourself): list every kind of the shop that is that kind, including narrower kinds whose parent it is.
+- group: they ask for a big family of products: "group" = the shop's group, and "kinds" = the shop's kinds in it.
+- eat: they want food to eat, in any words: "kinds" = the shop's ready-to-eat kinds. drink: something to drink.
+- meal: a meal or snack time is named, in any language.
 - brand: only a brand is named.
-- browse: ONLY a general question about what the shop sells ("what do you sell?", "ki ki pawa jay?").
-  Asking for food, drinks, a kind or a group is never browse.
-- followup: the message refers to products already shown, the cart, an order, or a price of "this one".
+- browse: ONLY a general question about what the shop sells. Asking for food, drinks, a kind or a group is
+  never browse.
+- cart: they ask what is in their cart (not adding or removing anything).
+- followup: the message refers to products already shown or an order, asks the price of "this one", or adds,
+  removes or changes something in the cart.
 - other: greetings, thanks, chit-chat, complaints, questions about the shop, anything else.
-- "cheap / sasta / kom dam" -> sort price_asc; "under 500 / 500 takar moddhe" -> max_price 500.
+- Asking for cheap ones -> sort price_asc; the best or most expensive -> price_desc; a price limit in any
+  words -> max_price / min_price.
 - Copy each kind exactly as its "kind" value in the shop's list, most fitting first. Use only kinds, groups
   and brands that appear in the shop's lists; never invent one. A kind the shop does not
   sell gives an empty "kinds" list."""
@@ -106,6 +111,7 @@ def _clean(raw: str, tax: dict) -> dict | None:
         "meal": data.get("meal") if data.get("meal") in MEALS else None,
         "brand": brand,
         "product": (str(data.get("product") or "").strip() or None),
+        "search": (str(data.get("search") or "").strip()[:120] or None),
         "max_price": num(data.get("max_price")),
         "min_price": num(data.get("min_price")),
         "sort": data.get("sort") if data.get("sort") in ("price_asc", "price_desc") else None,
@@ -115,7 +121,7 @@ def _clean(raw: str, tax: dict) -> dict | None:
 def _call(system: str, user: str) -> tuple[str, int, int]:
     response = call_openai(
         lambda: get_client_with_timeout(TIMEOUT_S, 1).chat.completions.create(
-            model=MODEL, temperature=0, max_tokens=220, response_format={"type": "json_object"},
+            model=MODEL, temperature=0, max_tokens=320, response_format={"type": "json_object"},
             messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
         ),
         critical=True,

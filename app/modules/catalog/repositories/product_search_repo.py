@@ -396,3 +396,15 @@ def find_fulltext(
     tsvector = func.to_tsvector("simple", models.Product.semantic_text)
     tsquery = func.plainto_tsquery("simple", normalized)
     return q.filter(tsvector.op("@@")(tsquery)).limit(limit).all()
+
+
+def catalog_words(db, page_id, words: list[str]) -> set[str]:
+    """Those of `words` this Page's catalog uses: inside a live product's name or among its type words.
+    The shop's own data decides which words of a message are product words, not a list of filler words."""
+    clean = list(dict.fromkeys(w.replace("%", "").replace("_", "") for w in words if len(w) >= 2))[:12]
+    if not clean:
+        return set()
+    P = models.Product
+    cols = [func.bool_or(or_(P.product_name.ilike(f"%{w}%"), P.product_type_synonyms.any(w))) for w in clean]
+    row = db.query(*cols).filter(P.page_id == page_id, P.review_status == ReviewStatus.LIVE).one()
+    return {w for w, used in zip(clean, row) if used}

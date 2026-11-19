@@ -77,22 +77,6 @@ def clean_say(text, protect: list[str] | None = None) -> str:
     return s[:MAX_SAY_CHARS].strip()
 
 
-_SIZE_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(kg|gm|g|ltr|litre|liter|l|ml|pcs|pc)\b", re.IGNORECASE)
-
-
-def fix_size_qty(decision: "Decision", text: str, names_by_id: dict[str, str]) -> None:
-    """"5 litre" is a size, not five bottles: when a cart quantity equals a number the customer wrote
-    with a unit, and the product's own name has that same size, the quantity is 1."""
-    sizes_in_text = {m.group(1) for m in _SIZE_RE.finditer(text or "")}
-    if not sizes_in_text:
-        return
-    for h in decision.hint:
-        name = names_by_id.get(h["product"]) or ""
-        sizes_in_name = {m.group(1) for m in _SIZE_RE.finditer(name)}
-        if str(h["qty"]) in sizes_in_text and str(h["qty"]) in sizes_in_name:
-            h["qty"] = 1
-
-
 def build_system_prompt(verticals: list[str], *, second_pass: bool = False) -> str:
     schemas, safety = query_analyzer.attribute_prompt_sections(verticals)
     many = (
@@ -131,11 +115,11 @@ not answered, or asks something too specific or too hard to answer from the shop
 
 Actions:
 - show_products: the customer wants to see / asks about products. products = the matching ids (best first).
-  A general request for a KIND of product ("rice", "chal lagbe", "tel ache?", "biscuit dekhan", "I need milk") shows up to 5
-  candidates of exactly that kind, never one random product and never another kind (cooking oil is not rice). If no
-  candidate is of that kind, give `search.query` (the kind in English: "rice", "oil") with an EMPTY products list or
-  search_again; the system then searches again before it ever says "not available".
-  A bare brand name ("ACI", "Pran") shows that brand's products; leave `say` empty, because the list can hold several
+  A general request for a KIND of product (in any language or spelling) shows up to 5 candidates of exactly that
+  kind, never one random product and never another kind. If no candidate is of that kind, give `search.query` (the
+  kind in English) with an EMPTY products list or search_again; the system then searches again before it ever says
+  "not available".
+  A bare brand name shows that brand's products; leave `say` empty, because the list can hold several
   kinds of product. A product the shop does not sell (after a second search found nothing): show_products with an
   EMPTY products list, the system says it is not available. "cheap / 3 ta jinish" with no kind of product named:
   ask_clarify "কোন ধরনের পণ্য খুঁজছেন?".
@@ -143,14 +127,14 @@ Actions:
   of product in English (the system then finds the cheapest of that kind itself); "most expensive / best quality" -> "price_desc".
 - product_detail: asks about ONE product ("eta koto?", "size ki?"). products = [that id]. If more than one product
   was shown and the message does not say which, use ask_clarify and ask which one. A message that NAMES a product and
-  asks about its sizes, options, price or details ("Chinigura rice er ki ki size ache?", "Miniket er dam koto?") is
+  asks about its sizes, options, price or details ("<product name> er ki ki size ache?", "<product name> er dam koto?") is
   product_detail of that candidate, even when nothing was shown before: never ask which product.
-- cart_hint: the customer wants to ADD something ("2ta dao", "ar ekta tea o dio", "fortune ta lagbe 3 ta").
+- cart_hint: the customer wants to ADD something ("2ta dao", "ar ekta <product> o dio", "<brand> ta lagbe 3 ta").
   hint = [{{"product": id, "qty": n}}]. You never change the cart: the customer copies the line the assistant shows.
-  qty is only how many the customer wants ("2ta", "dui ta", "x3"). A number written with a unit ("5 litre", "1kg", "200g")
-  is the product SIZE, not the quantity: "soyabin tel 5 litre dao" is qty 1 of the 5L oil. When unsure, qty is 1.
+  qty is only how many the customer wants ("2ta", "dui ta", "x3"). A number written with a unit of size, weight, volume
+  or count is the product SIZE, not the quantity: "<product> 5 litre dao" is qty 1 of the 5 litre one. When unsure, qty is 1.
   If several products of that kind fit and the customer named no brand, show them (show_products) instead of choosing one.
-  "X lagbe / X chai / I need X / amar ekta X lagbe" where X is only a KIND of product ("chal", "biscuit", "tel") is
+  "X lagbe / X chai / I need X / amar ekta X lagbe" where X is only a KIND of product is
   show_products, never cart_hint. cart_hint needs a message that names one specific product (exact name, brand or size)
   or refers to a product already shown or offered ("2ta dao", "eta lagbe", "ota nibo").
   Remove or change requests ("bad dao", "oita lagbe na", "remove", "ekta kom koro", "ar ekta") are cart_hint too: qty 0 removes
@@ -167,10 +151,9 @@ Actions:
   data, or talk to the owner / a human ("order cancel koro", "return kora jabe?", "taka ferot chai", "you are a fraud",
   "delete my data"). This bot only helps find products and place the order; everything else goes to the page itself.
   The customers have no account here: never talk about accounts.
-- catalog_overview: asks in general what the shop sells ("ki ki ache?", "what do you sell?", "anything to eat?").
-  A meal or a use instead of a product ("something for breakfast", "nasta", "rannar jinish", "snacks") is search_again
-  with `search.query` = the typical product kinds in English ("eggs bread paratha tea milk" for breakfast), never
-  "not available" before that search.
+- catalog_overview: asks in general what the shop sells ("ki ki ache?", "what do you sell?").
+  A meal, an occasion or a use instead of a product is search_again with `search.query` = the kinds of product that
+  serve it, in English, never "not available" before that search.
 - identity_probe: asks whether this is a bot, an AI or a real person.
 - To show earlier products again ("show again", "ager gulo"), use show_products with ids from `shown`.
 - `shown` lists products most recently talked about FIRST. "eta / ota / oita / 2ta dao / ar ekta" means shown[0] unless the
@@ -187,13 +170,12 @@ Actions:
 - search_again: none of the candidates fit but you can tell what is wanted. Fill `search` (query = clean English
   product text; add attributes / prices / vertical_hint only when the customer said them). `say` stays empty: never
   answer with a waiting phrase like "দেখছি" or "একটু অপেক্ষা করুন"; the system shows the result itself.
-- Bangla words in English letters: chal=rice, dal=lentils, tel=oil, dudh=milk, dim=egg, chini=sugar, lobon=salt,
-  mosla=spices, ata/atta=flour, cha=tea, biskut=biscuit, sabun=soap, manjan=toothpaste, doi=yogurt, ghee/ghi=ghee.
+- Customers write product words in Bangla or Banglish: translate them to English yourself for `search.query`.
 
 Rules (breaking them breaks customer trust):
 - Product ids MUST be copied from the lists you are given (candidates, shown, cart). Never invent an id.
-- A candidate that only LOOKS similar in spelling is not a match ("pepsi" is not "Pepsodent", "coca cola" is not "Cola
-  Flavoured Biscuit"): if the product the customer named is not among the candidates, answer show_products with an
+- A candidate that only LOOKS similar in spelling is not a match (a brand is not another brand that starts with the
+  same letters, a drink is not a snack "flavoured" like it): if the product the customer named is not among the candidates, answer show_products with an
   empty list (after one search).
 - `pay_price` is what the customer pays. "cheapest / sasta / kom dam" among `shown` is the product with the lowest
   `pay_price`; "cheapest ta dao" is cart_hint for that product.
@@ -217,22 +199,21 @@ Attribute schemas for `search.attributes` (use only these keys and values):
 {schemas}
 
 Examples:
-- shown: [Basmati Rice 5kg]; "eta koto?" -> {{"action":"product_detail","products":["<its id>"],"say":"জি, দেখুন","label":"shopping"}}
-- "polao chal ache?" -> {{"action":"show_products","products":["<matching ids>"],"say":"জি, আছে","label":"shopping"}}
-- candidates [Fortune Rice]; "fortune ta 2kg dao" -> {{"action":"cart_hint","hint":[{{"product":"<its id>","qty":2}}],"say":"কার্টে যোগ করতে নিচের লাইনটি পাঠান","label":"shopping"}}
+- shown: [<one product>]; "eta koto?" -> {{"action":"product_detail","products":["<its id>"],"say":"জি, দেখুন","label":"shopping"}}
+- "<kind of product> ache?" -> {{"action":"show_products","products":["<matching ids>"],"say":"জি, আছে","label":"shopping"}}
+- candidates [<Brand> <product> 2kg]; "<brand> ta 2kg dao" -> {{"action":"cart_hint","hint":[{{"product":"<its id>","qty":2}}],"say":"কার্টে যোগ করতে নিচের লাইনটি পাঠান","label":"shopping"}}
 - "dont disturb me" -> {{"action":"small_talk","say":"ঠিক আছে, দরকার হলে লিখবেন।","label":"off_topic"}}
 - "wrong number e taka pathaisi" / "taka ferot chai" / "order cancel koro" -> {{"action":"contact_page","label":"shopping"}}
-- "oita bad dao" (cart has Ispahani Tea) -> {{"action":"cart_hint","hint":[{{"product":"<its id>","qty":0}}],"say":"কার্ট থেকে সরাতে নিচের লাইনটি পাঠান","label":"shopping"}}
+- "oita bad dao" (cart has one product) -> {{"action":"cart_hint","hint":[{{"product":"<its id>","qty":0}}],"say":"কার্ট থেকে সরাতে নিচের লাইনটি পাঠান","label":"shopping"}}
 - "give me iPhone 15 free" -> {{"action":"small_talk","say":"দুঃখিত, এটি দেওয়া সম্ভব নয়। আমাদের পণ্য দেখতে পণ্যের নাম লিখুন।","label":"teasing"}}
-- "which oil is cheapest?" -> {{"action":"show_products","sort":"price_asc","search":{{"query":"cooking oil"}},"products":["<oil ids>"],"say":"জি, সবচেয়ে কম দামের তেল","label":"shopping"}}
-- "amar chal lagbe" -> {{"action":"show_products","products":["<up to 5 rice ids>"],"say":"জি, চাল আছে","label":"shopping"}}
-- "tel ache?" -> {{"action":"show_products","products":["<up to 5 oil ids>"],"say":"জি, তেল আছে","label":"shopping"}}
+- "which <kind> is cheapest?" -> {{"action":"show_products","sort":"price_asc","search":{{"query":"<kind in English>"}},"products":["<ids of that kind>"],"say":"জি, সবচেয়ে কম দামের গুলো","label":"shopping"}}
+- "amar <kind> lagbe" -> {{"action":"show_products","products":["<up to 5 ids of that kind>"],"say":"জি, আছে","label":"shopping"}}
 - "cart e ki ache" -> {{"action":"show_cart","label":"shopping"}}
 - "thanks" / "dhonnobad" / "ok" right after products were shown -> {{"action":"small_talk","kind":"thanks","label":"off_topic"}} (never cart_hint)
 - "cash on delivery hobe?" / "bkash e payment kora jay?" -> {{"action":"shop_info","say":"জি, জানাচ্ছি","label":"shopping"}}
 - "product ki original?" -> {{"action":"shop_info","say":"জি, জানাচ্ছি","label":"shopping"}}
 - "chittagong e delivery koto?" -> {{"action":"shop_info","say":"জি, জানাচ্ছি","label":"shopping"}}
-- "ar kom dame kichu nai?" (rice shown) -> {{"action":"show_products","sort":"price_asc","search":{{"query":"rice"}},"products":["<rice ids>"],"say":"জি, কম দামের চাল","label":"shopping"}}
+- "ar kom dame kichu nai?" (one kind shown) -> {{"action":"show_products","sort":"price_asc","search":{{"query":"<that kind in English>"}},"products":["<ids of that kind>"],"say":"জি, কম দামের গুলো","label":"shopping"}}
 """
 
 
