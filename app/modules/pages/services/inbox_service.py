@@ -74,6 +74,11 @@ def get_chat(page: models.Page, psid: str, db: Session | None = None) -> dict:
 
 RULE_KEYS = ("slow", "stop", "waiting")
 
+_WAIT_REASONS = {
+    "contact_page": "asked for something the bot cannot do (cancel or change an order, refund, return, a person)",
+    "complaint": "complained",
+}
+
 
 def _iso(dt: datetime | None) -> str | None:
     return dt.isoformat() + "Z" if dt else None
@@ -105,7 +110,7 @@ def rules(db: Session, page: models.Page, psid: str, chat: dict | None = None) -
          "reason": "you are writing to this customer" if stop_until else None, "until": _ts(stop_until),
          "detail": "The bot is silent for 10 minutes after your last message to this customer."},
         {"key": "waiting", "title": "Waiting for you", "on": wait is not None, "auto": True,
-         "reason": (wait.note or "the bot could not help") if wait else None,
+         "reason": _WAIT_REASONS.get(wait.note or "", "the bot could not help") if wait else None,
          "until": _iso(wait.ends_at) if wait else None,
          "detail": "The bot could not help with this request and holds until you reply (at most 24 hours)."},
     ]
