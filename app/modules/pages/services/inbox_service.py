@@ -8,8 +8,12 @@ from __future__ import annotations
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
+from datetime import datetime
+
 from app import models
+from app.integrations import customer_behavior as behavior
 from app.integrations import live_inbox, meta_graph
+from app.modules.customers.services import flag_service
 from app.modules.pages.services import page_service
 
 _NAMES_PER_LOOKUP = 5      # profiles (name and picture address) fetched from Meta per list call, so one screen refresh stays quick
@@ -49,12 +53,75 @@ def list_customers(page: models.Page) -> list[dict]:
     return [_public(c) for c in customers]
 
 
-def get_chat(page: models.Page, psid: str) -> dict:
+def get_chat(page: models.Page, psid: str, db: Session | None = None) -> dict:
     chat = live_inbox.get_chat(_connected(page), psid)
     if chat is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
                             detail="This conversation is gone: customers disappear 24 hours after their last message.")
-    return _public(chat)
+    out = _public(chat)
+    if db is not None:
+        out["rules"] = rules(db, page, psid, chat)
+    return out
+
+
+# ── rules the system put on a customer, shown at the top of their chat with Undo ──
+
+def _iso(dt: datetime | None) -> str | None:
+    return dt.isoformat() + "Z" if dt else None
+
+
+def rules(db: Session, page: models.Page, psid: str, chat: dict | None = None) -> list[dict]:
+    """Everything that stops or limits the bot for this customer now. Each can be undone by the owner."""
+    out: list[dict] = []
+    row = flag_service.active_for_psid(db, page.id, psid)
+    if row is not None:
+        if row.source == "handoff":
+            out.append({"key": "waiting", "title": "Waiting for you",
+                        "detail": "The bot handed this customer to you and does not answer them (order commands "
+                                  "still work). It answers again when the wait ends or you press Undo.",
+                        "until": _iso(row.ends_at)})
+        elif row.source == "auto":
+            out.append({"key": "restricted", "title": "Restricted",
+                        "detail": "This customer sent many pointless messages, so the bot does not answer them.",
+                        "until": None})
+        else:
+            out.append({"key": "flagged", "title": "Flagged by you",
+                        "detail": "You flagged this customer: the bot does not answer them and their orders are "
+                                  "refused.", "until": _iso(row.ends_at)})
+    try:
+        lvl = behavior.level(page.id, psid)
+    except Exception:  # noqa: BLE001 — Redis trouble must not hide the chat
+        lvl = "normal"
+    if lvl == "noisy":
+        out.append({"key": "behaviour", "title": "Slow replies",
+                    "detail": "Many off-topic messages: the bot waits longer and answers more briefly.", "until": None})
+    elif lvl == "abusive":
+        out.append({"key": "behaviour", "title": "One reply a minute",
+                    "detail": "Many abusive or off-topic messages: the bot answers at most once a minute, briefly.",
+                    "until": None})
+    silenced = (chat or {}).get("silenced_until")
+    if silenced:
+        out.append({"key": "paused", "title": "Bot paused",
+                    "detail": "The bot is paused for this customer (by you, or for a minute after your reply).",
+                    "until": datetime.utcfromtimestamp(silenced).isoformat() + "Z"})
+    return out
+
+
+RULE_KEYS = ("waiting", "flagged", "restricted", "behaviour", "paused")
+
+
+def undo_rule(db: Session, page: models.Page, psid: str, key: str) -> dict:
+    """The owner lifts one rule: the bot answers this customer normally again."""
+    meta_id = _connected(page)
+    if key not in RULE_KEYS:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown rule.")
+    if key in ("waiting", "flagged", "restricted"):
+        flag_service.lift_for_psid(db, page.id, psid)
+    elif key == "behaviour":
+        behavior.forget(page.id, psid)            # score, pointless-message and bad-answer counts start over
+    else:
+        live_inbox.resume(meta_id, psid)
+    return get_chat(page, psid, db)
 
 
 def reply(db: Session, page: models.Page, psid: str, text: str) -> dict:

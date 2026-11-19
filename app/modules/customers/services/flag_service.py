@@ -232,6 +232,22 @@ def finish_handoff(db: Session, page_id: uuid.UUID, handoff_id: uuid.UUID) -> bo
     return True
 
 
+def active_for_psid(db: Session, page_id: uuid.UUID, psid: str) -> models.FlaggedCustomer | None:
+    """The rule on this customer now (an owner flag, a restriction or a wait for an expert), or None."""
+    return flagged_customer_repo.get_active_for_psid(db, page_id, psid, _now())
+
+
+def lift_for_psid(db: Session, page_id: uuid.UUID, psid: str) -> bool:
+    """The owner pressed Undo in Messages: the flag, restriction or wait ends now and the bot answers again."""
+    row = flagged_customer_repo.get_active_for_psid(db, page_id, psid, _now())
+    if row is None:
+        return False
+    if row.source == "handoff":
+        return finish_handoff(db, page_id, row.id)
+    flagged_customer_repo.delete(db, row)
+    return True
+
+
 def list_active(db: Session, page_id: uuid.UUID) -> list[models.FlaggedCustomer]:
     return flagged_customer_repo.list_active(db, page_id, _now())
 

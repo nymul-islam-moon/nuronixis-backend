@@ -18,8 +18,16 @@ def list_customers(page: models.Page = Depends(auth.get_current_page)):
 
 
 @router.get("/{psid}", response_model=ApiResponse)
-def get_chat(psid: str, page: models.Page = Depends(auth.get_current_page)):
-    return ok(inbox_service.get_chat(page, psid), "Conversation retrieved.")
+def get_chat(psid: str, page: models.Page = Depends(auth.get_current_page), db: Session = Depends(get_db)):
+    """The conversation, with `rules`: everything that stops or limits the bot for this customer now."""
+    return ok(inbox_service.get_chat(page, psid, db), "Conversation retrieved.")
+
+
+@router.post("/{psid}/rules/{key}/undo", response_model=ApiResponse)
+def undo_rule(psid: str, key: str, page: models.Page = Depends(auth.get_current_page),
+              db: Session = Depends(get_db)):
+    """Lift one rule (waiting, flagged, restricted, behaviour, paused): the bot answers this customer again."""
+    return ok(inbox_service.undo_rule(db, page, psid, key), "Done. The bot answers this customer again.")
 
 
 @router.post("/{psid}/reply", response_model=ApiResponse)
