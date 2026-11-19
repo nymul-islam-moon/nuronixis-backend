@@ -97,6 +97,19 @@ def main_kinds_first(rows, preferred: list[str] | None = None) -> list:
     return sorted(rows, key=key)                       # sorted() is stable: the best match stays first per kind
 
 
+def _without_broad_kinds(rows, kinds: list[str]) -> list:
+    """"toilet cleaning" -> [toilet cleaner, cleaner]: the broader kind (the parent of another kind asked) would
+    bring every cleaner. Keep the products of the narrower kinds when there are at least two of them."""
+    asked = set(kinds)
+    broad = {_profile(r).get("parent_kind") for r in rows
+             if _profile(r).get("kind") in asked and _profile(r).get("parent_kind") != _profile(r).get("kind")}
+    narrow = asked - broad
+    if not broad & asked or not narrow:
+        return rows
+    kept = [r for r in rows if _profile(r).get("kind") in narrow or _profile(r).get("parent_kind") in narrow]
+    return kept if len(kept) >= 2 else rows
+
+
 def one_per_kind(rows, n: int = MAX) -> list:
     seen, out = set(), []
     for r in rows:
@@ -169,9 +182,11 @@ def answer(db, page_id, req: dict, text: str, candidates: list[dict] | None = No
         if not kinds:
             return Plan("kind")                             # a kind the shop does not sell
         rows = _rank(db, product_profile_repo.products_by_profile(db, page_id, kinds=kinds, **prices), vec)
+        rows = _without_broad_kinds(rows, kinds)
         distinct = {_profile(r).get("kind") for r in rows}
         asked_parent = all(k not in distinct for k in kinds)    # "tea" in a tea shop: green, black, herbal…
-        picked = one_per_kind(main_kinds_first(rows, kinds)) if asked_parent and len(distinct) > 1 else rows[:MAX]
+        picked = (one_per_kind(main_kinds_first(rows, kinds)) if asked_parent and len(distinct) > 1
+                  else main_kinds_first(rows, kinds)[:MAX])
         return Plan("kind", [_serialize(r) for r in _sorted(picked, req.get("sort"))])
     if t == "group":
         groups = [req["group"]] if req.get("group") else []
@@ -200,6 +215,10 @@ def answer(db, page_id, req: dict, text: str, candidates: list[dict] | None = No
         if not req.get("brand"):
             return None
         rows = product_profile_repo.products_by_profile(db, page_id, brand=req["brand"], **prices)
+        if len(_one_row_per_product(rows)) == 1:          # the brand is one product ("Coca-Cola"): answer it as
+            only = rows[0]                                # that product, with cheaper ones of its kind
+            return _exact(db, page_id, {"product": only.product_name, "kinds": [_profile(only).get("kind")]},
+                          text, [{"id": str(only.id), "product_name": only.product_name}], vec)
         picked = one_per_kind(main_kinds_first(_rank(db, rows, vec), req.get("kinds")))
         return Plan("brand", [_serialize(r) for r in _sorted(picked, req.get("sort"))])
     return None
