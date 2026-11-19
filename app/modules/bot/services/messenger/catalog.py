@@ -1,7 +1,7 @@
 import re
 
 from app.modules.bot.messages import msg
-from app.modules.catalog.services import product_service
+from app.modules.catalog.services import catalog_taxonomy, product_service
 from app.modules.pages.services import page_service
 from app.modules.pages.services.business_types import build_description
 
@@ -88,15 +88,18 @@ def _load_business_settings(db, page_id: str) -> dict:
 
 
 def _get_catalog_summary(db, page_id) -> str:
-    """Build a catalog summary from the page owner's selected business types.
-    Appends a Facebook page link so the customer can browse the full catalog
-    when the bot's search didn't hit exactly what they wanted."""
+    """What the shop sells: the owner's own words ("What do you mainly sell?") or the business types, then the
+    kinds of product the shop really has (read from its products), else example product names. Ends with the
+    Facebook page link so the customer can browse the full catalog."""
     page = page_service.get_page(db, page_id)
-    if page and page.business_profile and page.business_profile.business_types:
-        summary = build_description(page.business_profile.business_types, "bn")
+    bp = page.business_profile if page else None
+    if bp and bp.main_products:
+        summary = msg.get("catalog.main_products", products=bp.main_products)
+    elif bp and bp.business_types:
+        summary = build_description(bp.business_types, "bn")
     else:
         summary = msg.get("catalog.default_summary")
-    examples = product_service.example_names(db, page_id)
+    examples = catalog_taxonomy.kind_names(db, page_id) or product_service.example_names(db, page_id)
     if examples:
         summary += msg.get("catalog.examples", names=", ".join(examples))
 
