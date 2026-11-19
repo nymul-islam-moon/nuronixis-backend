@@ -38,6 +38,11 @@ _KEY_TTL = 300
 MAX_BATCH = 20
 MAX_WAIT_FACTOR = 3          # a batch is answered after at most 3x the quiet time
 MAX_TEXT_CHARS = 300         # longer messages take the normal path (its own length reply)
+# A very short message ("hi", "hello bhai") is usually an opener: the real question follows a few seconds later.
+# It waits longer so both are answered together. By length only, never a word list.
+OPENER_MAX_WORDS = 2
+OPENER_MAX_CHARS = 15
+OPENER_QUIET_SECONDS = 12.0
 
 
 def _key(kind: str, page_id: str, psid: str) -> str:
@@ -72,7 +77,10 @@ def _plan(page_id: str, psid: str, text: str) -> Plan:
             return Plan(False)
         if product_service.find_product_by_name(db, page.id, text) is not None:
             return Plan(False)   # an exact product name is a command: answer at once
-        return Plan(True, settings.BOT_COMBINE_QUIET_SECONDS, page.meta_page_access_token)
+        quiet = settings.BOT_COMBINE_QUIET_SECONDS
+        if len(text.split()) <= OPENER_MAX_WORDS and len(text.strip()) <= OPENER_MAX_CHARS:
+            quiet = max(quiet, OPENER_QUIET_SECONDS)
+        return Plan(True, quiet, page.meta_page_access_token)
     finally:
         db.close()
 

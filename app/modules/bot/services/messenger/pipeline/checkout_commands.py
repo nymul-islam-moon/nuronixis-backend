@@ -9,6 +9,7 @@ from app.shared import llm_cost_tracker
 from app.modules.bot.repositories import conversation_session_repo
 from app.modules.catalog.services import product_service
 from app.modules.bot.services import tester_context
+from app.modules.bot.services.ai import command_gate
 from app.constants import OrderStatus
 from app.modules.customers.services import order_lookup
 from app.modules.pages.services import business_profile_service
@@ -150,6 +151,8 @@ async def order_code_stage(ctx) -> bool:
     page_id = ctx.page_id
     sender_psid = ctx.sender_psid
     text = ctx.text
+    if not command_gate.is_order_code_message(text):
+        return False          # a code with words ("cancel order <code>") is for the AI
 
     # C1 — unified 11-digit lookup. Every \d{11} token is checked
     # against BOTH order_code and customer_phone/payment_phone in a
