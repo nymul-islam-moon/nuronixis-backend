@@ -1,4 +1,4 @@
-"""Cached query expansion for the adaptive search path.
+"""Query expansion for the adaptive search path — now the identity (no LLM call; see expand_query_cached).
 
 Query expansion (adding synonyms + Bengali/Banglish variants to a raw
 query) helps semantic search find products that are worded differently
@@ -62,29 +62,10 @@ def _set_in_cache(key: str, value: dict[str, Any]) -> None:
 
 
 def expand_query_cached(query: str) -> dict[str, Any]:
-    """Return the (cached) expansion for a query. Falls back to the identity
-    result on any failure so search Layer 3 never blocks on expansion."""
-    key = _normalize_key(query)
-    if not key:
-        return {"original": query, "keywords": [], "expanded_text": query}
-
-    cached = _get_from_cache(key)
-    if cached is not None:
-        return cached
-
-    with _lock:
-        _stats["misses"] += 1
-
-    # Import lazily to avoid circulars — ingest imports the adaptive
-    # services and would loop if adaptive imported ingest at module load.
-    from app.modules.catalog.services import ingest
-
-    try:
-        expansion = ingest.expand_query(query)
-    except Exception as exc:  # noqa: BLE001
-        expansion = {"original": query, "keywords": [], "expanded_text": query, "error": str(exc)}
-    _set_in_cache(key, expansion)
-    return expansion
+    """The query as it is. The LLM expansion (one gpt-4o call per new question, a few seconds each) was
+    removed: every product now carries its own English / Bangla / Banglish search words from its enrichment
+    profile, and the question AI maps the customer's words onto the shop's kinds."""
+    return {"original": query, "keywords": [], "expanded_text": query}
 
 
 def cache_stats() -> dict[str, Any]:

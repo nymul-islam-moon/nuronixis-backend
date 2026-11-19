@@ -1,0 +1,187 @@
+"""Answer rules: which products answer a customer's request, chosen by code from the products' profiles.
+
+The request comes from the question understanding (bot.services.ai.understand). Every rule works on the Page's
+own products only and knows no product, brand or shop. At most MAX products, one per product (its variants are
+shown together by the reply).
+
+    product   that product + up to 4 cheaper products of the same kind (closest price first);
+              not sold -> nothing found, up to 4 of the kind the customer asked for
+    kind      the products of those kinds, best match first; a parent kind (tea in a tea shop) -> one per kind
+    group     one product per kind inside the group, best match first
+    eat       ready-to-eat food (no drinks), one per kind
+    drink     drinks, one per kind
+    meal      ready-to-eat food for that meal (needs-cooking food only when none is ready to eat), one per kind
+    brand     the brand's products, one per kind
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+from app.core import cache
+from app.modules.catalog.repositories import product_profile_repo
+from app.modules.catalog.services import product_service
+from app.modules.catalog.services.search.adaptive import search as adaptive_search
+
+MAX = 5
+MAX_CHEAPER = 4
+
+
+@dataclass
+class Plan:
+    mode: str
+    products: list[dict] = field(default_factory=list)     # search-result dicts, best first
+    found: dict | None = None                              # type product: the product asked for
+    missing: str | None = None                             # type product: the name asked for, not sold
+
+
+def _price(row) -> float:
+    p = row.discount_price if row.discount_price not in (None, 0) else row.price
+    return float(p or 0)
+
+
+def _profile(row) -> dict:
+    return (row.enriched_metadata or {}).get("profile") or {}
+
+
+def _serialize(row) -> dict:
+    return {"id": str(row.id), "product_name": row.product_name, "category": row.category, "price": row.price,
+            "discount_price": row.discount_price, "stock": row.stock, "post_link": row.post_link,
+            "relevance_score": None, "match_layer": "profile"}
+
+
+def _one_row_per_product(rows) -> list:
+    """One row per product (its cheapest variant), in the order first seen."""
+    best: dict[str, object] = {}
+    for r in rows:
+        key = r.group_key or str(r.id)
+        if key not in best or _price(r) < _price(best[key]):
+            best[key] = r
+    return list(best.values())
+
+
+def query_vector(page_id, text: str) -> list[float] | None:
+    """The message's embedding (cached per Page), or None. Called off the event loop by the caller."""
+    if not text:
+        return None
+    vec = cache.get_cached_embedding(str(page_id), text, None)
+    if vec is None:
+        try:
+            vec = adaptive_search.embed_query(text)
+        except Exception:  # noqa: BLE001 — ranking falls back to the product count order
+            return None
+        cache.set_cached_embedding(str(page_id), text, vec, None)
+    return vec
+
+
+def _rank(db, rows, vec: list[float] | None) -> list:
+    rows = _one_row_per_product(rows)
+    if not vec or len(rows) < 2:
+        return rows
+    scores = product_profile_repo.similarity(db, [r.id for r in rows], vec)
+    return sorted(rows, key=lambda r: -scores.get(str(r.id), 0.0))
+
+
+def one_per_kind(rows, n: int = MAX) -> list:
+    seen, out = set(), []
+    for r in rows:
+        kind = _profile(r).get("kind") or r.product_name
+        if kind not in seen:
+            seen.add(kind)
+            out.append(r)
+        if len(out) == n:
+            break
+    return out
+
+
+def _sorted(rows, sort: str | None) -> list:
+    if sort == "price_asc":
+        return sorted(rows, key=_price)
+    if sort == "price_desc":
+        return sorted(rows, key=_price, reverse=True)
+    return rows
+
+
+_WORD = re.compile(r"[a-z0-9ঀ-৿]+")
+
+
+def _words(text: str) -> set[str]:
+    return {w for w in _WORD.findall((text or "").lower().replace("-", " ")) if len(w) >= 2 and not w.isdigit()}
+
+
+def name_matches(asked: str, product_name: str) -> bool:
+    """The customer's product words are (mostly) in the product's name: "coca cola" ~ "Coca-Cola 250ml"."""
+    want, have = _words(asked), _words(product_name)
+    if not want:
+        return False
+    return len(want & have) / len(want) >= 0.6
+
+
+def _exact(db, page_id, req: dict, text: str, candidates: list[dict], vec) -> Plan:
+    asked = req.get("product") or text
+    found_row = None
+    for c in candidates:                      # the regular search, best first
+        if name_matches(asked, c.get("product_name") or ""):
+            rows = product_service.sellable_by_ids(db, page_id, [str(c["id"])])
+            if rows:
+                found_row = rows[0]
+                break
+    if found_row is None:
+        kinds = req.get("kinds") or []
+        alts = _rank(db, product_profile_repo.products_by_profile(db, page_id, kinds=kinds), vec) if kinds else []
+        return Plan("product", [_serialize(r) for r in alts[:MAX_CHEAPER]], missing=asked)
+    kind = _profile(found_row).get("kind")
+    ceiling = _price(found_row)
+    same_kind = product_profile_repo.products_by_profile(db, page_id, kinds=[kind]) if kind else []
+    own = found_row.group_key or str(found_row.id)
+    cheaper = [r for r in _one_row_per_product(same_kind)
+               if (r.group_key or str(r.id)) != own and _price(r) < ceiling]
+    cheaper.sort(key=_price, reverse=True)               # the closest price first
+    return Plan("product", [_serialize(found_row)] + [_serialize(r) for r in cheaper[:MAX_CHEAPER]],
+                found=_serialize(found_row))
+
+
+def answer(db, page_id, req: dict, text: str, candidates: list[dict] | None = None,
+           vec: list[float] | None = None) -> Plan | None:
+    """The products for a request, or None when the request type has no rule (the AI flow answers it).
+    `vec` is the message's embedding (query_vector), used to rank; without it the database order is kept."""
+    t = req.get("type")
+    prices = {"max_price": req.get("max_price"), "min_price": req.get("min_price")}
+    if t == "product":
+        return _exact(db, page_id, req, text, candidates or [], vec)
+    if t == "kind":
+        kinds = req.get("kinds") or []
+        if not kinds:
+            return Plan("kind")                             # a kind the shop does not sell
+        rows = _rank(db, product_profile_repo.products_by_profile(db, page_id, kinds=kinds, **prices), vec)
+        distinct = {_profile(r).get("kind") for r in rows}
+        asked_parent = all(k not in distinct for k in kinds)    # "tea" in a tea shop: green, black, herbal…
+        picked = one_per_kind(rows) if asked_parent and len(distinct) > 1 else rows[:MAX]
+        return Plan("kind", [_serialize(r) for r in _sorted(picked, req.get("sort"))])
+    if t == "group":
+        groups = [req["group"]] if req.get("group") else []
+        kinds = req.get("kinds") or []
+        if not groups and not kinds:
+            return Plan("group")
+        rows = product_profile_repo.products_by_profile(db, page_id, groups=groups or None,
+                                                        kinds=None if groups else kinds, **prices)
+        return Plan("group", [_serialize(r) for r in _sorted(one_per_kind(_rank(db, rows, vec)), req.get("sort"))])
+    if t in ("eat", "drink"):
+        states = ["ready_to_eat"] if t == "eat" else ["drink"]
+        rows = product_profile_repo.products_by_profile(db, page_id, food_states=states, **prices)
+        return Plan(t, [_serialize(r) for r in _sorted(one_per_kind(_rank(db, rows, vec)), req.get("sort"))])
+    if t == "meal":
+        meal = req.get("meal")
+        if not meal:
+            return None
+        rows = product_profile_repo.products_by_profile(db, page_id, food_states=["ready_to_eat"], meals=[meal], **prices)
+        if not rows:
+            rows = product_profile_repo.products_by_profile(db, page_id, food_states=["needs_cooking"], meals=[meal],
+                                                            **prices)
+        return Plan("meal", [_serialize(r) for r in one_per_kind(_rank(db, rows, vec))])
+    if t == "brand":
+        if not req.get("brand"):
+            return None
+        rows = product_profile_repo.products_by_profile(db, page_id, brand=req["brand"], **prices)
+        return Plan("brand", [_serialize(r) for r in _sorted(one_per_kind(_rank(db, rows, vec)), req.get("sort"))])
+    return None

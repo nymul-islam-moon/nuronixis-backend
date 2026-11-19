@@ -7,7 +7,6 @@ are scoped by page_id — Products live under Pages, not Customers.
 from __future__ import annotations
 
 import uuid
-from typing import Any
 
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
@@ -82,18 +81,3 @@ def select_for_reprocess(
         if tier is not None:
             q = q.filter(models.Product.normalization_tier == tier)
     return q.limit(limit).all()
-
-
-def product_to_prepared_row(product: models.Product) -> dict[str, Any]:
-    """Rebuild the prepared-row dict shape the adaptive pipeline expects,
-    starting from the persisted Product columns (so reprocess never has to
-    go back to the original CSV)."""
-    return {
-        "product_name": product.product_name,
-        "category": product.category,
-        "description": product.description,
-        "price": float(product.price) if product.price is not None else None,
-        "stock": product.stock,
-        "post_link": product.post_link,
-        "attributes": {},
-    }

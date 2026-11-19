@@ -4,10 +4,9 @@ Two entry points:
     get_overview(db, page_id) -> dict          # tier/status counts + cache stats
     reprocess_products(db, ...)  -> dict           # re-run pipeline on selected rows
 
-Reprocess uses the SAME pipeline as fresh uploads (services.adaptive.pipeline.
-process_batch) so behavior stays consistent — if we tune the normalizer or
-change tier thresholds, one reprocess call sweeps existing catalog entries
-onto the new logic without a CSV re-upload.
+Reprocess re-enriches live products with the SAME code as an approval
+(product_upload_enrichment.enrich_group, refresh_live=True): one AI call per product, the product
+profile, the vectors. Existing products move onto new enrichment logic without a re-upload.
 """
 from __future__ import annotations
 
@@ -17,7 +16,6 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.modules.catalog.repositories import adaptive_repo
-from app.modules.catalog.services.search.adaptive import pipeline as adaptive_pipeline
 from app.modules.catalog.services.search.adaptive import query_expansion
 
 
@@ -59,45 +57,31 @@ def reprocess_products(
     if not products:
         return {"selected": 0, "updated": 0, "failed": 0, "results": []}
 
-    prepared = [adaptive_repo.product_to_prepared_row(p) for p in products]
-    processed = adaptive_pipeline.process_batch(prepared)
+    from app.constants import ReviewStatus
+    from app.modules.catalog.services import product_upload_enrichment
 
-    updated = 0
-    failed = 0
-    per_product: list[dict[str, Any]] = []
-    for product, result in zip(products, processed):
-        if not result.is_savable():
-            failed += 1
-            per_product.append({
-                "product_id": str(product.id),
-                "product_name": product.product_name,
-                "status": "failed",
-                "tier": result.tier,
-                "notes": result.notes[:5],
-            })
+    # One enrichment per product (all its variant rows together), with the same code as an approval.
+    groups: dict[tuple, list] = {}
+    skipped: list[dict[str, Any]] = []
+    for p in products:
+        if p.review_status != ReviewStatus.LIVE:
+            skipped.append({"product_id": str(p.id), "product_name": p.product_name, "status": "skipped",
+                            "notes": [f"only live products are re-enriched here (this one is {p.review_status})"]})
             continue
+        groups.setdefault((p.page_id, p.group_key or str(p.id)), []).append(p.id)
 
-        product.normalization_tier = result.tier
-        product.normalization_status = result.status
-        product.identity_text = result.identity_text
-        product.semantic_text = result.semantic_text
-        product.full_text = result.full_text
-        product.vec_identity = result.vec_identity
-        product.vec_semantic = result.vec_semantic
-        product.vec_full = result.vec_full
-        product.enriched_metadata = result.normalized_meta
-        product.product_type_synonyms = result.product_type_synonyms or []
-        product.version = (product.version or 0) + 1
-        db.add(product)
-        updated += 1
-        per_product.append({
-            "product_id": str(product.id),
-            "product_name": product.product_name,
-            "status": result.status,
-            "tier": result.tier,
-        })
-
-    db.commit()
+    updated = failed = 0
+    per_product: list[dict[str, Any]] = list(skipped)
+    for ids in groups.values():
+        done = product_upload_enrichment.enrich_group(db, ids, refresh_live=True)
+        ok = {r.id for r in done}
+        for pid in ids:
+            row = next((p for p in products if p.id == pid), None)
+            status = "ok" if pid in ok else "failed"
+            updated += status == "ok"
+            failed += status == "failed"
+            per_product.append({"product_id": str(pid), "product_name": row.product_name if row else "",
+                                "status": status})
 
     return {
         "selected": len(products),

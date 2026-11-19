@@ -28,13 +28,13 @@ from app.modules.bot.repositories import conversation_session_repo
 from app.modules.bot.services import intent, query_analyzer, query_match, tester_context
 from app.modules.bot.services.ai import context as ai_context
 from app.modules.bot.services.ai import decision as ai_decision
-from app.modules.bot.services.ai import executor, handoff
+from app.modules.bot.services.ai import executor, handoff, understand
 from app.modules.bot.services.messenger.formatting import backorder_context
 from app.modules.bot.services.messenger.replies import _serialize_product
 from app.modules.bot.services.messenger.send import free_replies, send_text_message
 from app.modules.catalog.services import product_service
 from app.modules.customers.services import flag_service
-from app.modules.catalog.services.search import cascade as search
+from app.modules.catalog.services.search import cascade as search, recipes
 from app.shared import llm_cost_tracker
 
 logger = logging.getLogger(__name__)
@@ -211,77 +211,31 @@ def _apply_brand_guard(db, page, text: str, decision) -> None:
         decision.say = ""      # the list can hold several kinds of product: no AI header that names one
 
 
-# A customer who names only a KIND of product ("rice", "chal ache?", "what kind of rice do you have?", "other
-# varieties of dal") sees every product of that kind. The kind is the product name's last word ("Miniket Rice",
-# "Mung Dal"), so "Rice Bran Oil" is oil, not rice.
-_KIND_WORDS = {"chal": "rice", "চাল": "rice", "dal": "dal", "daal": "dal", "ডাল": "dal", "tel": "oil", "তেল": "oil",
-               "chini": "sugar", "চিনি": "sugar", "lobon": "salt", "লবণ": "salt", "dim": "eggs", "ডিম": "eggs",
-               "cha": "tea", "চা": "tea", "dudh": "milk", "দুধ": "milk", "ata": "flour", "atta": "flour",
-               "আটা": "flour", "lentil": "dal", "lentils": "dal"}
-_KIND_FILLER = frozenset({
-    "what", "which", "kind", "kinds", "type", "types", "sort", "variety", "varieties", "other", "others", "more",
-    "of", "do", "does", "you", "have", "has", "got", "any", "some", "is", "are", "there", "your", "the", "a", "an",
-    "show", "me", "see", "want", "need", "i", "we", "please", "available", "in", "stock", "sell", "list", "all",
-    "ache", "ase", "achhe", "ki", "kono", "konta", "kon", "dekhan", "dekhao", "lagbe", "chai", "amar", "r", "ar",
-    "আছে", "কি", "কী", "কোন", "আর", "দেখান", "লাগবে", "চাই", "আমার", "কোনো",
-})
-
-
-# A meal or "something to eat" names no product: the code searches the typical products for it.
-_MEALS = (
-    (re.compile(r"breakfast|nasta|nashta|নাস্তা|সকালের", re.I), "eggs paratha bread butter tea milk honey"),
-    (re.compile(r"\bsnacks?\b|tiffin|টিফিন", re.I), "chips chanachur noodles biscuit juice"),
-    (re.compile(r"(anything|something|kichu|কিছু)\s+(to\s+)?(eat|khabar|khawar|খাবার|খাওয়ার)|\bfood\b|khabar|খাবার", re.I),
-     "rice dal oil noodles snacks juice"),
-)
-
-
-def _meal_query(text: str) -> str | None:
-    for pattern, query in _MEALS:
-        if pattern.search(text or ""):
-            return query
-    return None
-
-
-def _one_per_kind(pool: list[dict], n: int = 5) -> list[str]:
-    seen, out = set(), []
-    for p in pool:
-        head = _head(p.get("product_name"))
-        if head and head not in seen:
-            seen.add(head)
-            out.append(str(p["id"]))
-        if len(out) == n:
-            break
-    return out
-
-
-def _kind_word(text: str) -> str | None:
-    words = [w for w in re.findall(r"[\w\u0980-\u09FF]+", (text or "").lower()) if w not in _KIND_FILLER]
-    if len(words) != 1:
+# The question understanding maps the message onto the shop's own kinds, groups, meals and brands; the answer
+# rules (catalog recipes) then pick the products in code. Nothing here knows a product, a brand or a shop.
+async def _from_understanding(db, page, session_row, text: str, candidates: list[dict]):
+    """A show_products / catalog_overview decision for a product question, or None (the AI decision answers)."""
+    bp = page.business_profile
+    turns = [{"who": t.get("role"), "text": t.get("text")}
+             for t in chat_memory.get_turns(page.id, session_row.psid)[-2:]] if session_row else []
+    request, _ = await understand.understand(db, page, text, turns, getattr(bp, "main_products", None))
+    if not request or request["type"] not in understand.RECIPE_TYPES:
         return None
-    return _KIND_WORDS.get(words[0], words[0])
-
-
-def _head(name: str) -> str:
-    base = re.sub(r"\s*\(.*?\)\s*$", "", name or "").strip().lower()
-    return base.split()[-1] if base else ""
-
-
-def _apply_kind_guard(text: str, decision, pool: list[dict]) -> None:
-    """Every candidate of the kind the customer named, instead of the AI's subset (or its question)."""
-    kind = _kind_word(text)
-    if not kind or decision.action not in ("show_products", "ask_clarify") or decision.sort:
-        return
-    forms = {kind, kind + "s", kind.rstrip("s")}
-    same = [str(p["id"]) for p in pool if _head(p.get("product_name")) in forms]
-    if not same or same[:5] == decision.products[:5]:
-        return
-    tester_context.trace("ai_kind_guard", kind=kind, products=[p.get("product_name") for p in pool
-                                                                 if str(p["id"]) in same][:5])
-    if decision.action == "ask_clarify":
-        decision.say = ""
-    decision.action = "show_products"
-    decision.products = same[:5]
+    tester_context.trace("ai_understood", **request)
+    if request["type"] == "browse":
+        return ai_decision.Decision(action="catalog_overview", label="browsing")
+    vec = await asyncio.to_thread(recipes.query_vector, page.id, text)
+    plan = recipes.answer(db, page.id, request, text, candidates, vec)
+    if plan is None or not plan.products:
+        return None                      # nothing of that kind here: the AI decision says so in its own words
+    say = ""
+    if plan.missing:
+        say = msg.get("search.missing_similar", name=plan.missing)
+    elif plan.found and len(plan.products) > 1:
+        say = msg.get("search.found_cheaper", name=plan.found["product_name"])
+    tester_context.trace("ai_recipe", mode=plan.mode, products=[p["product_name"] for p in plan.products])
+    return ai_decision.Decision(action="show_products", products=[p["id"] for p in plan.products], say=say,
+                                label="shopping")
 
 
 _CART_WORD = re.compile(r"cart|কার্ট", re.IGNORECASE)
@@ -339,7 +293,10 @@ async def handle(*, db, page, session_row, psid: str, page_id: str, access_token
         candidates = await _candidates(db, page.id, text)
         sort_pool = candidates
         tester_context.trace("ai_candidates", names=[c.get("product_name") for c in candidates])
-        decision, allowed = await _decide(db, page, session_row, text, candidates, verticals, level=level)
+        decision = await _from_understanding(db, page, session_row, text, candidates)
+        from_rules = decision is not None
+        if decision is None:
+            decision, _ = await _decide(db, page, session_row, text, candidates, verticals, level=level)
         second_pass_found = None
 
         if decision is not None and decision.search and decision.sort is None and (
@@ -352,7 +309,7 @@ async def handle(*, db, page, session_row, psid: str, page_id: str, access_token
             tester_context.trace("ai_search_again", query=s["query"], names=[c.get("product_name") for c in more])
             sort_pool = more or candidates
             second_pass_found = more
-            decision, allowed = await _decide(db, page, session_row, text, more, verticals, level=level, second_pass=True)
+            decision, _ = await _decide(db, page, session_row, text, more, verticals, level=level, second_pass=True)
             if decision is not None and decision.action == "search_again":
                 decision.action = "ask_clarify"
     except CircuitOpenError:
@@ -386,19 +343,8 @@ async def handle(*, db, page, session_row, psid: str, page_id: str, access_token
         return await _answer_degraded(db, page, session_row, psid, page_id, access_token, text,
                                       session_info["is_new_session"], only_if_found=True)
 
-    _apply_brand_guard(db, page, text, decision)
-    kind = _kind_word(text)
-    if kind and decision.action in ("show_products", "ask_clarify") and not decision.sort \
-            and not any(_head(p.get("product_name")) in (kind, kind + "s") for p in sort_pool):
-        sort_pool = [*await _candidates(db, page.id, kind), *sort_pool]      # "chal" → search "rice"
-    _apply_kind_guard(text, decision, list(sort_pool))
-    meal = _meal_query(text)
-    if meal and not decision.sort and (decision.action in ("ask_clarify", "catalog_overview")
-                                       or (decision.action == "show_products" and not decision.products)):
-        found = _one_per_kind(await _candidates(db, page.id, meal, limit=12))
-        if found:
-            tester_context.trace("ai_meal", query=meal, products=found)
-            decision.action, decision.products, decision.say = "show_products", found, ""
+    if not from_rules:
+        _apply_brand_guard(db, page, text, decision)
     if decision.action == "show_products" and decision.sort:
         await _apply_sort(db, page, decision, list(sort_pool))
     new_level = await asyncio.to_thread(behavior.record, page.id, psid, decision.label)
