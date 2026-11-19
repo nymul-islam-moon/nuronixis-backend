@@ -12,19 +12,20 @@ from sqlalchemy.orm import Session
 from app.modules.catalog.repositories import product_profile_repo
 from app.modules.catalog.services.search import search_cache
 
-_CACHE_KEY = "taxonomy:v1"
+_CACHE_KEY = "taxonomy:v2"
 
 
 def build(rows: list[tuple]) -> dict:
     kinds: dict[str, dict] = {}
     groups: dict[str, int] = {}
     brands: dict[str, int] = {}
-    for kind, parent, group, brand, food_state, n in rows:
+    for kind, parent, group, brand, food_state, n, *rest in rows:
         if not kind:
             continue
-        k = kinds.setdefault(kind, {"kind": kind, "parent_kind": parent or kind, "group": group or "other",
-                                    "food_state": food_state or "not_food", "products": 0})
+        k = kinds.setdefault(kind, {"kind": kind, "kind_bn": None, "parent_kind": parent or kind,
+                                    "group": group or "other", "food_state": food_state or "not_food", "products": 0})
         k["products"] += int(n or 0)
+        k["kind_bn"] = k["kind_bn"] or (rest[0] if rest else None)
         if group:
             groups[group] = groups.get(group, 0) + int(n or 0)
         if brand:
@@ -39,7 +40,7 @@ def build(rows: list[tuple]) -> dict:
 
 
 def taxonomy(db: Session, page_id: uuid.UUID) -> dict:
-    """{"kinds": [{kind, parent_kind, group, food_state, products}], "groups": [...], "brands": [...]}."""
+    """{"kinds": [{kind, kind_bn, parent_kind, group, food_state, products}], "groups": [...], "brands": [...]}."""
     cached = None
     try:
         cached = search_cache.get(str(page_id), _CACHE_KEY)
@@ -53,3 +54,8 @@ def taxonomy(db: Session, page_id: uuid.UUID) -> dict:
     except Exception:  # noqa: BLE001
         pass
     return result
+
+
+def kind_names(db: Session, page_id: uuid.UUID, n: int = 10) -> list[str]:
+    """The shop's main kinds of product, most products first, in Bengali when the AI gave one."""
+    return [k.get("kind_bn") or k["kind"] for k in taxonomy(db, page_id).get("kinds", [])[:n]]
