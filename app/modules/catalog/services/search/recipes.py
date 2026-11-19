@@ -82,6 +82,21 @@ def _rank(db, rows, vec: list[float] | None) -> list:
     return sorted(rows, key=lambda r: -scores.get(str(r.id), 0.0))
 
 
+def main_kinds_first(rows, preferred: list[str] | None = None) -> list:
+    """The same products, ordered so a one-per-kind pick shows the shop's main kinds: first the kinds in the
+    order the question understanding listed them, then the kinds with more products. Within a kind the order
+    given (best match first) is kept."""
+    order = {k: i for i, k in enumerate(preferred or [])}
+    size: dict[str, int] = {}
+    for r in rows:
+        k = _profile(r).get("kind") or r.product_name
+        size[k] = size.get(k, 0) + 1
+    def key(r):
+        k = _profile(r).get("kind") or r.product_name
+        return (order.get(k, len(order)), -size[k])
+    return sorted(rows, key=key)                       # sorted() is stable: the best match stays first per kind
+
+
 def one_per_kind(rows, n: int = MAX) -> list:
     seen, out = set(), []
     for r in rows:
@@ -156,7 +171,7 @@ def answer(db, page_id, req: dict, text: str, candidates: list[dict] | None = No
         rows = _rank(db, product_profile_repo.products_by_profile(db, page_id, kinds=kinds, **prices), vec)
         distinct = {_profile(r).get("kind") for r in rows}
         asked_parent = all(k not in distinct for k in kinds)    # "tea" in a tea shop: green, black, herbal…
-        picked = one_per_kind(rows) if asked_parent and len(distinct) > 1 else rows[:MAX]
+        picked = one_per_kind(main_kinds_first(rows, kinds)) if asked_parent and len(distinct) > 1 else rows[:MAX]
         return Plan("kind", [_serialize(r) for r in _sorted(picked, req.get("sort"))])
     if t == "group":
         groups = [req["group"]] if req.get("group") else []
@@ -165,11 +180,13 @@ def answer(db, page_id, req: dict, text: str, candidates: list[dict] | None = No
             return Plan("group")
         rows = product_profile_repo.products_by_profile(db, page_id, groups=groups or None,
                                                         kinds=None if groups else kinds, **prices)
-        return Plan("group", [_serialize(r) for r in _sorted(one_per_kind(_rank(db, rows, vec)), req.get("sort"))])
+        picked = one_per_kind(main_kinds_first(_rank(db, rows, vec), kinds))
+        return Plan("group", [_serialize(r) for r in _sorted(picked, req.get("sort"))])
     if t in ("eat", "drink"):
         states = ["ready_to_eat"] if t == "eat" else ["drink"]
         rows = product_profile_repo.products_by_profile(db, page_id, food_states=states, **prices)
-        return Plan(t, [_serialize(r) for r in _sorted(one_per_kind(_rank(db, rows, vec)), req.get("sort"))])
+        picked = one_per_kind(main_kinds_first(_rank(db, rows, vec), req.get("kinds")))
+        return Plan(t, [_serialize(r) for r in _sorted(picked, req.get("sort"))])
     if t == "meal":
         meal = req.get("meal")
         if not meal:
@@ -178,10 +195,11 @@ def answer(db, page_id, req: dict, text: str, candidates: list[dict] | None = No
         if not rows:
             rows = product_profile_repo.products_by_profile(db, page_id, food_states=["needs_cooking"], meals=[meal],
                                                             **prices)
-        return Plan("meal", [_serialize(r) for r in one_per_kind(_rank(db, rows, vec))])
+        return Plan("meal", [_serialize(r) for r in one_per_kind(main_kinds_first(_rank(db, rows, vec), req.get("kinds")))])
     if t == "brand":
         if not req.get("brand"):
             return None
         rows = product_profile_repo.products_by_profile(db, page_id, brand=req["brand"], **prices)
-        return Plan("brand", [_serialize(r) for r in _sorted(one_per_kind(_rank(db, rows, vec)), req.get("sort"))])
+        picked = one_per_kind(main_kinds_first(_rank(db, rows, vec), req.get("kinds")))
+        return Plan("brand", [_serialize(r) for r in _sorted(picked, req.get("sort"))])
     return None
