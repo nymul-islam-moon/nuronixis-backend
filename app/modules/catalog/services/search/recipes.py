@@ -110,6 +110,38 @@ def _without_broad_kinds(rows, kinds: list[str]) -> list:
     return kept if len(kept) >= 2 else rows
 
 
+def one_per_use(rows, n: int = MAX) -> list:
+    """A family ("cleaning products"): one product per purpose (toilet, floor, dishes, clothes…), read from the
+    profiles' `uses`, so two narrow kinds with one purpose ("dishwashing bar", "dishwashing liquid") take one
+    place. A use most products share ("cleaning") says nothing and is ignored. The rest is filled one per kind."""
+    uses_of = {id(r): set(_profile(r).get("uses") or []) for r in rows}
+    count: dict[str, int] = {}
+    for u in uses_of.values():
+        for x in u:
+            count[x] = count.get(x, 0) + 1
+    common = {x for x, c in count.items() if c > max(2, len(rows) // 2)}
+    seen_uses: set[str] = set()
+    seen_kinds: set[str] = set()
+    out = []
+    for r in rows:
+        uses = uses_of[id(r)] - common
+        kind = _profile(r).get("kind") or r.product_name
+        if not uses or uses & seen_uses or kind in seen_kinds:
+            continue
+        out.append(r)
+        seen_uses |= uses
+        seen_kinds.add(kind)
+        if len(out) == n:
+            return out
+    for r in one_per_kind(rows, len(rows)):              # fill: kinds not shown yet
+        if len(out) == n:
+            break
+        if r not in out and (_profile(r).get("kind") or r.product_name) not in seen_kinds:
+            out.append(r)
+            seen_kinds.add(_profile(r).get("kind") or r.product_name)
+    return out
+
+
 def one_per_kind(rows, n: int = MAX) -> list:
     seen, out = set(), []
     for r in rows:
@@ -195,7 +227,7 @@ def answer(db, page_id, req: dict, text: str, candidates: list[dict] | None = No
             return Plan("group")
         rows = product_profile_repo.products_by_profile(db, page_id, groups=groups or None,
                                                         kinds=None if groups else kinds, **prices)
-        picked = one_per_kind(main_kinds_first(_rank(db, rows, vec), kinds))
+        picked = one_per_use(main_kinds_first(_rank(db, rows, vec), kinds))
         return Plan("group", [_serialize(r) for r in _sorted(picked, req.get("sort"))])
     if t in ("eat", "drink"):
         states = ["ready_to_eat"] if t == "eat" else ["drink"]
