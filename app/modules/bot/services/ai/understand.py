@@ -38,7 +38,7 @@ TIMEOUT_S = 8.0
 TYPES = ("product", "kind", "group", "eat", "drink", "meal", "brand", "browse", "cart", "followup", "other")
 MEALS = ("breakfast", "lunch", "dinner", "snack")
 RECIPE_TYPES = frozenset({"product", "kind", "group", "eat", "drink", "meal", "brand", "browse"})
-_CACHE_PREFIX = "understand:v5:"
+_CACHE_PREFIX = "understand:v6:"
 
 _SYSTEM = """You read one message a customer sent to an online shop on Messenger (English, Bangla or Banglish)
 and map it onto THIS shop's catalog. Answer with JSON only:
@@ -74,7 +74,11 @@ Rules:
   words -> max_price / min_price.
 - Copy each kind exactly as its "kind" value in the shop's list, most fitting first. Use only kinds, groups
   and brands that appear in the shop's lists; never invent one. A kind the shop does not
-  sell gives an empty "kinds" list."""
+  sell gives an empty "kinds" list.
+Examples of the difference (any language works the same way):
+- "anything to eat?" / "kichu khabar ache?" -> eat;   "anything to drink?" -> drink
+- "what do you sell?" / "ki ki pawa jay?" -> browse
+- "do you have <a kind>?" -> kind;   "<a brand>" -> brand;   "<a kind> under 30 taka" -> kind with max_price"""
 
 
 def _shop_block(tax: dict, main_products: str | None) -> str:
@@ -120,8 +124,12 @@ def _clean(raw: str, tax: dict) -> dict | None:
         "min_price": num(data.get("min_price")),
         "sort": data.get("sort") if data.get("sort") in ("price_asc", "price_desc") else None,
     }
-    if request["type"] == "browse" and request["group"]:
-        request["type"] = _browse_with_group(request["group"], tax)
+    if request["type"] in ("browse", "group") and request["group"] and not request["kinds"]:
+        request["type"] = _browse_with_group(request["group"], tax)   # "kichu khabar" -> food family -> eat
+    elif request["type"] == "browse" and request["search"]:
+        request["type"] = "other"          # "shampoo ache?": a product word, not "what do you sell"
+    if request["type"] == "product" and not request["product"]:
+        request["type"] = "kind"           # "soft drink under 30 taka": a kind with a price limit
     return request
 
 
