@@ -66,18 +66,20 @@ def enrich_product(db: Session, product_id, job_id: uuid.UUID = None) -> models.
 
 
 def enrich_group(db: Session, product_ids: list, job_id: uuid.UUID = None,
-                 mark_failed: bool = True) -> list[models.Product]:
+                 mark_failed: bool = True, refresh_live: bool = False) -> list[models.Product]:
     """Enrich the variant rows of ONE product with a single LLM call and a single embeddings request.
 
     All ids must belong to the same product group (or be one plain product). Returns the rows made live,
     or [] on failure. mark_failed=False leaves failed rows in 'processing' so the caller can retry and
-    record the failure itself once its retries are spent.
+    record the failure itself once its retries are spent. refresh_live=True re-enriches LIVE rows in place
+    (admin Reprocess): they stay live, no cost is charged to the Page, and a failure leaves them as they were.
     """
+    allowed = ENRICHABLE + ((ReviewStatus.LIVE,) if refresh_live else ())
     targets = [p for p in (product_repo.get_by_id(db, i) for i in product_ids) if p is not None]
-    skipped = [p for p in targets if p.review_status not in ENRICHABLE]
+    skipped = [p for p in targets if p.review_status not in allowed]
     for p in skipped:
         logger.error(f"[ENRICH] Product {p.id} not in enrichable state (got {p.review_status})")
-    targets = [p for p in targets if p.review_status in ENRICHABLE]
+    targets = [p for p in targets if p.review_status in allowed]
     if not targets:
         logger.error(f"[ENRICH] Nothing to enrich for {product_ids}")
         return []
@@ -121,7 +123,7 @@ def enrich_group(db: Session, product_ids: list, job_id: uuid.UUID = None,
         share_bdt = cost_bdt / len(targets)
         vectors = (vec_identity, vec_semantic, vec_full)
         for row in rows:
-            if row.id in target_ids:
+            if row.id in target_ids and not refresh_live:
                 _apply(row, enriched_metadata, texts, vectors)
                 row.cost_usd, row.cost_bdt = share_usd, share_bdt
                 row.review_status = ReviewStatus.LIVE
@@ -131,7 +133,7 @@ def enrich_group(db: Session, product_ids: list, job_id: uuid.UUID = None,
 
         try:
             from app.modules.billing.services import cost_log_service
-            for pid in target_ids:
+            for pid in ([] if refresh_live else target_ids):
                 cost_log_service.record_product_cost(db, page_id=page_id, product_id=pid,
                                                      cost_usd=share_usd, cost_bdt=share_bdt)
         except Exception:  # noqa: BLE001
@@ -155,7 +157,7 @@ def enrich_group(db: Session, product_ids: list, job_id: uuid.UUID = None,
     except Exception as e:
         logger.error(f"[ENRICH] Failed for {base_name!r} ({len(target_ids)} row(s)): {e}")
         db.rollback()
-        if mark_failed:
+        if mark_failed and not refresh_live:
             record_failure(db, page_id, snapshot, str(e), job_id,
                            error_details={"exception": type(e).__name__, "message": str(e)})
         return []

@@ -30,7 +30,7 @@ from typing import Any
 from app.integrations.openai_client import get_client
 from sqlalchemy import text as sql_text
 
-from app.modules.catalog.services.search.adaptive.embedder import EMBEDDING_MODEL
+EMBEDDING_MODEL = "text-embedding-3-small"   # the same model the product vectors were made with
 
 # Score weights — start with these; tune from search analytics.
 W_IDENTITY = 0.30

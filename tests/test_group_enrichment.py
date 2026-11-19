@@ -37,9 +37,13 @@ class FakeOpenAI:
             raise RuntimeError("openai is down")
         self.prompts.append(kw["messages"][-1]["content"])
         body = {"resolved_vertical": "general_mixed", "product_type_synonyms": ["rice", "চাল", "chal"],
-                "synonyms_english": ["rice"], "keywords": ["rice"], "use_cases": ["daily meal"]}
+                "synonyms_english": ["rice"], "keywords": ["rice"], "use_cases": ["daily meal"],
+                "profile": {"kind": "rice", "kind_bn": "চাল", "kind_banglish": "chal", "parent_kind": "grain",
+                            "group": "food", "food_state": "ingredient", "meals": ["lunch"], "uses": ["cooking"],
+                            "search_terms": ["rice", "chal", "চাল"]}}
         return SimpleNamespace(usage=SimpleNamespace(prompt_tokens=1000, completion_tokens=300),
-                               choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(body)))])
+                               choices=[SimpleNamespace(finish_reason="stop",
+                                                        message=SimpleNamespace(content=json.dumps(body)))])
 
     def _embed(self, **kw):
         self.embedded.append(list(kw["input"]))
@@ -109,7 +113,7 @@ def test_three_variants_are_enriched_with_one_llm_call_and_one_embedding_request
     fresh = [_fresh(w, r) for r in rows]
     assert {r.review_status for r in fresh} == {"live"}
     assert len({tuple(r.vec_identity) for r in fresh}) == 1                      # one product, one set of vectors
-    assert all("1kg, 2kg, 3kg" in r.identity_text for r in fresh)
+    assert all("1kg, 2kg, 3kg" in r.full_text and "rice" in r.identity_text.lower() for r in fresh)
     assert sum(r.cost_usd for r in fresh) > 0 and len({r.cost_usd for r in fresh}) == 1   # cost split evenly
     assert {r.price for r in fresh} == {100} and {r.stock for r in fresh} == {5}          # per-variant data kept
 
@@ -121,7 +125,7 @@ def test_a_new_variant_re_enriches_the_product_once_and_its_live_rows_follow(wor
     assert enr.enrich_product(w.db, new.id) is not None
     assert len(w.fake.prompts) == 1 and "Size: 1kg, 2kg, 5kg" in w.fake.prompts[0]
     for r in live + [new]:
-        assert "5kg" in _fresh(w, r).identity_text
+        assert "5kg" in _fresh(w, r).full_text
 
 
 def test_a_product_without_variants_is_enriched_as_before(world):
