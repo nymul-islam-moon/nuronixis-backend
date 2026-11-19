@@ -17,7 +17,6 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import re
 import logging
 from dataclasses import dataclass
 
@@ -25,7 +24,7 @@ from app.integrations import chat_memory, customer_behavior as behavior
 from app.integrations.openai_client import CircuitOpenError, call_openai, get_client_with_timeout
 from app.modules.bot.messages import msg
 from app.modules.bot.repositories import conversation_session_repo
-from app.modules.bot.services import intent, query_analyzer, query_match, tester_context
+from app.modules.bot.services import intent, query_analyzer, tester_context
 from app.modules.bot.services.ai import context as ai_context
 from app.modules.bot.services.ai import decision as ai_decision
 from app.modules.bot.services.ai import executor, handoff, understand
@@ -99,8 +98,6 @@ async def _decide(db, page, session_row, text, candidates, verticals, *, level="
     pool = [*context["candidates"], *context["shown"], *[{"id": c["id"], "name": c["name"]} for c in context["cart"]]]
     names_by_id = {str(p["id"]): p.get("name") for p in pool if p.get("name")}
     decision = ai_decision.parse(raw, allowed, verticals, list(names_by_id.values()))
-    if decision is not None and decision.action == "cart_hint":
-        ai_decision.fix_size_qty(decision, text, names_by_id)
     return decision, allowed
 
 
@@ -194,34 +191,23 @@ async def _apply_sort(db, page, decision, pool: list[dict]) -> None:
     tester_context.trace("ai_sorted", sort=decision.sort, category=wanted, products=[p.get("product_name") for p in same[:3]])
 
 
-def _apply_brand_guard(db, page, text: str, decision) -> None:
-    """A bare brand word ("ACI") lists every product of that brand, whatever the AI
-    picked: the customer asked for the brand, not for the product they saw last."""
-    word = query_match.brand_word(text)
-    if not word or decision.action not in ("show_products", "product_detail", "ask_clarify", "cart_hint"):
-        return
-    if not query_match.is_brand_query(word, product_service.product_names_containing_any(db, page.id, [word])):
-        return
-    rows = product_service.sellable_starting_with(db, page.id, word)
-    if len(rows) >= 2:
-        tester_context.trace("ai_brand_guard", word=word, products=[r.product_name for r in rows])
-        decision.action = "show_products"
-        decision.products = [str(r.id) for r in rows]
-        decision.hint = []
-        decision.say = ""      # the list can hold several kinds of product: no AI header that names one
-
-
 # The question understanding maps the message onto the shop's own kinds, groups, meals and brands; the answer
 # rules (catalog recipes) then pick the products in code. Nothing here knows a product, a brand or a shop.
-async def _from_understanding(db, page, session_row, text: str, candidates: list[dict]):
-    """A show_products / catalog_overview decision for a product question, or None (the AI decision answers)."""
+async def _understand(db, page, session_row, text: str) -> dict | None:
+    """What the customer is asking, read by the AI against the shop's own catalog (None when it cannot tell)."""
     bp = page.business_profile
     turns = [{"who": t.get("role"), "text": t.get("text")}
              for t in chat_memory.get_turns(page.id, session_row.psid)[-2:]] if session_row else []
     request, _ = await understand.understand(db, page, text, turns, getattr(bp, "main_products", None))
+    if request:
+        tester_context.trace("ai_understood", **request)
+    return request
+
+
+async def _from_understanding(db, page, text: str, request: dict | None, candidates: list[dict]):
+    """A show_products / catalog_overview decision for a product question, or None (the AI decision answers)."""
     if not request or request["type"] not in understand.RECIPE_TYPES:
         return None
-    tester_context.trace("ai_understood", **request)
     if request["type"] == "browse":
         return ai_decision.Decision(action="catalog_overview", label="browsing")
     vec = await asyncio.to_thread(recipes.query_vector, page.id, text)
@@ -238,18 +224,6 @@ async def _from_understanding(db, page, session_row, text: str, candidates: list
                                 label="shopping")
 
 
-_CART_WORD = re.compile(r"cart|কার্ট", re.IGNORECASE)
-_CART_VIEW = re.compile(r"\bki\b|কি|কী|ache|আছে|dekh|দেখ|show|what|koto|কত|list|total", re.IGNORECASE)
-_CART_CHANGE = re.compile(
-    r"add|dao\b|dio\b|দাও|দিন|bad|remove|delete|clear|koro|kor\b|করো|যোগ|বাদ|lagbe|লাগবে|\d", re.IGNORECASE)
-
-
-def _is_cart_view_question(text: str) -> bool:
-    """"cart e ki ache", "amar cart dekhao": a question about the cart, never a change to it."""
-    t = text or ""
-    return bool(_CART_WORD.search(t) and _CART_VIEW.search(t) and not _CART_CHANGE.search(t))
-
-
 async def handle(*, db, page, session_row, psid: str, page_id: str, access_token: str, text: str) -> Outcome:
     session_info = intent.get_or_update_session(db, psid, page.id, "product_search")
     session_row = conversation_session_repo.get_for_psid(db, psid, page.id)
@@ -260,16 +234,6 @@ async def handle(*, db, page, session_row, psid: str, page_id: str, access_token
 
     if not await asyncio.to_thread(behavior.reply_allowed, page.id, psid, level):
         tester_context.trace("ai_rate_limited", note="abusive level: at most one reply per minute")
-        return Outcome(replied=True)
-
-    if _is_cart_view_question(text):
-        # Reading the cart is a plain fact: show it directly, whatever the AI level or daily cap.
-        tester_context.trace("ai_cart_view", note="cart question answered without the AI")
-        await executor.execute(
-            db=db, page=page, session_row=session_row, psid=psid, page_id=page_id, access_token=access_token,
-            decision=ai_decision.Decision(action="show_cart", label="shopping"), products={}, text=text,
-            is_new_session=session_info["is_new_session"],
-        )
         return Outcome(replied=True)
 
     try:
@@ -290,11 +254,18 @@ async def handle(*, db, page, session_row, psid: str, page_id: str, access_token
                 return await _answer_degraded(db, page, session_row, psid, page_id, access_token, text,
                                               session_info["is_new_session"])
 
-        candidates = await _candidates(db, page.id, text)
+        request = await _understand(db, page, session_row, text)
+        if request and request["type"] == "cart":            # "what is in my cart": a plain fact, shown directly
+            await executor.execute(
+                db=db, page=page, session_row=session_row, psid=psid, page_id=page_id, access_token=access_token,
+                decision=ai_decision.Decision(action="show_cart", label="shopping"), products={}, text=text,
+                is_new_session=session_info["is_new_session"],
+            )
+            return Outcome(replied=True)
+        candidates = await _candidates(db, page.id, (request or {}).get("search") or text)
         sort_pool = candidates
         tester_context.trace("ai_candidates", names=[c.get("product_name") for c in candidates])
-        decision = await _from_understanding(db, page, session_row, text, candidates)
-        from_rules = decision is not None
+        decision = await _from_understanding(db, page, text, request, candidates)
         if decision is None:
             decision, _ = await _decide(db, page, session_row, text, candidates, verticals, level=level)
         second_pass_found = None
@@ -343,8 +314,6 @@ async def handle(*, db, page, session_row, psid: str, page_id: str, access_token
         return await _answer_degraded(db, page, session_row, psid, page_id, access_token, text,
                                       session_info["is_new_session"], only_if_found=True)
 
-    if not from_rules:
-        _apply_brand_guard(db, page, text, decision)
     if decision.action == "show_products" and decision.sort:
         await _apply_sort(db, page, decision, list(sort_pool))
     new_level = await asyncio.to_thread(behavior.record, page.id, psid, decision.label)

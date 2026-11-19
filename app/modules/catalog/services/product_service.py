@@ -101,15 +101,6 @@ def find_product_by_name(db: Session, page_id: uuid.UUID, name: str,
     return product_lookup_repo.get_any_by_name_for_page(db, page_id, name, exclude_id)
 
 
-def sellable_starting_with(db: Session, page_id: uuid.UUID, word: str, limit: int = 8) -> list[models.Product]:
-    """Sellable products whose name starts with `word` (a brand)."""
-    return product_lookup_repo.sellable_starting_with(db, page_id, word, limit)
-
-
-def product_names_containing_any(db: Session, page_id: uuid.UUID, words: list[str]) -> list[str]:
-    return product_lookup_repo.names_containing_any(db, page_id, words)
-
-
 def count_product_groups(db: Session, page_id: uuid.UUID, live_only: bool = False) -> int:
     """Products, not variant rows: a product with all its variants counts once."""
     return product_repo.count_products_grouped(db, page_id, live_only)
