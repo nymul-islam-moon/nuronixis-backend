@@ -1,5 +1,5 @@
 """What the bot tells the Page owner through their notifications: a new order. (A customer waiting for a human is
-told by customers/flag_service, where the wait starts and ends.)"""
+told by customers/waiting_service, where the wait starts and ends.)"""
 from __future__ import annotations
 
 from app import models

@@ -5,7 +5,6 @@ from __future__ import annotations
 
 from app.integrations import live_inbox
 from app.shared import llm_cost_tracker
-from app.modules.customers.services import flag_service
 from app.modules.bot.services import tester_context
 from app.modules.bot.messages import msg
 
@@ -29,33 +28,12 @@ async def bot_off_gate(ctx) -> bool:
 
 
 async def owner_hold_gate(ctx) -> bool:
-    # The page owner is writing to this customer (a reply from the panel or in Messenger: the bot waits 1 minute
-    # after it) or paused the bot for them from the panel: no answer at all, and the customer is told nothing.
+    # Stop replies: the page owner is writing to this customer (from the panel or in Messenger), so the bot is
+    # silent for 10 minutes after the owner's last message. No answer at all, and the customer is told nothing.
     # A Bot Tester dry run is not stopped.
     if not tester_context.active() and live_inbox.bot_is_silenced(ctx.page_id, ctx.sender_psid):
         logger.info(f"[OWNER HOLD] message not answered page={ctx.page_id} psid={mask_psid(ctx.sender_psid)}")
         llm_cost_tracker.set_path("gated:owner_hold")
-        return True
-    return False
-
-
-async def owner_flag_gate(ctx) -> bool:
-    access_token = ctx.access_token
-    db = ctx.db
-    page = ctx.page
-    page_id = ctx.page_id
-    sender_psid = ctx.sender_psid
-
-    # The owner's flag, checked before anything else: a customer the Page owner
-    # marked as a fake-order creator gets no automatic reply at all — no AI,
-    # no credit. The owner answers by hand in the Page inbox.
-    if flag_service.is_flagged(db, page.id, sender_psid):
-        tester_context.trace("flag_gate", note="customer is flagged by the owner: no reply")
-        logger.warning(f"[FLAG] dropped message from flagged customer psid={mask_psid(sender_psid)} page={page_id}")
-        llm_cost_tracker.set_path("gated:flagged")
-        # A restricted customer gets one short static message, at most once per 6 hours (no AI).
-        if flag_service.notice_due(db, page.id, sender_psid):
-            await send_text_message(sender_psid, msg.get("restricted.notice"), page_id, access_token)
         return True
     return False
 

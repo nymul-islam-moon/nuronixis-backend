@@ -12,6 +12,7 @@ from app.core.logger import webhook_logger, error_logger, database_logger
 from app.modules.bot.repositories import webhook_event_repo
 from app.modules.bot.services import inbox_recorder
 from app.modules.pages.services import page_service
+from app.modules.customers.services import waiting_service
 
 
 class WebhookProcessingError(Exception):
@@ -183,6 +184,7 @@ def process_webhook_payload(
 
         # Verify page exists in database — log warning but don't block the webhook.
         # process_messaging_event handles the page-not-found case gracefully.
+        page = None
         try:
             page = page_service.get_page_by_meta_id(db, page_id)
 
@@ -200,7 +202,12 @@ def process_webhook_payload(
             if (event_data.get("message") or {}).get("is_echo"):
                 # A message sent from the Page (message_echoes): shown in the owner's Messages screen,
                 # never queued and never given an audit row.
-                inbox_recorder.record_echo(page_id, event_data)
+                owner_psid = inbox_recorder.record_echo(page_id, event_data)
+                if owner_psid and page is not None:
+                    try:                    # the owner answered in Messenger / Business Suite: a wait ends
+                        waiting_service.finish_for_psid(db, page.id, owner_psid, "Answered")
+                    except SQLAlchemyError:
+                        db.rollback()
                 continue
             try:
                 result = _process_message_event(db, page_id, event_data)

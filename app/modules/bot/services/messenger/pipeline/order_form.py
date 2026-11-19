@@ -10,7 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from app import models
 from app.shared import llm_cost_tracker
 from app.modules.bot.repositories import conversation_session_repo
-from app.modules.customers.services import flag_service, orders
+from app.modules.customers.services import orders
 from app.modules.bot.services import owner_notices, tester_context
 from app.constants import OrderStatus
 from app.modules.customers.services import order_lookup
@@ -33,7 +33,6 @@ async def text_guards_stage(ctx) -> bool:
     _has_form_signal = ctx._has_form_signal
     _parsed_form = ctx._parsed_form
     access_token = ctx.access_token
-    db = ctx.db
     page = ctx.page
     page_id = ctx.page_id
     sender_psid = ctx.sender_psid
@@ -74,15 +73,6 @@ async def text_guards_stage(ctx) -> bool:
             )
             return True
 
-        if _has_form_signal and flag_service.block_order_form(
-            db, page.id, sender_psid,
-            [_parsed_form.get("phone"), _parsed_form.get("payment_phone")], _parsed_form.get("customer_name"),
-        ):
-            # The form uses a phone number of a flagged customer: no order, no
-            # reply; this Messenger ID is flagged for the remaining days.
-            logger.warning(f"[FLAG] order form with a flagged phone dropped psid={mask_psid(sender_psid)} page={page_id}")
-            llm_cost_tracker.set_path("gated:flagged_phone")
-            return True
         return False
     finally:
         ctx._has_form_signal = _has_form_signal

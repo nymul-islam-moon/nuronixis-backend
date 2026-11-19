@@ -36,5 +36,5 @@ def record_echo(meta_page_id: str, event: dict) -> str | None:
     if not psid:
         return None
     live_inbox.add_message(meta_page_id, psid, "owner_messenger", _text_of(message), mid=message.get("mid"))
-    live_inbox.hold(meta_page_id, psid)           # the bot stays quiet for a minute after the owner's message
+    live_inbox.hold(meta_page_id, psid)           # Stop replies: the bot is silent 10 minutes after the owner's message
     return psid

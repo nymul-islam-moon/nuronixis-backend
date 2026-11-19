@@ -1,16 +1,17 @@
-"""Per-customer behaviour level and per-Page AI spending (Redis).
+"""Slow replies for noisy customers, and per-Page AI spending (Redis).
 
-Nothing here blocks a customer: the level only changes HOW the bot answers
-(lighter AI, slower combining, fewer replies), never WHETHER a real question
-gets an answer. Scores come from the AI's own label of each message and from
-order approvals — never from word lists. A score halves every 24 hours.
+Slow replies never silence a customer: the bot still answers every message, but later. A customer earns a
+noise point for each message the AI labels off-topic or teasing (its own label, never a word list) and for a
+burst of messages (more than BURST_MESSAGES within BURST_SECONDS). Every POINTS_PER_STEP points move them one
+step up; each step waits FIRST_DELAY_MINUTES x 3^(step-1):
 
-    score  = decayed sum of: off_topic +1, teasing +3, shopping -2,
-                             order approved -5 (never below 0)
-    level  = normal (< 5)  |  noisy (5..11)  |  abusive (>= 12)
+    step 1: 15 min   step 2: 45 min   step 3: 2 h 15   step 4: 6 h 45   step 5: 20 h 15 (the most, inside
+    Meta's 24-hour reply window)
 
-Keys expire on their own (7 days for behaviour, 2 days for daily spend), so
-the data is gone with the rest of a customer's chat data.
+A day without noise, a real shopping message or an approved order moves them one step down (an approved order
+clears everything). The Page owner can turn slow replies on or off for any customer in Messages.
+
+Keys expire on their own (7 days for a customer, 2 days for daily spend).
 """
 from __future__ import annotations
 
@@ -23,20 +24,16 @@ import redis
 
 from app.core.settings import settings
 
-_PREFIX = "nuronixis:behavior:v1:"
+_PREFIX = "nuronixis:behavior:v2:"
 _TTL = 7 * 24 * 3600
-HALF_LIFE_SECONDS = 24 * 3600
-NOISY_AT = 5.0
-ABUSIVE_AT = 12.0
-
-DELTAS = {"off_topic": 1.0, "teasing": 3.0, "shopping": -2.0, "browsing": 0.0, "order_approved": -5.0}
-QUIET_SECONDS = {"noisy": 10.0, "abusive": 30.0}
-ABUSIVE_REPLY_GAP_SECONDS = 60
-WASTE_LABELS = ("off_topic", "teasing")
-SESSION_SECONDS = 30 * 60               # a session ends after 30 minutes of silence
-BAD_TOTAL = 5                           # bad pairs in a session before the conversation goes to an expert
-BAD_STREAK = 3                          # ... or this many in a row
-WASTE_WINDOW_SECONDS = 3 * 24 * 3600     # the pointless-message count starts over 3 days after its first message
+FIRST_DELAY_MINUTES = 15
+MULTIPLIER = 3
+MAX_STEP = 5
+POINTS_PER_STEP = 5
+STEP_DOWN_SECONDS = 24 * 3600            # a day without noise: one step down
+BURST_MESSAGES = 10                      # more than this many messages ...
+BURST_SECONDS = 120                      # ... within this many seconds is one noise point
+NOISE_LABELS = ("off_topic", "teasing")
 
 # gpt-4o-mini list price per token (USD); used only to meter the daily cap.
 _PRICE_IN = 0.15 / 1_000_000
@@ -56,97 +53,87 @@ def _key(kind: str, page_id, psid: str = "") -> str:
     return f"{_PREFIX}{kind}:{page_id}:{psid}" if psid else f"{_PREFIX}{kind}:{page_id}"
 
 
-def level_for(score: float) -> str:
-    return "abusive" if score >= ABUSIVE_AT else "noisy" if score >= NOISY_AT else "normal"
+def delay_minutes(step: int) -> int:
+    return 0 if step <= 0 else FIRST_DELAY_MINUTES * MULTIPLIER ** (min(step, MAX_STEP) - 1)
 
 
-def score(page_id: uuid.UUID, psid: str, now: float | None = None) -> float:
-    raw = _redis().get(_key("score", page_id, psid))
-    if not raw:
-        return 0.0
-    data = json.loads(raw)
-    elapsed = max(0.0, (now or time.time()) - float(data.get("ts", 0)))
-    return float(data.get("score", 0.0)) * 0.5 ** (elapsed / HALF_LIFE_SECONDS)
+def _load(page_id, psid: str, now: float) -> dict:
+    raw = _redis().get(_key("slow", page_id, psid))
+    data = json.loads(raw) if raw else {"points": 0, "since": 0.0, "reason": None, "by_owner": False}
+    # a day without noise: one step down per full day
+    days = int((now - float(data.get("since") or now)) // STEP_DOWN_SECONDS) if data["points"] else 0
+    if days > 0 and not data.get("by_owner"):
+        data["points"] = max(0, data["points"] - days * POINTS_PER_STEP)
+        data["since"] = float(data["since"]) + days * STEP_DOWN_SECONDS
+    return data
 
 
-def level(page_id: uuid.UUID, psid: str) -> str:
-    return level_for(score(page_id, psid))
+def _save(page_id, psid: str, data: dict) -> None:
+    if data["points"] <= 0:
+        _redis().delete(_key("slow", page_id, psid))
+        return
+    _redis().set(_key("slow", page_id, psid), json.dumps(data), ex=_TTL)
 
 
-def note_waste(page_id: uuid.UUID, psid: str, label: str) -> int:
-    """Count one pointless message (the AI's label is off_topic or teasing); returns the count in the current
-    3-day window, 0 for any other label. A confirmed order clears the count (see `record`)."""
-    if label not in WASTE_LABELS:
-        return 0
-    key = _key("waste", page_id, psid)
+def state(page_id: uuid.UUID, psid: str, now: float | None = None) -> dict:
+    """{"step": 0..5, "delay_minutes", "reason", "by_owner"} for this customer now."""
+    data = _load(page_id, psid, now or time.time())
+    step = min(MAX_STEP, data["points"] // POINTS_PER_STEP)
+    return {"step": step, "delay_minutes": delay_minutes(step), "reason": data.get("reason") if step else None,
+            "by_owner": bool(data.get("by_owner")) and step > 0}
+
+
+def slow_delay_seconds(page_id: uuid.UUID, psid: str) -> float:
+    """How long this customer's messages wait before the bot answers (0 = answer as usual)."""
+    return state(page_id, psid)["delay_minutes"] * 60.0
+
+
+def _add_points(page_id, psid: str, n: int, reason: str) -> int:
+    now = time.time()
+    data = _load(page_id, psid, now)
+    data["points"] = min(MAX_STEP * POINTS_PER_STEP, data["points"] + n)
+    data["since"], data["reason"] = now, reason
+    _save(page_id, psid, data)
+    return min(MAX_STEP, data["points"] // POINTS_PER_STEP)
+
+
+def record(page_id: uuid.UUID, psid: str, label: str) -> int:
+    """Apply the AI's label of one message (or "order_approved"); returns the customer's step."""
+    if label in NOISE_LABELS:
+        return _add_points(page_id, psid, 1, "off-topic or teasing messages")
+    now = time.time()
+    data = _load(page_id, psid, now)
+    if label == "order_approved":
+        data["points"] = 0                                             # a real buyer: no slow replies
+    elif label == "shopping" and not data.get("by_owner") and data["points"]:
+        data["points"] = max(0, (data["points"] // POINTS_PER_STEP - 1) * POINTS_PER_STEP)   # one step down
+    else:
+        return min(MAX_STEP, data["points"] // POINTS_PER_STEP)
+    _save(page_id, psid, data)
+    return min(MAX_STEP, data["points"] // POINTS_PER_STEP)
+
+
+def note_message(page_id: uuid.UUID, psid: str) -> None:
+    """Count one incoming message; a burst (more than BURST_MESSAGES within BURST_SECONDS) is one noise point."""
+    key = _key("burst", page_id, psid)
     n = int(_redis().incr(key))
     if n == 1:
-        _redis().expire(key, WASTE_WINDOW_SECONDS)
-    return n
+        _redis().expire(key, BURST_SECONDS)
+    if n == BURST_MESSAGES + 1:
+        _add_points(page_id, psid, 1, "many messages in a short time")
 
 
-def pair(page_id: uuid.UUID, psid: str, bad: bool, text: str = "") -> tuple[int, int]:
-    """Count one customer message + bot reply of this session. `bad` is a measurable sign that it went badly;
-    the customer sending (almost) the same message again counts as bad too. Returns (bad in total, bad in a row)."""
-    key = _key("pairs", page_id, psid)
-    raw = _redis().get(key)
-    data = json.loads(raw) if raw else {"total": 0, "streak": 0, "last": ""}
-    norm = " ".join((text or "").lower().split())
-    if norm and norm == data.get("last"):
-        bad = True
-    data["last"] = norm
-    if bad:
-        data["total"] += 1
-        data["streak"] += 1
-    else:
-        data["streak"] = 0
-    _redis().set(key, json.dumps(data), ex=SESSION_SECONDS)
-    return data["total"], data["streak"]
-
-
-def pairs_limit_reached(total: int, streak: int) -> bool:
-    return total >= BAD_TOTAL or streak >= BAD_STREAK
-
-
-def record(page_id: uuid.UUID, psid: str, label: str, now: float | None = None) -> str:
-    """Apply one event (an AI label, or "order_approved"); returns the new level."""
-    if label == "order_approved":
-        _redis().delete(_key("waste", page_id, psid), _key("pairs", page_id, psid))
-    delta = DELTAS.get(label, 0.0)
-    now = now or time.time()
-    new = max(0.0, score(page_id, psid, now) + delta)
-    _redis().set(_key("score", page_id, psid), json.dumps({"score": new, "ts": now}), ex=_TTL)
-    return level_for(new)
-
-
-def quiet_for(page_id: uuid.UUID, psid: str) -> float:
-    """Seconds of quiet before this customer's batch of messages is answered."""
-    return QUIET_SECONDS.get(level(page_id, psid), settings.BOT_COMBINE_QUIET_SECONDS)
-
-
-def reply_allowed(page_id: uuid.UUID, psid: str, lvl: str) -> bool:
-    """Abusive customers get at most one reply per minute; everyone else always."""
-    if lvl != "abusive":
-        return True
-    return bool(_redis().set(_key("replied", page_id, psid), "1", ex=ABUSIVE_REPLY_GAP_SECONDS, nx=True))
-
-
-def abusive_customers(page_id: uuid.UUID) -> list[dict]:
-    """Customers currently at the abusive level on this Page (for the owner's
-    "consider flagging" list). psid is returned so the owner can flag them."""
-    out = []
-    prefix = f"{_PREFIX}score:{page_id}:"
-    for key in _redis().scan_iter(match=f"{prefix}*", count=200):
-        psid = key[len(prefix):]
-        s = score(page_id, psid)
-        if s >= ABUSIVE_AT:
-            out.append({"psid": psid, "score": round(s, 1)})
-    return sorted(out, key=lambda r: -r["score"])
+def set_slow(page_id: uuid.UUID, psid: str, on: bool) -> None:
+    """The owner turns slow replies on (step 1, until turned off) or off (everything starts over)."""
+    if not on:
+        forget(page_id, psid)
+        return
+    _save(page_id, psid, {"points": POINTS_PER_STEP, "since": time.time(), "reason": "turned on by you",
+                          "by_owner": True})
 
 
 def forget(page_id: uuid.UUID, psid: str) -> None:
-    _redis().delete(_key("score", page_id, psid), _key("replied", page_id, psid), _key("waste", page_id, psid),
-                 _key("pairs", page_id, psid))
+    _redis().delete(_key("slow", page_id, psid), _key("burst", page_id, psid))
 
 
 # ── daily AI spend per Page ─────────────────────────────────────────────────

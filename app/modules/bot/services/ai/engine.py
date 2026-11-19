@@ -6,11 +6,9 @@ builds the context, asks the AI for one structured decision, validates it and
 carries it out (executor). On any AI failure it reports "not handled" so the
 orchestrator falls back for that message.
 
-Behaviour levels (integrations/customer_behavior) change how a customer is
-answered, never whether a real question is: noisy and abusive customers get a
-cheap "what kind of message is this" call first, and only real shopping gets the
-full path. Past the Page's daily AI budget everyone is answered in that light
-mode, with a plain product search instead of the AI decision.
+Each message's AI label feeds slow replies (integrations/customer_behavior): noisy customers are answered
+later, never refused. Past the Page's daily AI budget everyone gets a cheap "what kind of message is this"
+call and a plain product search instead of the AI decision.
 """
 from __future__ import annotations
 
@@ -27,12 +25,11 @@ from app.modules.bot.repositories import conversation_session_repo
 from app.modules.bot.services import intent, query_analyzer, tester_context
 from app.modules.bot.services.ai import context as ai_context
 from app.modules.bot.services.ai import decision as ai_decision
-from app.modules.bot.services.ai import executor, handoff, understand
+from app.modules.bot.services.ai import executor, understand
 from app.modules.bot.services.messenger.formatting import backorder_context
 from app.modules.bot.services.messenger.replies import _serialize_product
 from app.modules.bot.services.messenger.send import free_replies, send_text_message
 from app.modules.catalog.services import product_service
-from app.modules.customers.services import flag_service
 from app.modules.catalog.services.search import cascade as search, recipes
 from app.shared import llm_cost_tracker
 
@@ -106,27 +103,6 @@ async def _light(page, session_row, text) -> dict | None:
     raw = await _ask(page, ai_decision.build_light_prompt(),
                      json.dumps({"recent_turns": turns, "message": text}, ensure_ascii=False), max_tokens=120)
     return ai_decision.parse_light(raw)
-
-
-async def _note_waste(db, page, psid, label) -> None:
-    """The 5th pointless message in 3 days restricts the customer: the bot stops answering them."""
-    n = await asyncio.to_thread(behavior.note_waste, page.id, psid, label)
-    if n >= flag_service.WASTE_LIMIT:
-        await asyncio.to_thread(flag_service.auto_restrict, db, page.id, psid)
-
-
-_HANDS_OVER_ITSELF = ("contact_page", "complaint", "identity_probe")
-
-
-async def _count_pair(db, page, psid, page_id, access_token, text, bad: bool) -> bool:
-    """Count this customer message + bot reply. When the session has 5 bad pairs (or 3 in a row) the
-    conversation goes to an expert instead of another bad answer; True means the customer was answered."""
-    total, streak = await asyncio.to_thread(behavior.pair, page.id, psid, bad, text)
-    tester_context.trace("ai_pair", bad=bad, bad_total=total, bad_in_a_row=streak)
-    if not behavior.pairs_limit_reached(total, streak):
-        return False
-    await handoff.hand_over(db, page, psid, page_id, access_token, "bad_pairs", text)
-    return True
 
 
 async def _remember(db, page, psid, text, bot_turn) -> None:
@@ -228,16 +204,14 @@ async def handle(*, db, page, session_row, psid: str, page_id: str, access_token
     session_info = intent.get_or_update_session(db, psid, page.id, "product_search")
     session_row = conversation_session_repo.get_for_psid(db, psid, page.id)
     verticals = query_analyzer.resolve_page_verticals(db, page.id)
-    level = await asyncio.to_thread(behavior.level, page.id, psid)
+    slow = await asyncio.to_thread(behavior.state, page.id, psid)
+    level = "noisy" if slow["step"] else "normal"        # slow replies: off-topic answers cost no credit
     capped = await asyncio.to_thread(behavior.cap_reached, page.id)
-    tester_context.trace("ai_level", level=level, budget_used_up=capped)
-
-    if not await asyncio.to_thread(behavior.reply_allowed, page.id, psid, level):
-        tester_context.trace("ai_rate_limited", note="abusive level: at most one reply per minute")
-        return Outcome(replied=True)
+    tester_context.trace("ai_level", slow_step=slow["step"], budget_used_up=capped)
 
     try:
-        if level != "normal" or capped:
+        if capped:
+            # Past the Page's daily AI budget: one cheap "what kind of message is this" call, then a plain search.
             light = await _light(page, session_row, text)
             if light is None:
                 # The cheap classification gave nothing usable (a customer who writes abuse often gets this):
@@ -245,14 +219,12 @@ async def handle(*, db, page, session_row, psid: str, page_id: str, access_token
                 tester_context.trace("ai_fallback", reason="unusable light answer")
                 light = {"kind": "off_topic", "say": "", "label": "off_topic"}
             await asyncio.to_thread(behavior.record, page.id, psid, light["label"])
-            await _note_waste(db, page, psid, light["label"])
             tester_context.trace("ai_light", kind=light["kind"], label=light["label"])
             if light["kind"] != "shopping":
                 return await _answer_light(db, page, session_row, psid, page_id, access_token, text, light, level,
                                            session_info["is_new_session"])
-            if capped:
-                return await _answer_degraded(db, page, session_row, psid, page_id, access_token, text,
-                                              session_info["is_new_session"])
+            return await _answer_degraded(db, page, session_row, psid, page_id, access_token, text,
+                                          session_info["is_new_session"])
 
         request = await _understand(db, page, session_row, text)
         if request and request["type"] == "cart":            # "what is in my cart": a plain fact, shown directly
@@ -296,8 +268,6 @@ async def handle(*, db, page, session_row, psid: str, page_id: str, access_token
     except Exception as exc:  # noqa: BLE001 — never lose the customer's message
         logger.warning("[AI] decision failed, using the fallback: %s", type(exc).__name__)
         tester_context.trace("ai_fallback", reason=type(exc).__name__)
-        if await _count_pair(db, page, psid, page_id, access_token, text, bad=True):
-            return Outcome(replied=True)
         return await _answer_degraded(db, page, session_row, psid, page_id, access_token, text,
                                       session_info["is_new_session"], only_if_found=True)
 
@@ -309,24 +279,15 @@ async def handle(*, db, page, session_row, psid: str, page_id: str, access_token
 
     if decision is None:
         tester_context.trace("ai_fallback", reason="unusable answer")
-        if await _count_pair(db, page, psid, page_id, access_token, text, bad=True):
-            return Outcome(replied=True)
         return await _answer_degraded(db, page, session_row, psid, page_id, access_token, text,
                                       session_info["is_new_session"], only_if_found=True)
 
     if decision.action == "show_products" and decision.sort:
         await _apply_sort(db, page, decision, list(sort_pool))
-    new_level = await asyncio.to_thread(behavior.record, page.id, psid, decision.label)
-    await _note_waste(db, page, psid, decision.label)
-    if decision.label not in _OFF_TOPIC_LABELS and decision.action not in _HANDS_OVER_ITSELF:
-        # Pointless chatter goes to the Restricted list; a conversation that is not going well goes to an expert.
-        bad = (not decision.fit or decision.action == "ask_clarify"
-               or (decision.action == "show_products" and not decision.products))
-        if await _count_pair(db, page, psid, page_id, access_token, text, bad):
-            return Outcome(replied=True)
+    slow_step = await asyncio.to_thread(behavior.record, page.id, psid, decision.label)   # noise -> slow replies
     tester_context.trace(
         "ai_decision", action=decision.action, label=decision.label, language=decision.language,
-        products=decision.products, hint=decision.hint, say=decision.say, level_after=new_level,
+        products=decision.products, hint=decision.hint, say=decision.say, slow_step_after=slow_step,
     )
     ids = list(dict.fromkeys(decision.products + [h["product"] for h in decision.hint]))
     products = {str(r.id): _serialize_product(r) for r in product_service.sellable_by_ids(db, page.id, ids)}
