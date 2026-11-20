@@ -8,10 +8,11 @@ step up; each step waits FIRST_DELAY_MINUTES x 3^(step-1):
     step 1: 15 min   step 2: 45 min   step 3: 2 h 15   step 4: 6 h 45   step 5: 20 h 15 (the most, inside
     Meta's 24-hour reply window)
 
-A day without noise, a real shopping message or an approved order moves them one step down (an approved order
-clears everything). The Page owner can turn slow replies on or off for any customer in Messages.
+A real shopping message moves them one step down; an approved order clears everything. The Page owner can turn
+slow replies on or off for any customer in Messages.
 
-Keys expire on their own (7 days for a customer, 2 days for daily spend).
+Like every rule on a customer, slow replies end 24 hours after the customer's last message (Meta lets a Page reply
+only within that window): every customer message renews the 24 hours (`touch`). Daily spend keys last 2 days.
 """
 from __future__ import annotations
 
@@ -25,12 +26,11 @@ import redis
 from app.core.settings import settings
 
 _PREFIX = "nuronixis:behavior:v2:"
-_TTL = 7 * 24 * 3600
+_TTL = 24 * 3600                         # 24 hours after the customer's last message
 FIRST_DELAY_MINUTES = 15
 MULTIPLIER = 3
 MAX_STEP = 5
 POINTS_PER_STEP = 5
-STEP_DOWN_SECONDS = 24 * 3600            # a day without noise: one step down
 BURST_MESSAGES = 10                      # more than this many messages ...
 BURST_SECONDS = 120                      # ... within this many seconds is one noise point
 NOISE_LABELS = ("off_topic", "teasing")
@@ -59,13 +59,7 @@ def delay_minutes(step: int) -> int:
 
 def _load(page_id, psid: str, now: float) -> dict:
     raw = _redis().get(_key("slow", page_id, psid))
-    data = json.loads(raw) if raw else {"points": 0, "since": 0.0, "reason": None, "by_owner": False}
-    # a day without noise: one step down per full day
-    days = int((now - float(data.get("since") or now)) // STEP_DOWN_SECONDS) if data["points"] else 0
-    if days > 0 and not data.get("by_owner"):
-        data["points"] = max(0, data["points"] - days * POINTS_PER_STEP)
-        data["since"] = float(data["since"]) + days * STEP_DOWN_SECONDS
-    return data
+    return json.loads(raw) if raw else {"points": 0, "since": 0.0, "reason": None, "by_owner": False}
 
 
 def _save(page_id, psid: str, data: dict) -> None:
@@ -130,6 +124,11 @@ def set_slow(page_id: uuid.UUID, psid: str, on: bool) -> None:
         return
     _save(page_id, psid, {"points": POINTS_PER_STEP, "since": time.time(), "reason": "turned on by you",
                           "by_owner": True})
+
+
+def touch(page_id: uuid.UUID, psid: str) -> None:
+    """The customer wrote: their slow-replies state lasts 24 hours from now."""
+    _redis().expire(_key("slow", page_id, psid), _TTL)
 
 
 def forget(page_id: uuid.UUID, psid: str) -> None:

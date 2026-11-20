@@ -212,11 +212,13 @@ JOB_LABELS = {
     "enrich_bulk_task": "Bulk product enrichment",
     "import_csv_rows_task": "CSV product import",
     "meta_data_deletion_task": "Meta data deletion",
-    "reap_stale_processing_task": "Stale job reaper",
     "scheduler_tick_task": "Scheduled jobs",
     "run_scheduled_job_task": "Scheduled job (run now)",
-    "lifecycle_sweep_task": "Subscription sweep",
-    "log_maintenance_task": "Log maintenance",
+    "auto_customer_cleanup_task": "Customer data cleanup",
+    "auto_tester_cleanup_task": "Bot Tester cleanup",
+    "auto_subscription_check_task": "Subscription check",
+    "auto_stuck_products_task": "Stuck products",
+    "auto_log_cleanup_task": "Log cleanup",
 }
 # Which positional argument names the page, and what kind of id it is.
 _JOB_PAGE_ARG = {"process_webhook_event_task": ("meta", 1), "import_csv_rows_task": ("page", 1)}
