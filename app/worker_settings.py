@@ -26,15 +26,12 @@ from app.modules.catalog.services.csv_import_worker import import_csv_rows_task
 from app.modules.bot.services.webhook_worker import (
     CONVERSATION_MAX_TRIES, flush_combined_messages_task, process_webhook_event_task,
 )
-from app.modules.catalog.services.enrichment_reaper import reap_stale_processing_task
-from app.modules.bot.services.schedulers import (
-    flag_purge_task, lifecycle_sweep_task, tester_purge_task,
-)
 from app.modules.pages.services.meta_compliance_service import meta_data_deletion_task
 from app.modules.ops.services import error_tracker
 from app.modules.ops.services import log_maintenance
-from app.modules.ops.services.maintenance_task import log_maintenance_task, testlab_log_purge_task
-from app.modules.ops.services.scheduler_service import run_scheduled_job_task, scheduler_tick_task
+from app.modules.ops.services.scheduler_service import (
+    AUTO_CRON, AUTO_TASKS, run_scheduled_job_task, scheduler_tick_task,
+)
 
 # N50 — this process's logs go to logs/system/worker/, its errors (including
 # failed jobs, which ARQ logs with logger.exception) to the error tracker.
@@ -119,25 +116,13 @@ class WorkerSettings:
 
     # S8b — every 15 minutes, fail products stuck in `processing` (lost
     # enqueue or dead job) so they reach the admin's failed/retry list.
+    # Console → System → Schedulers lists every one of these. The order export runs at the daily time the
+    # super admin sets (a tick every minute starts it); every other job is an automatic system job with a
+    # fixed cron (scheduler_service.JOBS) that records its last run for the panel. No run_at_startup: that is
+    # NOT de-duplicated, so every worker container would run it.
     cron_jobs = [
-        cron(reap_stale_processing_task, minute={0, 15, 30, 45}, run_at_startup=False),
-        # S13b — moved here from asyncio loops in every API process, so each
-        # sweep runs once per tick across all containers (ARQ cron jobs get
-        # a unique id per scheduled time). No run_at_startup: that is NOT
-        # de-duplicated, so every worker container would run it.
-        # Console → System → Schedulers: every minute, start the jobs whose daily time has come
-        # (the order export: orders → Google Sheets).
         cron(scheduler_tick_task, minute=set(range(60)), run_at_startup=False, timeout=3600),
-        cron(lifecycle_sweep_task, hour=0, minute=17, run_at_startup=False),
-        # Bot Tester — drop test customers' sessions older than 24 h.
-        cron(tester_purge_task, minute={23}, run_at_startup=False),
-        # Test Lab run logs are kept 1 hour unless downloaded sooner.
-        cron(testlab_log_purge_task, minute={5, 15, 25, 35, 45, 55}, run_at_startup=False),
-        # The owner's fake-order flags: erase the ones whose days have ended.
-        cron(flag_purge_task, minute={43}, run_at_startup=False),
-        # N50 — log retention (12 h system window, today + yesterday page
-        # messages = the 12 AM reset), log budget and free-disk guard.
-        cron(log_maintenance_task, minute={1, 11, 21, 31, 41, 51}, run_at_startup=False),
+        *[cron(task, run_at_startup=False, timeout=3600, **AUTO_CRON(key)) for key, task in AUTO_TASKS.items()],
     ]
 
     redis_settings = get_redis_settings()

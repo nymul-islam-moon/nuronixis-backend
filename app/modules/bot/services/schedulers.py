@@ -1,8 +1,7 @@
 """Background maintenance sweeps owned by the bot subsystem.
 
-S13b — the sweeps run as ARQ cron jobs in the worker (see
-app/worker_settings.py), so they run once per interval no matter how many
-API processes are started. The old in-API asyncio loops are kept behind
+The scheduled jobs live in ops/services/scheduler_service.py (Console → System → Schedulers) and run as
+ARQ cron jobs in the worker. The subscription sweep below is also kept as an in-API loop behind
 RUN_SCHEDULERS_IN_API=1 for setups without a worker.
 """
 import asyncio
@@ -15,7 +14,6 @@ logger = logging.getLogger(__name__)
 
 
 LIFECYCLE_SWEEP_INTERVAL_SECONDS = 24 * 60 * 60
-MESSAGE_RETENTION_INTERVAL_SECONDS = 6 * 60 * 60
 
 
 def run_lifecycle_sweep() -> None:
@@ -45,73 +43,12 @@ def run_lifecycle_sweep() -> None:
         db.close()
 
 
-# ── ARQ cron entry points (registered in worker_settings.WorkerSettings) ───
-
-async def lifecycle_sweep_task(ctx: dict) -> None:
-    await asyncio.to_thread(run_lifecycle_sweep)
-
-
-def run_tester_purge_sweep() -> None:
-    """Hourly: delete Bot Tester customers' data older than 24 hours."""
-    from app.modules.bot.services import tester_service
-
-    db = SessionLocal()
-    try:
-        summary = tester_service.purge(db)
-        logger.info(f"[SCHEDULER] tester data purge complete: {summary}")
-    except Exception as exc:  # noqa: BLE001
-        logger.warning(f"[SCHEDULER] tester data purge failed: {exc}")
-    finally:
-        db.close()
-
-
-async def tester_purge_task(ctx: dict) -> None:
-    await asyncio.to_thread(run_tester_purge_sweep)
-
-
-def run_flag_purge_sweep() -> None:
-    """Hourly: erase "Waiting for you" rows whose 24 hours have ended."""
-    from app.modules.customers.services import waiting_service
-
-    db = SessionLocal()
-    try:
-        n = waiting_service.purge_expired(db)
-        if n:
-            logger.info(f"[SCHEDULER] ended waits erased: {n}")
-    except Exception as exc:  # noqa: BLE001
-        logger.warning(f"[SCHEDULER] wait purge failed: {exc}")
-    finally:
-        db.close()
-
-
-async def flag_purge_task(ctx: dict) -> None:
-    await asyncio.to_thread(run_flag_purge_sweep)
-
-
 # ── Legacy in-API loops (only with RUN_SCHEDULERS_IN_API=1) ────────────────
 
 async def _subscription_lifecycle_loop():
     while True:
         await asyncio.to_thread(run_lifecycle_sweep)
         await asyncio.sleep(LIFECYCLE_SWEEP_INTERVAL_SECONDS)
-
-
-async def _message_retention_loop():
-    """Every 6 h: delete old webhook audit rows (see services/retention.py)."""
-    from app.modules.bot.services import retention
-
-    while True:
-        db = SessionLocal()
-        try:
-            summary = retention.sweep_message_retention(db)
-            logger.info(f"[SCHEDULER] message retention sweep complete: {summary}")
-        except Exception as exc:  # noqa: BLE001
-            db.rollback()
-            logger.warning(f"[SCHEDULER] message retention sweep failed: {exc}")
-        finally:
-            db.close()
-
-        await asyncio.sleep(MESSAGE_RETENTION_INTERVAL_SECONDS)
 
 
 # S8.C6 — _cart_cleanup_loop removed alongside the Cart table.
@@ -124,4 +61,3 @@ def start_all():
         logger.info("[SCHEDULER] sweeps run in the ARQ worker (set RUN_SCHEDULERS_IN_API=1 to run them here)")
         return
     asyncio.create_task(_subscription_lifecycle_loop())
-    asyncio.create_task(_message_retention_loop())
