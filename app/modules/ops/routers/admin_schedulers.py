@@ -25,10 +25,11 @@ class JobUpdate(BaseModel):
 
 @router.get("")
 def list_jobs(admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
-    """Every schedule: the jobs (kind daily: you set the time; kind auto: fixed system timing) and `retention`,
-    the data deleted by itself after a time limit (customer messages: 24 hours after the last message)."""
+    """Every schedule: the jobs (kind daily: you set the time; kind auto: fixed system timing), `redis`, every
+    timer kept in Redis with live counts, and `retention`, other data deleted by itself after a time limit."""
     items = svc.list_jobs(db)
-    return ok({"items": items, "count": len(items), "retention": svc.retention()}, "Scheduled jobs retrieved.")
+    return ok({"items": items, "count": len(items), "redis": svc.redis_timers(), "retention": svc.retention()},
+              "Scheduled jobs retrieved.")
 
 
 @router.put("/{key}")
