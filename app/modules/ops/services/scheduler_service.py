@@ -8,7 +8,8 @@ Two kinds:
 A job never runs twice at the same time (a claimed row; a run older than STALE_AFTER counts as dead). Every run
 records its time, status and a short summary.
 
-RETENTION lists the data that is deleted by itself after a time limit (no job needed), for the panel.
+RETENTION lists the data outside Redis that is deleted by itself after a time limit; REDIS_TIMERS lists every timer
+kept in Redis (each key ends by itself), shown with live counts.
 """
 from __future__ import annotations
 
@@ -111,18 +112,70 @@ JOBS = {
     },
 }
 
-# Data deleted by itself after a time limit (no job needed): shown in the panel.
+# Data deleted by itself after a time limit (no job needed), outside Redis: shown in the panel.
 RETENTION = [
-    {"key": "customer_messages", "title": "Customer messages and rules",
-     "rule": "24 hours after the customer's last message",
-     "detail": "Messages screen (customer, bot and your messages), the bot's memory, Slow replies, Stop "
-               "replies and Waiting for you. A new message from the customer starts the 24 hours again."},
-    {"key": "stop_replies", "title": "Stop replies", "rule": "10 minutes after your last message",
-     "detail": "The bot stays quiet while you are writing to a customer."},
     {"key": "tester", "title": "Bot Tester data", "rule": "24 hours", "detail": "Test customers' sessions and orders."},
     {"key": "system_logs", "title": "System logs", "rule": "12 hours", "detail": "Kept within the disk budget."},
     {"key": "errors", "title": "Grouped errors", "rule": "7 days", "detail": "System Monitor → Errors."},
     {"key": "token_audit", "title": "Token audit log", "rule": "30 days", "detail": "Who used which access token."},
+]
+
+# Every timer kept in Redis (each key ends by itself): group, title, which Redis ("chat" = the memory-only one),
+# the key pattern, when it ends, what it is for. The panel shows the live key count and the soonest end.
+_DAY = "24 h after the last message"
+REDIS_TIMERS = [
+    ("Customers", "inbox", "Messages screen", "chat", "inbox:v1:*:h", _DAY,
+     "Customer, bot and your messages, the customer's name and the Stop replies hold. A new message from "
+     "the customer starts the 24 hours again."),
+    ("Customers", "bot_memory", "Bot memory", "chat", "chat:v1:*", _DAY,
+     "What the bot remembers of the conversation, so it can follow up. A new message starts the 24 hours again."),
+    ("Customers", "stop_replies", "Stop replies", "chat", None, "10 min after your message",
+     "The bot stays quiet while you are writing to a customer (kept with the Messages screen)."),
+    ("Customers", "slow_replies", "Slow replies", "main", "nuronixis:behavior:v2:slow:*", _DAY,
+     "A noisy customer's step: replies come 15 min later, then ×3 each step. Each message renews it."),
+    ("Customers", "noise", "Noise counter", "main", "nuronixis:behavior:v2:burst:*", "2 minutes",
+     "More than 10 messages within 2 minutes is one noise point (5 points = one Slow replies step)."),
+    ("Replies", "combine", "Message combining", "main", "nuronixis:combine:pending:*",
+     "Seconds after the last message",
+     "Rapid messages wait together and get one reply (later with Slow replies). Count = customers waiting."),
+    ("Replies", "queued", "Replies waiting for their time", "queue", None, "At their time",
+     "Combined and slow replies and retries waiting in the worker queue."),
+    ("Replies", "conv_lock", "One reply at a time", "main", "nuronixis:conv-lock:*", "1 minute at most",
+     "A customer's messages are answered one after another, never at the same time."),
+    ("Replies", "dedup", "Duplicate guard", "main", "webhook:mid:*", "24 hours",
+     "A message Facebook sends twice is answered once."),
+    ("Replies", "speed_limit", "Message speed limit", "main", "webhook:freq:*", "1 minute",
+     "More than 10 messages a minute from one customer are dropped before any AI cost."),
+    ("Replies", "page_busy", "Page busy counter", "main", "nuronixis:page-busy:*", "3 hours",
+     "How many replies a Page has in work; a safety limit in case a count is ever missed."),
+    ("Costs", "ai_cost", "AI cost per Page", "main", "nuronixis:behavior:v2:spent:*", "2 days",
+     "Today's AI spend per Page, for the daily cap."),
+    ("Costs", "tester_cost", "Bot Tester cost", "main", "nuronixis:tester:cost:*", "2 days",
+     "Today's Bot Tester AI spend, for its daily cap."),
+    ("Costs", "openai_limit", "OpenAI speed limit", "main", "rl:*", "1 minute",
+     "Calls to OpenAI per minute stay under the account limit."),
+    ("Caches", "search", "Search and understanding", "main", "nuronixis:search:e[0-9]*", "10 minutes",
+     "The same question is not paid for twice; a product change clears it at once."),
+    ("Caches", "cart", "Cart", "main", "nuronixis:wishlist:v1:*", "30 minutes", "The customer's cart, kept fast."),
+    ("Caches", "order_lookup", "Order lookup", "main", "nuronixis:order_lookup:v1:*", "5 minutes",
+     "An order code's answer."),
+    ("Caches", "subscription", "Subscription check", "main", "nuronixis:sub_gate:v1:*", "5 minutes",
+     "Whether a Page's plan lets the bot answer."),
+    ("Caches", "top_selling", "Top sellers", "main", "nuronixis:top_selling:v1:*", "1 hour",
+     "Each Page's best-selling products."),
+    ("Sign-in", "revoked", "Signed-out logins", "main", "nuronixis:auth:revoked:*",
+     "Until the login's end", "A signed-out login can never be used again."),
+    ("Sign-in", "sse", "Live update tickets", "main", "nuronixis:sse-ticket:*", "1 minute",
+     "One-time tickets for the live panels."),
+    ("Sign-in", "meta_connect", "Facebook connect", "main", "meta_oauth_*", "10 minutes",
+     "A Page connection that was started but not finished."),
+    ("Sign-in", "google_connect", "Google connect", "main", "google_oauth_state:*", "10 minutes",
+     "A Google Sheet connection that was started but not finished."),
+    ("Worker", "heartbeat", "Worker heartbeat", "main", "nuronixis:worker:[hm]*",
+     "Every 30 seconds", "Shows the worker is alive; gone 10 minutes after the worker stops."),
+    ("Worker", "running", "Running jobs list", "main", "nuronixis:worker:running", "6 hours",
+     "Which jobs run now (System Monitor); a safety limit."),
+    ("Worker", "job_results", "Job results", "main", "arq:result:*", "1 hour", "Finished jobs' results."),
 ]
 
 AUTO_KEYS = [k for k, j in JOBS.items() if j.get("kind") == "auto"]
@@ -223,17 +276,34 @@ def list_jobs(db: Session) -> list[dict]:
     return [serialize(_row(db, key)) for key in JOBS]
 
 
+def _iso_ts(ts: float | None) -> str | None:
+    return datetime.utcfromtimestamp(ts).isoformat() + "Z" if ts else None
+
+
 def retention() -> list[dict]:
-    """The time limits, with the live number of customer conversations kept now and the next one to go."""
-    from app.integrations import live_inbox
-    live = live_inbox.conversations_summary()
+    return [dict(item) for item in RETENTION]
+
+
+def redis_timers() -> list[dict]:
+    """Every Redis timer with its live key count and soonest end; the Messages screen also gets the number of
+    conversations kept now and when the next one disappears."""
+    from app.integrations import live_inbox, redis_timers as live
+    groups: dict[str, list[str]] = {}
+    for _g, _k, _t, store, pattern, _r, _d in REDIS_TIMERS:
+        if pattern and store in ("main", "chat"):
+            groups.setdefault(store, []).append(pattern)
+    stats = live.snapshot(groups)
+    queued = live.delayed_jobs()
+    inbox = live_inbox.conversations_summary()
     out = []
-    for item in RETENTION:
-        row = dict(item)
-        if item["key"] == "customer_messages":
-            row["conversations"] = live["conversations"]
-            row["next_expiry_at"] = (datetime.utcfromtimestamp(live["next_expiry"]).isoformat() + "Z"
-                                     if live["next_expiry"] else None)
+    for group, key, title, store, pattern, rule, detail in REDIS_TIMERS:
+        st = queued if store == "queue" else stats.get(pattern) or {}
+        row = {"group": group, "key": key, "title": title, "rule": rule, "detail": detail,
+               "redis": "Chat memory" if store == "chat" else "Main",
+               "keys": st.get("keys"), "capped": st.get("capped", False), "next_end_at": _iso_ts(st.get("next_end"))}
+        if key == "inbox":
+            row["conversations"] = inbox["conversations"]
+            row["next_end_at"] = _iso_ts(inbox["next_expiry"])
         out.append(row)
     return out
 
