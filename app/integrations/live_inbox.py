@@ -130,6 +130,32 @@ def _info(psid: str, h: dict) -> dict:
     }
 
 
+def last_customer_at(page_id, psid: str) -> float | None:
+    """When the customer last wrote (seconds), or None when they are gone (24 hours passed) or Redis fails."""
+    try:
+        v = _r().hget(f"{_base(page_id, psid)}:h", "last_customer_at")
+        return float(v) if v else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def conversations_summary() -> dict:
+    """All Pages: how many conversations are kept now and when the next one disappears (for the Schedulers panel)."""
+    try:
+        r = _r()
+        total, soonest = 0, None
+        alive_from = _now() - chat_memory.TTL_HOURS * 3600
+        for idx in r.scan_iter(match=f"{_PREFIX}*:idx", count=200):
+            total += r.zcount(idx, alive_from, "+inf")
+            oldest = r.zrangebyscore(idx, alive_from, "+inf", start=0, num=1, withscores=True)
+            if oldest:
+                exp = _expires_at(float(oldest[0][1]))
+                soonest = exp if soonest is None else min(soonest, exp)
+        return {"conversations": total, "next_expiry": soonest}
+    except Exception:  # noqa: BLE001
+        return {"conversations": None, "next_expiry": None}
+
+
 def get_chat(page_id, psid: str) -> dict | None:
     """The customer and their messages (oldest first), or None when they are gone."""
     try:

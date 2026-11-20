@@ -67,9 +67,3 @@ def reap_stale_processing() -> dict:
     if reaped_products or reaped_jobs:
         logger.warning("[REAPER] marked %d stuck product(s) and %d job(s) failed", reaped_products, reaped_jobs)
     return {"products": reaped_products, "jobs": reaped_jobs}
-
-
-async def reap_stale_processing_task(ctx: dict) -> dict:
-    """ARQ cron entry point."""
-    import asyncio
-    return await asyncio.to_thread(reap_stale_processing)

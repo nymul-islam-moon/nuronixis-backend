@@ -8,6 +8,8 @@ customer, product names, commands, the AI, and the cart/checkout commands.
 import logging
 
 from app.core.database import SessionLocal
+from app.integrations import customer_behavior
+from app.modules.customers.services import waiting_service
 from app.modules.bot.messages import msg
 from app.modules.bot.repositories import conversation_session_repo
 from app.modules.pages.services import page_service
@@ -21,6 +23,19 @@ from .pipeline.context import MessageContext
 from .send import send_text_message
 
 logger = logging.getLogger(__name__)
+
+
+def _renew_customer_rules(db, page_id, psid: str) -> None:
+    """The customer wrote: every rule on them (Slow replies, Waiting for you) lasts 24 hours from now, Meta's
+    reply window. Never blocks the message."""
+    try:
+        customer_behavior.touch(page_id, psid)
+    except Exception:  # noqa: BLE001 — Redis trouble: the rule simply ends sooner
+        pass
+    try:
+        waiting_service.renew(db, page_id, psid)
+    except Exception:  # noqa: BLE001
+        db.rollback()
 
 
 async def process_messaging_event(event: dict, page_id: str):
@@ -54,6 +69,7 @@ async def process_messaging_event(event: dict, page_id: str):
         # Stock-0 products read as "pre-order" or "stock out" in every reply
         # for this message, depending on the page's backorder setting.
         set_backorder_context(_wq_backorder_on(db, page.id))
+        _renew_customer_rules(db, page.id, sender_psid)
 
         llm_cost_tracker.start_event(
             customer_id=None,

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from typing import Optional
 
-from sqlalchemy import null
 from sqlalchemy.orm import Session
 
 from app import models
@@ -35,15 +34,11 @@ def add(db: Session, session_row: models.ConversationSession) -> None:
     db.add(session_row)
 
 
-def clear_search_results_idle_since(db: Session, cutoff) -> int:
-    """Drop the last shown search results from sessions idle since before
-    `cutoff`. The row itself, language and cart stay. Caller commits."""
+def list_idle_since(db: Session, cutoff, exclude_psid_prefix: str) -> list[tuple]:
+    """(page_id, psid) of sessions whose last message is older than `cutoff` (test customers excluded)."""
     S = models.ConversationSession
-    return (
-        db.query(S)
-        .filter(S.last_message_at < cutoff, S.last_search_results.isnot(None))
-        .update({S.last_search_results: null()}, synchronize_session=False)
-    )
+    return [(r[0], r[1]) for r in db.query(S.page_id, S.psid)
+            .filter(S.last_message_at < cutoff, ~S.psid.like(f"{exclude_psid_prefix}%")).all()]
 
 
 def delete_for_psid(db: Session, page_id, psid: str) -> int:

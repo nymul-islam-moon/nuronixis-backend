@@ -3,7 +3,7 @@
 When the bot cannot help (the customer wants to cancel or change an order, a refund or return, complains, wants
 their data deleted or a person), the conversation goes to the owner: the customer gets one calm message and the
 bot stays silent for them (order commands still work) until the owner replies, presses Done, or HANDOFF_HOURS
-pass (Meta's reply window). The wait never delays the customer afterwards.
+pass after the customer's last message (Meta's reply window). The wait never delays the customer afterwards.
 """
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from app import models
 from app.modules.admin.services import notification_service
 from app.modules.customers.repositories import flagged_customer_repo
 
-HANDOFF_HOURS = 24                     # at most this long (Meta's 24-hour reply window)
+HANDOFF_HOURS = 24                     # after the customer's last message (Meta's 24-hour reply window)
 NOTICE_GAP = timedelta(hours=6)        # at most one "please wait" message per 6 hours
 
 
@@ -66,11 +66,20 @@ def message_seen(db: Session, page_id: uuid.UUID, psid: str, text: str | None) -
     if row is None:
         return False
     row.last_message, row.last_message_at = (text or "").strip()[:300] or row.last_message, _now()
+    row.ends_at = _now() + timedelta(hours=HANDOFF_HOURS)       # 24 hours from the customer's last message
     due = row.last_notice_at is None or _now() - row.last_notice_at >= NOTICE_GAP
     if due:
         row.last_notice_at = _now()
     db.commit()
     return due
+
+
+def renew(db: Session, page_id: uuid.UUID, psid: str) -> None:
+    """The customer wrote (any message): a wait lasts 24 hours from now."""
+    row = active(db, page_id, psid)
+    if row is not None:
+        row.ends_at = _now() + timedelta(hours=HANDOFF_HOURS)
+        db.commit()
 
 
 def list_waiting(db: Session, page_id: uuid.UUID) -> list[models.FlaggedCustomer]:
