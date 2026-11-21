@@ -253,7 +253,7 @@ async def cart_lines_stage(ctx) -> bool:
                 _wq_found = product_service.get_by_name_for_page(db, page.id, _wq_name)
                 if _wq_found is None:
                     _wq_did_something = True
-                    _wq_help = _hint_after_cart_update(_wq_cart[0]["product_name"]) if _wq_cart else ""
+                    _wq_help = _hint_after_cart_update(_wq_cart[0]) if _wq_cart else ""
                     reply = msg.get("cart.not_found_hint", name=_wq_name, hint=_wq_help)
                     llm_cost_tracker.set_path("intent:wishlist_update:not_found")
                     logger.info(f"[REPLY] to={mask_psid(sender_psid)} query={summarize_text(text)} intent=wishlist_update:not_found reply={summarize_text(reply)}")
@@ -341,7 +341,7 @@ async def cart_lines_stage(ctx) -> bool:
                         "cart.updated_summary",
                         count=len(_wq_cart),
                         summary=_format_wishlist_summary(_wq_cart),
-                        hint=_hint_after_cart_update(_wq_cart[0]["product_name"]),
+                        hint=_hint_after_cart_update(_wq_cart[0]),
                     )
                     if _wq_preorder_notes:
                         reply = "\n".join(_wq_preorder_notes) + "\n\n" + reply
