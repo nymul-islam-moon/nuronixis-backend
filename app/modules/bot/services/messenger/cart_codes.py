@@ -1,6 +1,7 @@
 """Cart commands typed with a product code or name, and "remove <name>" — no AI call.
 
     P104           the product with code 104
+    P1042 3        three of its option 2 (an option code: the product code and the option's number)
     P104 10        ten of it (a product with no options)
     P104 1kg       its 1kg variant, quantity 1
     P104 1kg 2     two of them
@@ -51,8 +52,11 @@ def _price(v) -> str:
     return f"৳{format_currency(v.discount_price if v.discount_price else v.price)}"
 
 
-def _options_text(variants: list) -> str:
-    return "\n".join(f"{i}) {_option_label(v)} - {_price(v)}" for i, v in enumerate(variants, 1))
+def _options_text(variants: list, code: int | None = None) -> str:
+    def name(v):
+        oc = variant_service.option_code(code, v.option_no) if code and v.option_no else None
+        return f"P{oc} {_option_label(v)}" if oc else _option_label(v)
+    return "\n".join(f"{i}) {name(v)} - {_price(v)}" for i, v in enumerate(variants, 1))
 
 
 def _set_pending(db, session_row, pending: dict | None) -> None:
@@ -143,8 +147,11 @@ def resolve(db, page, session_row, text: str) -> Resolution | None:
     typed = command_gate.parse_remove_by_name(text)
     if typed and session_row is not None:
         by_code = command_gate.parse_code_command(typed) if command_gate.has_p_prefix(typed) else None
-        if by_code is not None:                              # `remove P104` / `remove P104 1kg`
-            key = variant_service.group_key_for_code(db, page.id, by_code[0])
+        if by_code is not None:                              # `remove P104` / `remove P104 1kg` / `remove P1042`
+            named = variant_service.resolve_code(db, page.id, by_code[0])
+            if named is not None and named[1] is not None:
+                return _apply_option(db, session_row, psid, page.id, named[1], 0)
+            key = named[0] if named else None
             return _for_group(db, page, session_row, psid, key, _without_name(db, page, key, by_code[1]), 0,
                               full=by_code[1])
         return _remove_by_name(db, session_row, psid, page.id, typed)
@@ -158,8 +165,23 @@ def resolve(db, page, session_row, text: str) -> Resolution | None:
         return None                      # a bare number is a code only right after a list; `P104` always is
     if prefixed and qty is None and option is not None and option.isdigit():
         option, qty = None, int(option)  # `P104 10`: ten of it (an option is a word like 1kg, or answered by number)
-    key = variant_service.group_key_for_code(db, page.id, code)
+    named = variant_service.resolve_code(db, page.id, code)
+    if named is None:
+        return None
+    key, chosen = named
+    if chosen is not None:                 # `P1042 3`: the option code names the option; what follows is the quantity
+        if qty is None and option is not None:
+            qty = int(option) if option.isdigit() else None
+        return _apply_option(db, session_row, psid, page.id, chosen, 1 if qty is None else qty)
     return _for_group(db, page, session_row, psid, key, _without_name(db, page, key, option), qty, full=option)
+
+
+def _apply_option(db, session_row, psid, page_id, variant, qty: int) -> Resolution | None:
+    """An option named by its code: it must still be sellable (live, not on hold)."""
+    sellable = {v.id for v in variant_service.sellable_variants(db, page_id, variant.group_key)}
+    if variant.id not in sellable:
+        return Resolution(reply=msg.get("cart.not_in_cart_named", product=variant.product_name)) if qty == 0 else None
+    return _apply(db, session_row, psid or "", page_id, variant, qty)
 
 
 def _without_name(db, page, key, option: str | None) -> str | None:
@@ -182,6 +204,10 @@ def _by_name(db, page, session_row, psid, text: str) -> Resolution | None:
         return None
     key, option = named
     return _for_group(db, page, session_row, psid, key, option, qty, full=body)
+
+
+def _code(db, page, key) -> int | None:
+    return variant_service.codes_for(db, page.id, [key]).get(key)
 
 
 def _for_group(db, page, session_row, psid, key, option, qty, full: str | None = None) -> Resolution | None:
@@ -213,10 +239,10 @@ def _for_group(db, page, session_row, psid, key, option, qty, full: str | None =
     if option is None:
         _set_pending(db, session_row, {"group_key": key, "qty": 1 if qty is None else qty,
                                        "at": datetime.utcnow().isoformat()})
-        return Resolution(reply=msg.get("variant.ask", product=base, options=_options_text(variants)))
+        return Resolution(reply=msg.get("variant.ask", product=base, options=_options_text(variants, _code(db, page, key))))
     chosen = _pick(variants, option)
     if chosen is None:
         _set_pending(db, session_row, {"group_key": key, "qty": 1 if qty is None else qty,
                                        "at": datetime.utcnow().isoformat()})
-        return Resolution(reply=msg.get("variant.ask_again", product=base, options=_options_text(variants)))
+        return Resolution(reply=msg.get("variant.ask_again", product=base, options=_options_text(variants, _code(db, page, key))))
     return _apply(db, session_row, psid, page.id, chosen, 1 if qty is None else qty)

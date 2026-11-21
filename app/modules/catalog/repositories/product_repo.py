@@ -126,6 +126,30 @@ def group_keys_for_ids(db: Session, page_id: uuid.UUID, ids: list[str]) -> dict[
     return {str(r.id): r.group_key or str(r.id) for r in rows}
 
 
+def option_info_for_ids(db: Session, page_id: uuid.UUID, ids: list[str]) -> dict[str, tuple[str | None, int | None]]:
+    """{product id: (group_key, option_no)}."""
+    wanted = [i for i in dict.fromkeys(ids) if i]
+    if not wanted:
+        return {}
+    rows = (db.query(models.Product.id, models.Product.group_key, models.Product.option_no)
+            .filter(models.Product.page_id == page_id, models.Product.id.in_(wanted)).all())
+    return {str(r.id): (r.group_key, r.option_no) for r in rows}
+
+
+def unnumbered_options(db: Session, page_id: uuid.UUID, group_key: str) -> list[models.Product]:
+    """Variants of a product group without an option number yet, oldest first."""
+    return (db.query(models.Product)
+            .filter(models.Product.page_id == page_id, models.Product.group_key == group_key,
+                    models.Product.option_no.is_(None), models.Product.variant_attrs != {})
+            .order_by(models.Product.created_at, models.Product.id).all())
+
+
+def get_by_option(db: Session, page_id: uuid.UUID, group_key: str, option_no: int) -> models.Product | None:
+    return (db.query(models.Product)
+            .filter(models.Product.page_id == page_id, models.Product.group_key == group_key,
+                    models.Product.option_no == option_no).first())
+
+
 def variant_count(db: Session, page_id: uuid.UUID, group_key: str) -> int:
     return db.query(models.Product).filter(
         models.Product.page_id == page_id, models.Product.group_key == group_key).count()

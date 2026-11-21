@@ -34,7 +34,8 @@ _BANGLA_DIGITS = str.maketrans("০১২৩৪৫৬৭৮৯", "0123456789")
 # `P104`, `P104 10`, `P104 1kg 2`, `P104 1kg 0`: a product code, then an option and/or a quantity. The code is the
 # letter P and 3-5 digits (also `p104`, `P-104`, `P 104`); the older `104` and `#104` still work.
 # A code copied from a list keeps its brackets: `[P104] 1kg 2` works too.
-_CODE_RE = re.compile(r"^\[?(?:#|P[\s-]?)?(\d{3,5})\]?(?:\s+(\S.*))?$", re.IGNORECASE)
+# An option code is the product code with the option number after it: P1012 is option 2 of P101 (up to 7 digits).
+_CODE_RE = re.compile(r"^\[?(?:#|P[\s-]?)?(\d{3,7})\]?(?:\s+(\S.*))?$", re.IGNORECASE)
 _P_PREFIX_RE = re.compile(r"^\[?P[\s-]?\d", re.IGNORECASE)
 # `Miniket Rice 1kg 2`, `Sugar 3`: a product's name, maybe an option, and a quantity at the end.
 _NAME_QTY_RE = re.compile(r"^(\S.*?)\s+(\d{1,3})$")
