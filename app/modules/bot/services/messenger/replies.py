@@ -5,7 +5,7 @@ from app.modules.bot.repositories import conversation_session_repo
 from app.modules.bot.services import intent
 from app.modules.catalog.services import product_service
 
-from .cart import _get_cart, _format_wishlist_summary
+from .cart import _fill_codes, _get_cart, _format_wishlist_summary
 from .form_builder import build_form_body
 from .formatting import backorder_context, format_currency
 from .send import send_text_message
@@ -93,6 +93,7 @@ async def _reply_with_direct_product(
 
     _row = conversation_session_repo.get_for_psid(db, sender_psid, page.id)
     _cart = _get_cart(_row)
+    _fill_codes(db, page.id, _cart)
     _existing = next((c for c in _cart if c.get("id") == p["id"]), None)
     if _existing:
         _qty = _existing.get("qty", 1)
