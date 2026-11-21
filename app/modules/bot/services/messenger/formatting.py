@@ -48,7 +48,8 @@ def _price_line(p: dict) -> str:
 
 
 def group_line(g: dict) -> str:
-    """One line for a product group: `[P101] Miniket Rice - ৳75-370 (1kg, 2kg · stock out, 5kg)`.
+    """One line for a product group: `[P101] Miniket Rice - ৳75-370 (P1011 1kg, P1012 2kg · stock out, P1013 5kg)`;
+    each option shows its own code when it has one.
     The code is in brackets so it stands apart from the name (Messenger shows plain text only, no bold); the
     customer can type it with or without them. A product with no variants shows its price like any other line."""
     code = f"[P{g['code']}] " if g.get("code") else ""
@@ -57,7 +58,8 @@ def group_line(g: dict) -> str:
         return f"{code}{g['product_name']} ({_price_line(variants[0])})"
     lo, hi = g["min_price"], g["max_price"]
     price = f"৳{format_currency(lo)}" if lo == hi else f"৳{format_currency(lo)}-{format_currency(hi)}"
-    options = ", ".join(", ".join(v["attrs"].values()) + _stock_tag(v) for v in variants)
+    options = ", ".join((f"P{v['code']} " if v.get("code") else "") + ", ".join(v["attrs"].values()) + _stock_tag(v)
+                        for v in variants)
     return f"{code}{g['product_name']} - {price} ({options})"
 
 

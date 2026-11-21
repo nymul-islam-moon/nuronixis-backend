@@ -7,6 +7,7 @@ import uuid
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
+from app import models
 from app.core.http_errors import bad_request
 from app.modules.catalog.repositories import product_code_repo, product_repo, product_lookup_repo
 from app.modules.catalog.services import attribute_service
@@ -69,11 +70,52 @@ def plan_variants(db: Session, base_name: str, variants: list[dict]) -> list[dic
 
 
 def ensure_code(db: Session, page_id: uuid.UUID, key: str) -> int:
-    """The Page's short code for this product group, allocated on first use and never reused."""
+    """The Page's short code for this product group, allocated on first use and never reused. Its options get
+    their numbers too (P101 -> P1011, P1012, ...)."""
     row = product_code_repo.get_for_group(db, page_id, key)
     if row is None:
         row = product_code_repo.add(db, page_id, key, product_code_repo.next_code(db, page_id))
+    number_options(db, page_id, key, row)
     return row.code
+
+
+def number_options(db: Session, page_id: uuid.UUID, key: str, code_row=None) -> None:
+    """Give each new option of a product the next number (oldest first). Numbers are never reused, so a code a
+    customer once saw never points at another option."""
+    db.flush()                                    # new rows of this call (autoflush is off)
+    row = code_row or product_code_repo.get_for_group(db, page_id, key)
+    if row is None:
+        return
+    for p in product_repo.unnumbered_options(db, page_id, key):
+        row.last_option = (row.last_option or 0) + 1
+        p.option_no = row.last_option
+    db.flush()
+
+
+def option_code(code: int | None, option_no: int | None) -> int | None:
+    """P101 + option 2 -> 1012."""
+    if code is None:
+        return None
+    return int(f"{code}{option_no}") if option_no else code
+
+
+def resolve_code(db: Session, page_id: uuid.UUID, number: int) -> tuple[str, models.Product | None] | None:
+    """What a typed code names: (group_key, None) for a product code (P101), (group_key, the option) for an
+    option code (P1012); None when it names nothing. Product codes never start with another code, so at most one
+    product code can start a typed number."""
+    exact = product_code_repo.get_by_code(db, page_id, number)
+    if exact is not None:
+        return exact.group_key, None
+    digits = str(number)
+    for cut in range(len(digits) - 1, 2, -1):
+        head, tail = digits[:cut], digits[cut:]
+        if tail.startswith("0"):
+            continue
+        row = product_code_repo.get_by_code(db, page_id, int(head))
+        if row is not None:
+            option = product_repo.get_by_option(db, page_id, row.group_key, int(tail))
+            return (row.group_key, option) if option is not None else None
+    return None
 
 
 def codes_for(db: Session, page_id: uuid.UUID, keys: list[str]) -> dict[str, int]:
@@ -81,21 +123,22 @@ def codes_for(db: Session, page_id: uuid.UUID, keys: list[str]) -> dict[str, int
 
 
 def codes_for_products(db: Session, page_id: uuid.UUID, product_ids) -> dict[str, int]:
-    """{product id: its product's short code} for these product ids (one lookup each for keys and codes).
+    """{product id: its code}: the option code for an option (P1012), else the product's code (P101).
     A product without a code (an older row without a group) is left out."""
-    from app.modules.catalog.services import product_service    # noqa: PLC0415 — product_service imports this module
-    keys = product_service.group_keys_for_ids(db, page_id, [str(p) for p in product_ids if p])
-    codes = codes_for(db, page_id, list(keys.values()))
-    return {pid: codes[key] for pid, key in keys.items() if key in codes}
+    info = product_repo.option_info_for_ids(db, page_id, [str(p) for p in product_ids if p])
+    codes = codes_for(db, page_id, [k for k, _ in info.values() if k])
+    return {pid: option_code(codes[key], no) for pid, (key, no) in info.items() if key in codes}
 
 
 def cart_details(db: Session, page_id: uuid.UUID, product_ids) -> dict[str, dict]:
-    """{product id: {"code": 159, "option": "25 bags"}} for cart lines: the product's short code and its option
-    values ("" for a product without options)."""
+    """{product id: {"code": 1012, "option": ""}} for cart lines: the code a customer types for exactly this line,
+    and the option values when the code alone does not name the option (an older product without numbers)."""
     ids = [str(p) for p in product_ids if p]
+    info = product_repo.option_info_for_ids(db, page_id, ids)
     codes = codes_for_products(db, page_id, ids)
     rows = {str(r.id): r for r in product_lookup_repo.get_sellable_by_ids(db, page_id, ids)}
-    return {pid: {"code": code, "option": label(rows[pid].variant_attrs or {}) if pid in rows else ""}
+    return {pid: {"code": code,
+                  "option": "" if info.get(pid, (None, None))[1] or pid not in rows else label(rows[pid].variant_attrs or {})}
             for pid, code in codes.items()}
 
 
@@ -271,6 +314,7 @@ def group_for_display(db: Session, page_id: uuid.UUID, products: list[dict]) -> 
         out.append({"code": codes.get(key), "group_key": key, "product_name": row.base_name or row.product_name,
                     "post_link": group[0].post_link, "min_price": min(prices), "max_price": max(prices),
                     "variants": [{"id": str(m.id), "name": m.product_name, "attrs": m.variant_attrs or {},
+                                  "code": option_code(codes.get(key), m.option_no) if m.option_no else None,
                                   "price": float(m.price) if m.price is not None else None,
                                   "discount_price": float(m.discount_price) if m.discount_price is not None else None,
                                   "stock": m.stock or 0} for m in group]})

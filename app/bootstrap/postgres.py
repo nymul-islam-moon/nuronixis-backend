@@ -293,6 +293,16 @@ def add_missing_columns(engine: Engine) -> None:
         "DELETE FROM flagged_customers WHERE source IS DISTINCT FROM 'handoff'",
         "UPDATE orders SET stock_held = false WHERE status = 'preorder' AND stock_held",
         "CREATE UNIQUE INDEX IF NOT EXISTS uq_google_sheet_links_admin ON google_sheet_links (is_admin) WHERE is_admin",
+        # Option codes: product P101's options are P1011, P1012, ... (numbered once, in creation order, never reused)
+        "ALTER TABLE products ADD COLUMN IF NOT EXISTS option_no INTEGER",
+        "ALTER TABLE product_codes ADD COLUMN IF NOT EXISTS last_option INTEGER NOT NULL DEFAULT 0",
+        "UPDATE products p SET option_no = r.n FROM (SELECT x.id, ROW_NUMBER() OVER (PARTITION BY x.page_id, x.group_key "
+        "ORDER BY x.created_at, x.id) AS n FROM products x WHERE x.group_key IS NOT NULL AND x.variant_attrs <> '{}'::jsonb "
+        "AND NOT EXISTS (SELECT 1 FROM products y WHERE y.page_id = x.page_id AND y.group_key = x.group_key "
+        "AND y.option_no IS NOT NULL)) r WHERE p.id = r.id",
+        "UPDATE product_codes c SET last_option = m.mx FROM (SELECT page_id, group_key, MAX(option_no) AS mx FROM products "
+        "WHERE option_no IS NOT NULL GROUP BY page_id, group_key) m "
+        "WHERE c.page_id = m.page_id AND c.group_key = m.group_key AND c.last_option < m.mx",
     ]
     # Each statement runs in its own transaction. `ALTER TYPE ... ADD VALUE`
     # commits before the newly-added enum value becomes usable in subsequent
