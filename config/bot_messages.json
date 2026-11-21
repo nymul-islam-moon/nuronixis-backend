@@ -65,7 +65,8 @@
   "hint": {
     "add_single": "\n\n💡 কার্টে যোগ করতে লিখুন:\n{product_name} (1)\n\nঅর্ডার দেওয়ার আগে কার্টে যোগ করুন।",
     "choose": "\n\n💡 কোনটা চান? লিখুন: পণ্যের নাম (সংখ্যা)\nযেমন: {example_product_name} (2)\n\nঅর্ডার দেওয়ার আগে কার্টে যোগ করুন।",
-    "after_cart_update": "\n\n✏️ পরিমাণ বাড়াতে/কমাতে লিখুন: {first_cart_item_name} (নতুন সংখ্যা)\n🗑️ সরাতে লিখুন: {first_cart_item_name} (0)\n\n'Place Order' লিখে অর্ডার দিন।",
+    "after_cart_update": "\n\n✏️ পরিমাণ বাড়াতে/কমাতে লিখুন:\n{code_example} (নতুন সংখ্যা)\nঅথবা {first_cart_item_name} (নতুন সংখ্যা)\n🗑️ সরাতে লিখুন: {code_example} (0)\nঅথবা {first_cart_item_name} (0)\n\n'Place Order' লিখে অর্ডার দিন।",
+    "after_cart_update_name_only": "\n\n✏️ পরিমাণ বাড়াতে/কমাতে লিখুন: {first_cart_item_name} (নতুন সংখ্যা)\n🗑️ সরাতে লিখুন: {first_cart_item_name} (0)\n\n'Place Order' লিখে অর্ডার দিন।",
     "choose_code": "\n\n💡 কার্টে যোগ করতে কোড অথবা নাম লিখুন, চাইলে অপশন ও সংখ্যাসহ:\n▸ {example}\n▸ {example_name}\n\nঅর্ডার দেওয়ার আগে কার্টে যোগ করুন।"
   },
   "form": {

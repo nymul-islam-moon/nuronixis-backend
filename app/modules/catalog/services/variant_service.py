@@ -89,6 +89,16 @@ def codes_for_products(db: Session, page_id: uuid.UUID, product_ids) -> dict[str
     return {pid: codes[key] for pid, key in keys.items() if key in codes}
 
 
+def cart_details(db: Session, page_id: uuid.UUID, product_ids) -> dict[str, dict]:
+    """{product id: {"code": 159, "option": "25 bags"}} for cart lines: the product's short code and its option
+    values ("" for a product without options)."""
+    ids = [str(p) for p in product_ids if p]
+    codes = codes_for_products(db, page_id, ids)
+    rows = {str(r.id): r for r in product_lookup_repo.get_sellable_by_ids(db, page_id, ids)}
+    return {pid: {"code": code, "option": label(rows[pid].variant_attrs or {}) if pid in rows else ""}
+            for pid, code in codes.items()}
+
+
 # The CSV columns that are product fields; every other column with values must be an attribute.
 STANDARD_CSV_COLUMNS = ("product_name", "post_link", "category", "description", "price", "discount_price", "stock")
 

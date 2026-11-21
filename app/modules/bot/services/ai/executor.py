@@ -121,7 +121,7 @@ async def execute(*, db, page, session_row, psid: str, page_id: str, access_toke
         _fill_codes(db, page.id, cart)
         if not cart:
             return await send(msg.get("cart.empty_generic"), "(cart is empty)")   # asked what is in it: say it is empty
-        reply = (say + "\n\n" if say else "") + _format_wishlist_summary(cart) + _hint_after_cart_update(cart[0]["product_name"])
+        reply = (say + "\n\n" if say else "") + _format_wishlist_summary(cart) + _hint_after_cart_update(cart[0])
         return await send(reply, say or "(showed the cart)")
 
     if action == "order_status":

@@ -102,7 +102,7 @@ async def _reply_with_direct_product(
             qty=_qty,
             count=len(_cart),
             summary=_format_wishlist_summary(_cart),
-            hint=_hint_after_cart_update(_cart[0]["product_name"]),
+            hint=_hint_after_cart_update(_cart[0]),
         )
     else:
         reply = _product_card(p, header)
@@ -178,8 +178,14 @@ def _hint_choose(example_product_name: str) -> str:
     return msg.get("hint.choose", example_product_name=example_product_name)
 
 
-def _hint_after_cart_update(first_cart_item_name: str) -> str:
-    return msg.get("hint.after_cart_update", first_cart_item_name=first_cart_item_name)
+def _hint_after_cart_update(item: dict) -> str:
+    """How to change or remove a cart line, shown with the first item: by its code and option (`P159 25 bags`)
+    and by its full name. A line without a code gets the name example only."""
+    name = item.get("product_name") or ""
+    if not item.get("code"):
+        return msg.get("hint.after_cart_update_name_only", first_cart_item_name=name)
+    code_example = " ".join(x for x in (f"P{item['code']}", item.get("option") or "") if x)
+    return msg.get("hint.after_cart_update", first_cart_item_name=name, code_example=code_example)
 
 
 def short_stock_reply(product_name: str, available: int) -> str:
