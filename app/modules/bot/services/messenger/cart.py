@@ -17,6 +17,23 @@ def _get_cart(session_row) -> list[dict]:
     return list(session_row.session_context.get("cart") or [])
 
 
+def _fill_codes(db, page_id, cart: list[dict]) -> None:
+    """Each cart line keeps its product's short code (P111), so the cart shows it like the search lists do."""
+    missing = [c.get("id") for c in cart if c.get("id") and not c.get("code")]
+    if not missing:
+        return
+    from app.modules.catalog.services import variant_service    # noqa: PLC0415 — keeps the bot ↔ catalog imports one-way
+    codes = variant_service.codes_for_products(db, page_id, missing)
+    for c in cart:
+        code = codes.get(str(c.get("id")))
+        if code and not c.get("code"):
+            c["code"] = code
+
+
+def _code_prefix(item: dict) -> str:
+    return f"[P{item['code']}] " if item.get("code") else ""
+
+
 def _save_cart(db, session_row, cart: list[dict], *, psid: str = None, page_id=None):
     """Persist cart to session_context and mirror to Redis.
 
@@ -40,6 +57,7 @@ def _save_cart(db, session_row, cart: list[dict], *, psid: str = None, page_id=N
         )
         conversation_session_repo.add(db, session_row)
         db.flush()
+    _fill_codes(db, session_row.page_id, cart)
     ctx = dict(session_row.session_context or {})
     ctx["cart"] = cart
     session_row.session_context = ctx
@@ -142,7 +160,7 @@ def _format_wishlist_summary(cart: list[dict]) -> str:
         qty = int(item.get("qty") or 1)
         subtotal = price * qty
         total += subtotal
-        line = f"• {item['product_name']} — ৳{format_currency(price)}"
+        line = f"• {_code_prefix(item)}{item['product_name']} — ৳{format_currency(price)}"
         if qty > 1:
             line += f" × {qty} = ৳{format_currency(subtotal)}"
         if item.get("is_preorder"):

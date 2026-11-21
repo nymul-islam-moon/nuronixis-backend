@@ -16,7 +16,7 @@ from app.modules.pages.services import business_profile_service
 from app.integrations import order_lookup_cache
 from app.modules.bot.messages import msg
 
-from ..cart import _get_cart, _save_cart, _fuzzy_match_cart_item, _format_wishlist_summary
+from ..cart import _code_prefix, _fill_codes, _get_cart, _save_cart, _fuzzy_match_cart_item, _format_wishlist_summary
 from ..catalog import _load_business_settings
 from ..formatting import _product_link_line, format_currency
 from ..replies import _empty_cart_reply_for, _format_order_status_reply, _hint_after_cart_update, _payment_form_lines, short_stock_reply
@@ -40,6 +40,7 @@ async def place_order_stage(ctx) -> bool:
         llm_cost_tracker.set_path("intent:place_order")
         _po_row = conversation_session_repo.get_for_psid(db, sender_psid, page.id)
         _po_cart = _get_cart(_po_row)
+        _fill_codes(db, page_id, _po_cart)
         if not _po_cart:
             # Cart must be non-empty to place an order. Instead of a
             # dead-end error, re-serve the last shown product with a
@@ -76,7 +77,7 @@ async def place_order_stage(ctx) -> bool:
                 _ci_qty = int(_ci.get("qty") or 1)
                 _ci_subtotal = _ci_price * _ci_qty
                 product_total += _ci_subtotal
-                _ci_line = f"পণ্য: {_ci.get('product_name')} — ৳{format_currency(_ci_price)}"
+                _ci_line = f"পণ্য: {_code_prefix(_ci)}{_ci.get('product_name')} — ৳{format_currency(_ci_price)}"
                 if _ci_qty > 1:
                     _ci_line += f" × {_ci_qty} = ৳{format_currency(_ci_subtotal)}"
                 if _ci.get("is_preorder"):

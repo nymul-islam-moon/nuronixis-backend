@@ -15,7 +15,7 @@ from app.modules.bot.messages import msg
 from app.modules.bot.services import intent
 from app.modules.bot.services.ai import handoff
 from app.modules.bot.services.ai.decision import Decision
-from app.modules.bot.services.messenger.cart import _format_wishlist_summary, _get_cart
+from app.modules.bot.services.messenger.cart import _fill_codes, _format_wishlist_summary, _get_cart
 from app.modules.bot.services.messenger.catalog import _get_catalog_summary
 from app.modules.bot.services.messenger.formatting import backorder_context, group_line
 from app.modules.bot.services.messenger.gates import _answer_business_info_query
@@ -118,6 +118,7 @@ async def execute(*, db, page, session_row, psid: str, page_id: str, access_toke
 
     if action == "show_cart":
         cart = _get_cart(session_row)
+        _fill_codes(db, page.id, cart)
         if not cart:
             return await send(msg.get("cart.empty_generic"), "(cart is empty)")   # asked what is in it: say it is empty
         reply = (say + "\n\n" if say else "") + _format_wishlist_summary(cart) + _hint_after_cart_update(cart[0]["product_name"])
