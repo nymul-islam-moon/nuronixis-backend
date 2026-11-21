@@ -38,7 +38,14 @@ _CODE_RE = re.compile(r"^\[?(?:#|P[\s-]?)?(\d{3,5})\]?(?:\s+(\S.*))?$", re.IGNOR
 _P_PREFIX_RE = re.compile(r"^\[?P[\s-]?\d", re.IGNORECASE)
 # `Miniket Rice 1kg 2`, `Sugar 3`: a product's name, maybe an option, and a quantity at the end.
 _NAME_QTY_RE = re.compile(r"^(\S.*?)\s+(\d{1,3})$")
+# A quantity copied in brackets from a cart line: `[P104] Miniket Rice 1kg (3)` is the same as `... 3`.
+_PAREN_QTY_RE = re.compile(r"^(.*\S)\s*\((\d{1,3})\)$")
 _REMOVE_RE = re.compile(r"^(?:remove|delete|বাদ\s+দাও|বাদ|মুছে\s+দাও)\s+(\S.*)$", re.IGNORECASE)
+
+
+def _paren_qty(t: str) -> str:
+    m = _PAREN_QTY_RE.match(t)
+    return f"{m.group(1)} {m.group(2)}" if m else t
 
 
 def has_p_prefix(text: str | None) -> bool:
@@ -53,8 +60,8 @@ def parse_code_command(text: str | None) -> tuple[int, str | None, int | None] |
     A lone number after the code is ambiguous (an option number, or a quantity when the product has no
     options), so it is returned as the option and the caller decides. Order forms span several lines and
     phone numbers are longer than 5 digits, so neither can match."""
-    t = (text or "").strip().translate(_BANGLA_DIGITS)
-    if not t or "\n" in t or len(t) > 60:
+    t = _paren_qty((text or "").strip().translate(_BANGLA_DIGITS))
+    if not t or "\n" in t or len(t) > 80:
         return None
     m = _CODE_RE.match(t)
     if not m:
@@ -69,10 +76,11 @@ def parse_code_command(text: str | None) -> tuple[int, str | None, int | None] |
 
 
 def parse_name_command(text: str | None) -> tuple[str, int] | None:
-    """(name and option text, quantity) for a one-line `Product name [option] <quantity>` message, else None.
+    """(name and option text, quantity) for a one-line `Product name [option] <quantity>` (or `(quantity)`)
+    message, else None.
     Only a shape: the caller checks that the text really starts with one of the Page's product names."""
-    t = (text or "").strip().translate(_BANGLA_DIGITS)
-    if not t or "\n" in t or len(t) > 80 or "(" in t:
+    t = _paren_qty((text or "").strip().translate(_BANGLA_DIGITS))
+    if not t or "\n" in t or len(t) > 80:
         return None
     m = _NAME_QTY_RE.match(t)
     if not m or m.group(1).strip().isdigit():

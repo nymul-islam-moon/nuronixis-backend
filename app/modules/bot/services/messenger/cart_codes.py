@@ -6,7 +6,10 @@
     P104 1kg 2     two of them
     P104 1kg 0     remove it from the cart
     [P104] 1kg 2   the same, copied from a list with its brackets
+    [P104] Miniket Rice 1kg (2)    the same, copied from a cart line (the code with the name, the quantity in brackets)
     Miniket Rice 1kg 2 / Sugar 3   the same with the product's name instead of its code (quantity at the end)
+    P104 3 / Miniket Rice 0        a product with options: changes the one option of it that is in the cart
+    remove P104 [1kg]              removes it by its code
     104, #104      the older way: the same, but a bare number is a code only right after a list was shown
     remove rice    removes the one cart item whose name has "rice" in it
 
@@ -139,6 +142,11 @@ def resolve(db, page, session_row, text: str) -> Resolution | None:
 
     typed = command_gate.parse_remove_by_name(text)
     if typed and session_row is not None:
+        by_code = command_gate.parse_code_command(typed) if command_gate.has_p_prefix(typed) else None
+        if by_code is not None:                              # `remove P104` / `remove P104 1kg`
+            key = variant_service.group_key_for_code(db, page.id, by_code[0])
+            return _for_group(db, page, session_row, psid, key, _without_name(db, page, key, by_code[1]), 0,
+                              full=by_code[1])
         return _remove_by_name(db, session_row, psid, page.id, typed)
 
     parsed = command_gate.parse_code_command(text)
@@ -151,7 +159,15 @@ def resolve(db, page, session_row, text: str) -> Resolution | None:
     if prefixed and qty is None and option is not None and option.isdigit():
         option, qty = None, int(option)  # `P104 10`: ten of it (an option is a word like 1kg, or answered by number)
     key = variant_service.group_key_for_code(db, page.id, code)
-    return _for_group(db, page, session_row, psid, key, option, qty)
+    return _for_group(db, page, session_row, psid, key, _without_name(db, page, key, option), qty, full=option)
+
+
+def _without_name(db, page, key, option: str | None) -> str | None:
+    """`P104 Miniket Rice 1kg`: the product's name after its code is dropped, leaving the option ("1kg")."""
+    if not option or not key:
+        return option
+    named = variant_service.group_named_at_start(db, page.id, option)
+    return named[1] if named is not None and named[0] == key else option
 
 
 def _by_name(db, page, session_row, psid, text: str) -> Resolution | None:
@@ -165,15 +181,19 @@ def _by_name(db, page, session_row, psid, text: str) -> Resolution | None:
     if named is None:
         return None
     key, option = named
-    return _for_group(db, page, session_row, psid, key, option, qty)
+    return _for_group(db, page, session_row, psid, key, option, qty, full=body)
 
 
-def _for_group(db, page, session_row, psid, key, option, qty) -> Resolution | None:
-    """Add `qty` of the product `key` (its variant named by `option`), or ask which option."""
+def _for_group(db, page, session_row, psid, key, option, qty, full: str | None = None) -> Resolution | None:
+    """Add `qty` of the product `key` (its variant named by `option`), or ask which option. `full` is the name as
+    typed: a variant's exact full name picks it at once."""
     variants = variant_service.sellable_variants(db, page.id, key) if key else []
     if not variants:
         return None
     psid = psid or ""
+    exact = [v for v in variants if full and _norm(v.product_name) == _norm(full)]
+    if len(exact) == 1:
+        return _apply(db, session_row, psid, page.id, exact[0], 1 if qty is None else qty)
 
     if len(variants) == 1:
         if option is not None and qty is None and option.isdigit():
@@ -183,6 +203,13 @@ def _for_group(db, page, session_row, psid, key, option, qty) -> Resolution | No
         return _apply(db, session_row, psid, page.id, variants[0], 1 if qty is None else qty)
 
     base = variants[0].base_name or variants[0].product_name
+    if option is None and qty is not None:
+        cart_ids = {c.get("id") for c in _get_cart(session_row)}
+        in_cart = [v for v in variants if str(v.id) in cart_ids]
+        if len(in_cart) == 1:                    # `P104 3` / `Miniket Rice 0`: the one option already in the cart
+            return _apply(db, session_row, psid, page.id, in_cart[0], qty)
+        if qty == 0 and not in_cart:
+            return Resolution(reply=msg.get("cart.not_in_cart_named", product=base))
     if option is None:
         _set_pending(db, session_row, {"group_key": key, "qty": 1 if qty is None else qty,
                                        "at": datetime.utcnow().isoformat()})
