@@ -20,7 +20,7 @@ def _get_cart(session_row) -> list[dict]:
 def _fill_codes(db, page_id, cart: list[dict]) -> None:
     """Each cart line keeps its product's short code (P111) and option ("25 bags"), so the cart shows the code like
     the search lists do and the hint can give the `P111 25 bags (qty)` example."""
-    missing = [c.get("id") for c in cart if c.get("id") and (not c.get("code") or "option" not in c)]
+    missing = [c.get("id") for c in cart if c.get("id") and (not c.get("code") or c.get("cv") != 2)]
     if not missing:
         return
     from app.modules.catalog.services import variant_service    # noqa: PLC0415 — keeps the bot ↔ catalog imports one-way
@@ -28,7 +28,7 @@ def _fill_codes(db, page_id, cart: list[dict]) -> None:
     for c in cart:
         d = details.get(str(c.get("id")))
         if d:
-            c["code"], c["option"] = d["code"], d["option"]
+            c["code"], c["option"], c["cv"] = d["code"], d["option"], 2    # cv 2: option codes (P1012)
 
 
 def _code_prefix(item: dict) -> str:

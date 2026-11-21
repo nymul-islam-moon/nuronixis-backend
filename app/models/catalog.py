@@ -55,6 +55,8 @@ class Product(Base):
     base_name = Column(Text, nullable=True)
     group_key = Column(Text, nullable=True, index=True)
     variant_attrs = Column(JSONB, nullable=False, default=dict, server_default="{}")
+    # the option's number inside its product, never reused: product P101's options are P1011, P1012, ...
+    option_no = Column(Integer, nullable=True)
     # Structured LLM enrichment (synonyms/translations/keywords/etc.) —
     # the JSON produced by app.services.adaptive.normalizer.
     enriched_metadata = Column(JSONB, default=dict)
@@ -299,4 +301,5 @@ class ProductCode(Base):
     page_id = Column(UUID(as_uuid=True), ForeignKey("pages.id", ondelete="CASCADE"), nullable=False, index=True)
     group_key = Column(Text, nullable=False)
     code = Column(Integer, nullable=False)
+    last_option = Column(Integer, nullable=False, default=0, server_default="0")   # the last option number given
     created_at = Column(DateTime, default=datetime.utcnow)

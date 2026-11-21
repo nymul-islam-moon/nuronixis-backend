@@ -69,6 +69,8 @@ def list_products(
     for p in items:
         row = schemas.ProductResponse.model_validate(p).model_dump(mode="json")
         row["code"] = codes.get(p.group_key)
+        # the option's own code (P1012 for option 2 of P101); the product row shows `code`
+        row["option_code"] = variant_service.option_code(row["code"], p.option_no) if p.option_no else None
         row["pending_order_qty"] = int(pending_map.get(p.id, 0))
         if row["pending_order_qty"] > 0:
             nxt = product_service.next_preorder_line(db, p.id)
