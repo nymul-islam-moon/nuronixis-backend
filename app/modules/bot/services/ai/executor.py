@@ -159,7 +159,8 @@ async def execute(*, db, page, session_row, psid: str, page_id: str, access_toke
         return await send(msg.get("greeting.followup"), "(greeted)", next_step=True)
 
     if action == "catalog_overview":
-        return await send(_get_catalog_summary(db, page.id) + msg.get("catalog.overview_suffix"), "(what the shop sells)")
+        # "what do you sell?", "what is this shop?", "eta kon page?": the shop's name, then what it sells
+        return await send(shop_answers.about(db, page) + msg.get("catalog.overview_suffix"), "(what the shop sells)")
 
     if action == "identity_probe":
         # An honest answer: this is the shop's automated assistant; the page team answers anything else.

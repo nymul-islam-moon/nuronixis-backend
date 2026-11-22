@@ -24,9 +24,13 @@ def visit_page(page) -> str:
 
 
 def about(db, page) -> str:
-    name = (page.page_name or "").strip()
-    head = msg.get("shop.about_named", name=name) if name else msg.get("shop.about")
-    return head + _get_catalog_summary(db, page.id)
+    """Who the shop is: its name, then what it sells (the same answer as "what do you sell?")."""
+    return shop_name_line(page) + _get_catalog_summary(db, page.id)
+
+
+def shop_name_line(page) -> str:
+    name = (getattr(page, "page_name", None) or "").strip()
+    return msg.get("shop.about_named", name=name) if name else msg.get("shop.about")
 
 
 def _delivery(bp) -> str:
@@ -61,4 +65,4 @@ def order_facts(db, page, topic: str | None) -> str:
     bp = page.business_profile
     parts = {"delivery": lambda: _delivery(bp), "payment": lambda: _payment(bp), "discount": lambda: _discount(db, page)}
     wanted = [topic] if topic in TOPICS else ["delivery", "payment"]
-    return "\n\n".join(parts[t]() for t in wanted) + msg.get("shop.facts_suffix")
+    return "\n\n".join(parts[t]() for t in wanted)        # the usual next-step line follows (no hint of our own)
