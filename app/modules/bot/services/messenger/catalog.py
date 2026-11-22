@@ -87,6 +87,15 @@ def _load_business_settings(db, page_id: str) -> dict:
     }
 
 
+def page_link(page) -> str | None:
+    """The shop's Facebook Page address: the saved Page URL, else facebook.com/<page id>."""
+    if page is None:
+        return None
+    if page.page_url:
+        return page.page_url
+    return f"https://facebook.com/{page.meta_page_id}" if page.meta_page_id else None
+
+
 def _get_catalog_summary(db, page_id) -> str:
     """What the shop sells: the owner's own words ("What do you mainly sell?") or the business types, then the
     kinds of product the shop really has (read from its products), else example product names. Ends with the
@@ -103,12 +112,7 @@ def _get_catalog_summary(db, page_id) -> str:
     if examples:
         summary += msg.get("catalog.examples", names=", ".join(examples))
 
-    page_url = None
-    if page:
-        if page.page_url:
-            page_url = page.page_url
-        elif page.meta_page_id:
-            page_url = f"https://facebook.com/{page.meta_page_id}"
+    page_url = page_link(page)
     if page_url:
         summary += msg.get("catalog.browse_page_suffix", url=page_url)
     return summary

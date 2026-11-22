@@ -1,13 +1,9 @@
-import asyncio
-import json
 from datetime import datetime, timedelta
 
-from app.integrations.openai_client import get_client
 from app import models
 from app.constants import SubscriptionState
 from app.modules.bot.messages import msg
 from app.modules.pages.services import llm_activation_service
-from app.modules.pages.services.business_types import build_description
 import logging
 
 logger = logging.getLogger(__name__)
@@ -98,55 +94,3 @@ def _llm_gate_check(db, page: models.Page) -> tuple[bool, str]:
         return False, "subscription_grace"
 
     return True, "ok"
-
-
-async def _answer_business_info_query(page: models.Page, user_question: str, extra: dict | None = None) -> str:
-    """Answer a business_info query by passing full business settings to LLM.
-
-    Fetches all business info fields (address, delivery, payment, hours),
-    formats as JSON, and asks LLM to answer the user's question using only that data.
-    If a field is empty/null, LLM is instructed to say 'not provided' rather than guess.
-    """
-    bp = page.business_profile
-    if not bp:
-        return msg.get("business_info.not_configured")
-
-    business_info = {
-        "business_address": bp.business_address,
-        "delivery_charge_default": float(bp.delivery_charge_default) if bp.delivery_charge_default else None,
-        "delivery_area_overrides": bp.delivery_area_overrides or [],
-        "max_delivery_days": bp.max_delivery_days,
-        "cod_enabled": bp.cod_enabled,
-        "accepted_payment_methods": bp.accepted_payment_methods or [],
-        "business_types": bp.business_types or [],
-        "business_description": build_description(bp.business_types or [], "bn"),
-        **(extra or {}),
-    }
-
-    system_prompt = msg.get("business_info_llm.system_prompt")
-
-    user_message = f"""Business Information:
-{json.dumps(business_info, indent=2, ensure_ascii=False)}
-
-Customer Question: {user_question}"""
-
-    try:
-        client = get_client()
-
-        # Sync OpenAI call offloaded to a thread so it never blocks the
-        # event loop other concurrent ARQ jobs share.
-        response = await asyncio.to_thread(
-            client.chat.completions.create,
-            model="gpt-4o-mini",
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_message},
-            ],
-            temperature=0.3,
-            max_tokens=200,
-        )
-        reply = response.choices[0].message.content.strip()
-        return reply
-    except Exception as e:
-        logger.warning(f"[BUSINESS_INFO] LLM call failed: {e}")
-        return msg.get("business_info.llm_failed")

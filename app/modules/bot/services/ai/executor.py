@@ -18,7 +18,7 @@ from app.modules.bot.services.ai.decision import Decision
 from app.modules.bot.services.messenger.cart import _fill_codes, _format_wishlist_summary, _get_cart
 from app.modules.bot.services.messenger.catalog import _get_catalog_summary
 from app.modules.bot.services.messenger.formatting import backorder_context, group_line
-from app.modules.bot.services.messenger.gates import _answer_business_info_query
+from app.modules.bot.services.messenger import shop_answers
 from app.modules.bot.services.messenger.replies import (
     _format_order_status_reply,
     _hint_after_cart_update,
@@ -27,7 +27,7 @@ from app.modules.bot.services.messenger.replies import (
 )
 from app.modules.bot.services.messenger.send import send_text_message
 from app.modules.bot.services import tester_context
-from app.modules.catalog.services import product_service, stock_service, variant_service
+from app.modules.catalog.services import stock_service, variant_service
 from app.modules.customers.services import order_lookup
 from app.shared import llm_cost_tracker
 import logging
@@ -129,16 +129,17 @@ async def execute(*, db, page, session_row, psid: str, page_id: str, access_toke
         reply = _format_order_status_reply(order) if order is not None else msg.get("order.status_prompt")
         return await send(reply, "(order status)", next_step=True)
 
+    # The bot answers about the shop only what helps the order (fixed texts from the shop's own data, never AI text):
+    # delivery / payment / discount, and what the shop is. Every other shop question gets the Facebook Page link.
     if action == "shop_info":
-        total, discounted = product_service.discount_summary(db, page.id)
-        facts = {
-            "discounts": {"products_with_a_discount": discounted, "products_in_total": total,
-                          "note": "Every product shows its current discounted price when it has one."},
-            "not_set_up": "opening hours, return and refund policy, exchange, warranty, authenticity guarantee, order cancellation",
-            "contact_phone": page.business_profile.contact_phone if page.business_profile else None,
-        }
-        reply = await _answer_business_info_query(page, text, facts)
-        return await send(reply, "(shop information)", next_step=True)
+        return await send(shop_answers.order_facts(db, page, decision.kind), f"(shop facts: {decision.kind or 'delivery, payment'})",
+                          next_step=True)
+
+    if action == "shop_about":
+        return await send(shop_answers.about(db, page), "(what the shop is)")
+
+    if action == "visit_page":
+        return await send(shop_answers.visit_page(page), "(sent the Page link)", next_step=True)
 
     if action in ("contact_page", "complaint"):
         # The bot only helps find products and place the order: cancel, return, refund, complaints and anything
