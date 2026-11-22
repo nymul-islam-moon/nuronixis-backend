@@ -81,6 +81,21 @@ def _scan(r: redis.Redis, patterns: list[str]) -> dict[str, dict]:
     return stats
 
 
+def count_keys(pattern: str, store: str = "main") -> int | None:
+    """How many keys match a pattern right now (None when Redis is unreachable)."""
+    try:
+        return sum(1 for _ in _client(store).scan_iter(match=pattern, count=500))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def get_int(key: str, store: str = "main") -> int:
+    try:
+        return int(_client(store).get(key) or 0)
+    except Exception:  # noqa: BLE001
+        return 0
+
+
 def delayed_jobs() -> dict:
     """Jobs in the ARQ queue whose time has not come yet: how many, and when the next one runs (unix)."""
     try:
