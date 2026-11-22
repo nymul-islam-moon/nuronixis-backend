@@ -12,7 +12,6 @@ from sqlalchemy.orm import Session
 from app import models
 from app.constants import OrderStatus, ReviewStatus
 from app.integrations import live_inbox, redis_timers
-from app.modules.admin.services import notification_service
 from app.modules.catalog.services import product_service
 from app.modules.customers.services import order_stats, waiting_service
 from app.modules.sheets.services import google_connect_service
@@ -83,5 +82,5 @@ def _messages(db: Session, page: models.Page) -> dict:
 
 
 def summary(db: Session, page: models.Page) -> dict:
-    return {"products": _products(db, page.id), "orders": _orders(db, page.id), "messages": _messages(db, page),
-            "notifications_unread": notification_service.bell(db, notification_service.page_owner(page.id))["unread"]}
+    # Notifications are not here: the strip at the top of every panel and the sidebar count show them.
+    return {"products": _products(db, page.id), "orders": _orders(db, page.id), "messages": _messages(db, page)}
