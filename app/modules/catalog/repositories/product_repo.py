@@ -126,6 +126,13 @@ def group_keys_for_ids(db: Session, page_id: uuid.UUID, ids: list[str]) -> dict[
     return {str(r.id): r.group_key or str(r.id) for r in rows}
 
 
+def dashboard_rows(db: Session, page_id: uuid.UUID) -> list:
+    """Every product row of a Page with what the dashboard counts (light columns only)."""
+    return (db.query(models.Product.id, models.Product.group_key, models.Product.review_status,
+                     models.Product.sale_status, models.Product.stock, models.Product.rejection_reason)
+            .filter(models.Product.page_id == page_id).all())
+
+
 def option_info_for_ids(db: Session, page_id: uuid.UUID, ids: list[str]) -> dict[str, tuple[str | None, int | None]]:
     """{product id: (group_key, option_no)}."""
     wanted = [i for i in dict.fromkeys(ids) if i]

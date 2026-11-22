@@ -122,6 +122,10 @@ def list_page_products(
     return product_repo.list_for_page(db, page_id, offset=offset, limit=limit, only_ok=only_ok)
 
 
+def dashboard_rows(db: Session, page_id: uuid.UUID) -> list:
+    return product_repo.dashboard_rows(db, page_id)
+
+
 def list_all_page_products(db: Session, page_id: uuid.UUID) -> list[models.Product]:
     """Return every product for a page (used by admin cost summary)."""
     return product_repo.list_all_for_page(db, page_id)
