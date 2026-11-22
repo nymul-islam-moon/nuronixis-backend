@@ -23,7 +23,9 @@ ACTIONS = frozenset({
     "show_cart",       # customer asks what is in the cart
     "checkout_wish",   # customer wants to order now -> same as "Place Order"
     "order_status",    # asks about an existing order
-    "shop_info",       # shop question: address, delivery, payment, hours
+    "shop_info",       # delivery charge / time, payment methods, cash on delivery, discounts (fixed facts)
+    "shop_about",      # what the shop is (its name and what it sells)
+    "visit_page",      # any other question about the shop: answered with the Facebook Page link
     "greeting", "small_talk", "complaint",
     "catalog_overview",  # asks in general what the shop sells
     "identity_probe",    # asks whether they are talking to a bot / AI / a person
@@ -56,6 +58,7 @@ class Decision:
 SORTS = frozenset({"price_asc", "price_desc"})
 # What a small_talk message is: the reply is a fixed text per kind, never words written by the AI.
 SMALL_TALK_KINDS = frozenset({"thanks", "ack", "leave_me", "refuse", "chitchat"})
+SHOP_TOPICS = frozenset({"delivery", "payment", "discount"})   # `kind` of shop_info
 
 
 def clean_say(text, protect: list[str] | None = None) -> str:
@@ -103,7 +106,7 @@ JSON shape:
   "hint":     [{{"product": "<product id>", "qty": 2}}],
   "search":   {{"query": "<English search text>", "attributes": {{}}, "vertical_hint": null, "min_price": null, "max_price": null}},
   "sort":     "price_asc" | "price_desc" | null,
-  "kind":     "thanks" | "ack" | "leave_me" | "refuse" | "chitchat" | null,
+  "kind":     "thanks" | "ack" | "leave_me" | "refuse" | "chitchat" | "delivery" | "payment" | "discount" | null,
   "say":      "<ONE short friendly sentence in Bangla>",
   "label":    "shopping" | "browsing" | "off_topic" | "teasing",
   "language": "bn" | "banglish" | "en",
@@ -144,9 +147,14 @@ Actions:
 - checkout_wish: wants to order / pay / confirm now ("order korbo", "ok kine nibo"). The system only tells the customer to
   type the exact words "Place Order"; you never place, confirm or change anything yourself.
 - order_status: asks where / when an order they placed will arrive.
-- shop_info: asks about the shop itself: address, delivery charge or time, payment methods, cash on delivery, hours,
-  and discounts / offers ("discount ache?"). Answered from the shop's own data only; you never promise anything yourself.
-  Questions about original / genuine, warranty are shop_info too (the data says if it is set).
+- shop_info: ONLY delivery charge or time (kind "delivery"), payment methods or cash on delivery (kind "payment"), or
+  discounts / offers (kind "discount"). The system answers with the shop's own data. Leave `say` empty.
+- shop_about: asks what this shop / page is or who they are ("apnara ke?", "eta kon shop?", "what is this page?").
+  Leave `say` empty. "What do you sell?" is catalog_overview.
+- visit_page: ANY other question about the shop that is not a product, an order, delivery, payment or a discount:
+  address, location, "where is the shop", opening hours, phone number, owner, branches, whether products are original or
+  genuine, warranty, return or exchange policy, jobs, social links, anything about the business itself. The system
+  answers with the shop's Facebook Page link. Leave `say` empty. Never answer these questions yourself.
 - contact_page: wants to cancel or change an order, return or exchange something, get a refund, complain, delete their
   data, or talk to the owner / a human ("order cancel koro", "return kora jabe?", "taka ferot chai", "you are a fraud",
   "delete my data"). This bot only helps find products and place the order; everything else goes to the page itself.
@@ -210,14 +218,17 @@ Examples:
 - "amar <kind> lagbe" -> {{"action":"show_products","products":["<up to 5 ids of that kind>"],"say":"জি, আছে","label":"shopping"}}
 - "cart e ki ache" -> {{"action":"show_cart","label":"shopping"}}
 - "thanks" / "dhonnobad" / "ok" right after products were shown -> {{"action":"small_talk","kind":"thanks","label":"off_topic"}} (never cart_hint)
-- "cash on delivery hobe?" / "bkash e payment kora jay?" -> {{"action":"shop_info","say":"জি, জানাচ্ছি","label":"shopping"}}
-- "product ki original?" -> {{"action":"shop_info","say":"জি, জানাচ্ছি","label":"shopping"}}
-- "chittagong e delivery koto?" -> {{"action":"shop_info","say":"জি, জানাচ্ছি","label":"shopping"}}
+- "cash on delivery hobe?" / "bkash e payment kora jay?" -> {{"action":"shop_info","kind":"payment","label":"shopping"}}
+- "chittagong e delivery koto?" / "koto din lagbe?" -> {{"action":"shop_info","kind":"delivery","label":"shopping"}}
+- "kono offer ache?" / "discount dicchen?" -> {{"action":"shop_info","kind":"discount","label":"shopping"}}
+- "apnader dokan kothay?" / "shop address ki?" / "kokhon khola thake?" / "apnar number den" / "product ki original?" ->
+  {{"action":"visit_page","label":"browsing"}}
+- "apnara ke?" / "eta kon page?" -> {{"action":"shop_about","label":"browsing"}}
 - "ar kom dame kichu nai?" (one kind shown) -> {{"action":"show_products","sort":"price_asc","search":{{"query":"<that kind in English>"}},"products":["<ids of that kind>"],"say":"জি, কম দামের গুলো","label":"shopping"}}
 """
 
 
-LIGHT_KINDS = frozenset({"shopping", "greeting", "small_talk", "complaint", "off_topic"})
+LIGHT_KINDS = frozenset({"shopping", "greeting", "small_talk", "complaint", "off_topic", "shop_question"})
 
 
 def build_light_prompt() -> str:
@@ -225,9 +236,11 @@ def build_light_prompt() -> str:
     rest of the day once a Page's AI budget is used: only SAY WHAT KIND of message
     this is. Real shopping is then answered by the full path (or plain search)."""
     return """You sort messages sent to a Bangladeshi Facebook shop (Bangla, Banglish or English).
-Reply ONLY with JSON: {"kind": "shopping" | "greeting" | "small_talk" | "complaint" | "off_topic",
+Reply ONLY with JSON: {"kind": "shopping" | "greeting" | "small_talk" | "complaint" | "off_topic" | "shop_question",
 "say": "<ONE short polite sentence in Bangla, no numbers>", "label": "shopping" | "browsing" | "off_topic" | "teasing"}
 - shopping: asks about or wants products, prices, orders, delivery, payment, or anything about buying.
+- shop_question: asks about the shop itself, not about buying: address, location, opening hours, phone, owner,
+  whether products are original, return policy.
 - greeting: only a greeting. complaint: upset about the shop or an order.
 - small_talk: thanks, ok, bye, a name, jokes. off_topic: unrelated or pointless text.
 When unsure whether it is about shopping, answer shopping.
@@ -312,6 +325,8 @@ def parse(raw_json: str | None, allowed_ids: set[str], verticals: list[str],
     kind = None
     if action == "small_talk":
         kind = data.get("kind") if data.get("kind") in SMALL_TALK_KINDS else "chitchat"
+    elif action == "shop_info":
+        kind = data.get("kind") if data.get("kind") in SHOP_TOPICS else None
     return Decision(action=action, products=products, hint=hint, search=search, sort=sort, kind=kind,
                     fit=data.get("fit") != "poor",
                     say=clean_say(data.get("say"), names), label=label, language=language)

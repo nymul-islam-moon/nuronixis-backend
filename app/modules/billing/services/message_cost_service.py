@@ -19,7 +19,7 @@ Call sites priced (the AI engine, see bot/services/ai/engine.py):
   1. cascade adaptive embed_query  — text-embedding-3-small, one call
   2. the AI decision               — gpt-4o-mini, system prompt + chat context + message
   3. search_again (second pass)    — one more embedding and one more decision call
-  4. gates._answer_business_info_query — gpt-4o-mini, capped output (shop questions)
+  4. (removed) shop questions are fixed texts now (messenger/shop_answers.py), no AI call
 
 Messages that are system commands (Place Order, `Product name (qty)`, order codes,
 the order form) never reach an LLM and cost nothing; the light call used for noisy
@@ -51,7 +51,6 @@ def usd_to_bdt_rate() -> float:
 
 # Output ceilings — mirror the max_tokens actually set on each call site.
 _DECISION_MAX_OUTPUT = 500         # ai/engine.py
-_BUSINESS_INFO_MAX_OUTPUT = 200    # gates.py
 
 # What the decision call carries besides its instructions: shop settings, the last 6
 # turns, the cart, the products shown and up to 8 candidate products (a ceiling).
@@ -96,9 +95,9 @@ def worst_case_message_cost(usd_to_bdt: float = 120.0) -> MessageCostBreakdown:
     # 3. search_again — a second embedding and a second decision call.
     second_pass_usd = search_embed_usd + decision_usd
 
-    # 4. shop information — full business-profile JSON + the question, capped output
-    #    (~400 tokens is a realistic ceiling for the admin-entered profile).
-    business_info_usd = _call_cost_usd("gpt-4o-mini", 400 + inbound_tokens, _BUSINESS_INFO_MAX_OUTPUT)
+    # 4. shop information — no AI call any more (fixed texts, messenger/shop_answers.py); the field stays 0 so the
+    #    breakdown keeps its shape.
+    business_info_usd = 0.0
 
     total_usd = search_embed_usd + decision_usd + second_pass_usd + business_info_usd
 
