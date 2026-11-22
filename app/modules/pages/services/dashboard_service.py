@@ -36,8 +36,8 @@ def _products(db: Session, page_id) -> dict:
         selling = [r for r in live_rows if (r.sale_status or "continue") != "hold"]
         if selling:
             live += 1
-            if sum(r.stock or 0 for r in selling) == 0:
-                out += 1
+        if any(r.stock == 0 for r in rows):       # stock out: any option at exactly 0 (same as the Products filter)
+            out += 1
         if any((r.sale_status or "continue") == "hold" for r in live_rows):
             held += 1
         if status & IN_REVIEW:
