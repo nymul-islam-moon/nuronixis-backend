@@ -24,6 +24,7 @@ def _serialize(row: models.FlaggedCustomer) -> dict:
     now = datetime.utcnow()
     return {
         "id": str(row.id),
+        "psid": row.psid,                       # the same id the Messages list uses, so Reply opens this chat
         "customer_id_tail": row.psid[-6:],
         "reason": row.note,
         "last_message": row.last_message,
