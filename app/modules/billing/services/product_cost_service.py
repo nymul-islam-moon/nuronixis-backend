@@ -32,8 +32,7 @@ verticals a page has selected (schema_block scales with that count — up to
 not all 15, so this prices a PRACTICAL worst case (3 verticals, each
 ~250 tokens — measured against the real schema data, see
 _SCHEMA_BLOCK_MAX_TOKENS) rather than the theoretical maximum, exactly the
-same "worst REALISTIC case" principle message_cost_service uses for the
-optional business_info call.
+same "worst REALISTIC case" principle message_cost_service uses.
 """
 from dataclasses import dataclass
 

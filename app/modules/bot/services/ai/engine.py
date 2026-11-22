@@ -112,7 +112,8 @@ async def _remember(db, page, psid, text, bot_turn) -> None:
 async def _answer_light(db, page, session_row, psid, page_id, access_token, text, light, level, is_new_session) -> Outcome:
     """A non-shopping message in light mode: one short polite reply."""
     kind = light["kind"]
-    d = ai_decision.Decision(action={"greeting": "greeting", "complaint": "complaint"}.get(kind, "small_talk"),
+    d = ai_decision.Decision(action={"greeting": "greeting", "complaint": "complaint",
+                                     "shop_question": "visit_page"}.get(kind, "small_talk"),
                              say="", label=light["label"], kind="chitchat" if kind != "small_talk" else "ack")
     free = level != "normal" and light["label"] in _OFF_TOPIC_LABELS
     with free_replies() if free else _nullcontext():
