@@ -283,3 +283,9 @@ def update_business_info(
 
 # ==================== MESSAGES (in-memory) ====================
 
+
+@router.get("/dashboard")
+def dashboard_summary(page: models.Page = Depends(auth.get_current_page), db: Session = Depends(get_db)):
+    """The shop home: products, orders, messages and notifications in one short summary."""
+    from app.modules.pages.services import dashboard_service    # noqa: PLC0415
+    return ok(dashboard_service.summary(db, page), "Dashboard summary.")
