@@ -13,7 +13,7 @@ from typing import Optional
 
 from pydantic import BaseModel
 
-from app.modules.site.services import company_service, faq_service, legal_service, meta_review_service, review_service
+from app.modules.site.services import company_service, faq_service, legal_service, meta_review_service, offer_service, review_service
 from app.schemas import CompanyUpdate, LegalPageUpdate
 
 router = APIRouter(tags=["site"])
@@ -68,9 +68,10 @@ class FaqOrder(BaseModel):
     ids: list[uuid.UUID]
 
 
-@router.get("/api/site/home", summary="Public home page content: the FAQ and the published shop reviews")
+@router.get("/api/site/home", summary="Public home page content: the FAQ, the published shop reviews, the welcome offer")
 def home_content(db: Session = Depends(get_db)):
-    return ok({"faqs": faq_service.public_list(db), "reviews": review_service.public_list(db)}, "Home page content.")
+    return ok({"faqs": faq_service.public_list(db), "reviews": review_service.public_list(db),
+               "offer": offer_service.public(db)}, "Home page content.")
 
 
 @router.get("/api/admin/site/faqs", summary="Every FAQ question (active and hidden)")
@@ -171,3 +172,26 @@ def review_status(review_id: uuid.UUID, data: ReviewStatusIn, admin: models.Admi
 def delete_review(review_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
     review_service.delete(db, review_id)
     return ok(None, "Review deleted.")
+
+
+# ── Welcome offer teaser ──────────────────────────────────────────────────────────────
+
+class OfferIn(BaseModel):
+    enabled: bool
+    text_en: str
+    text_bn: str
+
+
+@router.get("/api/admin/site/offer", summary="The welcome offer line and its switch")
+def get_offer(admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
+    return ok(offer_service.settings_view(db), "Offer retrieved.")
+
+
+@router.put("/api/admin/site/offer", summary="Save the welcome offer line (English and Bangla) and its switch")
+def save_offer(data: OfferIn, admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
+    return ok(offer_service.save(db, data.enabled, data.text_en, data.text_bn), "Offer saved.")
+
+
+@router.get("/api/page/welcome-offer", summary="The welcome offer card for a new shop (null when not shown)")
+def my_welcome_offer(page: models.Page = Depends(auth.get_current_page), db: Session = Depends(get_db)):
+    return ok(offer_service.for_shop(db, page), "Offer retrieved.")
