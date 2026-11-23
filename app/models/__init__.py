@@ -7,11 +7,11 @@ from .customers import ConversationSession, OrderGroup, Order, OrderItem, Flagge
 from .ai import AiApiError, AiCredential
 from .sheets import GoogleSheetLink, ScheduledJob
 from .ops import AdminNotification, SystemErrorGroup, OpsToken, TesterRun, OpsAccessLog
-from .site import FaqItem
+from .site import FaqItem, ShopReview
 
 __all__ = [
     "Base",
-    "FaqItem",
+    "FaqItem", "ShopReview",
     "Admin",
     "AdminNotification",
     "AiApiError",
