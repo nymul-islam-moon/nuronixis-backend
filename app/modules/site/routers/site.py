@@ -13,7 +13,7 @@ from typing import Optional
 
 from pydantic import BaseModel
 
-from app.modules.site.services import company_service, faq_service, legal_service, meta_review_service, offer_service, review_service
+from app.modules.site.services import company_service, faq_service, legal_service, journey_service, meta_review_service, offer_service, review_service
 from app.schemas import CompanyUpdate, LegalPageUpdate
 
 router = APIRouter(tags=["site"])
@@ -195,3 +195,8 @@ def save_offer(data: OfferIn, admin: models.Admin = Depends(_ADMIN), db: Session
 @router.get("/api/page/welcome-offer", summary="The welcome offer card for a new shop (null when not shown)")
 def my_welcome_offer(page: models.Page = Depends(auth.get_current_page), db: Session = Depends(get_db)):
     return ok(offer_service.for_shop(db, page), "Offer retrieved.")
+
+
+@router.get("/api/page/journey", summary="The shop's day with Nuronixis, out of 3 months")
+def my_journey(page: models.Page = Depends(auth.get_current_page)):
+    return ok(journey_service.for_shop(page), "Journey retrieved.")
