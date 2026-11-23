@@ -21,6 +21,7 @@ from app import models
 from app.core.http_errors import bad_request
 from app.core.settings import settings
 from app.modules.pages.services import page_service
+from app.modules.site.services import journey_service
 from app.modules.site.repositories import review_repo, site_setting_repo
 
 SWITCH_KEY = "site.reviews_enabled"
@@ -110,10 +111,9 @@ def get_admin(db: Session, review_id: uuid.UUID) -> dict:
 
 
 def eligible_at(page: models.Page) -> datetime | None:
-    """When the shop may first review: 14 days after its Page was added. None while it is not connected to Meta."""
-    if not page.is_meta_connected or page.created_at is None:
-        return None
-    return page.created_at + ELIGIBLE_AFTER
+    """When the shop may first review: 14 days after its Page connected to Meta. None while it is not connected."""
+    since = journey_service.connected_since(page)
+    return since + ELIGIBLE_AFTER if since else None
 
 
 def is_eligible(page: models.Page) -> bool:
