@@ -11,7 +11,7 @@ import difflib
 import hashlib
 import io
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from PIL import Image, ImageOps, UnidentifiedImageError
@@ -32,6 +32,7 @@ PHOTO_SIDE = 320
 PHOTO_FORMATS = {"JPEG", "PNG", "WEBP"}
 PUBLIC_PREFIX = "/media/site/reviews"
 SPELLING_ONLY_RATIO = 0.8          # an admin edit must keep the text at least this similar
+ELIGIBLE_AFTER = timedelta(days=14)  # a shop reviews Nuronixis once it has been on it this long
 
 
 def _photos_dir() -> Path:
@@ -108,11 +109,32 @@ def get_admin(db: Session, review_id: uuid.UUID) -> dict:
     return _serialize(row)
 
 
+def eligible_at(page: models.Page) -> datetime | None:
+    """When the shop may first review: 14 days after its Page was added. None while it is not connected to Meta."""
+    if not page.is_meta_connected or page.created_at is None:
+        return None
+    return page.created_at + ELIGIBLE_AFTER
+
+
+def is_eligible(page: models.Page) -> bool:
+    at = eligible_at(page)
+    return at is not None and datetime.utcnow() >= at
+
+
 def for_owner(db: Session, page: models.Page) -> dict:
     row = review_repo.for_page(db, page.id)
+    at = eligible_at(page)
     return {"review": _serialize(row) if row else None,
+            "eligible": is_eligible(page),
+            "eligible_at": at.isoformat() + "Z" if at else None,
             "page_picture": page_service.profile_picture_url(page),
             "limits": {"text_min": TEXT_MIN, "text_max": TEXT_MAX, "photo_max_mb": PHOTO_MAX_BYTES // (1024 * 1024)}}
+
+
+def _require_eligible_or_reviewed(db: Session, page: models.Page) -> None:
+    """A shop that has not reviewed yet waits until it is eligible; an existing review can always be changed."""
+    if review_repo.for_page(db, page.id) is None and not is_eligible(page):
+        raise bad_request("You can review Nuronixis after 14 days with us. Thank you for your patience!", 403)
 
 
 # ── the shop owner ────────────────────────────────────────────────────────
@@ -130,6 +152,7 @@ def save_own(db: Session, page: models.Page, stars: int, text: str) -> dict:
     """Write or change the Page's review; every change waits for the super admin again."""
     if stars not in range(1, 6):
         raise bad_request("Choose from 1 to 5 stars.")
+    _require_eligible_or_reviewed(db, page)
     value = _clean_text(text)
     row = review_repo.for_page(db, page.id)
     if row is None:
@@ -172,6 +195,7 @@ def _drop_photo_file(db: Session, name: str | None) -> None:
 
 
 def set_own_photo(db: Session, page: models.Page, raw: bytes) -> dict:
+    _require_eligible_or_reviewed(db, page)
     row = review_repo.for_page(db, page.id)
     if row is None:
         raise bad_request("Save your review first, then add a photo.")
