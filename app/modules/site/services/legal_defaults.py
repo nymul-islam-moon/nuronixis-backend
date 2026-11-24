@@ -154,6 +154,7 @@ def _terms_en(company: dict) -> str:
 <li>Do not use {p} for spam, scams or harassment.</li>
 </ul>
 <p>As per company policy, {n} can suspend or end access for any breach of these terms.</p>
+<p>If anyone breaks the rules, harms this application or misuses it, {n} has the right to take proper legal action against them according to the law of Bangladesh.</p>
 
 <h2>4. How the assistant works</h2>
 <p>The assistant replies to customers using the products, prices and details you provide. It uses AI and can make mistakes, so keep your information accurate. The assistant collects orders; <strong>you review and confirm every order</strong>. You are responsible for prices, stock, delivery, payment and customer service.</p>
@@ -202,6 +203,7 @@ def _terms_bn(company: dict) -> str:
 <li>{p} স্প্যাম, প্রতারণা বা হয়রানির কাজে ব্যবহার করবেন না।</li>
 </ul>
 <p>কোম্পানির নীতি অনুযায়ী, এই শর্ত ভঙ্গ হলে {n} অ্যাক্সেস স্থগিত বা বন্ধ করতে পারে।</p>
+<p>কেউ নিয়ম ভাঙলে, এই অ্যাপ্লিকেশনের ক্ষতি করলে বা অপব্যবহার করলে, {n} বাংলাদেশের আইন অনুযায়ী তাদের বিরুদ্ধে যথাযথ আইনি ব্যবস্থা নেওয়ার অধিকার রাখে।</p>
 
 <h2>৪. সহকারী কীভাবে কাজ করে</h2>
 <p>আপনার দেওয়া পণ্য, দাম ও তথ্য ব্যবহার করে সহকারী কাস্টমারদের উত্তর দেয়। এটি এআই ব্যবহার করে, তাই ভুল হতে পারে; তথ্য সঠিক ও হালনাগাদ রাখুন। সহকারী অর্ডার সংগ্রহ করে; <strong>প্রতিটি অর্ডার আপনি যাচাই করে নিশ্চিত করবেন</strong>। দাম, মজুদ, ডেলিভারি, পেমেন্ট ও কাস্টমার সেবার দায়িত্ব আপনার।</p>
