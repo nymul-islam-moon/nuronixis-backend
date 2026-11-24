@@ -343,7 +343,7 @@ class ProductUploadRejectRequest(BaseModel):
 
 
 class PageAccountDelete(BaseModel):
-    """Owner deletes their own account and all of its data (POST /api/page/me/delete-account)."""
+    """Owner asks to delete the Page and all of its data (POST /api/page/me/delete-request); removed within 24 hours."""
     password: str
     confirm_name: str
 
