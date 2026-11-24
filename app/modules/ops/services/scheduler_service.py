@@ -40,6 +40,11 @@ def _run_customer_cleanup(db: Session, options: dict) -> dict:
     return customer_cleanup.run(db, options)
 
 
+def _run_page_deletions(db: Session, options: dict) -> dict:
+    from app.modules.pages.services import deletion_request_service
+    return {"removed": deletion_request_service.run_due(db)}
+
+
 def _run_tester_cleanup(db: Session, options: dict) -> dict:
     from app.modules.bot.services import tester_service
     return tester_service.purge(db) or {}
@@ -86,6 +91,11 @@ JOBS = {
                        "(with the message text) and ended waits. Orders are kept. Customers who wrote within "
                        "24 hours are never touched.",
         "run": _run_customer_cleanup,
+    },
+    "page_deletions": {
+        "kind": "auto", "hourly": 5, "title": "Page deletions",
+        "description": "Removes every Page whose owner asked to delete it, 24 hours after the request, with all of its data.",
+        "run": _run_page_deletions,
     },
     "tester_cleanup": {
         "kind": "auto", "hourly": 23, "title": "Bot Tester cleanup",

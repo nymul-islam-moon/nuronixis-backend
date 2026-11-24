@@ -438,22 +438,12 @@ def webhook_health(db: Session, page_id: uuid.UUID) -> dict:
 
 
 def delete_own_account(db: Session, page: models.Page, password: str, confirm_name: str) -> dict:
-    """The Page owner deletes their own account and everything stored for it, immediately.
-    Needs the password and the Page's name typed exactly (case ignored). A paid
-    subscription that is still running is forfeited. Only after the admin approved the owner's request."""
-    from app.core import auth  # noqa: PLC0415
+    """The Page owner asks to delete the Page and all of its data. It is removed within 24 hours; the owner
+    can cancel until then (pages/services/deletion_request_service)."""
     from app.modules.pages.services import deletion_request_service  # noqa: PLC0415
 
-    if not deletion_request_service.is_approved(db, page.id):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
-                            detail="Deleting the account needs approval first. Send a deletion request in Privacy & data.")
-    if not auth.verify_password(password or "", page.page_password_hash or ""):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="The password is not correct.")
-    expected = (page.page_name or page.page_username or "").strip().lower()
-    if not expected or (confirm_name or "").strip().lower() != expected:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
-                            detail="Type the Page name exactly as shown to confirm.")
-    return delete_page(db, page.id)
+    row = deletion_request_service.schedule(db, page, password, confirm_name)
+    return deletion_request_service.payload(row)
 
 
 def delete_page(db: Session, page_id: uuid.UUID, admin: models.Admin | None = None) -> dict:

@@ -31,3 +31,8 @@ def list_with_pages(db: Session) -> list[tuple]:
     return (db.query(R, models.Page.page_name, models.Page.page_username)
             .join(models.Page, models.Page.id == R.page_id)
             .order_by(R.requested_at.desc()).all())
+
+
+def list_due(db: Session, now) -> list[R]:
+    """Scheduled removals whose time has come."""
+    return db.query(R).filter(R.status == "scheduled", R.expires_at <= now).all()
