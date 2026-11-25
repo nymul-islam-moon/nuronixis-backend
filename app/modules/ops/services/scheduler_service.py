@@ -93,8 +93,9 @@ JOBS = {
         "run": _run_customer_cleanup,
     },
     "page_deletions": {
-        "kind": "auto", "hourly": 5, "title": "Page deletions",
-        "description": "Removes every Page whose owner asked to delete it, 24 hours after the request, with all of its data.",
+        "kind": "auto", "daily_utc": (0, 17), "title": "Page deletions",
+        "description": "Removes every Page whose owner asked to delete it, with all of its data, at the next nightly run "
+                       "after the request (never more than 24 hours later).",
         "run": _run_page_deletions,
     },
     "tester_cleanup": {
