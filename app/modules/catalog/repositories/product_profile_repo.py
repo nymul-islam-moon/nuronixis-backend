@@ -31,7 +31,7 @@ def taxonomy_rows(db: Session, page_id: uuid.UUID) -> list[tuple]:
     banglish: dict[tuple, str] = {}
     for profile, key in rows:
         profile = profile or {}
-        low = lambda f: (str(profile.get(f) or "").strip().lower() or None)      # noqa: E731
+        low = lambda f, p=profile: (str(p.get(f) or "").strip().lower() or None)      # noqa: E731
         k = (low("kind"), low("parent_kind"), low("group"), profile.get("brand") or None, low("food_state"))
         counts.setdefault(k, set()).add(key)
         bengali[k] = bengali.get(k) or profile.get("kind_bn") or None

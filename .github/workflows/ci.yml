@@ -1,0 +1,29 @@
+# Checks every pull request and every push to develop / production.
+# Lint and structure only: the full test suite needs a database and is not part of the repository yet.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [develop, production]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install ruff
+        run: pip install ruff==0.17.6
+      - name: Ruff (lint)
+        run: ruff check app scripts
+      - name: Architecture rules
+        run: python scripts/arch_lint.py
+      - name: Python compiles
+        run: python -m compileall -q app scripts

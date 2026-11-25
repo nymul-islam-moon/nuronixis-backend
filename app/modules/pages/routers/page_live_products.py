@@ -1,10 +1,6 @@
-"""Page panel: live products, price/stock edits, search, inventory snapshot and cache — /api/page/*."""
-"""Page routes — /page/*
+"""Page panel: live products, price/stock edits, search, inventory snapshot and cache — /api/page/*.
 
-Per-page operator endpoints. Authed via `auth.get_current_page` (PageBearer JWT
-scheme). All data access is scoped to the authenticated Page — Products, Orders
-and ConversationSessions all belong to a single Page, so a merchant with two
-pages sees two independent catalogs and customer bases.
+Authed via `auth.get_current_page`. All data access is scoped to the authenticated Page.
 """
 import uuid
 import time
