@@ -1,13 +1,14 @@
 """Page deletion: the owner asks, and the page and all of its data are removed within 24 hours.
 
-The owner confirms with the password and the Page's name. The request is scheduled for 24 hours later; the
-owner can cancel until then. An hourly job (scheduler_service) removes every page whose time has come, using
-page_service.delete_page, which removes everything stored for the Page.
+The owner confirms with the password and the Page's name. The request is scheduled for the next run of the
+nightly "page_deletions" job (scheduler_service), so it is never more than 24 hours away; the owner can cancel
+until then. The job removes every page whose time has come, using page_service.delete_page, which removes
+everything stored for the Page.
 """
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Optional
 
 from fastapi import HTTPException, status
@@ -17,7 +18,6 @@ from app import models
 from app.core import auth
 from app.modules.pages.repositories import deletion_request_repo as repo
 
-DELETE_AFTER = timedelta(hours=24)
 SCHEDULED = "scheduled"
 R = models.AccountDeletionRequest
 
@@ -38,7 +38,7 @@ def payload(row: Optional[R]) -> dict:
 
 
 def schedule(db: Session, page: models.Page, password: str, confirm_name: str) -> R:
-    """Check the owner's password and the Page's name, then schedule the removal for 24 hours from now."""
+    """Check the owner's password and the Page's name, then schedule the removal for the next nightly run."""
     if not auth.verify_password(password or "", page.page_password_hash or ""):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="The password is not correct.")
     expected = (page.page_name or page.page_username or "").strip().lower()
@@ -49,8 +49,11 @@ def schedule(db: Session, page: models.Page, password: str, confirm_name: str) -
     if row is None:
         row = R(page_id=page.id)
         repo.add(db, row)
+    from app.modules.ops.services import scheduler_service  # noqa: PLC0415 — scheduler_service imports this module lazily
+
     now = datetime.utcnow()
-    row.status, row.requested_at, row.expires_at = SCHEDULED, now, now + DELETE_AFTER
+    run_at = scheduler_service.next_auto_run(scheduler_service.JOBS["page_deletions"], now)
+    row.status, row.requested_at, row.expires_at = SCHEDULED, now, run_at
     row.decided_at = row.decided_by = row.note = None
     db.commit()
     db.refresh(row)
