@@ -80,16 +80,3 @@ def add_product_cost(db: Session, *, page_id: uuid.UUID, subscription_period_id:
     return row
 
 
-def add_batch_cost(db: Session, *, page_id: uuid.UUID, subscription_period_id: uuid.UUID,
-                   cost_usd: Decimal, cost_bdt: Decimal) -> models.PageCostSummary:
-    """Upsert: roll a bulk-upload batch's cost into the page's total only.
-    No single-product cost exists in the batch pipeline, so max/min are left
-    untouched here — they only reflect the single-approve pipeline."""
-    row = _get_or_create_locked(db, page_id, subscription_period_id)
-
-    row.total_cost_usd = (row.total_cost_usd or Decimal("0")) + cost_usd
-    row.total_cost_bdt = (row.total_cost_bdt or Decimal("0")) + cost_bdt
-
-    db.commit()
-    db.refresh(row)
-    return row

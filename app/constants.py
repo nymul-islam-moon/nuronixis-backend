@@ -62,25 +62,11 @@ class OrderStatus(str, Enum):
     CANCELLED                   = "cancelled"
 
 
-class UploadJobStatus(str, Enum):
-    PENDING    = "pending"
-    PROCESSING = "processing"
-    DONE       = "done"
-    FAILED     = "failed"
-
-
 class JobTrackerStatus(str, Enum):
     PENDING    = "pending"
     PROCESSING = "processing"
     COMPLETED  = "completed"
     FAILED     = "failed"
-
-
-class FailedProductStage(str, Enum):
-    VALIDATION = "validation"
-    ENRICHMENT = "enrichment"
-    EMBEDDING  = "embedding"
-    STORAGE    = "storage"
 
 
 class FailedProductErrorType(str, Enum):
@@ -99,12 +85,6 @@ class NormalizationStatus(str, Enum):
     OK      = "ok"
     PARTIAL = "partial"
     FAILED  = "failed"
-
-
-class ConversationPhase(str, Enum):
-    DISCOVERY      = "discovery"
-    PRODUCT_SEARCH = "product_search"
-    CHECKOUT       = "checkout"
 
 
 class WebhookEventStatus(str, Enum):

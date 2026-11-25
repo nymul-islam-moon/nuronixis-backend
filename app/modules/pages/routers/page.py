@@ -11,7 +11,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request,
 from sqlalchemy.orm import Session
 
 from app import models, schemas
-from app.core import auth, rate_limiting
+from app.core import auth
 from app.core.database import get_db
 from app.core.api_response import ApiResponse, ok
 from app.modules.pages.repositories import page_operator_repo

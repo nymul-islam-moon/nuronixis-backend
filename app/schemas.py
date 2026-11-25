@@ -46,43 +46,6 @@ def _normalize_contact_phone(v):
     return digits
 
 
-class BusinessProfileUpdate(BaseModel):
-    """Page owner updates their business profile.
-    All fields are required for profile to be marked complete."""
-    business_address: str
-    contact_phone: Optional[str] = None
-    delivery_charge_default: float
-    max_delivery_days: int
-    cod_enabled: bool
-    accepted_payment_methods: list  # [{"method": "bkash", "number": "017..."}, ...]
-    delivery_area_overrides: Optional[list] = None  # Optional area-specific overrides
-    # Backorder: when true, a cart qty above available stock is split into a
-    # normal + preorder line pair instead of being refused.
-    backorder_enabled: Optional[bool] = None
-    backorder_extra_days: Optional[int] = None
-    business_types: Optional[list] = None  # e.g. ["clothing_fashion", "electronics"]
-    # Address fields the page owner wants to collect during checkout.
-    # Shape: [{"key": <address_key>, "enabled": bool, "required": bool}, ...]
-    # Full validation + normalization runs in the service layer.
-    address_field_config: Optional[list] = None
-
-    @field_validator("business_address")
-    @classmethod
-    def _not_blank(cls, v):
-        if not v or not str(v).strip():
-            raise ValueError("field must not be empty")
-        return v
-
-    @field_validator("delivery_charge_default", "max_delivery_days")
-    @classmethod
-    def _positive(cls, v):
-        if v <= 0:
-            raise ValueError("must be greater than 0")
-        return v
-
-    _v_contact_phone = field_validator("contact_phone")(_normalize_contact_phone)
-
-
 class PageLogin(BaseModel):
     page_username: str
     page_password: str
@@ -180,89 +143,6 @@ class PriceStockUpdate(BaseModel):
 # BusinessSettings* removed — replaced by BusinessInfoUpdate/BusinessInfoResponse below.
 
 
-class UploadJobResponse(BaseModel):
-    id: uuid.UUID
-    page_id: uuid.UUID
-    status: str
-    total: int
-    processed: int
-    error: Optional[str] = None
-    created_at: datetime
-
-    model_config = {"from_attributes": True}
-
-
-class OrderItemResponse(BaseModel):
-    """A single line item in an Order."""
-    product_name: str
-    price: Decimal
-    quantity: int
-
-class OrderSectionResponse(BaseModel):
-    """One section (normal or preorder) of an OrderGroup."""
-    id: uuid.UUID
-    group_id: uuid.UUID
-    section: str                              # "normal" | "preorder"
-    items: List[OrderItemResponse]
-    total_price: Decimal
-    delivery_charge: Optional[Decimal] = None
-    status: str
-    admin_note: Optional[str] = None
-    reviewed_at: Optional[datetime] = None
-    created_at: datetime
-    updated_at: datetime
-
-    model_config = {"from_attributes": True}
-
-
-class OrderGroupResponse(BaseModel):
-    """The customer-facing identity for one checkout event. Owns
-    customer/address/payment/totals and up to two Order sections."""
-    id: uuid.UUID
-    order_code: Optional[str] = None
-    page_id: uuid.UUID
-    psid: str
-    customer_name: Optional[str] = None
-    customer_phone: Optional[str] = None
-    district: Optional[str] = None
-    upazila: Optional[str] = None
-    union_area: Optional[str] = None
-    post_code: Optional[str] = None
-    street_address: Optional[str] = None
-    landmark: Optional[str] = None
-    subtotal: Optional[Decimal] = None
-    delivery_zone: Optional[str] = None
-    delivery_charge: Optional[Decimal] = None
-    total_price: Optional[Decimal] = None
-    transaction_id: Optional[str] = None
-    payment_phone: Optional[str] = None
-    payment_method: Optional[str] = None
-    normal_confirmed_at: Optional[datetime] = None
-    created_at: datetime
-    updated_at: datetime
-    sections: list[OrderSectionResponse] = []
-
-    model_config = {"from_attributes": True}
-
-
-class OrderListResponse(BaseModel):
-    count: int
-    groups: list[OrderGroupResponse]
-
-
-class RowError(BaseModel):
-    row: int
-    product_name: Optional[str] = None
-    issues: list[str]
-
-
-class UploadValidationErrorResponse(BaseModel):
-    valid: bool
-    total_rows: int
-    invalid_row_count: int
-    errors: list[RowError]
-
-
 # --- /page/business-info — single source of truth for anything a customer asks ---
 class BusinessInfoUpdate(BaseModel):
     """Operator-editable fields. Send only what you want to change.
@@ -335,11 +215,6 @@ class ProductUploadResponse(BaseModel):
     updated_at: datetime
 
     model_config = {"from_attributes": True}
-
-
-class ProductUploadRejectRequest(BaseModel):
-    """Admin rejects a product with feedback."""
-    rejection_reason: str
 
 
 class PageAccountDelete(BaseModel):

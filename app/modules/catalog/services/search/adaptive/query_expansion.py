@@ -20,7 +20,6 @@ Entry point:
 from __future__ import annotations
 
 import os
-import time
 from collections import OrderedDict
 from threading import Lock
 from typing import Any
@@ -32,33 +31,6 @@ _cache: "OrderedDict[str, tuple[float, dict[str, Any]]]" = OrderedDict()
 _lock = Lock()
 
 _stats = {"hits": 0, "misses": 0, "sets": 0}
-
-
-def _normalize_key(query: str) -> str:
-    return (query or "").strip().lower()
-
-
-def _get_from_cache(key: str) -> dict[str, Any] | None:
-    with _lock:
-        entry = _cache.get(key)
-        if entry is None:
-            return None
-        ts, value = entry
-        if time.time() - ts > CACHE_TTL_SECONDS:
-            _cache.pop(key, None)
-            return None
-        _cache.move_to_end(key)
-        _stats["hits"] += 1
-        return value
-
-
-def _set_in_cache(key: str, value: dict[str, Any]) -> None:
-    with _lock:
-        _cache[key] = (time.time(), value)
-        _cache.move_to_end(key)
-        while len(_cache) > CACHE_MAX_SIZE:
-            _cache.popitem(last=False)
-        _stats["sets"] += 1
 
 
 def expand_query_cached(query: str) -> dict[str, Any]:

@@ -62,11 +62,3 @@ def custom_rate_limit_exceeded_handler(request: Request, exc: RateLimitExceeded)
     )
 
 
-def get_customer_rate_limit_key(request: Request, customer_email: str) -> str:
-    """Generate rate limit key for per-customer limiting."""
-    return f"customer:{customer_email}"
-
-
-def get_ip_rate_limit_key(request: Request) -> str:
-    """Generate rate limit key for per-IP limiting."""
-    return f"ip:{get_remote_address(request)}"

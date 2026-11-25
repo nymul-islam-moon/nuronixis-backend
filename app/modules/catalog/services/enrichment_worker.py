@@ -39,7 +39,7 @@ async def enrich_upload_task(ctx: dict, job_id: str, upload_id: str, admin_id: s
 
     job_uuid = uuid.UUID(job_id)
     product_uuid = uuid.UUID(upload_id)
-    admin_uuid = uuid.UUID(admin_id)
+    uuid.UUID(admin_id)                      # rejects a malformed admin id
 
     logger.info(f"[ARQ:enrich_product] job={job_uuid} product={product_uuid} "
                 f"try={ctx.get('job_try', 1)}")
@@ -104,7 +104,7 @@ async def enrich_bulk_task(ctx: dict, upload_ids: list[str],
 
     job_uuid = uuid.UUID(job_id)
     product_uuids = _to_uuid_list(upload_ids)
-    admin_uuid = uuid.UUID(admin_id)
+    uuid.UUID(admin_id)                      # rejects a malformed admin id
 
     logger.info(f"[ARQ:enrich_bulk] job={job_uuid} count={len(product_uuids)} "
                 f"try={ctx.get('job_try', 1)}")

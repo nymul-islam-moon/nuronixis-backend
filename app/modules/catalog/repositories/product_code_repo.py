@@ -36,14 +36,6 @@ def next_code(db: Session, page_id: uuid.UUID) -> int:
     return code
 
 
-def get_codes_for_groups(db: Session, page_id: uuid.UUID, group_keys: list[str]) -> dict[str, models.ProductCode]:
-    if not group_keys:
-        return {}
-    rows = (db.query(models.ProductCode)
-            .filter(models.ProductCode.page_id == page_id, models.ProductCode.group_key.in_(group_keys)).all())
-    return {r.group_key: r for r in rows}
-
-
 def add(db: Session, page_id: uuid.UUID, group_key: str, code: int) -> models.ProductCode:
     row = models.ProductCode(page_id=page_id, group_key=group_key, code=code)
     db.add(row)

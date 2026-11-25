@@ -32,37 +32,6 @@ def save(db: Session, acc: models.PageAccount) -> models.PageAccount:
     return acc
 
 
-def increment_product_slots_used(db: Session, page_id: uuid.UUID,
-                                 ref_id: Optional[uuid.UUID] = None) -> Optional[models.PageAccount]:
-    """S6 product-slot cap enforcement — increment `product_slots_used` by 1
-    only if a free slot exists. Returns the account on success; returns None
-    if the account row is missing or the cap is already reached (caller must
-    treat None as "slot rejected").
-    """
-    # Lock the account row so a concurrent upload can't race past the cap.
-    acc = (db.query(models.PageAccount)
-           .filter(models.PageAccount.page_id == page_id)
-           .with_for_update()
-           .first())
-    if acc is None:
-        return None
-    if acc.product_slots_used >= acc.product_slots_purchased:
-        return None
-    acc.product_slots_used += 1
-
-    from app.modules.billing.repositories import entitlement_ledger_repo
-    period = entitlement_ledger_repo.get_active_period(db, page_id)
-    if period is not None:
-        entitlement_ledger_repo.add_entry(
-            db, page_id, period.id, LedgerKind.PRODUCT_SLOT, -1,
-            LedgerReason.UPLOAD_CONSUME, ref_id=ref_id,
-        )
-
-    db.commit()
-    db.refresh(acc)
-    return acc
-
-
 def decrement_message(db: Session, page_id: uuid.UUID) -> Optional[models.PageAccount]:
     """Atomically decrement messages_remaining by 1 if > 0.
 

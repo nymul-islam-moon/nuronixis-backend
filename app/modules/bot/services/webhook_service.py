@@ -29,12 +29,6 @@ class SignatureValidationError(WebhookProcessingError):
         super().__init__(message, "SIGNATURE_INVALID")
 
 
-class PageNotFoundError(WebhookProcessingError):
-    """Raised when page is not found in database."""
-    def __init__(self, page_id: str):
-        super().__init__(f"Page {page_id} not found", "PAGE_NOT_FOUND")
-
-
 def create_webhook_event_record(
     db: Session,
     page_id: str,
@@ -267,7 +261,7 @@ def _process_message_event(db: Session, page_id: str, event_data: Dict) -> Dict:
     # Validate event — text or attachment-only (photo/sticker) messages are
     # both answered by the bot.
     if not sender or (text is None and not message.get("attachments")):
-        webhook_logger.debug(f"Skipping event: missing sender or text")
+        webhook_logger.debug("Skipping event: missing sender or text")
         try:
             update_webhook_event(
                 db,

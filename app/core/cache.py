@@ -198,8 +198,3 @@ def clear_page_cache(page_id: str) -> None:
     logger.info(f"[QUERY_CACHE] Cleared cache for page={page_id}")
 
 
-def clear_all_caches() -> None:
-    """Clear every page cache (admin operation)."""
-    for page_id, cache in _page_caches.items():
-        cache.clear()
-    logger.info(f"[QUERY_CACHE] Cleared all {len(_page_caches)} page caches")

@@ -36,44 +36,10 @@ def list_groups_for_page(
     return q.order_by(models.OrderGroup.created_at.desc()).all()
 
 
-def find_owned_group(
-    db: Session, group_id: uuid.UUID, page_id: uuid.UUID,
-) -> Optional[models.OrderGroup]:
-    return (
-        db.query(models.OrderGroup)
-        .filter(models.OrderGroup.id == group_id, models.OrderGroup.page_id == page_id)
-        .first()
-    )
-
-
 def get_business_profile(db: Session, page_id: uuid.UUID) -> Optional[models.BusinessProfile]:
     return (
         db.query(models.BusinessProfile)
         .filter(models.BusinessProfile.page_id == page_id)
-        .first()
-    )
-
-
-def lock_product_for_update(db: Session, product_id: uuid.UUID) -> Optional[models.Product]:
-    """SELECT ... FOR UPDATE — used inside a transaction where the caller
-    is about to decrement stock. Fails if the row is already row-locked."""
-    return (
-        db.query(models.Product)
-        .filter(models.Product.id == product_id)
-        .with_for_update()
-        .first()
-    )
-
-
-def find_session(
-    db: Session, psid: str, page_id: uuid.UUID,
-) -> Optional[models.ConversationSession]:
-    return (
-        db.query(models.ConversationSession)
-        .filter(
-            models.ConversationSession.psid == psid,
-            models.ConversationSession.page_id == page_id,
-        )
         .first()
     )
 

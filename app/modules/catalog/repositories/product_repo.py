@@ -353,27 +353,6 @@ def list_distinct_categories_for_page(
     return [cat for (cat,) in rows]
 
 
-def list_by_category_for_page(
-    db: Session,
-    page_id: uuid.UUID,
-    category: str,
-    limit: int = 6,
-) -> list[models.Product]:
-    """Return up to `limit` live products in a specific category for a page,
-    highest-stock first (ties broken by id). Used by the bot's category upsell."""
-    return (
-        db.query(models.Product)
-        .filter(
-            models.Product.page_id == page_id,
-            models.Product.category == category,
-            *sellable_filter(),
-        )
-        .order_by(models.Product.stock.desc(), models.Product.id)
-        .limit(limit)
-        .all()
-    )
-
-
 def get_by_id(db: Session, product_id: uuid.UUID) -> models.Product | None:
     return db.query(models.Product).filter(models.Product.id == product_id).first()
 

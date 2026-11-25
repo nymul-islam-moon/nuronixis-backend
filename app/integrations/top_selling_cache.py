@@ -53,13 +53,6 @@ def get(page_id: uuid.UUID) -> Optional[list[str]]:
     return value if isinstance(value, list) else None
 
 
-def set_ids(page_id: uuid.UUID, ids: list[str]) -> None:
-    try:
-        _redis().setex(_key(page_id), _TTL_SECONDS, json.dumps(ids))
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("[TOP SELLING CACHE] SETEX failed: %s", exc)
-
-
 def invalidate(page_id: uuid.UUID) -> None:
     """Drop the cache. Called after any sold_count bump on this page."""
     try:

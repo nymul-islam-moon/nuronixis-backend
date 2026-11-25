@@ -23,7 +23,7 @@ import os
 import re
 import threading
 import traceback
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
@@ -50,16 +50,6 @@ _MAX_TRACE_CHARS = 12000
 
 # ── Local day (page-message files reset at local midnight) ─────────────────
 
-def local_tz():
-    try:
-        from zoneinfo import ZoneInfo
-        return ZoneInfo(os.getenv("TZ") or "Asia/Dhaka")
-    except Exception:  # noqa: BLE001 — no tz database in the image
-        return timezone(timedelta(hours=6))
-
-
-def local_day(offset_days: int = 0) -> str:
-    return (datetime.now(local_tz()) + timedelta(days=offset_days)).strftime("%Y-%m-%d")
 
 
 def hour_key(ts: datetime | None = None) -> str:
