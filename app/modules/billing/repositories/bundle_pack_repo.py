@@ -39,14 +39,20 @@ def count_filtered(db: Session, search: Optional[str] = None, only_active: bool 
 
 
 def create(db: Session, pack: models.BundlePack) -> models.BundlePack:
-    db.add(pack); db.commit(); db.refresh(pack); return pack
+    db.add(pack)
+    db.commit()
+    db.refresh(pack)
+    return pack
 
 
 def update(db: Session, pack: models.BundlePack, changes: dict) -> models.BundlePack:
     for k, v in changes.items():
         setattr(pack, k, v)
-    db.commit(); db.refresh(pack); return pack
+    db.commit()
+    db.refresh(pack)
+    return pack
 
 
 def delete(db: Session, pack: models.BundlePack) -> None:
-    db.delete(pack); db.commit()
+    db.delete(pack)
+    db.commit()

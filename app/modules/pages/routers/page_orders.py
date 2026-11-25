@@ -1,10 +1,6 @@
-"""Page panel: the owner's orders — /api/page/orders/*."""
-"""Page routes — /page/*
+"""Page panel: the owner's orders — /api/page/orders/*.
 
-Per-page operator endpoints. Authed via `auth.get_current_page` (PageBearer JWT
-scheme). All data access is scoped to the authenticated Page — Products, Orders
-and ConversationSessions all belong to a single Page, so a merchant with two
-pages sees two independent catalogs and customer bases.
+Authed via `auth.get_current_page`. All data access is scoped to the authenticated Page.
 """
 import asyncio
 import uuid

@@ -168,7 +168,8 @@ async def run_scenario(request: Request, body: ScenarioBody, caller: OpsCaller =
     for i, text in enumerate(body.messages):
         result = await tester_service.run_message(page.id, text, conversation, body.reset and i == 0)
         cost = float(result.get("cost_usd") or 0.0)
-        _add_cost(cost); total += cost
+        _add_cost(cost)
+        total += cost
         turns.append({"message": text, "reply": result.get("reply"), "replies": result.get("replies"),
                       "trace": result.get("trace"), "cost_usd": cost, "error": result.get("error"),
                       "latency_ms": result.get("latency_ms"), "llm_calls": result.get("llm_calls")})
