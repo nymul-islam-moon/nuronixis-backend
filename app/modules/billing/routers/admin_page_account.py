@@ -45,9 +45,12 @@ def list_page_subscriptions(admin: models.Admin = Depends(_ADMIN),
     round-trip so the admin subscriptions dashboard doesn't fan out N calls."""
     from app.modules.pages.services import page_service
     pages = page_service.list_pages(db)
+    page_ids = [p.id for p in pages]
+    accounts = page_account_service.get_for_pages(db, page_ids)
+    slots_used = page_account_service.product_slots_used_by_page(db, page_ids)
     items = []
     for p in pages:
-        acc = page_account_service.get_for_page(db, p.id)
+        acc = accounts.get(p.id)
         row = {
             "page_id": p.id,
             "page_name": p.page_name,
@@ -67,7 +70,7 @@ def list_page_subscriptions(admin: models.Admin = Depends(_ADMIN),
             "delete_button_enabled": False,
         }
         if acc is not None:
-            snap = page_account_service.as_out_dict(acc, db)
+            snap = page_account_service.as_out_dict(acc, db, slots_used=slots_used.get(p.id, 0))
             row.update({
                 "subscription_state": snap["subscription_state"],
                 "bundle_pack_code": snap["bundle_pack_code"],

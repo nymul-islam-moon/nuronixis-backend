@@ -72,6 +72,20 @@ def count_slot_occupying_for_page(db: Session, page_id: uuid.UUID) -> int:
     return _count_groups(db, page_id, SLOT_OCCUPYING_STATUSES)
 
 
+def count_slot_occupying_by_page(db: Session, page_ids: list[uuid.UUID]) -> dict[uuid.UUID, int]:
+    """count_slot_occupying_for_page for many Pages in one query (Pages with none are left out)."""
+    from sqlalchemy import func
+    if not page_ids:
+        return {}
+    rows = (
+        db.query(models.Product.page_id, func.count(func.distinct(_slot_key())))
+        .filter(models.Product.page_id.in_(page_ids), models.Product.review_status.in_(SLOT_OCCUPYING_STATUSES))
+        .group_by(models.Product.page_id)
+        .all()
+    )
+    return {page_id: count for page_id, count in rows}
+
+
 def count_listed_for_page(db: Session, page_id: uuid.UUID) -> int:
     """Products on the Page's list (pending or holding a slot), each product group counted once."""
     return _count_groups(db, page_id, LISTED_STATUSES)

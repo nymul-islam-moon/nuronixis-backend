@@ -80,9 +80,10 @@ def list_pages(admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_
     from app.modules.admin.services import manager_service
     manager_names = manager_service.names(db)
     pages = page_service.list_pages(db)
+    accounts = page_account_service.get_for_pages(db, [p.id for p in pages])
     items = []
     for p in pages:
-        acc = page_account_service.get_for_page(db, p.id)
+        acc = accounts.get(p.id)
         items.append({
             "id": p.id,
             "page_name": p.page_name,
