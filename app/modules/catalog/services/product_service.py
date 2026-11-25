@@ -68,6 +68,10 @@ def count_slot_occupying_products(db: Session, page_id: uuid.UUID) -> int:
     return product_repo.count_slot_occupying_for_page(db, page_id)
 
 
+def count_slot_occupying_by_page(db: Session, page_ids: list[uuid.UUID]) -> dict[uuid.UUID, int]:
+    return product_repo.count_slot_occupying_by_page(db, page_ids)
+
+
 def count_listed_products(db: Session, page_id: uuid.UUID) -> int:
     return product_repo.count_listed_for_page(db, page_id)
 

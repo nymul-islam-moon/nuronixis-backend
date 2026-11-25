@@ -10,6 +10,14 @@ def get_by_page_id(db: Session, page_id: uuid.UUID) -> Optional[models.PageAccou
             .filter(models.PageAccount.page_id == page_id).first())
 
 
+def get_by_page_ids(db: Session, page_ids: list[uuid.UUID]) -> dict[uuid.UUID, models.PageAccount]:
+    """The accounts of many Pages in one query, by page id."""
+    if not page_ids:
+        return {}
+    rows = db.query(models.PageAccount).filter(models.PageAccount.page_id.in_(page_ids)).all()
+    return {row.page_id: row for row in rows}
+
+
 def list_all(db: Session) -> List[models.PageAccount]:
     """Every PageAccount row. Used by the daily server-status sweep (S6.M1)."""
     return db.query(models.PageAccount).all()

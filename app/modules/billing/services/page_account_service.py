@@ -40,13 +40,27 @@ def product_slots_used(db: Session, page_id: uuid.UUID) -> int:
     return product_service.count_slot_occupying_products(db, page_id)
 
 
-def as_out_dict(acc: models.PageAccount, db: Optional[Session] = None) -> dict:
+def get_for_pages(db: Session, page_ids: list[uuid.UUID]) -> dict[uuid.UUID, models.PageAccount]:
+    """get_for_page for many Pages in one query (for admin lists)."""
+    return page_account_repo.get_by_page_ids(db, page_ids)
+
+
+def product_slots_used_by_page(db: Session, page_ids: list[uuid.UUID]) -> dict[uuid.UUID, int]:
+    """product_slots_used for many Pages in one query (Pages with none are left out)."""
+    from app.modules.catalog.services import product_service  # local: avoids import cycle
+    return product_service.count_slot_occupying_by_page(db, page_ids)
+
+
+def as_out_dict(acc: models.PageAccount, db: Optional[Session] = None, slots_used: Optional[int] = None) -> dict:
     """Enrich the ORM row with product slot usage (counted from the page's
     products, see product_slots_used) and, when a Session is passed,
     subscription-summary fields (BundlePack code / name and remaining grace
     days)."""
     from app.core import global_config           # local import → avoids cycle at module load
-    used = product_slots_used(db, acc.page_id) if db is not None else 0
+    if slots_used is not None:
+        used = slots_used                  # counted in bulk by the caller
+    else:
+        used = product_slots_used(db, acc.page_id) if db is not None else 0
     remaining = max(0, acc.product_slots_purchased - used)
     grace_days = None
     if db is not None and acc.subscription_state == SubscriptionState.GRACE and acc.grace_started_at:
