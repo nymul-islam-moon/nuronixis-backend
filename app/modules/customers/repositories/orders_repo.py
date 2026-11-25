@@ -11,10 +11,6 @@ from sqlalchemy.orm import Session
 from app import models
 
 
-def similarity_score(db: Session, product_name: str, normalized: str) -> Optional[float]:
-    return db.query(func.similarity(product_name, normalized)).scalar()
-
-
 def get_order_by_id(db: Session, order_id: uuid.UUID) -> Optional[models.Order]:
     return db.query(models.Order).filter(models.Order.id == order_id).first()
 
@@ -43,25 +39,6 @@ def delete_empty_groups_for_psid(db: Session, page_id: uuid.UUID, psid: str) -> 
             db.delete(g)
             removed += 1
     return removed
-
-
-def find_group_by_code_for_psid(
-    db: Session, page_id: uuid.UUID, psid: str, code: str,
-) -> Optional[models.OrderGroup]:
-    """Resolve an 11-digit Luhn code to its OrderGroup, scoped to
-    (page, psid) so a caller guessing someone else's code gets None."""
-    needle = (code or "").strip()
-    if not needle:
-        return None
-    return (
-        db.query(models.OrderGroup)
-        .filter(
-            models.OrderGroup.page_id == page_id,
-            models.OrderGroup.psid == psid,
-            models.OrderGroup.order_code == needle,
-        )
-        .first()
-    )
 
 
 def find_group_by_code_or_phone(
@@ -177,20 +154,6 @@ def find_recent_section_by_psid(
     """Primary section of the customer's most recent OrderGroup on this
     page, or None if they've never checked out."""
     return _primary_section(find_recent_group_by_psid(db, page_id, psid))
-
-
-def get_section_by_status_for_group(
-    db: Session, group_id: uuid.UUID, statuses: Iterable[str],
-) -> Optional[models.Order]:
-    """First section under the given group matching any of `statuses`."""
-    return (
-        db.query(models.Order)
-        .filter(
-            models.Order.group_id == group_id,
-            models.Order.status.in_(list(statuses)),
-        )
-        .first()
-    )
 
 
 def find_test_group_by_code(db: Session, page_id: uuid.UUID, code: str, psid_like: str) -> Optional[models.OrderGroup]:

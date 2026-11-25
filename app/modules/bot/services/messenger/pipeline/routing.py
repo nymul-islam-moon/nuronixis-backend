@@ -158,4 +158,3 @@ async def ai_fallback_stage(ctx) -> bool:
     reply = msg.get("ai.place_order_hint") if (_ai is not None and _ai.rewrite_text is not None) else msg.get("error.generic")
     await send_text_message(sender_psid, reply, page_id, access_token)
     return True
-    return False

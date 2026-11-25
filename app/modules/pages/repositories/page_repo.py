@@ -56,13 +56,6 @@ def set_bot_off_by(db: Session, page: models.Page, roles: list[str]) -> models.P
     return page
 
 
-def set_llm_enabled(db: Session, page: models.Page, enabled: bool) -> models.Page:
-    page.llm_enabled = enabled
-    db.commit()
-    db.refresh(page)
-    return page
-
-
 def update_meta(db: Session, page: models.Page, changes: dict) -> models.Page:
     for k, v in changes.items():
         setattr(page, k, v)

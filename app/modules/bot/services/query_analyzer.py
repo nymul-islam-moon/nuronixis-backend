@@ -34,17 +34,6 @@ def _resolve_page_verticals(db, page_id) -> list[str]:
     return filtered or ["general_mixed"]
 
 
-def _empty_attrs() -> dict:
-    return {}
-
-
-def _float_or_none(v):
-    try:
-        return float(v) if v is not None else None
-    except (TypeError, ValueError):
-        return None
-
-
 def _normalize_attrs(raw, allowed_vertical: str | None) -> dict:
     """Coerce LLM output into a clean dict — string leaves, list leaves, int
     leaves are all kept as-is (the repo's schema-driven filter engine decides

@@ -51,9 +51,6 @@ _BENGALI_RANGE_START = 0x0980
 _BENGALI_RANGE_END = 0x09FF
 
 
-def _has_bangla_script(text: str) -> bool:
-    return any(_BENGALI_RANGE_START <= ord(c) <= _BENGALI_RANGE_END for c in text or "")
-
 # Stop words stripped when extracting product-type nouns for Layer 0 / type gate.
 # Words that ask HOW or WHICH, not WHAT: "what kind of rice", "other varieties of dal", "anything to eat".
 # Left in, they make one product look like a better match than the rest of its kind.

@@ -437,15 +437,6 @@ def webhook_health(db: Session, page_id: uuid.UUID) -> dict:
     }
 
 
-def delete_own_account(db: Session, page: models.Page, password: str, confirm_name: str) -> dict:
-    """The Page owner asks to delete the Page and all of its data. It is removed within 24 hours; the owner
-    can cancel until then (pages/services/deletion_request_service)."""
-    from app.modules.pages.services import deletion_request_service  # noqa: PLC0415
-
-    row = deletion_request_service.schedule(db, page, password, confirm_name)
-    return deletion_request_service.payload(row)
-
-
 def delete_page(db: Session, page_id: uuid.UUID, admin: models.Admin | None = None) -> dict:
     """Delete a page and ALL of its data.
 

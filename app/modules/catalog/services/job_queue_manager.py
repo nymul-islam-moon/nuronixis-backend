@@ -34,8 +34,4 @@ class JobQueueManager:
         self._sem.release()
         self._active = max(0, self._active - 1)
 
-    async def acquire_llm_quota(self) -> None:
-        """No-op: LLM rate limiting is handled by redis_rate_limiter inside enrich_product."""
 
-    def get_status(self) -> dict:
-        return {"active": self._active, "max_concurrent": MAX_CONCURRENT}
