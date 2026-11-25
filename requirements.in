@@ -13,7 +13,6 @@ python-jose
 cryptography
 openai
 tiktoken
-pandas
 pgvector
 python-multipart
 slowapi
@@ -22,3 +21,4 @@ arq
 redis
 alembic
 nh3
+pillow
