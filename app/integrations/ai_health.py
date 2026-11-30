@@ -20,7 +20,7 @@ REPORT_EVERY_SECONDS = 10.0       # same kind reported at most this often; extra
 
 _lock = threading.Lock()
 _streak = 0
-_last_success_at = 0.0
+_last_success_at = float("-inf")      # monotonic() can be tiny on a fresh machine: never "0 s ago"
 _last_report: dict[str, float] = {}
 _unflushed: dict[str, int] = {}
 
@@ -45,7 +45,7 @@ def _report_error(kind: str, http_status: int | None) -> None:
     now = time.monotonic()
     with _lock:
         _unflushed[kind] = _unflushed.get(kind, 0) + 1
-        if now - _last_report.get(kind, 0.0) < REPORT_EVERY_SECONDS:
+        if now - _last_report.get(kind, float("-inf")) < REPORT_EVERY_SECONDS:
             return
         _last_report[kind] = now
         n = _unflushed.pop(kind, 1)
@@ -91,6 +91,6 @@ def reset() -> None:
     """Tests."""
     global _streak, _last_success_at
     with _lock:
-        _streak, _last_success_at = 0, 0.0
+        _streak, _last_success_at = 0, float("-inf")
         _last_report.clear()
         _unflushed.clear()
