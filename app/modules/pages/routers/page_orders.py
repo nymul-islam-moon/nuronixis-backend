@@ -4,6 +4,7 @@ Authed via `auth.get_current_page`. All data access is scoped to the authenticat
 """
 import asyncio
 import uuid
+from datetime import datetime, timedelta
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Query, status
@@ -161,8 +162,8 @@ async def _notify_customer(db, page: models.Page, group: models.OrderGroup, mess
     window, then `form` (when given) as its own second message so it can be copied whole.
     Returns True if sent, False if blocked or send failed."""
     from app.modules.bot.services import intent as bot_intent
-    if group.from_sheet_at:                  # fetched back from the sheet: the owner phones the customer
-        return False
+    if group.created_at and datetime.utcnow() - group.created_at > timedelta(hours=24):
+        return False                         # older than 24 h (also fetched back from the sheet): the owner phones
     remaining = bot_intent.meta_window_remaining_seconds(db, group.psid, group.page_id)
     if remaining is None or remaining <= 0:
         return False
