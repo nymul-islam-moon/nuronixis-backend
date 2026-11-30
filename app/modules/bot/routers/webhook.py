@@ -110,7 +110,7 @@ async def webhook_receive(
         enqueued = 0
         enqueue_failures = 0
         event_ids = results.get("event_ids", {})
-        closes: list[tuple[str, str, Optional[str]]] = []
+        closes: list[tuple[str, str, Optional[str], str, Optional[str]]] = []   # id, page, sender, status, error
         try:
             data = json.loads(raw or b"{}")
         except ValueError:
@@ -140,7 +140,7 @@ async def webhook_receive(
                         if not await claim_mid(mid):
                             dropped_duplicates += 1
                             if mid in event_ids:
-                                closes.append((event_ids[mid], "processed", "duplicate delivery — already handled"))
+                                closes.append((event_ids[mid], page_id, sender, "processed", "duplicate delivery — already handled"))
                             continue
                         claimed = True
                         # Phase 2 (subscription cost fix) — per-sender
@@ -150,7 +150,7 @@ async def webhook_receive(
                         if not await claim_frequency(sender, page_id):
                             dropped_duplicates += 1
                             if mid in event_ids:
-                                closes.append((event_ids[mid], "failed", "dropped: sender over per-minute message cap"))
+                                closes.append((event_ids[mid], page_id, sender, "failed", "dropped: sender over per-minute message cap"))
                             continue
                         await asyncio.to_thread(inbox_recorder.record_customer, page_id, event)
                         # One shared worker pool — every page's messages are
@@ -173,7 +173,7 @@ async def webhook_receive(
                         if claimed:
                             await release_mid(mid)
                         if mid in event_ids:
-                            closes.append((event_ids[mid], "failed", f"could not queue: {str(e)[:200]}"))
+                            closes.append((event_ids[mid], page_id, sender, "failed", f"could not queue: {str(e)[:200]}"))
 
         if closes:
             try:
