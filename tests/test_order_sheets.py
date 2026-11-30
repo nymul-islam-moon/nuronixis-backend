@@ -321,10 +321,19 @@ def test_fetch_brings_orders_back_and_the_next_export_replaces_their_rows(world)
     # The export right after the fetch leaves them (hold time); approving takes the stock now.
     assert _export(w)["orders_kept"] == 2 and len(_groups(w)) == 2
     sec = groups["55555555555"].sections[0]
-    assert w["c"].post(f"/api/page/orders/{sec.id}/approve", headers=w["pg"]).status_code == 200
+    approved = w["c"].post(f"/api/page/orders/{sec.id}/approve", headers=w["pg"])
+    assert approved.status_code == 200
     assert _stock(w) == 7
 
-    # A day later they go back: the approved one is now in Confirmed, no duplicate rows anywhere.
+    # Sync right after approving: the confirmed order goes to the sheet and leaves the system at once
+    # (no hold time), the still-pending preorder stays.
+    w["c"].post("/api/page/orders/sync-sheet", headers=w["pg"])
+    assert [g.order_code for g in _groups(w)] == ["66666666666"]
+    assert "55555555555" in [r[0] for r in _tab(w, "Confirmed")]
+    assert not _groups(w)[0].sections[0].stock_held
+    assert approved.json()["data"]["notified"] is False                    # a fetched order sends the customer nothing
+
+    # A day later the preorder goes back too: no duplicate rows anywhere.
     _export(w, now=datetime.utcnow() + timedelta(hours=25))
     assert _groups(w) == []
     assert sorted(r[0] for r in _tab(w, "Confirmed")) == ["55555555555", "77777777777"]

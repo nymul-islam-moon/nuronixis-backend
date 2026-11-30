@@ -161,6 +161,8 @@ async def _notify_customer(db, page: models.Page, group: models.OrderGroup, mess
     window, then `form` (when given) as its own second message so it can be copied whole.
     Returns True if sent, False if blocked or send failed."""
     from app.modules.bot.services import intent as bot_intent
+    if group.from_sheet_at:                  # fetched back from the sheet: the owner phones the customer
+        return False
     remaining = bot_intent.meta_window_remaining_seconds(db, group.psid, group.page_id)
     if remaining is None or remaining <= 0:
         return False

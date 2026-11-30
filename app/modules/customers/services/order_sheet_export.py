@@ -7,7 +7,7 @@ Run by the "Order export" scheduled job (Console → System → Schedulers) at i
    - Sheet connected: every order part (confirmed, unconfirmed, preorder, cancelled) is written to its tab in
      the owner's "<Page>_order_records" in one batch, then deleted from the system. Stock still reserved by a
      part that was never approved goes back. Orders the owner fetched back from the sheet stay until their
-     hold time has passed, so a fetch right before the run is not lost.
+     hold time has passed (unless the owner has confirmed them), so a fetch right before the run is not lost.
    - No sheet (or the sheet failed): orders stay until they are `keep_unconnected_days` old, then are deleted.
 
 Google gets one call per sheet (plus one read), never one per order. The Meta 24-hour reply window is why
@@ -43,6 +43,13 @@ STATUS_LABEL = {
 }
 FINISHED = (OrderStatus.CONFIRMED,)       # what the owner's Sync sends: confirmed orders only
 PART_LABEL = {"normal": "Ready to ship", "preorder": "Pre-order"}
+
+
+def _held(g: models.OrderGroup, hold_since: datetime) -> bool:
+    """An order fetched back from the sheet stays for the hold time, unless the owner has confirmed it: a
+    confirmed order is done and goes back to the sheet (and out of the system) at the next Sync or export."""
+    return bool(g.from_sheet_at and g.from_sheet_at > hold_since
+                and not all(s.status in FINISHED for s in g.sections))
 
 
 def tab_for(status: str) -> str:
@@ -315,7 +322,7 @@ def run(db: Session, options: dict | None = None, now: datetime | None = None, o
     only_ids = None
     if only_finished:
         only_ids = {g.id for p in page_ids for g in orders_repo.groups_for_page(db, p)
-                    if all(s.status in FINISHED for s in g.sections) and not (g.from_sheet_at and g.from_sheet_at > hold_since)}
+                    if all(s.status in FINISHED for s in g.sections) and not _held(g, hold_since)}
     customers = save_customers(db, now, only_ids)
     customers_blocked = customers["connected"] and customers["error"] is not None
     summary = {"customers_saved": customers["saved"], "customers_error": customers["error"],
@@ -325,7 +332,7 @@ def run(db: Session, options: dict | None = None, now: datetime | None = None, o
     links = connect.links_for_pages(db, page_ids)
     for page_id in page_ids:
         groups = orders_repo.groups_for_page(db, page_id)
-        due = [g for g in groups if not (g.from_sheet_at and g.from_sheet_at > hold_since)]
+        due = [g for g in groups if not _held(g, hold_since)]
         if customers_blocked:
             due = [g for g in due if g.customer_saved_at is not None]     # their customer must reach the sheet first
         if only_finished:
