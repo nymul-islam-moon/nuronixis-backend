@@ -41,7 +41,7 @@ STATUS_LABEL = {
     OrderStatus.CONFIRMED: "Confirmed",
     OrderStatus.CANCELLED: "Cancelled",
 }
-FINISHED = (OrderStatus.CONFIRMED, OrderStatus.CANCELLED)
+FINISHED = (OrderStatus.CONFIRMED,)       # what the owner's Sync sends: confirmed orders only
 PART_LABEL = {"normal": "Ready to ship", "preorder": "Pre-order"}
 
 
@@ -216,13 +216,16 @@ def merge_customers(sheet_rows: list[list], header: list, groups: list, names: d
     return rows, changed, rewrite
 
 
-def save_customers(db: Session, now: datetime) -> dict:
-    """Save the customer of every order not saved yet: one row per phone number, updated by a repeat order.
+def save_customers(db: Session, now: datetime, only_ids: set | None = None) -> dict:
+    """Save the customer of every order not saved yet (only those in only_ids when given): one row per phone
+    number (same name, other phone = another customer), updated by a repeat order.
     {"connected", "saved", "error"} — saved = customers added or updated."""
     link = connect.admin_link(db)
     if link is None or not link.spreadsheet_id:
         return {"connected": False, "saved": 0, "error": None}
     groups = orders_repo.groups_without_saved_customer(db)
+    if only_ids is not None:
+        groups = [g for g in groups if g.id in only_ids]
     if not groups:
         return {"connected": True, "saved": 0, "error": None}
     from app.modules.pages.services import page_service
@@ -301,19 +304,24 @@ def _resolve_failure(db: Session, page_id) -> None:
 def run(db: Session, options: dict | None = None, now: datetime | None = None, only_pages=None,
         only_finished: bool = False) -> dict:
     """The whole export. only_pages limits it to some Pages (tests, the owner's Sync). only_finished sends only
-    orders whose every part is confirmed or cancelled and never deletes anything unsaved (the owner's Sync)."""
+    orders whose every part is confirmed (and only their customers go to the Customers sheet) and never deletes
+    anything unsaved (the owner's Sync)."""
     opts = {**DEFAULTS, **(options or {})}
     now = now or datetime.utcnow()
     hold_since = now - timedelta(hours=int(opts["fetched_hold_hours"]))
     stale_before = now - timedelta(days=int(opts["keep_unconnected_days"]))
 
-    customers = save_customers(db, now)
+    page_ids = [p for p in orders_repo.page_ids_with_orders(db) if only_pages is None or p in only_pages]
+    only_ids = None
+    if only_finished:
+        only_ids = {g.id for p in page_ids for g in orders_repo.groups_for_page(db, p)
+                    if all(s.status in FINISHED for s in g.sections) and not (g.from_sheet_at and g.from_sheet_at > hold_since)}
+    customers = save_customers(db, now, only_ids)
     customers_blocked = customers["connected"] and customers["error"] is not None
     summary = {"customers_saved": customers["saved"], "customers_error": customers["error"],
                "pages": 0, "orders_saved": 0, "rows_written": 0, "orders_deleted_unsaved": 0,
                "orders_kept": 0, "failed_pages": []}
 
-    page_ids = [p for p in orders_repo.page_ids_with_orders(db) if only_pages is None or p in only_pages]
     links = connect.links_for_pages(db, page_ids)
     for page_id in page_ids:
         groups = orders_repo.groups_for_page(db, page_id)

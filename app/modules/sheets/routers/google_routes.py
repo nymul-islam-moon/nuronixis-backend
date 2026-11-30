@@ -4,7 +4,7 @@
 - GET    /api/page/google                   the shop's connection, export time and fetch limit
 - GET    /api/page/google/connect           URL of Google's consent screen
 - DELETE /api/page/google                   disconnect (the spreadsheet stays in the owner's Drive)
-- POST   /api/page/orders/sync-sheet        Sync: confirmed/cancelled orders go to the sheet, unconfirmed
+- POST   /api/page/orders/sync-sheet        Sync: confirmed orders go to the sheet, unconfirmed
                                             orders and preorders come back (limited per day)
 - POST   /api/page/google/clear-confirmed   empty the Confirmed tab (any time)
 - GET/DELETE /api/admin/google, GET /api/admin/google/connect   the super admin's Customers sheet
@@ -65,7 +65,7 @@ def sync_sheet(page: models.Page = Depends(auth.get_current_page), db: Session =
     result = order_sheet_fetch.sync(db, page, scheduler_service.options(db, scheduler_service.ORDER_EXPORT))
     n = result["orders"]
     sent = result["orders_sent"]
-    msg = (f"{sent} finished order{'s' if sent != 1 else ''} saved to your Google Sheet. " if sent else "")
+    msg = (f"{sent} confirmed order{'s' if sent != 1 else ''} saved to your Google Sheet and removed from the system. " if sent else "")
     msg += (f"{n} order{'s' if n != 1 else ''} fetched from your Google Sheet." if n
             else "No unconfirmed orders or preorders in your Google Sheet.")
     if result["removed_products"]:

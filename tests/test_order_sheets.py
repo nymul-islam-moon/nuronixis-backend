@@ -462,17 +462,19 @@ def test_sync_skips_incomplete_rows_and_confirmed_can_be_cleared(world):
     assert _tab(w, "Confirmed") == [] and w["fake"].sheets[w["sid"]]["Confirmed"][0][0] == "Order code"
 
 
-def test_sync_sends_finished_orders_to_the_sheet_and_leaves_pending_ones_alone(world):
+def test_sync_sends_only_confirmed_orders_to_the_sheet_and_leaves_the_rest_alone(world):
     w = world
     _order(w, qty=1, code="95555555555")                                      # pending: stays in the system
     _order(w, status="confirmed", qty=1, code="96666666666")
     _order(w, status="cancelled", qty=1, code="97777777777")
     r = w["c"].post("/api/page/orders/sync-sheet", headers=w["pg"]).json()
-    assert r["data"]["orders_sent"] == 2 and "2 finished orders saved" in r["message"]
-    assert [x[0] for x in _tab(w, "Confirmed")] == ["96666666666"] and [x[0] for x in _tab(w, "Cancelled")] == ["97777777777"]
+    assert r["data"]["orders_sent"] == 1 and "1 confirmed order saved" in r["message"]
+    assert [x[0] for x in _tab(w, "Confirmed")] == ["96666666666"] and _tab(w, "Cancelled") == []
     assert _tab(w, "Unconfirmed") == []                                       # the pending order was not sent
-    assert [g.order_code for g in _groups(w)] == ["95555555555"]               # and is not turned into a "fetched" one
-    assert _groups(w)[0].from_sheet_at is None
+    assert sorted(g.order_code for g in _groups(w)) == ["95555555555", "97777777777"]     # pending + cancelled stay
+    assert all(g.from_sheet_at is None for g in _groups(w))
+    saved = {g.order_code: g.customer_saved_at for g in _groups(w)}            # only the confirmed order's customer was saved
+    assert saved["95555555555"] is None and saved["97777777777"] is None
 
 
 def test_each_page_has_a_daily_sync_limit_and_a_failed_sync_does_not_count(world, monkeypatch):
