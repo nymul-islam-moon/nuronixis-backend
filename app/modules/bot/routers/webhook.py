@@ -4,6 +4,7 @@ import asyncio
 import os
 import json
 import uuid
+from datetime import datetime
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status, Request, Query, BackgroundTasks
@@ -17,6 +18,7 @@ from app.core.auth import get_current_admin
 from app.core.logger import webhook_logger, error_logger
 from app.integrations.meta_graph import valid_webhook_signature
 from app.integrations.redis_dedup import claim_mid, claim_frequency, release_mid
+from app.integrations import webhook_recent
 from app.integrations.arq_queue import get_arq_pool
 from app.modules.bot.services import inbox_recorder
 from app.modules.bot.services.messenger import process_messaging_event
@@ -259,6 +261,24 @@ def webhook_test_message(
 
 # ── Admin: audit event history ─────────────────────────────────────────────
 
+def _event_dict(e) -> dict:
+    return {
+        "id": str(e.id), "page_id": e.page_id, "event_type": e.event_type, "sender_psid": e.sender_psid,
+        "status": e.status, "signature_valid": e.signature_valid, "error_message": e.error_message,
+        "created_at": e.created_at.isoformat() if e.created_at else None,
+        "processed_at": e.processed_at.isoformat() if e.processed_at else None,
+    }
+
+
+def _recent_dict(r: dict) -> dict:
+    at = datetime.utcfromtimestamp(r["created_at"]).isoformat()
+    return {
+        "id": r["id"], "page_id": r["page_id"], "event_type": r["event_type"], "sender_psid": r.get("sender_psid"),
+        "status": r["status"], "signature_valid": True, "error_message": r.get("error_message"),
+        "created_at": at, "processed_at": at,
+    }
+
+
 @router.get("/admin/webhook/events")
 def get_webhook_events(
     page_id: Optional[str] = Query(None),
@@ -272,26 +292,16 @@ def get_webhook_events(
     webhook_logger.info(f"Fetching webhook events: page_id={page_id} status={status_filter}")
 
     try:
-        events, total = webhook_event_repo.list_paginated(
-            db, page_id=page_id, status_filter=status_filter,
-            offset=offset, limit=limit,
+        db_events, db_total = webhook_event_repo.list_paginated(
+            db, page_id=page_id, status_filter=status_filter, offset=0, limit=offset + limit,
         )
+        rows = [_event_dict(e) for e in db_events] + [
+            _recent_dict(r) for r in webhook_recent.list_records(page_id, status_filter)]
+        rows.sort(key=lambda r: r["created_at"] or "", reverse=True)       # Postgres (failed) + Redis (handled)
+        total = db_total + len(rows) - len(db_events)
         return ok(
             {
-                "events": [
-                    {
-                        "id": str(e.id),
-                        "page_id": e.page_id,
-                        "event_type": e.event_type,
-                        "sender_psid": e.sender_psid,
-                        "status": e.status,
-                        "signature_valid": e.signature_valid,
-                        "error_message": e.error_message,
-                        "created_at": e.created_at.isoformat() if e.created_at else None,
-                        "processed_at": e.processed_at.isoformat() if e.processed_at else None,
-                    }
-                    for e in events
-                ],
+                "events": rows[offset:offset + limit],
                 "pagination": {
                     "total": total,
                     "offset": offset,
