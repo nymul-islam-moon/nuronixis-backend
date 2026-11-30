@@ -54,6 +54,23 @@ def disk_usage() -> dict:
 _BUDGET_CACHE_SECONDS = 6 * 3600
 
 
+def guard_reason(check_folder: bool = True) -> str | None:
+    """Why the log files need cleaning right now, or None. No database: the free-disk percentage is one system
+    call, and the budget setting comes from its Redis cache (the default when it is not cached yet)."""
+    if disk_usage()["free_pct"] < FREE_DISK_GUARD_PCT:
+        return "free disk below the guard"
+    if check_folder:
+        cached = scheduler_state.cache_get(BUDGET_KEY)
+        try:
+            pct = float(cached) if cached is not None else DEFAULT_BUDGET_PERCENT
+        except ValueError:
+            pct = DEFAULT_BUDGET_PERCENT
+        limit = max(MIN_BUDGET_BYTES, int(disk_usage()["total"] * pct / 100))
+        if dir_size(log_portal.SYSTEM_DIR) > limit:
+            return "system logs over their budget"
+    return None
+
+
 def budget_percent(db: Session) -> float:
     """The log budget setting. Cached in Redis, so the hourly log cleanup does not read the database."""
     cached = scheduler_state.cache_get(BUDGET_KEY)

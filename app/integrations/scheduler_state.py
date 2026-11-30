@@ -153,12 +153,24 @@ def get_last(key: str) -> Optional[dict]:
     return json.loads(raw) if raw else None
 
 
+def claim_once(name: str, every_seconds: int) -> bool:
+    """True once per every_seconds for a name (a debounce): the caller that gets True does the work."""
+    try:
+        return bool(_r().set(_PREFIX + "once:" + name, "1", nx=True, ex=every_seconds))
+    except redis.RedisError:
+        return False
+
+
 def db_write_due(key: str, every_seconds: int) -> bool:
     """True at most once per every_seconds per job: when a quiet successful run should also be written to Postgres."""
+    return claim_once("dbwrite:" + key, every_seconds) or not _redis_ok()
+
+
+def _redis_ok() -> bool:
     try:
-        return bool(_r().set(_PREFIX + "dbwrite:" + key, "1", nx=True, ex=every_seconds))
+        return bool(_r().ping())
     except redis.RedisError:
-        return True
+        return False
 
 
 # ── Small cache for settings read on every run ─────────────────────────────────

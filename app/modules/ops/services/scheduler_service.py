@@ -432,6 +432,33 @@ async def dispatch_exact(pool, now_ts: float | None = None) -> bool:
     return True
 
 
+GUARD_EVERY_SECONDS = 600           # an early log cleanup at most every 10 minutes
+GUARD_FOLDER_CHECK_EVERY = 10       # the log folder size is looked at every 10th check (5 minutes)
+
+
+async def check_guards(pool, tick: int) -> str | None:
+    """Threshold trigger: free disk below the guard, or the system logs over their budget, starts the log cleanup
+    now instead of at the next hour. No database; debounced so a cleanup that cannot free enough does not loop."""
+    import asyncio
+    from app.modules.ops.services import log_maintenance
+    reason = await asyncio.to_thread(log_maintenance.guard_reason, tick % GUARD_FOLDER_CHECK_EVERY == 0)
+    if reason is None or not scheduler_state.claim_once("logs-guard", GUARD_EVERY_SECONDS):
+        return None
+    await pool.enqueue_job("logs_guard_task", reason)
+    return reason
+
+
+async def logs_guard_task(ctx: dict, reason: str) -> dict:
+    """The early log cleanup. Files only; its result is kept in Redis for the panel."""
+    import asyncio
+    from app.modules.ops.services import log_maintenance
+    out = await asyncio.to_thread(_with_db, log_maintenance.run_files)
+    summary = {"reason": reason, "freed_bytes": out.get("freed_bytes", 0), "warnings": out.get("warnings") or []}
+    scheduler_state.save_last("logs_guard", {"last_run_at": datetime.utcnow().isoformat() + "Z", **summary})
+    logger.warning("[SCHEDULER] early log cleanup (%s): freed %s bytes", reason, summary["freed_bytes"])
+    return summary
+
+
 async def exact_steps_task(ctx: dict) -> dict:
     """Runs Page deletions and subscription changes at the moment they are due."""
     import asyncio

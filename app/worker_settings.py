@@ -31,7 +31,7 @@ from app.modules.ops.services import error_tracker
 from app.modules.ops.services import log_maintenance
 from app.modules.ops.services.scheduler_service import (
     AUTO_CRON, AUTO_TASKS, dispatch_exact, exact_steps_task, run_scheduled_job_task, scheduled_run_task,
-    EXACT_CHECK_SECONDS,
+    EXACT_CHECK_SECONDS, check_guards, logs_guard_task,
 )
 
 # N50 — this process's logs go to logs/system/worker/, its errors (including
@@ -83,13 +83,16 @@ async def _heartbeat_loop(redis) -> None:
 
 
 async def _exact_loop(redis) -> None:
-    """Page deletions and subscription changes run at their exact time: every EXACT_CHECK_SECONDS this reads the
-    Maintenance due list in Redis (no database) and starts them when one is due."""
+    """Every EXACT_CHECK_SECONDS, with no database work: read the Maintenance due list in Redis and start Page
+    deletions / subscription changes when one is due, and check the log guards (free disk, log folder size)."""
+    tick = 0
     while True:
         try:
             await dispatch_exact(redis)
+            await check_guards(redis, tick)
         except Exception as exc:  # noqa: BLE001 — Redis blip: try again next time
             logger.warning("[ARQ:worker] exact-time check failed: %s", exc)
+        tick += 1
         await asyncio.sleep(EXACT_CHECK_SECONDS)
 
 
@@ -134,6 +137,7 @@ class WorkerSettings:
         func(run_scheduled_job_task, timeout=3600),
         func(scheduled_run_task, timeout=3600),     # the order export, queued for its exact time
         func(exact_steps_task, timeout=3600),       # Page deletions and plan changes at their exact time
+        func(logs_guard_task, timeout=600),         # early log cleanup when the disk or the log budget is over
     ]
 
     # Console → System → Schedulers lists every one of these. The order export is not a cron: it is a one-time

@@ -424,3 +424,50 @@ def test_a_due_deletion_is_removed_by_the_exact_run(clean_state):
         db.query(models.Page).filter_by(id=page_id).delete()
         db.commit()
         db.close()
+
+
+# ── Log guard: free disk and log budget ─────────────────────────────────────────
+
+def test_guard_reason_names_the_problem_and_is_quiet_otherwise(clean_state, monkeypatch):
+    big = {"total": 100 * 10**9, "used": 0, "free": 0, "free_pct": 50.0}
+    monkeypatch.setattr(log_maintenance, "disk_usage", lambda: dict(big))
+    monkeypatch.setattr(log_maintenance, "dir_size", lambda p: 1024)
+    assert log_maintenance.guard_reason(True) is None                          # plenty of disk, small logs
+    monkeypatch.setattr(log_maintenance, "dir_size", lambda p: 10 * 10**9)    # 10 GB > 5% of 100 GB
+    assert "budget" in log_maintenance.guard_reason(True)
+    assert log_maintenance.guard_reason(False) is None                         # folder size not looked at this time
+    monkeypatch.setattr(log_maintenance, "disk_usage", lambda: {**big, "free_pct": 8.0})
+    assert "free disk" in log_maintenance.guard_reason(False)                  # disk guard needs no folder walk
+
+
+def test_the_guard_starts_one_early_cleanup_per_ten_minutes(clean_state, monkeypatch):
+    monkeypatch.setattr(log_maintenance, "guard_reason", lambda check_folder=True: "free disk below the guard")
+
+    async def body(pool):
+        await _clear_guard(pool)
+        first = await sch.check_guards(pool, 1)
+        second = await sch.check_guards(pool, 2)                                # debounced: a cleanup is already queued
+        queued = [m for m in await pool.zrange("arq:queue", 0, -1)]
+        await _clear_guard(pool)
+        return first, second, len(queued)
+
+    first, second, queued = _with_pool(body)
+    assert first == "free disk below the guard" and second is None and queued == 1
+
+
+async def _clear_guard(pool):
+    from arq.constants import default_queue_name
+    for member in await pool.zrange(default_queue_name, 0, -1):
+        await pool.zrem(default_queue_name, member)
+    for k in await pool.keys("arq:job:*"):
+        await pool.delete(k)
+    for k in await pool.keys("nuronixis:sched:once:logs-guard"):
+        await pool.delete(k)
+
+
+def test_the_guard_task_runs_the_file_cleanup_and_keeps_the_result_in_redis(clean_state, monkeypatch):
+    import asyncio
+    monkeypatch.setattr(log_maintenance, "run_files", lambda db: {"freed_bytes": 4096, "warnings": ["w"]})
+    out = asyncio.run(sch.logs_guard_task({}, "system logs over their budget"))
+    assert out["freed_bytes"] == 4096 and out["reason"] == "system logs over their budget"
+    assert st.get_last("logs_guard")["freed_bytes"] == 4096
