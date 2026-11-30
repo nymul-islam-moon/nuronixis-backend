@@ -50,3 +50,8 @@ def delete_test_orders(db: Session, psid_like: str, created_before=None, exact: 
     """Remove the Bot Tester's orders (psid `test-%`), giving back the stock they
     reserved. `created_before=None` removes all of them (Delete all test data)."""
     return delete_groups(db, orders_repo.list_groups_by_psid_like(db, psid_like, created_before, exact))
+
+
+def oldest_test_order_at(db: Session, psid_like: str):
+    """When the oldest Bot Tester order was created (None when there is none)."""
+    return orders_repo.oldest_group_created_like(db, psid_like)

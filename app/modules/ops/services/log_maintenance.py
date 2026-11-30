@@ -20,6 +20,7 @@ from pathlib import Path
 from sqlalchemy.orm import Session
 
 from app.core import log_portal
+from app.integrations import scheduler_state
 from app.modules.ops.repositories import ops_repo
 
 SYSTEM_WINDOW_HOURS = 12
@@ -50,16 +51,29 @@ def disk_usage() -> dict:
             "free_pct": round(du.free * 100 / du.total, 2) if du.total else 0.0}
 
 
+_BUDGET_CACHE_SECONDS = 6 * 3600
+
+
 def budget_percent(db: Session) -> float:
+    """The log budget setting. Cached in Redis, so the hourly log cleanup does not read the database."""
+    cached = scheduler_state.cache_get(BUDGET_KEY)
+    if cached is not None:
+        try:
+            return float(cached)
+        except ValueError:
+            pass
     raw = ops_repo.get_config(db, BUDGET_KEY)
     try:
-        return float(raw) if raw is not None else DEFAULT_BUDGET_PERCENT
+        pct = float(raw) if raw is not None else DEFAULT_BUDGET_PERCENT
     except ValueError:
-        return DEFAULT_BUDGET_PERCENT
+        pct = DEFAULT_BUDGET_PERCENT
+    scheduler_state.cache_set(BUDGET_KEY, str(pct), _BUDGET_CACHE_SECONDS)
+    return pct
 
 
 def set_budget_percent(db: Session, pct: float) -> None:
     ops_repo.set_config(db, BUDGET_KEY, str(pct), "Log Portal budget as % of total disk (N50).")
+    scheduler_state.cache_drop(BUDGET_KEY)
 
 
 def budget(db: Session) -> dict:
@@ -123,6 +137,15 @@ def _remove(path: Path) -> int:
 # ── The job ────────────────────────────────────────────────────────────────
 
 def run(db: Session) -> dict:
+    """Both parts at once (the System Monitor's Clean up now)."""
+    summary = {**run_files(db), **prune_tables(db)}
+    _write_status(summary)
+    return summary
+
+
+def run_files(db: Session) -> dict:
+    """The log files: the rolling window, the budget and the free-disk guard. No database work (the budget
+    setting is cached)."""
     log_portal.ensure_dirs()
     now = datetime.now(timezone.utc)
     freed_system = 0
@@ -161,21 +184,21 @@ def run(db: Session) -> dict:
             if hour < keep_from:
                 freed_system += _remove(path)
 
-    # retention of the small tables
-    from app.modules.ops.services import error_tracker, token_service
-    errors_pruned = error_tracker.prune(db)
-    access_pruned = token_service.prune_access_logs(db)
-
     summary = {
         "ran_at": now.isoformat(),
         "freed_bytes": freed_system,
         "freed_system_bytes": freed_system,
-        "errors_pruned": errors_pruned,
-        "access_logs_pruned": access_pruned,
         "warnings": warnings,
     }
-    _write_status(summary)
+    _write_status({**(last_status() or {}), **summary})
     return summary
+
+
+def prune_tables(db: Session) -> dict:
+    """Retention of the small tables: grouped errors after 7 days, the token audit log after 30 days.
+    Caller commits."""
+    from app.modules.ops.services import error_tracker, token_service
+    return {"errors_pruned": error_tracker.prune(db), "access_logs_pruned": token_service.prune_access_logs(db)}
 
 
 def _write_status(summary: dict) -> None:

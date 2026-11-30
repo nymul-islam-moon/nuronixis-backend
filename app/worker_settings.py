@@ -92,6 +92,10 @@ async def on_startup(ctx: dict) -> None:
     # Pages connected before message echoes existed are subscribed to them once.
     from app.modules.pages.services import webhook_subscription_service
     await asyncio.to_thread(webhook_subscription_service.resubscribe_connected_pages)
+    # Maintenance: read every step's next due time from Postgres into Redis (the due list is only a reminder;
+    # Postgres stays the source, so a lost list is rebuilt here and before any run).
+    from app.modules.ops.services import maintenance_service
+    await asyncio.to_thread(maintenance_service.recompute_due_on_start)
 
 
 async def on_shutdown(ctx: dict) -> None:
@@ -114,12 +118,9 @@ class WorkerSettings:
         func(run_scheduled_job_task, timeout=3600),
     ]
 
-    # S8b — every 15 minutes, fail products stuck in `processing` (lost
-    # enqueue or dead job) so they reach the admin's failed/retry list.
     # Console → System → Schedulers lists every one of these. The order export runs at the daily time the
-    # super admin sets (a tick every minute starts it); every other job is an automatic system job with a
-    # fixed cron (scheduler_service.JOBS) that records its last run for the panel. No run_at_startup: that is
-    # NOT de-duplicated, so every worker container would run it.
+    # super admin sets (a tick every minute starts it); the hourly Maintenance job runs every cleanup step in
+    # turn (maintenance_service). No run_at_startup: that is NOT de-duplicated, so every worker would run it.
     cron_jobs = [
         cron(scheduler_tick_task, minute=set(range(60)), run_at_startup=False, timeout=3600),
         *[cron(task, run_at_startup=False, timeout=3600, **AUTO_CRON(key)) for key, task in AUTO_TASKS.items()],

@@ -238,3 +238,9 @@ def status_counts_for_page(db: Session, page_id: uuid.UUID) -> dict:
     rows = (db.query(models.Order.status, func.count(models.Order.id))
             .filter(models.Order.page_id == page_id).group_by(models.Order.status).all())
     return {status: cnt for status, cnt in rows}
+
+
+def oldest_group_created_like(db: Session, psid_like: str):
+    """When the oldest order group of customers whose psid matches psid_like was created."""
+    G = models.OrderGroup
+    return db.query(func.min(G.created_at)).filter(G.psid.like(psid_like)).scalar()

@@ -1,7 +1,7 @@
 """Webhook processing service with proper error handling and logging."""
 import json
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Optional, Dict, Any
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import SQLAlchemyError
@@ -9,6 +9,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app import models
 from app.constants import WebhookEventStatus
 from app.core.logger import webhook_logger, error_logger, database_logger
+from app.integrations import scheduler_state
 from app.modules.bot.repositories import webhook_event_repo
 from app.modules.bot.services import inbox_recorder
 from app.modules.pages.services import page_service
@@ -62,6 +63,7 @@ def create_webhook_event_record(
         db.add(event)
         db.commit()
         db.refresh(event)
+        scheduler_state.mark_due_at(scheduler_state.CUSTOMER_DATA, (event.created_at or datetime.utcnow()) + timedelta(hours=24))
         webhook_logger.info(
             f"Created webhook event: id={event.id} page_id={page_id} "
             f"type={event_type} status={status}"

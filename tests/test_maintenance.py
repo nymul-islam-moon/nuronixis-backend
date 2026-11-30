@@ -1,0 +1,221 @@
+"""The hourly Maintenance job: Redis locks and due times, a quiet hour touches no database, the light steps share
+one commit, a failing step is undone alone, and a lost due list is rebuilt from Postgres."""
+import time
+import uuid
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+try:
+    from sqlalchemy import event
+
+    from app import models
+    from app.core.database import SessionLocal, engine
+    from app.integrations import scheduler_state as st
+    from app.modules.ops.services import log_maintenance, maintenance_service as ms, scheduler_service as sch
+    with SessionLocal() as _db:
+        _db.execute(models.WebhookEvent.__table__.select().limit(1))
+    st._r().ping()
+    OK = True
+except Exception:  # noqa: BLE001
+    OK = False
+
+pytestmark = pytest.mark.skipif(not OK, reason="needs the local test database and Redis")
+
+FAR = time.time() + 30 * 24 * 3600          # due in a month: never due during a test
+
+
+@pytest.fixture()
+def clean_state():
+    """Every Maintenance step far in the future, the due list marked ready, the log budget cached."""
+    r = st._r()
+    for k in r.scan_iter("nuronixis:sched:*"):
+        r.delete(k)
+    for step in ms.STEPS:
+        if step["next_due"] is not None:
+            st.set_due(step["key"], FAR)
+    st.mark_due_list_ready()
+    st.cache_set(log_maintenance.BUDGET_KEY, "5.0", 600)
+    yield
+    for k in r.scan_iter("nuronixis:sched:*"):
+        r.delete(k)
+
+
+def _webhook(db, hours_ago: float) -> uuid.UUID:
+    ev = models.WebhookEvent(id=uuid.uuid4(), page_id="mt-page", event_type="message", sender_psid=f"mt-{uuid.uuid4().hex[:8]}",
+                             status="processed", signature_valid=True,
+                             created_at=datetime.utcnow() - timedelta(hours=hours_ago))
+    db.add(ev)
+    db.commit()
+    return ev.id
+
+
+class _Counter:
+    def __init__(self):
+        self.sql = 0
+
+    def __enter__(self):
+        event.listen(engine, "before_cursor_execute", self._on_sql)
+        return self
+
+    def __exit__(self, *exc):
+        event.remove(engine, "before_cursor_execute", self._on_sql)
+
+    def _on_sql(self, *args, **kwargs):
+        self.sql += 1
+
+
+# ── Redis state ─────────────────────────────────────────────────────────────────
+
+def test_mark_due_keeps_the_earliest_time(clean_state):
+    st.set_due("probe", None)
+    st.mark_due("probe", 2000.0)
+    st.mark_due("probe", 3000.0)                   # later: ignored
+    assert st.all_due()["probe"] == 2000.0
+    st.mark_due("probe", 1000.0)                   # earlier: wins
+    assert st.all_due()["probe"] == 1000.0
+    st.mark_due_at("probe", datetime(1970, 1, 1, 0, 5))        # naive UTC, as the database stores it
+    assert st.all_due()["probe"] == 300.0
+    st.set_due("probe", None)
+
+
+def test_a_job_never_runs_twice_at_the_same_time(clean_state):
+    token = st.acquire("probe-job", 60)
+    assert token and st.acquire("probe-job", 60) is None and st.running_since("probe-job")
+    st.release("probe-job", "not-the-owner")       # only the owner can release
+    assert st.acquire("probe-job", 60) is None
+    st.release("probe-job", token)
+    again = st.acquire("probe-job", 60)
+    assert again
+    st.release("probe-job", again)
+
+
+# ── Maintenance ─────────────────────────────────────────────────────────────────
+
+def test_a_quiet_hour_does_not_touch_the_database(clean_state):
+    db = SessionLocal()
+    try:
+        with _Counter() as c:
+            out = ms.run(db)
+        assert c.sql == 0                          # nothing due: no query, no commit
+        assert out["failed_steps"] == []
+        assert all(out["steps"][s["key"]]["status"] == "skipped" for s in ms.STEPS if s["next_due"] is not None)
+        assert out["steps"]["system_logs"]["status"] == "ok"      # the log files are looked at every hour
+    finally:
+        db.close()
+
+
+def test_due_customer_data_is_cleaned_with_one_commit(clean_state):
+    db = SessionLocal()
+    commits = []
+    try:
+        old_id = _webhook(db, hours_ago=25)
+        fresh_id = _webhook(db, hours_ago=1)
+        st.set_due(st.CUSTOMER_DATA, time.time() - 1)
+        def count(_conn):
+            commits.append(1)
+        event.listen(engine, "commit", count)          # real database COMMITs (not savepoint releases)
+        out = ms.run(db)
+        event.remove(engine, "commit", count)
+        assert out["steps"][st.CUSTOMER_DATA]["status"] == "ok"
+        assert len(commits) == 1                   # every light step, one commit
+        check = SessionLocal()
+        try:
+            assert check.get(models.WebhookEvent, old_id) is None
+            assert check.get(models.WebhookEvent, fresh_id) is not None
+        finally:
+            check.close()
+        nxt = st.all_due()[st.CUSTOMER_DATA]       # next due: 24 h after the record that is left
+        assert time.time() + 22 * 3600 < nxt <= time.time() + 24 * 3600
+    finally:
+        db.query(models.WebhookEvent).filter(models.WebhookEvent.sender_psid.like("mt-%")).delete(
+            synchronize_session=False)
+        db.commit()
+        db.close()
+
+
+def test_a_failing_step_is_undone_alone(clean_state, monkeypatch):
+    db = SessionLocal()
+    try:
+        keep_id = _webhook(db, hours_ago=1)
+        gone_id = _webhook(db, hours_ago=1)
+
+        def failing(d):
+            d.query(models.WebhookEvent).filter(models.WebhookEvent.id == keep_id).delete()
+            raise RuntimeError("boom")
+
+        def working(d):
+            d.query(models.WebhookEvent).filter(models.WebhookEvent.id == gone_id).delete()
+            return {"deleted": 1}
+
+        monkeypatch.setitem(ms.STEP_BY_KEY[st.CUSTOMER_DATA], "run", failing)
+        monkeypatch.setitem(ms.STEP_BY_KEY[st.TABLE_RETENTION], "run", working)
+        st.set_due(st.CUSTOMER_DATA, time.time() - 1)
+        st.set_due(st.TABLE_RETENTION, time.time() - 1)
+        out = ms.run(db)
+        assert out["failed_steps"] == [st.CUSTOMER_DATA]
+        assert out["steps"][st.TABLE_RETENTION]["status"] == "ok"
+        assert st.all_due()[st.CUSTOMER_DATA] <= time.time()                 # the failed step stays due: retried
+        check = SessionLocal()
+        try:
+            assert check.get(models.WebhookEvent, keep_id) is not None       # the failed step's work: undone
+            assert check.get(models.WebhookEvent, gone_id) is None           # the other step's work: kept
+        finally:
+            check.close()
+    finally:
+        db.query(models.WebhookEvent).filter(models.WebhookEvent.sender_psid.like("mt-%")).delete(
+            synchronize_session=False)
+        db.commit()
+        db.close()
+
+
+def test_a_lost_due_list_is_rebuilt_from_the_database(clean_state):
+    db = SessionLocal()
+    try:
+        ev_id = _webhook(db, hours_ago=2)
+        r = st._r()
+        r.delete("nuronixis:sched:due", "nuronixis:sched:due-ready")       # Redis was emptied
+        ms.run(db)
+        assert st.has_due_list()
+        due = st.all_due()
+        assert due.get(st.CUSTOMER_DATA) is not None                       # found from Postgres again
+        assert due[st.CUSTOMER_DATA] <= time.time() + 22 * 3600 + 60
+        assert db.get(models.WebhookEvent, ev_id) is not None              # 2 h old: not deleted
+    finally:
+        db.query(models.WebhookEvent).filter(models.WebhookEvent.sender_psid.like("mt-%")).delete(
+            synchronize_session=False)
+        db.commit()
+        db.close()
+
+
+# ── The scheduler around it ─────────────────────────────────────────────────────
+
+def test_a_quiet_successful_run_is_written_to_the_database_only_now_and_then(clean_state):
+    db = SessionLocal()
+    try:
+        first = sch.run(db, "maintenance", True)
+        assert first["status"] == "ok"
+        row = sch._row(db, "maintenance")
+        written_at = row.last_run_at
+        assert written_at is not None                                       # the first one is written
+        with _Counter() as c:
+            second = sch.run(db, "maintenance", True)
+        assert second["status"] == "ok" and c.sql == 0                      # the next quiet one: Redis only
+        db.expire_all()
+        assert sch._row(db, "maintenance").last_run_at == written_at
+        assert st.get_last("maintenance")["last_status"] == "ok"            # the panel still sees it live
+    finally:
+        db.close()
+
+
+def test_the_panel_lists_maintenance_with_its_steps(clean_state):
+    db = SessionLocal()
+    try:
+        jobs = {j["key"]: j for j in sch.list_jobs(db)}
+        assert set(jobs) == {sch.ORDER_EXPORT, "maintenance"}
+        steps = {s["key"]: s for s in jobs["maintenance"]["steps"]}
+        assert st.PAGE_DELETIONS in steps and st.CUSTOMER_DATA in steps and steps["system_logs"]["every_hour"]
+        due = datetime.fromtimestamp(FAR, tz=timezone.utc).isoformat().replace("+00:00", "Z")
+        assert steps[st.CUSTOMER_DATA]["next_due_at"] == due
+    finally:
+        db.close()

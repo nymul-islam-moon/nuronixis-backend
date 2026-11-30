@@ -1,5 +1,6 @@
 import uuid
 from typing import List, Optional
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from app import models
 from app.constants import SubscriptionState, CatalogStatus, LedgerKind, LedgerReason
@@ -127,3 +128,18 @@ def allocated_product_slots(db: Session, states, exclude_page_id: uuid.UUID | No
     if exclude_page_id is not None:
         q = q.filter(models.PageAccount.page_id != exclude_page_id)
     return sum(r[0] or 0 for r in q.all())
+
+
+def next_period_end(db: Session):
+    """The soonest end of a paid period among accounts that can still move to grace."""
+    A = models.PageAccount
+    return (db.query(func.min(A.server_paid_until))
+            .filter(A.subscription_state.in_((SubscriptionState.ACTIVE, SubscriptionState.HALTED)),
+                    A.server_paid_until.isnot(None)).scalar())
+
+
+def oldest_grace_start(db: Session):
+    """The earliest start of a grace period still running (None when no account is in grace)."""
+    A = models.PageAccount
+    return (db.query(func.min(A.grace_started_at))
+            .filter(A.subscription_state == SubscriptionState.GRACE, A.grace_started_at.isnot(None)).scalar())

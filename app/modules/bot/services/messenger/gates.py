@@ -87,6 +87,8 @@ def _llm_gate_check(db, page: models.Page) -> tuple[bool, str]:
         if acc is not None and acc.subscription_state != SubscriptionState.GRACE:
             acc.subscription_state = SubscriptionState.GRACE
             acc.grace_started_at = datetime.utcnow()
+            from app.integrations import scheduler_state
+            scheduler_state.mark_due_now(scheduler_state.SUBSCRIPTIONS)
         if page.llm_enabled:
             page.llm_enabled = False
         db.commit()

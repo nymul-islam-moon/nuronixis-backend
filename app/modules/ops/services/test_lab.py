@@ -23,6 +23,8 @@ from pathlib import Path
 
 from sqlalchemy.orm import Session
 
+from app.integrations import scheduler_state
+
 from app import models
 from app.core import log_portal
 from app.core.database import SessionLocal
@@ -171,6 +173,7 @@ def _finish(db: Session, run: models.TesterRun, records: list[dict], summary: di
     try:
         run.log_file = write_log(run, records, summary)
         run.log_expires_at = run.finished_at + LOG_TTL
+        scheduler_state.mark_due_at(scheduler_state.TEST_LAB_LOGS, run.log_expires_at)
     except OSError as exc:
         logger.warning("[TESTLAB] could not write the run log: %s", exc)
     tester_run_repo.save(db)
@@ -431,3 +434,7 @@ async def _execute_load(run_id: uuid.UUID, page_id: uuid.UUID, customers: int, c
     finally:
         db.close()
 
+
+def next_log_expiry(db: Session) -> datetime | None:
+    """When the next Test Lab log file should be removed (None when there is none)."""
+    return tester_run_repo.next_log_expiry(db)

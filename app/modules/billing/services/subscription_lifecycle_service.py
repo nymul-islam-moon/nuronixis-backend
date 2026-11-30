@@ -157,3 +157,14 @@ def list_pending_wipe(db: Session) -> list[dict]:
     rows.sort(key=lambda r: r["wipe_at"])
     return rows
 
+
+def next_due(db: Session) -> datetime | None:
+    """When the next time-driven change is due: a paid period ends (→ grace) or a grace period runs out (→ delete)."""
+    times = []
+    period_end = page_account_repo.next_period_end(db)
+    if period_end is not None:
+        times.append(period_end)
+    grace_start = page_account_repo.oldest_grace_start(db)
+    if grace_start is not None:
+        times.append(grace_start + timedelta(days=global_config.grace_period_days(db)))
+    return min(times) if times else None
