@@ -219,3 +219,128 @@ def test_the_panel_lists_maintenance_with_its_steps(clean_state):
         assert steps[st.CUSTOMER_DATA]["next_due_at"] == due
     finally:
         db.close()
+
+
+# ── The order export queues itself for its exact time ───────────────────────────
+
+async def _clear_arq(pool, key: str):
+    for k in await pool.keys(f"arq:*sched:{key}:*"):
+        await pool.delete(k)
+    for member in await pool.zrange("arq:queue", 0, -1):
+        if "sched:" + key in str(member):
+            await pool.zrem("arq:queue", member)
+
+
+def _with_pool(coro_fn):
+    """Run coro_fn(pool) in ONE event loop (a queue connection belongs to the loop that opened it)."""
+    import asyncio
+
+    from app.integrations.arq_queue import create_pool, get_redis_settings
+
+    async def go():
+        pool = await create_pool(get_redis_settings())
+        try:
+            return await coro_fn(pool)
+        finally:
+            await _clear_arq(pool, sch.ORDER_EXPORT)
+            await pool.close()
+    return asyncio.run(go())
+
+
+def test_the_export_is_queued_for_its_exact_time_and_only_once(clean_state):
+    key = sch.ORDER_EXPORT
+    db = SessionLocal()
+    row = sch._row(db, key)
+    saved = row.next_run_at
+    try:
+        when = datetime.utcnow() + timedelta(hours=7, minutes=3)
+        row.next_run_at = when
+        db.commit()
+        sch._remember_next(key, when)
+        ts = when.replace(tzinfo=timezone.utc).timestamp()
+
+        async def body(pool):
+            await _clear_arq(pool, key)
+            await sch.ensure_scheduled(pool)
+            await sch.ensure_scheduled(pool)                                     # asking again queues nothing
+            members = await pool.zrange("arq:queue", 0, -1, withscores=True)
+            return [(m, sc) for m, sc in members if f"sched:{key}:{int(ts)}" in str(m)]
+
+        ours = _with_pool(body)
+        assert len(ours) == 1 and abs(ours[0][1] - ts * 1000) < 1500             # at the exact moment
+        assert st.all_due()[st.ORDER_EXPORT] == ts                               # the safety net knows it too
+    finally:
+        row = sch._row(db, key)
+        row.next_run_at = saved
+        db.commit()
+        db.close()
+
+
+def test_a_job_queued_for_an_old_time_does_nothing_after_the_time_changed(clean_state, monkeypatch):
+    import asyncio
+    db = SessionLocal()
+    try:
+        row = sch._row(db, sch.ORDER_EXPORT)
+        when = datetime.utcnow() + timedelta(hours=5)
+        row.next_run_at = when
+        db.commit()
+        sch._remember_next(sch.ORDER_EXPORT, when)
+        ran = []
+        monkeypatch.setitem(sch.JOBS[sch.ORDER_EXPORT], "run", lambda d, o: ran.append(1) or {})
+        old_ts = (when - timedelta(hours=2)).replace(tzinfo=timezone.utc).timestamp()      # the time it was queued for
+        out = asyncio.run(sch.scheduled_run_task({"redis": None}, sch.ORDER_EXPORT, old_ts))
+        assert out == {"stale": True} and ran == []
+    finally:
+        db.close()
+
+
+def test_the_due_job_runs_the_export_and_queues_the_next_one(clean_state, monkeypatch):
+    db = SessionLocal()
+    row = sch._row(db, sch.ORDER_EXPORT)
+    saved = row.next_run_at
+    try:
+        due = datetime.utcnow() - timedelta(seconds=5)
+        row.next_run_at = due
+        db.commit()
+        sch._remember_next(sch.ORDER_EXPORT, due)
+        ran = []
+        monkeypatch.setitem(sch.JOBS[sch.ORDER_EXPORT], "run", lambda d, o: ran.append(1) or {"orders_saved": 0})
+        ts = due.replace(tzinfo=timezone.utc).timestamp()
+
+        async def body(pool):
+            await _clear_arq(pool, sch.ORDER_EXPORT)
+            out = await sch.scheduled_run_task({"redis": pool}, sch.ORDER_EXPORT, ts)
+            return out, await pool.zrange("arq:queue", 0, -1)
+
+        out, members = _with_pool(body)
+        assert out == {"ran": True} and ran == [1]
+        db.expire_all()
+        nxt = sch._row(db, sch.ORDER_EXPORT).next_run_at
+        assert nxt > datetime.utcnow()                                            # tomorrow
+        nxt_ts = int(nxt.replace(tzinfo=timezone.utc).timestamp())
+        assert any(f"sched:{sch.ORDER_EXPORT}:{nxt_ts}" in str(m) for m in members)   # the next one is queued
+    finally:
+        row = sch._row(db, sch.ORDER_EXPORT)
+        row.next_run_at = saved
+        db.commit()
+        db.close()
+
+
+def test_maintenance_runs_a_lost_export(clean_state, monkeypatch):
+    db = SessionLocal()
+    try:
+        row = sch._row(db, sch.ORDER_EXPORT)
+        saved = row.next_run_at
+        row.next_run_at = datetime.utcnow() - timedelta(minutes=30)             # overdue: its queue job was lost
+        db.commit()
+        st.set_due(st.ORDER_EXPORT, time.time() - 1800)
+        ran = []
+        monkeypatch.setitem(sch.JOBS[sch.ORDER_EXPORT], "run", lambda d, o: ran.append(1) or {})
+        out = ms.run(db)
+        assert ran == [1] and out["steps"][st.ORDER_EXPORT]["status"] == "ok"
+        assert st.all_due()[st.ORDER_EXPORT] > time.time()                      # next export: tomorrow
+    finally:
+        row = sch._row(db, sch.ORDER_EXPORT)
+        row.next_run_at = saved
+        db.commit()
+        db.close()

@@ -97,6 +97,19 @@ def _table_retention_next(db: Session):
     return datetime.utcnow() + TABLE_RETENTION_EVERY
 
 
+def _order_export(db: Session) -> dict:
+    """Safety net: the export is normally started by its own queue job at its exact time. This runs it if that job
+    was lost (a lock stops two runs at once)."""
+    from app.modules.ops.services import scheduler_service
+    out = scheduler_service.run(db, scheduler_service.ORDER_EXPORT, True)
+    return {"status": out["status"]} if out else {"skipped": "already running"}
+
+
+def _order_export_next(db: Session):
+    from app.modules.ops.services import scheduler_service
+    return scheduler_service.next_export_at(db)
+
+
 def _system_logs(db: Session) -> dict:
     from app.modules.ops.services import log_maintenance
     out = log_maintenance.run_files(db)
@@ -126,6 +139,10 @@ STEPS = [
     {"key": state.TABLE_RETENTION, "title": "Table retention", "kind": "light", "run": _table_retention,
      "next_due": _table_retention_next,
      "description": "Once a day: grouped errors after 7 days, the token audit log after 30 days."},
+    {"key": state.ORDER_EXPORT, "title": "Order export (safety net)", "kind": "per_item", "run": _order_export,
+     "next_due": _order_export_next,
+     "description": "The order export starts from its own queue job at its exact time; this runs it only if "
+                    "that job was lost."},
     {"key": "system_logs", "title": "System logs", "kind": "files", "run": _system_logs, "next_due": None,
      "description": "Every hour: log files keep the last 12 hours within the disk budget."},
 ]

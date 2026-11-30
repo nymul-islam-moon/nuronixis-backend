@@ -1,8 +1,9 @@
 """Every schedule of the system (Console → System → Schedulers).
 
 Two kinds:
-  daily  the super admin sets the time (Bangladesh time) and the settings; a tick every minute (ARQ cron)
-         starts the jobs that are due, so a new time applies without a restart (the order export).
+  daily  the super admin sets the time (Bangladesh time) and the settings (the order export). It runs from a
+         one-time queue job set for that exact moment (no polling); a new time applies at once, and after every
+         run the next one is queued. If that queue job is ever lost, the hourly Maintenance runs the export.
   auto   fixed system timing (an ARQ cron, see worker_settings): the hourly Maintenance job, which runs every
          cleanup step in turn (maintenance_service). Both kinds have "Run now".
 A job never runs twice at the same time: a lock in Redis that ends by itself after STALE_AFTER. The last run
@@ -16,7 +17,7 @@ from __future__ import annotations
 
 import logging
 import re
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.orm import Session
 
@@ -31,6 +32,8 @@ BD_OFFSET = timedelta(hours=6)            # Bangladesh time, no daylight saving
 STALE_AFTER = timedelta(hours=2)
 DB_WRITE_EVERY = timedelta(hours=6)
 ORDER_EXPORT = "order_export"
+NEXT_EXPORT_CACHE = "order_export_next_ts"
+STALE_QUEUE_JOB_SECONDS = 90
 
 
 def _run_order_export(db: Session, options: dict) -> dict:
@@ -190,6 +193,51 @@ def next_run_after(daily_time: str, now: datetime) -> datetime:
     return at - BD_OFFSET
 
 
+def _epoch(dt: datetime) -> float:
+    return dt.replace(tzinfo=timezone.utc).timestamp()
+
+
+def _remember_next(key: str, when: datetime | None) -> None:
+    """A daily job's next run changed: keep it in Redis (the queue job and Maintenance read it there)."""
+    if key != ORDER_EXPORT or when is None:
+        return
+    ts = _epoch(when)
+    scheduler_state.cache_set(NEXT_EXPORT_CACHE, str(ts), 8 * 24 * 3600)
+    scheduler_state.set_due(scheduler_state.ORDER_EXPORT, ts)
+
+
+def _load_next_ts() -> float:
+    """The export's next run: from Redis, or from Postgres (then remembered)."""
+    cached = scheduler_state.cache_get(NEXT_EXPORT_CACHE)
+    if cached is not None:
+        try:
+            return float(cached)
+        except ValueError:
+            pass
+    from app.core.database import SessionLocal
+    db = SessionLocal()
+    try:
+        row = _row(db, ORDER_EXPORT)
+        _remember_next(ORDER_EXPORT, row.next_run_at)
+        return _epoch(row.next_run_at)
+    finally:
+        db.close()
+
+
+def next_export_at(db: Session) -> datetime | None:
+    """The export's next run (Postgres). For Maintenance's step and the panel."""
+    return _row(db, ORDER_EXPORT).next_run_at
+
+
+async def ensure_scheduled(pool) -> None:
+    """Queue the order export for its next run. The job id holds the time, so asking again for the same time
+    queues nothing, and an older time (the admin changed it) is recognised as stale when it fires."""
+    import asyncio
+    ts = await asyncio.to_thread(_load_next_ts)
+    await pool.enqueue_job("scheduled_run_task", ORDER_EXPORT, ts, _job_id=f"sched:{ORDER_EXPORT}:{int(ts)}",
+                           _defer_until=datetime.fromtimestamp(ts, tz=timezone.utc))
+
+
 def _row(db: Session, key: str) -> models.ScheduledJob:
     if key not in JOBS:
         raise bad_request("Unknown scheduled job.", 404)
@@ -201,6 +249,7 @@ def _row(db: Session, key: str) -> models.ScheduledJob:
         row = models.ScheduledJob(key=key, daily_time=t, options=_defaults(key), next_run_at=nxt)
         repo.add(db, row)
         db.commit()
+        _remember_next(key, nxt)
     return row
 
 
@@ -285,6 +334,7 @@ def update(db: Session, key: str, new_time: str | None, new_options: dict | None
             raise bad_request("Time must be HH:MM (24-hour), like 00:00 or 13:30.")
         row.daily_time = new_time
         row.next_run_at = next_run_after(new_time, datetime.utcnow())
+        _remember_next(key, row.next_run_at)
     if new_options:
         specs = JOBS[key]["options"]
         merged = {**_defaults(key), **(row.options or {})}
@@ -320,6 +370,7 @@ def run(db: Session, key: str, scheduled: bool) -> dict | None:
             row = _row(db, key)
             row.next_run_at = next_run_after(row.daily_time, datetime.utcnow())
             db.commit()
+            _remember_next(key, row.next_run_at)
         status, summary = "ok", {}
         try:
             summary = job["run"](db, options(db, key) if job.get("options") else {}) or {}
@@ -343,17 +394,6 @@ def run(db: Session, key: str, scheduled: bool) -> dict | None:
         scheduler_state.release(key, token)
 
 
-def tick(db: Session) -> list[str]:
-    """Start every job whose time has come. Returns the keys that ran."""
-    for key in JOBS:
-        _row(db, key)                       # a new job gets its row (and first next_run_at)
-    ran = []
-    for key in repo.due_keys(db, datetime.utcnow()):
-        if key in JOBS and JOBS[key]["kind"] == "daily" and run(db, key, scheduled=True) is not None:
-            ran.append(key)
-    return ran
-
-
 # ── ARQ entry points ────────────────────────────────────────────────────────────────
 
 def _with_db(fn, *args):
@@ -365,9 +405,16 @@ def _with_db(fn, *args):
         db.close()
 
 
-async def scheduler_tick_task(ctx: dict) -> None:
+async def scheduled_run_task(ctx: dict, key: str, due_ts: float) -> dict:
+    """The one-time queue job of a daily job, set for its exact time. Runs it, then queues the next one."""
     import asyncio
-    await asyncio.to_thread(_with_db, tick)
+    current = await asyncio.to_thread(_load_next_ts) if key == ORDER_EXPORT else due_ts
+    if abs(current - due_ts) > STALE_QUEUE_JOB_SECONDS:
+        return {"stale": True}                 # the admin changed the time after this job was queued
+    await asyncio.to_thread(_with_db, run, key, True)
+    if key == ORDER_EXPORT:
+        await ensure_scheduled(ctx["redis"])
+    return {"ran": True}
 
 
 async def run_scheduled_job_task(ctx: dict, key: str) -> None:
