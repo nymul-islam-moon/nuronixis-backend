@@ -321,10 +321,19 @@ def test_fetch_brings_orders_back_and_the_next_export_replaces_their_rows(world)
     # The export right after the fetch leaves them (hold time); approving takes the stock now.
     assert _export(w)["orders_kept"] == 2 and len(_groups(w)) == 2
     sec = groups["55555555555"].sections[0]
-    assert w["c"].post(f"/api/page/orders/{sec.id}/approve", headers=w["pg"]).status_code == 200
+    approved = w["c"].post(f"/api/page/orders/{sec.id}/approve", headers=w["pg"])
+    assert approved.status_code == 200
     assert _stock(w) == 7
 
-    # A day later they go back: the approved one is now in Confirmed, no duplicate rows anywhere.
+    # Sync right after approving: the confirmed order goes to the sheet and leaves the system at once
+    # (no hold time), the still-pending preorder stays.
+    w["c"].post("/api/page/orders/sync-sheet", headers=w["pg"])
+    assert [g.order_code for g in _groups(w)] == ["66666666666"]
+    assert "55555555555" in [r[0] for r in _tab(w, "Confirmed")]
+    assert not _groups(w)[0].sections[0].stock_held
+    assert approved.json()["data"]["notified"] is False                    # a fetched order sends the customer nothing
+
+    # A day later the preorder goes back too: no duplicate rows anywhere.
     _export(w, now=datetime.utcnow() + timedelta(hours=25))
     assert _groups(w) == []
     assert sorted(r[0] for r in _tab(w, "Confirmed")) == ["55555555555", "77777777777"]
@@ -462,17 +471,19 @@ def test_sync_skips_incomplete_rows_and_confirmed_can_be_cleared(world):
     assert _tab(w, "Confirmed") == [] and w["fake"].sheets[w["sid"]]["Confirmed"][0][0] == "Order code"
 
 
-def test_sync_sends_finished_orders_to_the_sheet_and_leaves_pending_ones_alone(world):
+def test_sync_sends_only_confirmed_orders_to_the_sheet_and_leaves_the_rest_alone(world):
     w = world
     _order(w, qty=1, code="95555555555")                                      # pending: stays in the system
     _order(w, status="confirmed", qty=1, code="96666666666")
     _order(w, status="cancelled", qty=1, code="97777777777")
     r = w["c"].post("/api/page/orders/sync-sheet", headers=w["pg"]).json()
-    assert r["data"]["orders_sent"] == 2 and "2 finished orders saved" in r["message"]
-    assert [x[0] for x in _tab(w, "Confirmed")] == ["96666666666"] and [x[0] for x in _tab(w, "Cancelled")] == ["97777777777"]
+    assert r["data"]["orders_sent"] == 1 and "1 confirmed order saved" in r["message"]
+    assert [x[0] for x in _tab(w, "Confirmed")] == ["96666666666"] and _tab(w, "Cancelled") == []
     assert _tab(w, "Unconfirmed") == []                                       # the pending order was not sent
-    assert [g.order_code for g in _groups(w)] == ["95555555555"]               # and is not turned into a "fetched" one
-    assert _groups(w)[0].from_sheet_at is None
+    assert sorted(g.order_code for g in _groups(w)) == ["95555555555", "97777777777"]     # pending + cancelled stay
+    assert all(g.from_sheet_at is None for g in _groups(w))
+    saved = {g.order_code: g.customer_saved_at for g in _groups(w)}            # only the confirmed order's customer was saved
+    assert saved["95555555555"] is None and saved["97777777777"] is None
 
 
 def test_each_page_has_a_daily_sync_limit_and_a_failed_sync_does_not_count(world, monkeypatch):
