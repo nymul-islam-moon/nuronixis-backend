@@ -47,7 +47,7 @@ async def process_webhook_event_task(ctx: dict, event: dict, page_id: str,
     # (AI engine only). The flush job below sends them back as one event.
     if redis is not None and await combiner.try_buffer(
             redis, event, page_id, typing=send_typing_indicator):
-        await _close_audit_row(event_row_id, "processed", None)
+        await _close_audit_row(event_row_id, page_id, psid, "processed", None)
         return {"ok": True, "page_id": page_id, "buffered": True}
 
     # S3 — one message per customer at a time. If this customer's previous
@@ -91,11 +91,11 @@ async def process_webhook_event_task(ctx: dict, event: dict, page_id: str,
     except Exception as exc:
         logger.warning("[TRACE] failed after %d ms: %s", (time.perf_counter() - started) * 1000,
                      type(exc).__name__)
-        await _close_audit_row(event_row_id, "failed", str(exc)[:500])
+        await _close_audit_row(event_row_id, page_id, psid, "failed", str(exc)[:500])
         raise
     else:
         logger.info("[TRACE] done in %d ms", (time.perf_counter() - started) * 1000)
-        await _close_audit_row(event_row_id, "processed", None)
+        await _close_audit_row(event_row_id, page_id, psid, "processed", None)
     finally:
         log_portal.request_id_var.reset(trace_token)
         log_portal.message_id_var.reset(mid_token)
@@ -132,14 +132,16 @@ async def _resolve_internal_page_id(meta_page_id: str) -> str | None:
     return str(ref.id) if ref else None
 
 
-async def _close_audit_row(event_row_id: str | None, status: str, error: str | None) -> None:
-    """S7 — mark the webhook_events row created at ingest as finished.
-    Jobs queued before this change carry no row id; nothing to do then."""
+async def _close_audit_row(event_row_id: str | None, page_id: str, psid: str | None,
+                           status: str, error: str | None) -> None:
+    """Save the message's webhook record, once, with its final status. The record is not written when the
+    message arrives (the id only travels with the job); an older row left open at deploy time is updated.
+    Combined messages carry no row id; nothing to do then."""
     if not event_row_id:
         return
     import asyncio
     from app.modules.bot.services.webhook_service import close_webhook_events
     try:
-        await asyncio.to_thread(close_webhook_events, [(event_row_id, status, error)])
+        await asyncio.to_thread(close_webhook_events, [(event_row_id, page_id, psid, status, error)])
     except Exception as exc:  # noqa: BLE001
-        logger.warning("[S7] could not close webhook event %s: %s", event_row_id, exc)
+        logger.warning("[S7] could not save webhook event %s: %s", event_row_id, exc)
