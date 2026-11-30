@@ -4,7 +4,8 @@
   the sheet (they go back, with their new status, at the next export).
 - Fetched orders hold no stock: approving one takes the stock at that moment (refused when there is not
   enough). The Meta 24-hour window is over for them, so approving or cancelling sends the customer nothing.
-- The owner may fetch any time (Google's own limits on their account apply). Only complete rows are fetched
+- The owner presses one Sync button: fetch, then empty the Confirmed tab. Each Page may sync `syncs_per_day` times
+  a day (Bangladesh day, counted in Redis; a failed sync does not count). Only complete rows are fetched
   (their hidden data column is intact); others are skipped and counted. Fetched orders stay in the system for
   at least `fetched_hold_hours`, so a fetch just before the daily export is not sent straight back.
 - A product deleted since the order went to the sheet is named in the result; such an order can be cancelled
@@ -15,7 +16,7 @@ from __future__ import annotations
 import json
 import logging
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 
 from sqlalchemy.exc import IntegrityError
@@ -24,7 +25,7 @@ from sqlalchemy.orm import Session
 from app import models
 from app.constants import OrderStatus
 from app.core.http_errors import bad_request
-from app.integrations import google_sheets as gs
+from app.integrations import google_sheets as gs, scheduler_state
 from app.modules.customers.repositories import orders_repo
 from app.modules.customers.services import order_sheet_export as export
 from app.modules.sheets.services import google_connect_service as connect, sheet_layout as L
@@ -167,3 +168,30 @@ def clear_confirmed(db: Session, page: models.Page) -> int:
         return n
     except gs.GoogleError as exc:
         raise bad_request(f"Could not clean your Google Sheet: {exc}", 502)
+
+
+def _day_key(page: models.Page, now: datetime) -> str:
+    return f"sheet-sync:{page.id}:{(now + export.BD_OFFSET).date().isoformat()}"
+
+
+def syncs_today(page: models.Page) -> int:
+    return scheduler_state.used(_day_key(page, datetime.utcnow()))
+
+
+def sync(db: Session, page: models.Page, options: dict) -> dict:
+    """One Sync: bring unconfirmed orders and preorders back, then empty the Confirmed tab.
+    Limited to options["syncs_per_day"] a day per Page; a sync that fails does not count."""
+    limit = int(options.get("syncs_per_day", export.DEFAULTS["syncs_per_day"]))
+    key = _day_key(page, datetime.utcnow())
+    allowed, used = scheduler_state.take(key, limit, int(timedelta(hours=26).total_seconds()))
+    if not allowed:
+        raise bad_request(f"You can sync your Google Sheet {limit} time{'s' if limit != 1 else ''} a day. "
+                          "Try again tomorrow.", 429)
+    try:
+        result = fetch(db, page, options)
+        result["confirmed_removed"] = clear_confirmed(db, page)
+    except Exception:
+        scheduler_state.give_back(key)
+        raise
+    result["syncs_left"] = max(limit - used, 0)
+    return result

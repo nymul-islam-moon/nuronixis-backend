@@ -194,3 +194,36 @@ def cache_drop(name: str) -> None:
         _r().delete(_PREFIX + "cache:" + name)
     except redis.RedisError:
         pass
+
+
+# ── Small daily counters (a limit per name and day) ────────────────────────────
+
+def take(name: str, limit: int, ttl_seconds: int) -> tuple[bool, int]:
+    """Use one of `limit` allowed uses of `name`. Returns (allowed, uses so far including this one).
+    The counter ends by itself after ttl_seconds; if Redis cannot be reached the use is allowed."""
+    key = _PREFIX + "count:" + name
+    try:
+        n = _r().incr(key)
+        if n == 1:
+            _r().expire(key, ttl_seconds)
+        if n > limit:
+            _r().decr(key)
+            return False, limit
+        return True, n
+    except redis.RedisError:
+        return True, 0
+
+
+def give_back(name: str) -> None:
+    """Return one use taken by take() (the work failed, so it must not count)."""
+    try:
+        _r().decr(_PREFIX + "count:" + name)
+    except redis.RedisError:
+        pass
+
+
+def used(name: str) -> int:
+    try:
+        return int(_r().get(_PREFIX + "count:" + name) or 0)
+    except (redis.RedisError, ValueError):
+        return 0

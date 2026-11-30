@@ -60,6 +60,7 @@ JOBS = {
         "options": {
             "keep_unconnected_days": ("Keep orders of Pages without a Google Sheet", 2, 1, 30, "days"),
             "fetched_hold_hours": ("Orders fetched back from a sheet stay at least", 24, 1, 72, "hours"),
+            "syncs_per_day": ("Sheet syncs each Page may run per day", 3, 1, 20, "times"),
         },
         "run": _run_order_export,
     },

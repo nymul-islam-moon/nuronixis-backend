@@ -4,8 +4,8 @@
 - GET    /api/page/google                   the shop's connection, export time and fetch limit
 - GET    /api/page/google/connect           URL of Google's consent screen
 - DELETE /api/page/google                   disconnect (the spreadsheet stays in the owner's Drive)
-- POST   /api/page/orders/fetch-from-sheet  bring unconfirmed orders and preorders back (any time)
-- POST   /api/page/google/clear-confirmed   empty the Confirmed tab (any time)
+- POST   /api/page/orders/sync-sheet        Sync: bring unconfirmed orders and preorders back, empty the
+                                            Confirmed tab (limited per day)
 - GET/DELETE /api/admin/google, GET /api/admin/google/connect   the super admin's Customers sheet
 """
 from __future__ import annotations
@@ -19,6 +19,7 @@ from app.core import auth
 from app.core.api_response import ok
 from app.core.database import get_db
 from app.modules.ops.services import scheduler_service
+from app.modules.customers.services import order_sheet_fetch
 from app.modules.sheets.services import google_connect_service as svc
 
 public = APIRouter(prefix="/api/google", tags=["google"])
@@ -42,7 +43,8 @@ def page_google(page: models.Page = Depends(auth.get_current_page), db: Session 
     link = svc.link_for_page(db, page.id)
     return ok({**svc.describe(link), "export_time": job["daily_time"], "next_export_at": job["next_run_at"],
                "keep_unconnected_days": opts["keep_unconnected_days"],
-               "fetched_hold_hours": opts["fetched_hold_hours"]},
+               "fetched_hold_hours": opts["fetched_hold_hours"],
+               "syncs_per_day": opts["syncs_per_day"], "syncs_used_today": order_sheet_fetch.syncs_today(page)},
               "Google Sheet status retrieved.")
 
 
@@ -57,27 +59,22 @@ def page_google_disconnect(page: models.Page = Depends(auth.get_current_page), d
     return ok({"connected": False}, "Google Sheet disconnected. The spreadsheet stays in your Google Drive.")
 
 
-@page_router.post("/orders/fetch-from-sheet")
-def fetch_from_sheet(page: models.Page = Depends(auth.get_current_page), db: Session = Depends(get_db)):
-    from app.modules.customers.services import order_sheet_fetch
-    result = order_sheet_fetch.fetch(db, page, scheduler_service.options(db, scheduler_service.ORDER_EXPORT))
-    n = result["orders"]
+@page_router.post("/orders/sync-sheet")
+def sync_sheet(page: models.Page = Depends(auth.get_current_page), db: Session = Depends(get_db)):
+    result = order_sheet_fetch.sync(db, page, scheduler_service.options(db, scheduler_service.ORDER_EXPORT))
+    n, cleared = result["orders"], result["confirmed_removed"]
     msg = (f"{n} order{'s' if n != 1 else ''} fetched from your Google Sheet." if n
            else "No unconfirmed orders or preorders in your Google Sheet.")
+    if cleared:
+        msg += f" {cleared} confirmed row{'s' if cleared != 1 else ''} cleared."
     if result["removed_products"]:
         msg += (" These products no longer exist: " + ", ".join(result["removed_products"])
                 + ". Orders with them can only be cancelled.")
     if result["skipped_rows"]:
         msg += f" {result['skipped_rows']} incomplete row{'s were' if result['skipped_rows'] != 1 else ' was'} skipped."
+    left = result["syncs_left"]
+    msg += f" {left} sync{'s' if left != 1 else ''} left today."
     return ok(result, msg)
-
-
-@page_router.post("/google/clear-confirmed")
-def clear_confirmed(page: models.Page = Depends(auth.get_current_page), db: Session = Depends(get_db)):
-    from app.modules.customers.services import order_sheet_fetch
-    n = order_sheet_fetch.clear_confirmed(db, page)
-    return ok({"removed": n}, f"{n} confirmed order row{'s' if n != 1 else ''} removed from your Google Sheet."
-              if n else "The Confirmed tab is already empty.")
 
 
 # ── Super admin (Customers sheet) ─────────────────────────────────────────────────────

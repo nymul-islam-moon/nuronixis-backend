@@ -32,7 +32,7 @@ from app.modules.sheets.services import google_connect_service as connect, sheet
 logger = logging.getLogger(__name__)
 
 BD_OFFSET = timedelta(hours=6)            # Bangladesh time, no daylight saving
-DEFAULTS = {"keep_unconnected_days": 2, "fetched_hold_hours": 24}
+DEFAULTS = {"keep_unconnected_days": 2, "fetched_hold_hours": 24, "syncs_per_day": 3}
 
 STATUS_LABEL = {
     OrderStatus.AWAITING_ADMIN_REVIEW: "Waiting for approval",

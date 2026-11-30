@@ -71,7 +71,7 @@ class FakeGoogle:
             elif "deleteDimension" in req:
                 rng = req["deleteDimension"]["range"]
                 if rng["dimension"] == "ROWS":
-                    del tabs[names[rng["sheetId"]]][rng["startIndex"]]
+                    del tabs[names[rng["sheetId"]]][rng["startIndex"]:rng["endIndex"]]    # the whole range, like Google
                 else:
                     for row in tabs[names[rng["sheetId"]]]:
                         del row[rng["startIndex"]:rng["endIndex"]]
@@ -309,13 +309,13 @@ def test_fetch_brings_orders_back_and_the_next_export_replaces_their_rows(world)
     _export(w)
     assert _stock(w) == 9
 
-    r = w["c"].post("/api/page/orders/fetch-from-sheet", headers=w["pg"])
+    r = w["c"].post("/api/page/orders/sync-sheet", headers=w["pg"])
     assert r.status_code == 200 and r.json()["data"]["orders"] == 2, r.text
-    assert _tab(w, "Unconfirmed") == [] and _tab(w, "Preorders") == [] and len(_tab(w, "Confirmed")) == 1
+    assert _tab(w, "Unconfirmed") == [] and _tab(w, "Preorders") == [] and _tab(w, "Confirmed") == []   # synced
     groups = {g.order_code: g for g in _groups(w)}
     assert set(groups) == {"55555555555", "66666666666"}
     assert all(g.from_sheet_at and not s.stock_held for g in groups.values() for s in g.sections)
-    again = w["c"].post("/api/page/orders/fetch-from-sheet", headers=w["pg"])          # any time: nothing left
+    again = w["c"].post("/api/page/orders/sync-sheet", headers=w["pg"])          # nothing left
     assert again.status_code == 200 and again.json()["data"]["orders"] == 0
 
     # The export right after the fetch leaves them (hold time); approving takes the stock now.
@@ -327,7 +327,7 @@ def test_fetch_brings_orders_back_and_the_next_export_replaces_their_rows(world)
     # A day later they go back: the approved one is now in Confirmed, no duplicate rows anywhere.
     _export(w, now=datetime.utcnow() + timedelta(hours=25))
     assert _groups(w) == []
-    assert sorted(r[0] for r in _tab(w, "Confirmed")) == ["55555555555", "77777777777"]
+    assert sorted(r[0] for r in _tab(w, "Confirmed")) == ["55555555555"]   # 777... was cleared by the sync
     assert [r[0] for r in _tab(w, "Preorders")] == ["66666666666"] and _tab(w, "Unconfirmed") == []
 
 
@@ -399,7 +399,7 @@ def test_connect_creates_the_page_sheet_and_status_shows_it(world, monkeypatch):
 
     monkeypatch.setattr(gs, "revoke", lambda rt: None)
     assert w["c"].delete("/api/page/google", headers=w["pg"]).status_code == 200
-    assert w["c"].post("/api/page/orders/fetch-from-sheet", headers=w["pg"]).status_code == 400
+    assert w["c"].post("/api/page/orders/sync-sheet", headers=w["pg"]).status_code == 400
 
 
 def test_tabs_get_their_colors_once(world):
@@ -433,7 +433,7 @@ def test_fetched_preorder_takes_stock_and_removed_products_are_named(world):
     w["db"].query(models.Product).filter_by(id=gone.id).delete()          # the product is removed later
     w["db"].commit()
 
-    r = w["c"].post("/api/page/orders/fetch-from-sheet", headers=w["pg"]).json()
+    r = w["c"].post("/api/page/orders/sync-sheet", headers=w["pg"]).json()
     assert r["data"]["orders"] == 2 and r["data"]["removed_products"] == ["Old Soap"]
     assert "Old Soap" in r["message"] and "only be cancelled" in r["message"]
     groups = {x.order_code: x for x in _groups(w)}
@@ -447,20 +447,40 @@ def test_fetched_preorder_takes_stock_and_removed_products_are_named(world):
     assert w["c"].post(f"/api/page/orders/{soap.id}/cancel", headers=w["pg"]).status_code == 200
 
 
-def test_incomplete_rows_are_skipped_and_confirmed_can_be_cleared(world):
+def test_sync_skips_incomplete_rows_and_clears_the_confirmed_tab(world):
     w = world
     _order(w, qty=1, code="91111111111")
     _order(w, status="confirmed", qty=1, code="92222222222")
     _order(w, status="confirmed", qty=1, code="93333333333")
     _export(w)
     w["fake"].sheets[w["sid"]]["Unconfirmed"].append(["99999999999", "Ready to ship", "edited by hand"])   # no data
-    r = w["c"].post("/api/page/orders/fetch-from-sheet", headers=w["pg"]).json()
-    assert r["data"]["orders"] == 1 and r["data"]["skipped_rows"] == 1 and "1 incomplete row was skipped" in r["message"]
     assert len(_tab(w, "Confirmed")) == 2
-    for _ in range(2):                                                   # as often as the owner likes
-        c = w["c"].post("/api/page/google/clear-confirmed", headers=w["pg"])
-        assert c.status_code == 200
+    r = w["c"].post("/api/page/orders/sync-sheet", headers=w["pg"]).json()
+    assert r["data"]["orders"] == 1 and r["data"]["skipped_rows"] == 1 and "1 incomplete row was skipped" in r["message"]
+    assert r["data"]["confirmed_removed"] == 2 and "2 confirmed rows cleared" in r["message"]
     assert _tab(w, "Confirmed") == [] and w["fake"].sheets[w["sid"]]["Confirmed"][0][0] == "Order code"
+
+
+def test_each_page_has_a_daily_sync_limit_and_a_failed_sync_does_not_count(world, monkeypatch):
+    from app.modules.customers.services import order_sheet_fetch as osf
+    w = world
+    _order(w, qty=1, code="94444444444")
+    _export(w)
+    limit = w["c"].get("/api/page/google", headers=w["pg"]).json()["data"]["syncs_per_day"]
+    assert limit == 3
+    real = osf.clear_confirmed
+    monkeypatch.setattr(osf, "clear_confirmed", lambda *a: (_ for _ in ()).throw(RuntimeError("google down")))
+    try:
+        w["c"].post("/api/page/orders/sync-sheet", headers=w["pg"])
+    except RuntimeError:
+        pass
+    monkeypatch.setattr(osf, "clear_confirmed", real)
+    for left in (2, 1, 0):                                                   # the failed try did not use one
+        r = w["c"].post("/api/page/orders/sync-sheet", headers=w["pg"])
+        assert r.status_code == 200 and r.json()["data"]["syncs_left"] == left
+    blocked = w["c"].post("/api/page/orders/sync-sheet", headers=w["pg"])
+    assert blocked.status_code == 429 and "3 times a day" in blocked.json()["message"]
+    assert w["c"].get("/api/page/google", headers=w["pg"]).json()["data"]["syncs_used_today"] == 3
 
 
 def test_order_code_that_moved_to_the_sheet_gets_the_shops_contact(world):
