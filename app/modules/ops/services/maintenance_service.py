@@ -183,8 +183,14 @@ def recompute_due_on_start() -> None:
         state.release("due-recompute", token)
 
 
-def run(db: Session) -> dict:
-    """One Maintenance run. Returns {"steps": {key: result}, "failed_steps": [...]}."""
+def run_exact(db: Session) -> dict:
+    """Only the steps that run at their exact time (Page deletions, subscriptions), when they are due."""
+    return run(db, only=set(state.EXACT_STEPS))
+
+
+def run(db: Session, only: set[str] | None = None) -> dict:
+    """One Maintenance run. `only` limits it to those steps (the exact-time run). Returns
+    {"steps": {key: result}, "failed_steps": [...]}."""
     if not state.has_due_list():
         logger.warning("[MAINTENANCE] due list missing in Redis: recalculating from the database")
         recompute_due(db)
@@ -196,6 +202,8 @@ def run(db: Session) -> dict:
 
     for step in STEPS:
         key = step["key"]
+        if only is not None and key not in only:
+            continue
         if step["kind"] != "files" and key not in due:
             results[key] = {"status": "skipped"}
             continue

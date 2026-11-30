@@ -344,3 +344,83 @@ def test_maintenance_runs_a_lost_export(clean_state, monkeypatch):
         row.next_run_at = saved
         db.commit()
         db.close()
+
+
+# ── Exact-time steps (Page deletions, subscriptions) ────────────────────────────
+
+def test_only_page_deletions_and_subscriptions_run_at_their_exact_time(clean_state):
+    now = time.time()
+    assert st.exact_due(now) is False                                  # nothing due
+    st.set_due(st.CUSTOMER_DATA, now - 5)
+    st.set_due(st.STUCK_PRODUCTS, now - 5)
+    assert st.exact_due(now) is False                                  # bulk steps wait for the hourly run
+    st.set_due(st.PAGE_DELETIONS, now - 5)
+    assert st.exact_due(now) is True
+    st.set_due(st.PAGE_DELETIONS, now + 600)
+    st.set_due(st.SUBSCRIPTIONS, now - 1)
+    assert st.exact_due(now) is True
+
+
+def test_the_exact_run_leaves_the_bulk_steps_alone(clean_state, monkeypatch):
+    db = SessionLocal()
+    ran = []
+    try:
+        for step in ms.STEPS:
+            monkeypatch.setitem(step, "run", (lambda k: lambda d: ran.append(k) or {})(step["key"]))
+        st.set_due(st.CUSTOMER_DATA, time.time() - 5)                   # bulk: due, but not for this run
+        st.set_due(st.PAGE_DELETIONS, time.time() - 5)
+        out = ms.run_exact(db)
+        assert ran == [st.PAGE_DELETIONS] and set(out["steps"]) == {st.PAGE_DELETIONS, st.SUBSCRIPTIONS}
+        assert out["steps"][st.SUBSCRIPTIONS]["status"] == "skipped"
+        assert st.all_due()[st.CUSTOMER_DATA] <= time.time()            # still waiting for the hourly run
+    finally:
+        db.close()
+
+
+def test_the_worker_check_queues_one_run_per_window_and_only_when_due(clean_state):
+    now = int(time.time() // sch.EXACT_CHECK_SECONDS) * sch.EXACT_CHECK_SECONDS + 1.0     # start of a window
+
+    async def body(pool):
+        await _clear_exact(pool)
+        first = await sch.dispatch_exact(pool, now)                     # nothing due
+        st.set_due(st.PAGE_DELETIONS, now - 1)
+        second = await sch.dispatch_exact(pool, now)
+        third = await sch.dispatch_exact(pool, now + 5)                 # same 30-second window: no second run
+        members = await pool.zrange("arq:queue", 0, -1)
+        await _clear_exact(pool)
+        return first, second, third, [m for m in members if "exact:" in str(m)]
+
+    first, second, third, queued = _with_pool(body)
+    assert (first, second, third) == (False, True, True) and len(queued) == 1
+
+
+async def _clear_exact(pool):
+    for k in await pool.keys("arq:*exact:*"):
+        await pool.delete(k)
+    for member in await pool.zrange("arq:queue", 0, -1):
+        if "exact:" in str(member):
+            await pool.zrem("arq:queue", member)
+
+
+def test_a_due_deletion_is_removed_by_the_exact_run(clean_state):
+    from app.core import auth
+    db = SessionLocal()
+    tag = uuid.uuid4().hex[:8]
+    page = models.Page(page_username=f"ex{tag}", page_name=f"Exact Shop {tag}", page_password_hash=auth.hash_password("pw"))
+    db.add(page)
+    db.commit()
+    page_id = page.id
+    try:
+        db.add(models.AccountDeletionRequest(page_id=page_id, status="scheduled", requested_at=datetime.utcnow(),
+                                             expires_at=datetime.utcnow() - timedelta(seconds=1)))
+        db.commit()
+        st.set_due(st.PAGE_DELETIONS, time.time() - 1)
+        out = ms.run_exact(db)
+        assert out["steps"][st.PAGE_DELETIONS]["pages_removed"] == 1
+        assert db.query(models.Page).filter_by(id=page_id).first() is None
+        assert st.PAGE_DELETIONS not in st.all_due()                    # nothing else pending
+    finally:
+        db.query(models.AccountDeletionRequest).filter_by(page_id=page_id).delete()
+        db.query(models.Page).filter_by(id=page_id).delete()
+        db.commit()
+        db.close()

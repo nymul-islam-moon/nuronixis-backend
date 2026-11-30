@@ -32,6 +32,10 @@ TEST_LAB_LOGS = "test_lab_logs"
 TABLE_RETENTION = "table_retention"
 ORDER_EXPORT = "order_export"
 
+# Steps that run at their exact due time (a 30-second check in the worker). Every other step waits for the
+# hourly run, so the bulk cleanups stay batched and the database is touched rarely.
+EXACT_STEPS = (PAGE_DELETIONS, SUBSCRIPTIONS)
+
 _PREFIX = "nuronixis:sched:"
 _DUE = _PREFIX + "due"                  # sorted set: member = step key, score = when it is next due (epoch s)
 _client: Optional[redis.Redis] = None
@@ -106,6 +110,14 @@ def set_due(step: str, when_ts: Optional[float]) -> None:
 
 def due_steps(now_ts: float) -> set[str]:
     return set(_r().zrangebyscore(_DUE, "-inf", now_ts))
+
+
+def exact_due(now_ts: float) -> bool:
+    """True when a step that runs at its exact time is due. One Redis read, no database."""
+    try:
+        return bool(due_steps(now_ts) & set(EXACT_STEPS))
+    except redis.RedisError:
+        return False
 
 
 def all_due() -> dict[str, float]:

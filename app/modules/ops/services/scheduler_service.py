@@ -417,6 +417,37 @@ async def scheduled_run_task(ctx: dict, key: str, due_ts: float) -> dict:
     return {"ran": True}
 
 
+EXACT_CHECK_SECONDS = 30
+
+
+async def dispatch_exact(pool, now_ts: float | None = None) -> bool:
+    """Start the exact-time steps if one is due. One Redis read when nothing is due; the job id holds the 30-second
+    window, so two workers asking in the same window start one run."""
+    import asyncio
+    import time
+    now_ts = time.time() if now_ts is None else now_ts
+    if not await asyncio.to_thread(scheduler_state.exact_due, now_ts):
+        return False
+    await pool.enqueue_job("exact_steps_task", _job_id=f"exact:{int(now_ts // EXACT_CHECK_SECONDS)}")
+    return True
+
+
+async def exact_steps_task(ctx: dict) -> dict:
+    """Runs Page deletions and subscription changes at the moment they are due."""
+    import asyncio
+
+    def go(db):
+        from app.modules.ops.services import maintenance_service
+        token = scheduler_state.acquire("maintenance-exact", int(STALE_AFTER.total_seconds()))
+        if token is None:
+            return {"skipped": "already running"}
+        try:
+            return maintenance_service.run_exact(db)
+        finally:
+            scheduler_state.release("maintenance-exact", token)
+    return await asyncio.to_thread(_with_db, go)
+
+
 async def run_scheduled_job_task(ctx: dict, key: str) -> None:
     import asyncio
     await asyncio.to_thread(_with_db, run, key, False)
