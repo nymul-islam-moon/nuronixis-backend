@@ -1,34 +1,48 @@
-"""Lifetime count of confirmed orders: per Page and for the whole system.
+"""Lifetime count of confirmed orders and of the customers they served: per Page and for the whole system.
 
 Orders leave the system (export, Sync, cleanup, a deleted Page), so the totals are stored on their own and only
 ever go up, in the same transaction as the confirmation. One confirmed section (a normal or a preorder part of a
-customer's order) counts once. The Bot Tester's orders are not counted.
+customer's order) counts once; a customer counts once per Page however many orders they confirm (told apart by
+phone number: the same name with another phone is another customer). The Bot Tester's orders are not counted.
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 from decimal import Decimal
 
-from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from app import models
+from app.core.settings import settings
+from app.modules.customers.repositories import order_totals_repo as repo
 
-ORDERS, SALES = "orders_completed", "sales_completed"
+
+def _customer_key(phone) -> str | None:
+    """A keyed hash of the phone number (digits only, 01XXXXXXXXX): the number itself is not stored."""
+    from app.modules.customers.services.order_sheet_export import phone_key
+    key = phone_key(phone)
+    if not key:
+        return None
+    return hmac.new(settings.SECRET_KEY.encode(), f"customer:{key}".encode(), hashlib.sha256).hexdigest()
 
 
-def record_completed(db: Session, page_id, amount) -> None:
-    """Add one confirmed order worth `amount` to the Page and system totals. The caller commits."""
-    amount = Decimal(str(amount or 0))
-    P = models.Page
-    db.query(P).filter(P.id == page_id).update(
-        {P.orders_completed: P.orders_completed + 1, P.sales_completed: P.sales_completed + amount},
-        synchronize_session=False)
-    for key, inc in ((ORDERS, 1), (SALES, amount)):
-        db.execute(insert(models.SystemStat).values(key=key, value=inc).on_conflict_do_update(
-            index_elements=["key"], set_={"value": models.SystemStat.value + inc}))
+def record_completed(db: Session, page_id, amount, phone=None) -> None:
+    """Add one confirmed order worth `amount` (and its customer) to the Page and system totals. The caller commits."""
+    repo.add_completed(db, page_id, Decimal(str(amount or 0)), _customer_key(phone))
 
 
 def lifetime(db: Session) -> dict:
-    """{"orders": int, "sales": float} for the whole system, deleted Pages included."""
-    rows = {r.key: r.value for r in db.query(models.SystemStat).all()}
-    return {"orders": int(rows.get(ORDERS, 0)), "sales": float(rows.get(SALES, 0))}
+    """The whole system's totals, deleted Pages included."""
+    s = repo.stats(db)
+    return {"orders": int(s.get("orders_completed", 0)), "sales": float(s.get("sales_completed", 0)),
+            "customers": int(s.get("customers_completed", 0))}
+
+
+def backfill(db: Session) -> None:
+    """Once, on the first start with this feature: count the confirmed orders still in the system. Orders that
+    already left it cannot be recovered."""
+    if repo.has_stats(db):
+        return
+    for page_id, amount, phone in repo.confirmed_for_backfill(db):
+        record_completed(db, page_id, amount, phone)
+    db.commit()

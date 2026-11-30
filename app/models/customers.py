@@ -258,3 +258,11 @@ class WebhookEvent(Base):
 
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
     processed_at = Column(DateTime, nullable=True)
+
+
+class PageCustomer(Base):
+    """Who a Page has already served, so a customer is counted once however many orders they confirm.
+    Only a keyed hash of the phone number is kept (never the number); removed with the Page."""
+    __tablename__ = "page_customers"
+    page_id = Column(UUID(as_uuid=True), ForeignKey("pages.id", ondelete="CASCADE"), primary_key=True)
+    key = Column(String(64), primary_key=True)

@@ -39,6 +39,7 @@ class Page(Base):
     # the system (daily export, Sync, cleanup): see order_totals.record_completed.
     orders_completed = Column(BigInteger, nullable=False, default=0, server_default="0")
     sales_completed = Column(Numeric(14, 2), nullable=False, default=0, server_default="0")
+    customers_completed = Column(BigInteger, nullable=False, default=0, server_default="0")   # different customers served
     # The manager who registered this Page (null = registered by the super admin).
     manager_id = Column(UUID(as_uuid=True), ForeignKey("admins.id", ondelete="SET NULL"), nullable=True, index=True)
     # N61 — the page's Facebook profile photo, copied to our storage on connect

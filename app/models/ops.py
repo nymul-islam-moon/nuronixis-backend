@@ -11,7 +11,7 @@ from app.core.database import Base
 
 class SystemStat(Base):
     """Lifetime totals of the whole system (one row per key): they must not drop when orders are exported or a
-    Page is deleted. Keys: orders_completed, sales_completed."""
+    Page is deleted. Keys: orders_completed, sales_completed, customers_completed."""
     __tablename__ = "system_stats"
     key = Column(String, primary_key=True)
     value = Column(Numeric(16, 2), nullable=False, default=0, server_default="0")

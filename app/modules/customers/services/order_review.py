@@ -111,7 +111,7 @@ def approve_for_page(db: Session, order_id: uuid.UUID, page_id: uuid.UUID) -> Op
         order.group.normal_confirmed_at = now
     psid = order.group.psid
     if not psid.startswith("test-"):                    # the Bot Tester's orders are not real
-        order_totals.record_completed(db, page_id, order.total_price)
+        order_totals.record_completed(db, page_id, order.total_price, order.group.customer_phone)
     db.commit()
     db.refresh(order)
     order_lookup_cache.invalidate_for_psid(page_id, psid)

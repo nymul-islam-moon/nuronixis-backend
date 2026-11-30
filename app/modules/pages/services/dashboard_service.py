@@ -64,6 +64,7 @@ def _orders(db: Session, page: models.Page) -> dict:
             "total": sum(counts.values()),
             "completed_total": page.orders_completed or 0,          # confirmed over the Page's whole life
             "sales_total": float(page.sales_completed or 0),
+            "customers_total": page.customers_completed or 0,       # different customers served, all time
             "sheet_connected": bool(sheet.get("connected")), "last_export_at": sheet.get("last_export_at")}
 
 

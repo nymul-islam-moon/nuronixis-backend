@@ -51,5 +51,7 @@ def run_startup(engine: Engine, session_factory) -> None:
         kill_orphaned_jobs(db)
         from app.modules.site.services import faq_service   # noqa: PLC0415
         faq_service.seed_once(db)                             # the home page's first FAQ, once
+        from app.modules.customers.services import order_totals   # noqa: PLC0415
+        order_totals.backfill(db)                             # lifetime order totals, first start only
     finally:
         db.close()
