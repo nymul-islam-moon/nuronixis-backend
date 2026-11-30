@@ -303,6 +303,11 @@ def add_missing_columns(engine: Engine) -> None:
         "UPDATE product_codes c SET last_option = m.mx FROM (SELECT page_id, group_key, MAX(option_no) AS mx FROM products "
         "WHERE option_no IS NOT NULL GROUP BY page_id, group_key) m "
         "WHERE c.page_id = m.page_id AND c.group_key = m.group_key AND c.last_option < m.mx",
+        # Lifetime totals of confirmed orders and their customers (they outlive the orders): the first count
+        # is made from the confirmed orders still in the system, in order_totals.backfill.
+        "ALTER TABLE pages ADD COLUMN IF NOT EXISTS orders_completed BIGINT NOT NULL DEFAULT 0",
+        "ALTER TABLE pages ADD COLUMN IF NOT EXISTS sales_completed NUMERIC(14,2) NOT NULL DEFAULT 0",
+        "ALTER TABLE pages ADD COLUMN IF NOT EXISTS customers_completed BIGINT NOT NULL DEFAULT 0",
     ]
     # Each statement runs in its own transaction. `ALTER TYPE ... ADD VALUE`
     # commits before the newly-added enum value becomes usable in subsequent

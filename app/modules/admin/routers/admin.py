@@ -97,6 +97,9 @@ def list_pages(admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_
             "manager_id": str(p.manager_id) if p.manager_id else None,
             "manager_name": manager_names.get(p.manager_id) if p.manager_id else None,
             "created_at": p.created_at,
+            "orders_completed": p.orders_completed or 0,
+            "sales_completed": float(p.sales_completed or 0),
+            "customers_completed": p.customers_completed or 0,
             "subscription_state": acc.subscription_state if acc else None,
             "server_paid_until": acc.server_paid_until if acc else None,
         })
@@ -278,6 +281,9 @@ async def get_page(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMIN), db
             "orders": {
                 "total": orders_total,
                 "by_status": orders_by_status,
+                "completed": p.orders_completed or 0,           # confirmed over the Page's whole life
+                "sales_completed": float(p.sales_completed or 0),
+                "customers_completed": p.customers_completed or 0,
             },
 
             "business_profile": ({

@@ -519,3 +519,63 @@ def test_order_code_that_moved_to_the_sheet_gets_the_shops_contact(world):
     assert cc._moved_code("01711111111") is None                         # a phone number, not an order code
     reply = cc._moved_reply(world["db"], SimpleNamespace(id=world["page"].id), code)
     assert code in reply and "দোকানের অর্ডার রেকর্ডে" in reply
+
+
+# ── Lifetime totals of confirmed orders ───────────────────────────────────────────
+
+def test_confirmed_orders_are_counted_for_good_even_after_they_leave_the_system(world):
+    from app.modules.admin.services import overview_service
+    from app.modules.customers.services import order_totals
+    w = world
+    before = order_totals.lifetime(w["db"])
+    _, a = _order(w, qty=1, code="91111111111")
+    _, b = _order(w, qty=2, code="92222222222")
+    _order(w, qty=1, code="93333333333")                                      # never confirmed: not counted
+    for o in (a, b):
+        assert w["c"].post(f"/api/page/orders/{o.id}/approve", headers=w["pg"]).status_code == 200
+    w["c"].post("/api/page/orders/sync-sheet", headers=w["pg"])                 # confirmed orders leave the system
+    assert sorted(g.order_code for g in _groups(w)) == ["93333333333"]
+
+    w["db"].expire_all()
+    assert (w["page"].orders_completed, float(w["page"].sales_completed)) == (2, 300.0)
+    after = order_totals.lifetime(w["db"])
+    assert after["orders"] - before["orders"] == 2 and after["sales"] - before["sales"] == 300.0
+    me = w["c"].get("/api/page/dashboard", headers=w["pg"]).json()["data"]["orders"]
+    assert me["completed_total"] == 2 and me["approved"] == 0                  # the live count is 0, the lifetime one is not
+    ov = overview_service.overview(w["db"])
+    assert ov["orders"]["completed_total"] >= 2 and ov["pages"]["total"] >= 1
+    assert any(p["id"] == str(w["page"].id) and p["completed"] == 2 for p in ov["orders"]["top_pages"]) or len(ov["orders"]["top_pages"]) == 5
+
+
+def test_a_deleted_page_keeps_its_orders_in_the_system_total(world):
+    from app.modules.customers.services import order_totals
+    w = world
+    _, o = _order(w, qty=1, code="94444444444")
+    before = order_totals.lifetime(w["db"])["orders"]
+    assert w["c"].post(f"/api/page/orders/{o.id}/approve", headers=w["pg"]).status_code == 200
+    w["db"].query(models.OrderGroup).filter_by(page_id=w["page"].id).delete()
+    w["db"].commit()
+    assert order_totals.lifetime(w["db"])["orders"] == before + 1
+
+
+def test_a_customer_is_counted_once_per_page_and_another_phone_is_another_customer(world):
+    from app.modules.admin.services import overview_service
+    from app.modules.customers.services import order_totals
+    w = world
+    before = order_totals.lifetime(w["db"])
+    made = []
+    for code, phone in (("95111111111", "01711111111"), ("95222222222", "+8801711111111"), ("95333333333", "01922222222")):
+        g, o = _order(w, qty=1, code=code)
+        g.customer_phone = phone
+        w["db"].commit()
+        made.append(o)
+    for o in made:
+        assert w["c"].post(f"/api/page/orders/{o.id}/approve", headers=w["pg"]).status_code == 200
+    w["db"].expire_all()
+    assert (w["page"].orders_completed, w["page"].customers_completed) == (3, 2)   # two orders from one person
+    after = order_totals.lifetime(w["db"])
+    assert after["orders"] - before["orders"] == 3 and after["customers"] - before["customers"] == 2
+    assert w["c"].get("/api/page/dashboard", headers=w["pg"]).json()["data"]["orders"]["customers_total"] == 2
+    ov = overview_service.overview(w["db"])
+    assert ov["pages"]["satisfied"] >= 1 and ov["orders"]["satisfied_customers"] >= 2
+    assert not w["db"].query(models.PageCustomer).filter_by(page_id=w["page"].id, key="01711111111").count()   # no phone stored
