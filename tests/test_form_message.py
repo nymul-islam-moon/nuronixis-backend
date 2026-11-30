@@ -62,7 +62,7 @@ def test_the_owners_payment_correction_notice_also_sends_the_form_alone(monkeypa
     monkeypatch.setattr(intent, "meta_window_remaining_seconds", lambda db, psid, page_id: 3600)
     monkeypatch.setattr(page_orders, "send_text_from_page", lambda pid, tok, psid, text, **kw: sent.append(text))
     page = SimpleNamespace(meta_page_id="pg", meta_page_access_token="tok")
-    group = SimpleNamespace(psid="c1", page_id="x", from_sheet_at=None)
+    group = SimpleNamespace(psid="c1", page_id="x", created_at=None)
     assert asyncio.run(page_orders._notify_customer(None, page, group, "Please correct the payment", form="Name: \nPhone: ")) is True
     assert sent == ["Please correct the payment", "Name: \nPhone: "]
     sent.clear()
@@ -70,3 +70,19 @@ def test_the_owners_payment_correction_notice_also_sends_the_form_alone(monkeypa
     monkeypatch.setattr(intent, "meta_window_remaining_seconds", lambda db, psid, page_id: 0)
     sent.clear()
     assert asyncio.run(page_orders._notify_customer(None, page, group, "x", form="y")) is False and sent == []
+
+
+def test_an_order_older_than_24_hours_gets_no_message_but_a_newer_one_does(monkeypatch):
+    from datetime import datetime, timedelta
+    from types import SimpleNamespace
+    from app.modules.bot.services import intent
+    from app.modules.pages.routers import page_orders
+
+    sent = []
+    monkeypatch.setattr(intent, "meta_window_remaining_seconds", lambda db, psid, page_id: 3600)
+    monkeypatch.setattr(page_orders, "send_text_from_page", lambda pid, tok, psid, text, **kw: sent.append(text))
+    page = SimpleNamespace(meta_page_id="pg", meta_page_access_token="tok")
+    new = SimpleNamespace(psid="c1", page_id="x", created_at=datetime.utcnow() - timedelta(hours=23))
+    old = SimpleNamespace(psid="c1", page_id="x", created_at=datetime.utcnow() - timedelta(hours=25))
+    assert asyncio.run(page_orders._notify_customer(None, page, new, "Approved")) is True
+    assert asyncio.run(page_orders._notify_customer(None, page, old, "Approved")) is False and sent == ["Approved"]
