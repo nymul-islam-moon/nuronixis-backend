@@ -48,15 +48,16 @@ def test_request_needs_password_and_exact_name(page):
     assert svc.get_for_page(db, p.id) is None
 
 
-def test_request_is_scheduled_for_the_next_nightly_run_within_24_hours(page):
+def test_request_is_due_exactly_24_hours_later_and_wakes_maintenance(page):
+    from datetime import timezone
+
+    from app.integrations import scheduler_state as st
     db, p = page
     row = svc.schedule(db, p, PW, p.page_name.upper())          # name check ignores case
     assert row.status == "scheduled"
-    from app.modules.ops.services import scheduler_service as sch
-    job = sch.JOBS["page_deletions"]
-    assert "daily_utc" in job                                                   # the nightly job, not an hourly one
-    assert (row.expires_at.hour, row.expires_at.minute) == job["daily_utc"]     # exactly a nightly run
-    assert timedelta(0) < row.expires_at - row.requested_at <= timedelta(hours=24)
+    assert row.expires_at - row.requested_at == timedelta(hours=24)
+    due = st.all_due().get(st.PAGE_DELETIONS)                    # Maintenance is told when to look
+    assert due is not None and due <= row.expires_at.replace(tzinfo=timezone.utc).timestamp() + 1
     assert svc.payload(row)["status"] == "scheduled"
 
 

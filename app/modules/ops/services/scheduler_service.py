@@ -3,10 +3,11 @@
 Two kinds:
   daily  the super admin sets the time (Bangladesh time) and the settings; a tick every minute (ARQ cron)
          starts the jobs that are due, so a new time applies without a restart (the order export).
-  auto   fixed system timing (an ARQ cron per job, see worker_settings); shown with when it runs and its last
-         run. Both kinds have "Run now".
-A job never runs twice at the same time (a claimed row; a run older than STALE_AFTER counts as dead). Every run
-records its time, status and a short summary.
+  auto   fixed system timing (an ARQ cron, see worker_settings): the hourly Maintenance job, which runs every
+         cleanup step in turn (maintenance_service). Both kinds have "Run now".
+A job never runs twice at the same time: a lock in Redis that ends by itself after STALE_AFTER. The last run
+(time, status, summary) is kept in Redis for the panel and written to Postgres only when it failed, for a daily
+job, or at most every DB_WRITE_EVERY for a quiet automatic job, so an hour with nothing to do writes nothing.
 
 RETENTION lists the data outside Redis that is deleted by itself after a time limit; REDIS_TIMERS lists every timer
 kept in Redis (each key ends by itself), shown with live counts.
@@ -21,12 +22,14 @@ from sqlalchemy.orm import Session
 
 from app import models
 from app.core.http_errors import bad_request
+from app.integrations import scheduler_state
 from app.modules.ops.repositories import scheduler_repo as repo
 
 logger = logging.getLogger(__name__)
 
 BD_OFFSET = timedelta(hours=6)            # Bangladesh time, no daylight saving
 STALE_AFTER = timedelta(hours=2)
+DB_WRITE_EVERY = timedelta(hours=6)
 ORDER_EXPORT = "order_export"
 
 
@@ -35,36 +38,9 @@ def _run_order_export(db: Session, options: dict) -> dict:
     return order_sheet_export.run(db, options)
 
 
-def _run_customer_cleanup(db: Session, options: dict) -> dict:
-    from app.modules.bot.services import customer_cleanup
-    return customer_cleanup.run(db, options)
-
-
-def _run_page_deletions(db: Session, options: dict) -> dict:
-    from app.modules.pages.services import deletion_request_service
-    return {"removed": deletion_request_service.run_due(db)}
-
-
-def _run_tester_cleanup(db: Session, options: dict) -> dict:
-    from app.modules.bot.services import tester_service
-    return tester_service.purge(db) or {}
-
-
-def _run_subscription_check(db: Session, options: dict) -> dict:
-    from app.modules.billing.services import subscription_lifecycle_service
-    return subscription_lifecycle_service.sweep_lifecycle(db) or {}
-
-
-def _run_stuck_products(db: Session, options: dict) -> dict:
-    from app.modules.catalog.services import enrichment_reaper
-    return enrichment_reaper.reap_stale_processing() or {}
-
-
-def _run_log_cleanup(db: Session, options: dict) -> dict:
-    from app.modules.ops.services import log_maintenance, test_lab
-    out = log_maintenance.run(db) or {}
-    return {"freed_bytes": out.get("freed_bytes", 0), "warnings": out.get("warnings") or [],
-            "test_lab_logs_removed": test_lab.purge_expired(db)}
+def _run_maintenance(db: Session, options: dict) -> dict:
+    from app.modules.ops.services import maintenance_service
+    return maintenance_service.run(db)
 
 
 # key → title, what it does, its settings {name: (label, default, min, max, unit)}, the function.
@@ -84,42 +60,12 @@ JOBS = {
         },
         "run": _run_order_export,
     },
-    "customer_cleanup": {
-        "kind": "auto", "hourly": 13, "title": "Customer data cleanup",
-        "description": "Meta lets the Page reply only within 24 hours of a customer's last message, so 24 hours "
-                       "after it everything about the customer is deleted: cart and session, webhook records "
-                       "(with the message text) and ended waits. Orders are kept. Customers who wrote within "
-                       "24 hours are never touched.",
-        "run": _run_customer_cleanup,
-    },
-    "page_deletions": {
-        "kind": "auto", "daily_utc": (0, 17), "title": "Page deletions",
-        "description": "Removes every Page whose owner asked to delete it, with all of its data, at the next nightly run "
-                       "after the request (never more than 24 hours later).",
-        "run": _run_page_deletions,
-    },
-    "tester_cleanup": {
-        "kind": "auto", "hourly": 23, "title": "Bot Tester cleanup",
-        "description": "Deletes Bot Tester customers' data (sessions, carts, test orders) older than 24 hours.",
-        "run": _run_tester_cleanup,
-    },
-    "subscription_check": {
-        "kind": "auto", "daily_utc": (0, 17), "title": "Subscription check",
-        "description": "Pages whose plan has ended go into the grace period (bot silent); Pages past the grace "
-                       "period are deleted.",
-        "run": _run_subscription_check,
-    },
-    "stuck_products": {
-        "kind": "auto", "every": 15, "title": "Stuck products",
-        "description": "Products stuck in \"processing\" (a lost enrichment) are marked failed, so they show "
-                       "in the failed list and can be retried.",
-        "run": _run_stuck_products,
-    },
-    "log_cleanup": {
-        "kind": "auto", "every": 10, "title": "Log cleanup",
-        "description": "System logs keep the last 12 hours within the disk budget; Test Lab run logs go after "
-                       "1 hour; grouped errors after 7 days; the token audit log after 30 days.",
-        "run": _run_log_cleanup,
+    "maintenance": {
+        "kind": "auto", "hourly": 13, "title": "Maintenance",
+        "description": "Every hour, one job runs every cleanup step in turn: Page deletions, subscriptions, stuck "
+                       "products, Bot Tester data, customer data, Test Lab logs, table retention and system logs. "
+                       "A step with nothing due is skipped without touching the database.",
+        "run": _run_maintenance,
     },
 }
 
@@ -273,14 +219,22 @@ def serialize(row: models.ScheduledJob) -> dict:
     values = {**_defaults(row.key), **(row.options or {})}
     auto = job["kind"] == "auto"
     next_at = next_auto_run(job, datetime.utcnow()) if auto else row.next_run_at
-    return {"key": row.key, "kind": job["kind"], "title": job["title"], "description": job["description"],
-            "schedule": schedule_text(job), "editable": not auto,
-            "daily_time": None if auto else row.daily_time, "timezone": "Bangladesh time (UTC+6)",
-            "options": [{"name": n, "label": s[0], "value": values[n], "min": s[2], "max": s[3], "unit": s[4]}
-                        for n, s in job.get("options", {}).items()],
-            "next_run_at": iso(next_at), "running": row.running_since is not None,
-            "running_since": iso(row.running_since), "last_run_at": iso(row.last_run_at),
-            "last_status": row.last_status, "last_summary": row.last_summary or {}}
+    last = scheduler_state.get_last(row.key)            # the live last run (Redis); Postgres is the fallback
+    since = scheduler_state.running_since(row.key)
+    out = {"key": row.key, "kind": job["kind"], "title": job["title"], "description": job["description"],
+           "schedule": schedule_text(job), "editable": not auto,
+           "daily_time": None if auto else row.daily_time, "timezone": "Bangladesh time (UTC+6)",
+           "options": [{"name": n, "label": s[0], "value": values[n], "min": s[2], "max": s[3], "unit": s[4]}
+                       for n, s in job.get("options", {}).items()],
+           "next_run_at": iso(next_at), "running": since is not None,
+           "running_since": iso(datetime.utcfromtimestamp(since)) if since else None,
+           "last_run_at": last["last_run_at"] if last else iso(row.last_run_at),
+           "last_status": last["last_status"] if last else row.last_status,
+           "last_summary": (last["last_summary"] if last else row.last_summary) or {}}
+    if row.key == "maintenance":
+        from app.modules.ops.services import maintenance_service
+        out["steps"] = maintenance_service.steps_overview()
+    return out
 
 
 def list_jobs(db: Session) -> list[dict]:
@@ -351,30 +305,42 @@ def update(db: Session, key: str, new_time: str | None, new_options: dict | None
 
 
 def run(db: Session, key: str, scheduled: bool) -> dict | None:
-    """Run the job now if nobody else is running it. scheduled=True also moves next_run_at to tomorrow."""
-    row = _row(db, key)
-    now = datetime.utcnow()
-    if not repo.claim(db, key, now, now - STALE_AFTER):
+    """Run the job now unless it is already running. scheduled=True also moves a daily job's next run to tomorrow.
+    Returns {"key", "status", "summary"}, or None when another run holds the lock."""
+    if key not in JOBS:
+        raise bad_request("Unknown scheduled job.", 404)
+    job = JOBS[key]
+    token = scheduler_state.acquire(key, int(STALE_AFTER.total_seconds()))
+    if token is None:
         logger.info("[SCHEDULER] %s already running", key)
         return None
-    if scheduled:
-        job = JOBS[key]
-        row.next_run_at = next_auto_run(job, now) if job["kind"] == "auto" else next_run_after(row.daily_time, now)
-        db.commit()
-    status, summary = "ok", {}
     try:
-        summary = JOBS[key]["run"](db, options(db, key)) or {}
-        if summary.get("failed_pages") or summary.get("customers_error"):
-            status = "partial"
-    except Exception as exc:  # noqa: BLE001 — a failed run is shown in the panel; the next run tries again
-        db.rollback()
-        logger.exception("[SCHEDULER] %s failed", key)
-        status, summary = "failed", {"error": f"{type(exc).__name__}: {exc}"[:300]}
-    row = _row(db, key)
-    row.running_since, row.last_run_at, row.last_status, row.last_summary = None, datetime.utcnow(), status, summary
-    db.commit()
-    logger.info("[SCHEDULER] %s finished: %s %s", key, status, summary)
-    return serialize(row)
+        daily = job["kind"] == "daily"
+        if daily and scheduled:
+            row = _row(db, key)
+            row.next_run_at = next_run_after(row.daily_time, datetime.utcnow())
+            db.commit()
+        status, summary = "ok", {}
+        try:
+            summary = job["run"](db, options(db, key) if job.get("options") else {}) or {}
+            if summary.get("failed_pages") or summary.get("customers_error") or summary.get("failed_steps"):
+                status = "partial"
+        except Exception as exc:  # noqa: BLE001 — a failed run is shown in the panel; the next run tries again
+            db.rollback()
+            logger.exception("[SCHEDULER] %s failed", key)
+            status, summary = "failed", {"error": f"{type(exc).__name__}: {exc}"[:300]}
+        finished = datetime.utcnow()
+        scheduler_state.save_last(key, {"last_run_at": finished.isoformat() + "Z", "last_status": status,
+                                        "last_summary": summary})
+        # Postgres keeps the last run too, but a quiet successful automatic run is written only now and then.
+        if daily or status != "ok" or scheduler_state.db_write_due(key, int(DB_WRITE_EVERY.total_seconds())):
+            row = _row(db, key)
+            row.running_since, row.last_run_at, row.last_status, row.last_summary = None, finished, status, summary
+            db.commit()
+        logger.info("[SCHEDULER] %s finished: %s", key, status)
+        return {"key": key, "status": status, "summary": summary}
+    finally:
+        scheduler_state.release(key, token)
 
 
 def tick(db: Session) -> list[str]:

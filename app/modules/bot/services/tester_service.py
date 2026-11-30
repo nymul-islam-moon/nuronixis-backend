@@ -9,6 +9,8 @@ from datetime import datetime, timedelta
 
 from sqlalchemy.orm import Session
 
+from app.integrations import scheduler_state
+
 from app.integrations import chat_memory, wishlist_cache
 from app.modules.bot.repositories import conversation_session_repo
 from app.modules.bot.services import tester_context
@@ -22,6 +24,7 @@ async def run_message(page_id: uuid.UUID, text: str, conversation_id: str | None
                       reset: bool = False) -> dict:
     """Send `text` as a test customer to the page. The same conversation_id keeps
     one session across calls ("rice", then "ACI"); reset=True starts it over."""
+    scheduler_state.mark_due_at(scheduler_state.TESTER_DATA, datetime.utcnow() + TEST_DATA_MAX_AGE)
     from app.core.database import SessionLocal  # noqa: PLC0415
     from app.modules.bot.services.messenger import orchestrator  # noqa: PLC0415
 
@@ -116,3 +119,12 @@ def purge(db: Session, older_than: timedelta | None = TEST_DATA_MAX_AGE, now: da
     return {"sessions_deleted": deleted_sessions,
             "orders_deleted": orders["deleted"], "stock_released_units": orders["released_units"],
             "scope": "all test data" if cutoff is None else f"older than {older_than}"}
+
+
+def next_due(db: Session) -> datetime | None:
+    """When test data next becomes older than the limit (None when there is none)."""
+    from app.modules.customers.services import order_cleanup
+    like = tester_context.TEST_PSID_PREFIX + "%"
+    times = [t for t in (conversation_session_repo.oldest_message_at(db, tester_context.TEST_PSID_PREFIX, True),
+                         order_cleanup.oldest_test_order_at(db, like)) if t is not None]
+    return min(times) + TEST_DATA_MAX_AGE if times else None

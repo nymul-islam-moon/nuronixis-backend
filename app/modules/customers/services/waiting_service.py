@@ -12,6 +12,8 @@ from datetime import datetime, timedelta
 
 from sqlalchemy.orm import Session
 
+from app.integrations import scheduler_state
+
 from app import models
 from app.modules.admin.services import notification_service
 from app.modules.customers.repositories import flagged_customer_repo
@@ -41,6 +43,7 @@ def start(db: Session, page_id: uuid.UUID, psid: str, reason: str, last_message:
         page_id=page_id, psid=psid, flagged_at=now, ends_at=now + timedelta(hours=HANDOFF_HOURS),
         note=reason[:200], source="handoff", last_message=text, last_message_at=now,
         last_notice_at=now))     # the waiting message was just sent; the next one comes after 6 hours
+    scheduler_state.mark_due_at(scheduler_state.CUSTOMER_DATA, now + timedelta(hours=HANDOFF_HOURS))
     notification_service.raise_notice(
         db, notification_service.page_owner(page_id), kind="customer_waiting", category="orders",
         severity="warning", label="Customer waiting", title="A customer is waiting for you",
@@ -123,3 +126,8 @@ def erase(db: Session, page_id: uuid.UUID, psid: str) -> None:
 
 def purge_expired(db: Session) -> int:
     return flagged_customer_repo.delete_expired(db, _now())
+
+
+def next_end(db: Session):
+    """The soonest end of a wait (None when there is none)."""
+    return flagged_customer_repo.next_end(db)

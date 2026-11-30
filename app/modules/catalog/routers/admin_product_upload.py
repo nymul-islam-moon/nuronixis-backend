@@ -13,7 +13,7 @@ from app.core.auth import get_current_admin
 from app import models
 from app.core.api_response import ok
 from app.modules.catalog.repositories import product_repo
-from app.modules.catalog.services import job_tracker_service, review_notices
+from app.modules.catalog.services import enrichment_reaper, job_tracker_service, review_notices
 from app.modules.catalog.services.search import search_cache
 from app.integrations.arq_queue import get_arq_pool
 from app.constants import ReviewStatus
@@ -103,6 +103,7 @@ async def approve_group(ref: GroupRef,
     job = job_tracker_service.create_job(db, "admin_approve", ref.page_id, ids, admin.id,
                                          groups={str(p.id): ref.group_key for p in rows})
     db.commit()
+    enrichment_reaper.mark_started()              # the hourly Maintenance checks it after the time limit
 
     pool = await get_arq_pool()
     await pool.enqueue_job("enrich_bulk_task", [str(i) for i in ids], str(job.id), str(admin.id))
@@ -167,6 +168,7 @@ async def approve_upload(upload_id: uuid.UUID,
     job = job_tracker_service.create_job(db, "admin_approve", product.page_id, [upload_id], admin.id,
                                          groups={str(upload_id): product.group_key or str(upload_id)})
     db.commit()
+    enrichment_reaper.mark_started()              # the hourly Maintenance checks it after the time limit
     logger.info(f"[APPROVE] job={job.id} created for product {upload_id}")
 
     pool = await get_arq_pool()
@@ -259,6 +261,7 @@ async def bulk_approve_uploads(payload: dict,
         groups={str(p.id): p.group_key or str(p.id) for p in valid_products},
     )
     db.commit()
+    enrichment_reaper.mark_started()              # the hourly Maintenance checks it after the time limit
 
     pool = await get_arq_pool()
     await pool.enqueue_job(

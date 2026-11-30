@@ -1,0 +1,171 @@
+"""Scheduler state in Redis (main): job locks, each job's last run, and the next due time of each maintenance step.
+
+Nothing here is the only copy of business data. Pages, orders, subscriptions and deletion requests stay in
+Postgres; a due time can always be recalculated from Postgres (maintenance_service.recompute_due), a lost lock
+only skips one run, and the last run is also written to Postgres (failures at once, others every few hours).
+
+Every call fails open: if Redis cannot be reached, marking a due time is skipped (the hourly run and the
+startup recalculation still find the work) and the caller is never interrupted.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import time
+import uuid
+from datetime import datetime, timezone
+from typing import Optional
+
+import redis
+
+from app.core.settings import settings
+
+logger = logging.getLogger(__name__)
+
+# The Maintenance job's steps (maintenance_service.STEPS). Code that creates new work marks the step due.
+CUSTOMER_DATA = "customer_data"
+TESTER_DATA = "tester_data"
+STUCK_PRODUCTS = "stuck_products"
+PAGE_DELETIONS = "page_deletions"
+SUBSCRIPTIONS = "subscriptions"
+TEST_LAB_LOGS = "test_lab_logs"
+TABLE_RETENTION = "table_retention"
+
+_PREFIX = "nuronixis:sched:"
+_DUE = _PREFIX + "due"                  # sorted set: member = step key, score = when it is next due (epoch s)
+_client: Optional[redis.Redis] = None
+
+# Delete the lock only when it still holds our token (a lock that expired and was taken by another run stays).
+_RELEASE = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end"
+
+
+def _r() -> redis.Redis:
+    global _client
+    if _client is None:
+        _client = redis.Redis.from_url(settings.REDIS_URL, decode_responses=True, socket_timeout=2.0)
+    return _client
+
+
+# ── Locks ──────────────────────────────────────────────────────────────────────
+
+def acquire(key: str, ttl_seconds: int) -> Optional[str]:
+    """Take the lock of a job. Returns a token to release it with, or None when it is already running."""
+    token = f"{time.time():.0f}:{uuid.uuid4().hex}"
+    return token if _r().set(_PREFIX + "lock:" + key, token, nx=True, ex=ttl_seconds) else None
+
+
+def release(key: str, token: str) -> None:
+    try:
+        _r().eval(_RELEASE, 1, _PREFIX + "lock:" + key, token)
+    except redis.RedisError:
+        logger.warning("[SCHED-STATE] could not release lock %s (it expires by itself)", key)
+
+
+def running_since(key: str) -> Optional[float]:
+    """When the running job started (epoch s), or None when it is not running."""
+    try:
+        token = _r().get(_PREFIX + "lock:" + key)
+    except redis.RedisError:
+        return None
+    if not token:
+        return None
+    try:
+        return float(token.split(":", 1)[0])
+    except ValueError:
+        return None
+
+
+# ── Due times of the maintenance steps ─────────────────────────────────────────
+
+def mark_due(step: str, when_ts: float) -> None:
+    """New work for a step: make it due no later than when_ts (an earlier due time is kept)."""
+    try:
+        _r().zadd(_DUE, {step: when_ts}, lt=True)
+    except redis.RedisError:
+        logger.debug("[SCHED-STATE] mark_due %s skipped (Redis unavailable)", step)
+
+
+def mark_due_at(step: str, when: datetime) -> None:
+    """mark_due with a naive UTC datetime (how the database stores times)."""
+    mark_due(step, when.replace(tzinfo=timezone.utc).timestamp())
+
+
+def mark_due_now(step: str) -> None:
+    """Something changed that the step must look at on its next run."""
+    mark_due(step, time.time())
+
+
+def set_due(step: str, when_ts: Optional[float]) -> None:
+    """Set a step's next due time exactly (after a run or a recalculation); None = nothing pending."""
+    if when_ts is None:
+        _r().zrem(_DUE, step)
+    else:
+        _r().zadd(_DUE, {step: when_ts})
+
+
+def due_steps(now_ts: float) -> set[str]:
+    return set(_r().zrangebyscore(_DUE, "-inf", now_ts))
+
+
+def all_due() -> dict[str, float]:
+    try:
+        return {k: float(v) for k, v in _r().zrange(_DUE, 0, -1, withscores=True)}
+    except redis.RedisError:
+        return {}
+
+
+def has_due_list() -> bool:
+    """False when the due list is gone (Redis was emptied): the caller recalculates it from Postgres."""
+    return bool(_r().exists(_PREFIX + "due-ready"))
+
+
+def mark_due_list_ready() -> None:
+    _r().set(_PREFIX + "due-ready", "1")
+
+
+# ── Last run of a job ──────────────────────────────────────────────────────────
+
+def save_last(key: str, data: dict) -> None:
+    try:
+        _r().set(_PREFIX + "last:" + key, json.dumps(data, default=str))
+    except redis.RedisError:
+        logger.warning("[SCHED-STATE] could not save the last run of %s", key)
+
+
+def get_last(key: str) -> Optional[dict]:
+    try:
+        raw = _r().get(_PREFIX + "last:" + key)
+    except redis.RedisError:
+        return None
+    return json.loads(raw) if raw else None
+
+
+def db_write_due(key: str, every_seconds: int) -> bool:
+    """True at most once per every_seconds per job: when a quiet successful run should also be written to Postgres."""
+    try:
+        return bool(_r().set(_PREFIX + "dbwrite:" + key, "1", nx=True, ex=every_seconds))
+    except redis.RedisError:
+        return True
+
+
+# ── Small cache for settings read on every run ─────────────────────────────────
+
+def cache_get(name: str) -> Optional[str]:
+    try:
+        return _r().get(_PREFIX + "cache:" + name)
+    except redis.RedisError:
+        return None
+
+
+def cache_set(name: str, value: str, ttl_seconds: int) -> None:
+    try:
+        _r().set(_PREFIX + "cache:" + name, value, ex=ttl_seconds)
+    except redis.RedisError:
+        pass
+
+
+def cache_drop(name: str) -> None:
+    try:
+        _r().delete(_PREFIX + "cache:" + name)
+    except redis.RedisError:
+        pass

@@ -8,6 +8,7 @@ from __future__ import annotations
 import uuid
 from typing import Optional
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app import models
@@ -440,3 +441,9 @@ def list_stale_processing(db: Session, older_than) -> list[models.Product]:
         )
         .all()
     )
+
+
+def oldest_processing_updated_at(db: Session):
+    """The oldest change time of a product still in `processing` (None when there is none)."""
+    P = models.Product
+    return db.query(func.min(P.updated_at)).filter(P.review_status == ReviewStatus.PROCESSING).scalar()

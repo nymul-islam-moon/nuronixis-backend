@@ -39,7 +39,18 @@ def run(db: Session, options: dict | None = None) -> dict:
         sessions += conversation_session_repo.delete_for_psid(db, page_id, psid)
         wishlist_cache.invalidate(page_id, psid)
     events = webhook_event_repo.delete_created_before(db, cutoff)
-    db.commit()
-    waits = waiting_service.purge_expired(db)
+    waits = waiting_service.purge_expired(db)          # the caller (Maintenance) commits once for every step
     return {"customers_cleared": sessions, "webhook_records_deleted": events, "ended_waits_deleted": waits,
             "kept_still_active": skipped}
+
+
+def next_due(db: Session) -> datetime | None:
+    """When this cleanup next has something to delete: 24 hours after the oldest session or webhook record, or
+    when the soonest wait ends. None when there is nothing at all."""
+    keep = timedelta(hours=KEEP_HOURS)
+    times = [t + keep for t in (conversation_session_repo.oldest_message_at(db, tester_context.TEST_PSID_PREFIX, False),
+                                webhook_event_repo.oldest_created_at(db)) if t is not None]
+    wait_end = waiting_service.next_end(db)
+    if wait_end is not None:
+        times.append(wait_end)
+    return min(times) if times else None

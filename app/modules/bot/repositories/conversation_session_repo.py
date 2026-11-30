@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Optional
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app import models
@@ -58,3 +59,10 @@ def list_by_psid_like(db: Session, psid_like: str, last_message_before=None) -> 
     if last_message_before is not None:
         q = q.filter(models.ConversationSession.last_message_at < last_message_before)
     return q.all()
+
+
+def oldest_message_at(db: Session, psid_prefix: str, test: bool):
+    """The oldest last-message time of real customers' sessions (test=False) or the Bot Tester's (test=True)."""
+    S = models.ConversationSession
+    cond = S.psid.like(f"{psid_prefix}%") if test else ~S.psid.like(f"{psid_prefix}%")
+    return db.query(func.min(S.last_message_at)).filter(cond).scalar()

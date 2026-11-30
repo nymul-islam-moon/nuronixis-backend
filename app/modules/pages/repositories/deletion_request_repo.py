@@ -4,6 +4,7 @@ from __future__ import annotations
 import uuid
 from typing import Optional
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app import models
@@ -36,3 +37,8 @@ def list_with_pages(db: Session) -> list[tuple]:
 def list_due(db: Session, now) -> list[R]:
     """Scheduled removals whose time has come."""
     return db.query(R).filter(R.status == "scheduled", R.expires_at <= now).all()
+
+
+def next_expiry(db: Session):
+    """The soonest time a scheduled Page deletion is due (None when there is none)."""
+    return db.query(func.min(R.expires_at)).filter(R.status == "scheduled").scalar()

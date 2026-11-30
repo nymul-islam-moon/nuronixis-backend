@@ -18,6 +18,7 @@ from datetime import datetime, timedelta
 
 from app.constants import FailedProductErrorType, ReviewStatus
 from app.core.database import SessionLocal
+from app.integrations import scheduler_state
 from app.modules.catalog.repositories import job_tracker_repo, product_repo
 from app.modules.catalog.services import failed_product_service
 from app.modules.catalog.services import job_tracker_service
@@ -67,3 +68,18 @@ def reap_stale_processing() -> dict:
     if reaped_products or reaped_jobs:
         logger.warning("[REAPER] marked %d stuck product(s) and %d job(s) failed", reaped_products, reaped_jobs)
     return {"products": reaped_products, "jobs": reaped_jobs}
+
+
+def next_due() -> datetime | None:
+    """When the oldest product still in `processing` would count as stuck (None when there is none)."""
+    db = SessionLocal()
+    try:
+        oldest = product_repo.oldest_processing_updated_at(db)
+    finally:
+        db.close()
+    return oldest + STALE_AFTER if oldest else None
+
+
+def mark_started() -> None:
+    """Products just went into `processing`: Maintenance looks for stuck ones once the time limit has passed."""
+    scheduler_state.mark_due_at(scheduler_state.STUCK_PRODUCTS, datetime.utcnow() + STALE_AFTER)
