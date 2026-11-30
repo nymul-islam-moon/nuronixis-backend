@@ -10,7 +10,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app import models
 from app.constants import WebhookEventStatus
 from app.core.logger import webhook_logger, error_logger, database_logger
-from app.integrations import scheduler_state
+from app.integrations import scheduler_state, webhook_recent
 from app.modules.bot.services import inbox_recorder
 from app.modules.pages.services import page_service
 from app.modules.customers.services import waiting_service
@@ -31,16 +31,26 @@ class SignatureValidationError(WebhookProcessingError):
 
 
 def record_webhook_events(db: Session, rows: list[dict]) -> None:
-    """Save finished webhook records: ONE statement and ONE commit, however many rows.
+    """Save finished webhook records. Handled messages go to Redis (integrations/webhook_recent, no database
+    work); failed ones go to Postgres in ONE statement and ONE commit. If Redis is down, everything goes to Postgres.
 
-    A record is written once, when its message has been handled (or dropped), with its final status. It used to
-    be inserted when the message arrived and updated when it ended (two commits per message). A row whose id
-    already exists (made by that older insert, still open at deploy time) is updated instead.
     Each row: id, page_id (Meta's), event_type, sender_psid, status, error_message (optional)."""
     if not rows:
         return
-    from sqlalchemy.dialects.postgresql import insert
     now = datetime.utcnow()
+    scheduler_state.mark_due_at(scheduler_state.CUSTOMER_DATA, now + timedelta(hours=24))
+    ok = [r for r in rows if r["status"] != WebhookEventStatus.FAILED.value]
+    to_db = [r for r in rows if r["status"] == WebhookEventStatus.FAILED.value]
+    if ok and not webhook_recent.add(ok):
+        to_db += ok
+    if to_db:
+        _save_rows(db, to_db, now)
+    webhook_logger.info(f"Saved {len(rows)} webhook event(s): status={rows[0]['status']}")
+
+
+def _save_rows(db: Session, rows: list[dict], now: datetime) -> None:
+    """One INSERT ... ON CONFLICT: a row left open by the older receive-time insert is updated, not duplicated."""
+    from sqlalchemy.dialects.postgresql import insert
     stmt = insert(models.WebhookEvent).values([{
         "id": r["id"], "page_id": r["page_id"], "event_type": r["event_type"], "sender_psid": r.get("sender_psid"),
         "status": r["status"], "error_message": r.get("error_message"), "signature_valid": True,
@@ -57,8 +67,6 @@ def record_webhook_events(db: Session, rows: list[dict]) -> None:
         database_logger.error(f"Failed to save webhook events: {str(e)}")
         db.rollback()
         raise
-    scheduler_state.mark_due_at(scheduler_state.CUSTOMER_DATA, now + timedelta(hours=24))
-    webhook_logger.info(f"Saved {len(rows)} webhook event(s): status={rows[0]['status']}")
 
 
 def process_webhook_payload(

@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 
 from sqlalchemy.orm import Session
 
-from app.integrations import chat_memory, live_inbox, wishlist_cache
+from app.integrations import chat_memory, live_inbox, webhook_recent, wishlist_cache
 from app.modules.bot.repositories import conversation_session_repo, webhook_event_repo
 from app.modules.bot.services import tester_context
 from app.modules.customers.services import waiting_service
@@ -38,7 +38,7 @@ def run(db: Session, options: dict | None = None) -> dict:
             continue
         sessions += conversation_session_repo.delete_for_psid(db, page_id, psid)
         wishlist_cache.invalidate(page_id, psid)
-    events = webhook_event_repo.delete_created_before(db, cutoff)
+    events = webhook_event_repo.delete_created_before(db, cutoff) + webhook_recent.delete_older_than(cutoff.timestamp())
     waits = waiting_service.purge_expired(db)          # the caller (Maintenance) commits once for every step
     return {"customers_cleared": sessions, "webhook_records_deleted": events, "ended_waits_deleted": waits,
             "kept_still_active": skipped}
