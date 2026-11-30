@@ -80,7 +80,7 @@ def _customer_data_next(db: Session):
 
 def _test_lab_logs(db: Session) -> dict:
     from app.modules.ops.services import test_lab
-    return {"files_removed": test_lab.purge_expired(db)}
+    return {"files_removed": test_lab.purge_expired(db, commit=False)}   # Maintenance commits once
 
 
 def _test_lab_logs_next(db: Session):
