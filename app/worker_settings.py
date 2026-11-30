@@ -30,7 +30,7 @@ from app.modules.pages.services.meta_compliance_service import meta_data_deletio
 from app.modules.ops.services import error_tracker
 from app.modules.ops.services import log_maintenance
 from app.modules.ops.services.scheduler_service import (
-    AUTO_CRON, AUTO_TASKS, run_scheduled_job_task, scheduler_tick_task,
+    AUTO_CRON, AUTO_TASKS, run_scheduled_job_task, scheduled_run_task,
 )
 
 # N50 — this process's logs go to logs/system/worker/, its errors (including
@@ -94,8 +94,10 @@ async def on_startup(ctx: dict) -> None:
     await asyncio.to_thread(webhook_subscription_service.resubscribe_connected_pages)
     # Maintenance: read every step's next due time from Postgres into Redis (the due list is only a reminder;
     # Postgres stays the source, so a lost list is rebuilt here and before any run).
-    from app.modules.ops.services import maintenance_service
+    from app.modules.ops.services import maintenance_service, scheduler_service
     await asyncio.to_thread(maintenance_service.recompute_due_on_start)
+    # The order export's one-time queue job (the same time queues nothing twice, so every worker may ask).
+    await scheduler_service.ensure_scheduled(ctx["redis"])
 
 
 async def on_shutdown(ctx: dict) -> None:
@@ -116,13 +118,14 @@ class WorkerSettings:
         func(flush_combined_messages_task, max_tries=200),
         meta_data_deletion_task,
         func(run_scheduled_job_task, timeout=3600),
+        func(scheduled_run_task, timeout=3600),     # the order export, queued for its exact time
     ]
 
-    # Console → System → Schedulers lists every one of these. The order export runs at the daily time the
-    # super admin sets (a tick every minute starts it); the hourly Maintenance job runs every cleanup step in
-    # turn (maintenance_service). No run_at_startup: that is NOT de-duplicated, so every worker would run it.
+    # Console → System → Schedulers lists every one of these. The order export is not a cron: it is a one-time
+    # queue job set for the exact time the super admin chose (scheduler_service.ensure_scheduled). The hourly
+    # Maintenance job runs every cleanup step in turn (maintenance_service) and is the safety net for the
+    # export. No run_at_startup: that is NOT de-duplicated, so every worker would run it.
     cron_jobs = [
-        cron(scheduler_tick_task, minute=set(range(60)), run_at_startup=False, timeout=3600),
         *[cron(task, run_at_startup=False, timeout=3600, **AUTO_CRON(key)) for key, task in AUTO_TASKS.items()],
     ]
 

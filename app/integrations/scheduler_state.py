@@ -30,6 +30,7 @@ PAGE_DELETIONS = "page_deletions"
 SUBSCRIPTIONS = "subscriptions"
 TEST_LAB_LOGS = "test_lab_logs"
 TABLE_RETENTION = "table_retention"
+ORDER_EXPORT = "order_export"
 
 _PREFIX = "nuronixis:sched:"
 _DUE = _PREFIX + "due"                  # sorted set: member = step key, score = when it is next due (epoch s)

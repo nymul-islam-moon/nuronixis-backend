@@ -333,7 +333,7 @@ def test_fetch_brings_orders_back_and_the_next_export_replaces_their_rows(world)
 
 # ── Scheduler ────────────────────────────────────────────────────────────────────
 
-def test_scheduler_time_settings_and_tick(world, monkeypatch):
+def test_scheduler_time_settings_and_scheduled_run(world, monkeypatch):
     from app.modules.ops.services import scheduler_service as svc
     db = world["db"]
     row = svc._row(db, svc.ORDER_EXPORT)
@@ -352,13 +352,13 @@ def test_scheduler_time_settings_and_tick(world, monkeypatch):
         ran = []
         monkeypatch.setitem(svc.JOBS[svc.ORDER_EXPORT], "run", lambda d, o: ran.append(o) or {"orders_saved": 0})
         row = svc._row(db, svc.ORDER_EXPORT)
-        row.next_run_at, row.running_since = datetime.utcnow() - timedelta(minutes=1), None
+        row.next_run_at = datetime.utcnow() - timedelta(minutes=1)
         db.commit()
-        assert svc.tick(db) == [svc.ORDER_EXPORT] and len(ran) == 1
+        out = svc.run(db, svc.ORDER_EXPORT, True)                 # started by its queue job at the exact time
+        assert out["status"] == "ok" and len(ran) == 1
         db.expire_all()
         row = svc._row(db, svc.ORDER_EXPORT)
         assert row.last_status == "ok" and row.next_run_at > datetime.utcnow() and row.running_since is None
-        assert svc.tick(db) == []                                # not due again until tomorrow
     finally:
         row = svc._row(db, svc.ORDER_EXPORT)
         row.daily_time, row.options, row.next_run_at = saved
