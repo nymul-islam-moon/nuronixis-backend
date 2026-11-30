@@ -193,9 +193,10 @@ def claim_log(db: Session, run_id: uuid.UUID) -> Path | None:
     return path if path.is_file() else None
 
 
-def purge_expired(db: Session) -> int:
+def purge_expired(db: Session, commit: bool = True) -> int:
     """Delete log files that were not downloaded within the hour (and orphans), and give up on runs whose
-    process disappeared. Returns the number of files removed."""
+    process disappeared. Returns the number of files removed. commit=False leaves the commit to the caller
+    (Maintenance runs it inside its shared transaction)."""
     now = datetime.utcnow()
     removed = 0
     for run in tester_run_repo.with_log_files(db):
@@ -211,7 +212,10 @@ def purge_expired(db: Session) -> int:
         run.status = "failed"
         run.finished_at = now
         run.summary = run.summary or {"issues": ["The run was interrupted (the server restarted)."]}
-    tester_run_repo.save(db)
+    if commit:
+        tester_run_repo.save(db)
+    else:
+        db.flush()                                  # the next query must see the changes above
     keep = {r.log_file for r in tester_run_repo.with_log_files(db)}
     if log_portal.TESTLAB_DIR.is_dir():
         for path in log_portal.TESTLAB_DIR.glob("*.json"):

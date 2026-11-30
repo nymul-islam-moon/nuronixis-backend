@@ -156,6 +156,7 @@ def _remove(path: Path) -> int:
 def run(db: Session) -> dict:
     """Both parts at once (the System Monitor's Clean up now)."""
     summary = {**run_files(db), **prune_tables(db)}
+    db.commit()                                     # prune_tables leaves the commit to its caller
     _write_status(summary)
     return summary
 

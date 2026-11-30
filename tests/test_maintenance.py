@@ -471,3 +471,73 @@ def test_the_guard_task_runs_the_file_cleanup_and_keeps_the_result_in_redis(clea
     out = asyncio.run(sch.logs_guard_task({}, "system logs over their budget"))
     assert out["freed_bytes"] == 4096 and out["reason"] == "system logs over their budget"
     assert st.get_last("logs_guard")["freed_bytes"] == 4096
+
+
+# ── Every light step runs for real inside the shared transaction ────────────────
+
+def test_the_light_steps_run_for_real_without_ending_the_shared_transaction(clean_state):
+    """Regression: a light step that commits inside Maintenance's savepoint ends the shared transaction and the
+    next step fails with 'Can't operate on closed transaction'. Runs the real steps on real old rows."""
+    db = SessionLocal()
+    commits = []
+
+    def count(_conn):
+        commits.append(1)
+    tag = uuid.uuid4().hex[:8]
+    try:
+        old = datetime.utcnow() - timedelta(days=40)
+        token = models.OpsToken(name=f"mt-{tag}", token_hash=f"h{tag}", token_prefix=f"nxops_{tag[:4]}", scope="qa",
+                                ttl_hours=1, expires_at=datetime.utcnow() + timedelta(hours=1))
+        db.add(token)
+        db.flush()
+        db.add(models.OpsAccessLog(token_id=token.id, path="/api/ops/health", ip="127.0.0.1", created_at=old))
+        db.add(models.SystemErrorGroup(fingerprint=f"fp{tag}", source="worker", error_type="MtError", message="old",
+                                       first_seen=old, last_seen=old))
+        db.commit()
+        for key in (st.CUSTOMER_DATA, st.TEST_LAB_LOGS, st.TABLE_RETENTION):
+            st.set_due(key, time.time() - 1)
+        event.listen(engine, "commit", count)
+        out = ms.run(db)
+        event.remove(engine, "commit", count)
+        assert out["failed_steps"] == [], out["steps"]
+        assert out["steps"][st.TABLE_RETENTION]["errors_pruned"] >= 1
+        assert out["steps"][st.TABLE_RETENTION]["access_logs_pruned"] >= 1
+        assert len(commits) == 1                                    # all three steps, one commit
+        check = SessionLocal()
+        try:
+            assert check.query(models.SystemErrorGroup).filter_by(fingerprint=f"fp{tag}").count() == 0
+            assert check.query(models.OpsAccessLog).filter_by(token_id=token.id).count() == 0
+        finally:
+            check.close()
+    finally:
+        db.rollback()
+        db.query(models.OpsAccessLog).filter(models.OpsAccessLog.path == "/api/ops/health",
+                                             models.OpsAccessLog.ip == "127.0.0.1").delete(synchronize_session=False)
+        db.query(models.SystemErrorGroup).filter_by(fingerprint=f"fp{tag}").delete()
+        db.query(models.OpsToken).filter(models.OpsToken.name == f"mt-{tag}").delete()
+        db.commit()
+        db.close()
+
+
+def test_clean_up_now_still_commits_what_it_prunes(clean_state):
+    """The System Monitor's Clean up now calls log_maintenance.run: the prunes must be saved, not rolled back."""
+    db = SessionLocal()
+    tag = uuid.uuid4().hex[:8]
+    try:
+        old = datetime.utcnow() - timedelta(days=40)
+        db.add(models.SystemErrorGroup(fingerprint=f"cu{tag}", source="worker", error_type="MtError", message="old",
+                                       first_seen=old, last_seen=old))
+        db.commit()
+        out = log_maintenance.run(db)
+        db.close()
+        assert out["errors_pruned"] >= 1
+        check = SessionLocal()
+        try:
+            assert check.query(models.SystemErrorGroup).filter_by(fingerprint=f"cu{tag}").count() == 0
+        finally:
+            check.close()
+    finally:
+        cleanup = SessionLocal()
+        cleanup.query(models.SystemErrorGroup).filter_by(fingerprint=f"cu{tag}").delete()
+        cleanup.commit()
+        cleanup.close()
