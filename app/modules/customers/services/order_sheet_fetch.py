@@ -4,7 +4,7 @@
   the sheet (they go back, with their new status, at the next export).
 - Fetched orders hold no stock: approving one takes the stock at that moment (refused when there is not
   enough). The Meta 24-hour window is over for them, so approving or cancelling sends the customer nothing.
-- The owner presses one Sync button: fetch, then empty the Confirmed tab. Each Page may sync `syncs_per_day` times
+- The owner presses Sync (finished orders go to the sheet, then this fetch). Each Page may sync `syncs_per_day` times
   a day (Bangladesh day, counted in Redis; a failed sync does not count). Only complete rows are fetched
   (their hidden data column is intact); others are skipped and counted. Fetched orders stay in the system for
   at least `fetched_hold_hours`, so a fetch just before the daily export is not sent straight back.
@@ -179,8 +179,8 @@ def syncs_today(page: models.Page) -> int:
 
 
 def sync(db: Session, page: models.Page, options: dict) -> dict:
-    """One Sync: bring unconfirmed orders and preorders back, then empty the Confirmed tab.
-    Limited to options["syncs_per_day"] a day per Page; a sync that fails does not count."""
+    """One Sync: finished (confirmed / cancelled) orders go to the sheet, then unconfirmed orders and preorders
+    come back from it. Pending orders still in the system are not touched. Limited to options["syncs_per_day"] a day per Page; a sync that fails does not count."""
     limit = int(options.get("syncs_per_day", export.DEFAULTS["syncs_per_day"]))
     key = _day_key(page, datetime.utcnow())
     allowed, used = scheduler_state.take(key, limit, int(timedelta(hours=26).total_seconds()))
@@ -188,8 +188,13 @@ def sync(db: Session, page: models.Page, options: dict) -> dict:
         raise bad_request(f"You can sync your Google Sheet {limit} time{'s' if limit != 1 else ''} a day. "
                           "Try again tomorrow.", 429)
     try:
+        if connect.link_for_page(db, page.id) is None:
+            raise bad_request("Connect your Google Sheet first.")
+        sent = export.run(db, options, only_pages={page.id}, only_finished=True)
+        if sent["failed_pages"]:
+            raise bad_request("Could not save your orders to your Google Sheet. Try again in a moment.", 502)
         result = fetch(db, page, options)
-        result["confirmed_removed"] = clear_confirmed(db, page)
+        result["orders_sent"] = sent["orders_saved"]
     except Exception:
         scheduler_state.give_back(key)
         raise

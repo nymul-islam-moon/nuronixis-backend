@@ -311,7 +311,7 @@ def test_fetch_brings_orders_back_and_the_next_export_replaces_their_rows(world)
 
     r = w["c"].post("/api/page/orders/sync-sheet", headers=w["pg"])
     assert r.status_code == 200 and r.json()["data"]["orders"] == 2, r.text
-    assert _tab(w, "Unconfirmed") == [] and _tab(w, "Preorders") == [] and _tab(w, "Confirmed") == []   # synced
+    assert _tab(w, "Unconfirmed") == [] and _tab(w, "Preorders") == [] and len(_tab(w, "Confirmed")) == 1
     groups = {g.order_code: g for g in _groups(w)}
     assert set(groups) == {"55555555555", "66666666666"}
     assert all(g.from_sheet_at and not s.stock_held for g in groups.values() for s in g.sections)
@@ -327,7 +327,7 @@ def test_fetch_brings_orders_back_and_the_next_export_replaces_their_rows(world)
     # A day later they go back: the approved one is now in Confirmed, no duplicate rows anywhere.
     _export(w, now=datetime.utcnow() + timedelta(hours=25))
     assert _groups(w) == []
-    assert sorted(r[0] for r in _tab(w, "Confirmed")) == ["55555555555"]   # 777... was cleared by the sync
+    assert sorted(r[0] for r in _tab(w, "Confirmed")) == ["55555555555", "77777777777"]
     assert [r[0] for r in _tab(w, "Preorders")] == ["66666666666"] and _tab(w, "Unconfirmed") == []
 
 
@@ -447,18 +447,32 @@ def test_fetched_preorder_takes_stock_and_removed_products_are_named(world):
     assert w["c"].post(f"/api/page/orders/{soap.id}/cancel", headers=w["pg"]).status_code == 200
 
 
-def test_sync_skips_incomplete_rows_and_clears_the_confirmed_tab(world):
+def test_sync_skips_incomplete_rows_and_confirmed_can_be_cleared(world):
     w = world
     _order(w, qty=1, code="91111111111")
     _order(w, status="confirmed", qty=1, code="92222222222")
     _order(w, status="confirmed", qty=1, code="93333333333")
     _export(w)
     w["fake"].sheets[w["sid"]]["Unconfirmed"].append(["99999999999", "Ready to ship", "edited by hand"])   # no data
-    assert len(_tab(w, "Confirmed")) == 2
     r = w["c"].post("/api/page/orders/sync-sheet", headers=w["pg"]).json()
     assert r["data"]["orders"] == 1 and r["data"]["skipped_rows"] == 1 and "1 incomplete row was skipped" in r["message"]
-    assert r["data"]["confirmed_removed"] == 2 and "2 confirmed rows cleared" in r["message"]
+    assert len(_tab(w, "Confirmed")) == 2                                # Sync leaves Confirmed alone
+    for _ in range(2):                                                   # clearing is separate and has no limit
+        assert w["c"].post("/api/page/google/clear-confirmed", headers=w["pg"]).status_code == 200
     assert _tab(w, "Confirmed") == [] and w["fake"].sheets[w["sid"]]["Confirmed"][0][0] == "Order code"
+
+
+def test_sync_sends_finished_orders_to_the_sheet_and_leaves_pending_ones_alone(world):
+    w = world
+    _order(w, qty=1, code="95555555555")                                      # pending: stays in the system
+    _order(w, status="confirmed", qty=1, code="96666666666")
+    _order(w, status="cancelled", qty=1, code="97777777777")
+    r = w["c"].post("/api/page/orders/sync-sheet", headers=w["pg"]).json()
+    assert r["data"]["orders_sent"] == 2 and "2 finished orders saved" in r["message"]
+    assert [x[0] for x in _tab(w, "Confirmed")] == ["96666666666"] and [x[0] for x in _tab(w, "Cancelled")] == ["97777777777"]
+    assert _tab(w, "Unconfirmed") == []                                       # the pending order was not sent
+    assert [g.order_code for g in _groups(w)] == ["95555555555"]               # and is not turned into a "fetched" one
+    assert _groups(w)[0].from_sheet_at is None
 
 
 def test_each_page_has_a_daily_sync_limit_and_a_failed_sync_does_not_count(world, monkeypatch):
@@ -468,13 +482,13 @@ def test_each_page_has_a_daily_sync_limit_and_a_failed_sync_does_not_count(world
     _export(w)
     limit = w["c"].get("/api/page/google", headers=w["pg"]).json()["data"]["syncs_per_day"]
     assert limit == 3
-    real = osf.clear_confirmed
-    monkeypatch.setattr(osf, "clear_confirmed", lambda *a: (_ for _ in ()).throw(RuntimeError("google down")))
+    real = osf.fetch
+    monkeypatch.setattr(osf, "fetch", lambda *a: (_ for _ in ()).throw(RuntimeError("google down")))
     try:
         w["c"].post("/api/page/orders/sync-sheet", headers=w["pg"])
     except RuntimeError:
         pass
-    monkeypatch.setattr(osf, "clear_confirmed", real)
+    monkeypatch.setattr(osf, "fetch", real)
     for left in (2, 1, 0):                                                   # the failed try did not use one
         r = w["c"].post("/api/page/orders/sync-sheet", headers=w["pg"])
         assert r.status_code == 200 and r.json()["data"]["syncs_left"] == left
