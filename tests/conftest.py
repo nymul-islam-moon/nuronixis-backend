@@ -30,3 +30,15 @@ def _fresh_rate_limits():
     except Exception:  # noqa: BLE001 — no Redis: the tests that need it report that themselves
         pass
     yield
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _cheap_password_hashing():
+    """Tests create many users; bcrypt at production strength costs ~0.25 s per hash and made most of the suite's
+    run time. Use the minimum cost here (the hash format and verification are unchanged; production is untouched)."""
+    import bcrypt
+    from unittest import mock
+
+    real = bcrypt.gensalt
+    with mock.patch.object(bcrypt, "gensalt", lambda rounds=12, prefix=b"2b": real(rounds=4, prefix=prefix)):
+        yield
