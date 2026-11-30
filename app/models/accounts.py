@@ -1,6 +1,6 @@
 """accounts tables."""
 import uuid
-from sqlalchemy import Column, Integer, Boolean, String, DateTime, ForeignKey, Text, Numeric
+from sqlalchemy import BigInteger, Column, Integer, Boolean, String, DateTime, ForeignKey, Text, Numeric
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import relationship
 from datetime import datetime
@@ -35,6 +35,10 @@ class Page(Base):
     # Bot Tester: may test customers create (real, removable) orders on this Page?
     # Off by default; only an admin switches it on, for the admin's own test Page.
     tester_orders_allowed = Column(Boolean, default=False, nullable=False, server_default="false")
+    # Lifetime totals of orders the owner confirmed. Kept here so they survive when the orders themselves leave
+    # the system (daily export, Sync, cleanup): see order_totals.record_completed.
+    orders_completed = Column(BigInteger, nullable=False, default=0, server_default="0")
+    sales_completed = Column(Numeric(14, 2), nullable=False, default=0, server_default="0")
     # The manager who registered this Page (null = registered by the super admin).
     manager_id = Column(UUID(as_uuid=True), ForeignKey("admins.id", ondelete="SET NULL"), nullable=True, index=True)
     # N61 — the page's Facebook profile photo, copied to our storage on connect

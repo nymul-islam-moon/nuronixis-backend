@@ -303,6 +303,18 @@ def add_missing_columns(engine: Engine) -> None:
         "UPDATE product_codes c SET last_option = m.mx FROM (SELECT page_id, group_key, MAX(option_no) AS mx FROM products "
         "WHERE option_no IS NOT NULL GROUP BY page_id, group_key) m "
         "WHERE c.page_id = m.page_id AND c.group_key = m.group_key AND c.last_option < m.mx",
+        # Lifetime totals of confirmed orders (they outlive the orders). Backfilled once from the confirmed orders
+        # still in the system; earlier ones that already left cannot be recovered.
+        "ALTER TABLE pages ADD COLUMN IF NOT EXISTS orders_completed BIGINT NOT NULL DEFAULT 0",
+        "ALTER TABLE pages ADD COLUMN IF NOT EXISTS sales_completed NUMERIC(14,2) NOT NULL DEFAULT 0",
+        "UPDATE pages p SET orders_completed = c.n, sales_completed = c.s FROM (SELECT g.page_id, count(*) AS n, "
+        "COALESCE(sum(o.total_price), 0) AS s FROM orders o JOIN order_groups g ON g.id = o.group_id "
+        "WHERE o.status = 'confirmed' AND g.psid NOT LIKE 'test-%' GROUP BY g.page_id) c "
+        "WHERE c.page_id = p.id AND p.orders_completed = 0",
+        "INSERT INTO system_stats (key, value) SELECT 'orders_completed', COALESCE(sum(orders_completed), 0) "
+        "FROM pages ON CONFLICT (key) DO NOTHING",
+        "INSERT INTO system_stats (key, value) SELECT 'sales_completed', COALESCE(sum(sales_completed), 0) "
+        "FROM pages ON CONFLICT (key) DO NOTHING",
     ]
     # Each statement runs in its own transaction. `ALTER TYPE ... ADD VALUE`
     # commits before the newly-added enum value becomes usable in subsequent

@@ -6,13 +6,14 @@ from .catalog import EMBEDDING_DIM, Product, UploadJob, FailedProduct, JobTracke
 from .customers import ConversationSession, OrderGroup, Order, OrderItem, FlaggedCustomer, WebhookEvent
 from .ai import AiApiError, AiCredential
 from .sheets import GoogleSheetLink, ScheduledJob
-from .ops import AdminNotification, SystemErrorGroup, OpsToken, TesterRun, OpsAccessLog
+from .ops import SystemStat, AdminNotification, SystemErrorGroup, OpsToken, TesterRun, OpsAccessLog
 from .site import FaqItem, ShopReview
 
 __all__ = [
     "Base",
     "FaqItem", "ShopReview",
     "Admin",
+    "SystemStat",
     "AdminNotification",
     "AiApiError",
     "AiCredential",

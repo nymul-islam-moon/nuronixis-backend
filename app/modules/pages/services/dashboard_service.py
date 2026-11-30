@@ -52,7 +52,8 @@ def _products(db: Session, page_id) -> dict:
             "rejected_reasons": [{"reason": k, "count": v} for k, v in reasons.most_common(3)]}
 
 
-def _orders(db: Session, page_id) -> dict:
+def _orders(db: Session, page: models.Page) -> dict:
+    page_id = page.id
     counts = {str(getattr(k, "value", k)): v for k, v in order_stats.status_counts(db, page_id).items()}
     sheet = google_connect_service.describe(google_connect_service.link_for_page(db, page_id))
     return {"to_review": counts.get(OrderStatus.AWAITING_ADMIN_REVIEW.value, 0),
@@ -61,6 +62,8 @@ def _orders(db: Session, page_id) -> dict:
             "approved": counts.get(OrderStatus.CONFIRMED.value, 0),
             "cancelled": counts.get(OrderStatus.CANCELLED.value, 0),
             "total": sum(counts.values()),
+            "completed_total": page.orders_completed or 0,          # confirmed over the Page's whole life
+            "sales_total": float(page.sales_completed or 0),
             "sheet_connected": bool(sheet.get("connected")), "last_export_at": sheet.get("last_export_at")}
 
 
@@ -83,4 +86,4 @@ def _messages(db: Session, page: models.Page) -> dict:
 
 def summary(db: Session, page: models.Page) -> dict:
     # Notifications are not here: the strip at the top of every panel and the sidebar count show them.
-    return {"products": _products(db, page.id), "orders": _orders(db, page.id), "messages": _messages(db, page)}
+    return {"products": _products(db, page.id), "orders": _orders(db, page), "messages": _messages(db, page)}
