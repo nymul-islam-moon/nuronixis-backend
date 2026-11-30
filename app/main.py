@@ -140,7 +140,7 @@ app.include_router(manager_panel.router)             # /api/manager/* (manager a
 app.include_router(admin_deletion_requests.router)  # /api/admin/deletion-requests
 app.include_router(meta_public.router)          # /api/meta/oauth/callback, /deauthorize, /data-deletion (public)
 app.include_router(google_routes.public)        # /api/google/oauth/callback (public)
-app.include_router(google_routes.page_router)   # /api/page/google, /api/page/orders/fetch-from-sheet
+app.include_router(google_routes.page_router)   # /api/page/google, /api/page/orders/sync-sheet
 app.include_router(google_routes.admin_router)  # /api/admin/google (Customers sheet)
 app.include_router(admin_schedulers.router)     # /api/admin/schedulers
 app.include_router(site_routes.router)          # /api/site/branding (public company details)

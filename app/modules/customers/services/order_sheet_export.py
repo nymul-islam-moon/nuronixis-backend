@@ -32,7 +32,7 @@ from app.modules.sheets.services import google_connect_service as connect, sheet
 logger = logging.getLogger(__name__)
 
 BD_OFFSET = timedelta(hours=6)            # Bangladesh time, no daylight saving
-DEFAULTS = {"keep_unconnected_days": 2, "fetched_hold_hours": 24}
+DEFAULTS = {"keep_unconnected_days": 2, "fetched_hold_hours": 24, "syncs_per_day": 3}
 
 STATUS_LABEL = {
     OrderStatus.AWAITING_ADMIN_REVIEW: "Waiting for approval",
@@ -41,6 +41,7 @@ STATUS_LABEL = {
     OrderStatus.CONFIRMED: "Confirmed",
     OrderStatus.CANCELLED: "Cancelled",
 }
+FINISHED = (OrderStatus.CONFIRMED, OrderStatus.CANCELLED)
 PART_LABEL = {"normal": "Ready to ship", "preorder": "Pre-order"}
 
 
@@ -297,8 +298,10 @@ def _resolve_failure(db: Session, page_id) -> None:
     ns.resolve(db, ns.ADMIN, f"order_sheet:{page_id}", "Saved at the next run")
 
 
-def run(db: Session, options: dict | None = None, now: datetime | None = None, only_pages=None) -> dict:
-    """The whole export. only_pages limits it to some Pages (tests)."""
+def run(db: Session, options: dict | None = None, now: datetime | None = None, only_pages=None,
+        only_finished: bool = False) -> dict:
+    """The whole export. only_pages limits it to some Pages (tests, the owner's Sync). only_finished sends only
+    orders whose every part is confirmed or cancelled and never deletes anything unsaved (the owner's Sync)."""
     opts = {**DEFAULTS, **(options or {})}
     now = now or datetime.utcnow()
     hold_since = now - timedelta(hours=int(opts["fetched_hold_hours"]))
@@ -317,6 +320,8 @@ def run(db: Session, options: dict | None = None, now: datetime | None = None, o
         due = [g for g in groups if not (g.from_sheet_at and g.from_sheet_at > hold_since)]
         if customers_blocked:
             due = [g for g in due if g.customer_saved_at is not None]     # their customer must reach the sheet first
+        if only_finished:
+            due = [g for g in due if all(s.status in FINISHED for s in g.sections)]
         summary["orders_kept"] += len(groups) - len(due)
         if not due:
             continue
@@ -336,6 +341,8 @@ def run(db: Session, options: dict | None = None, now: datetime | None = None, o
                 summary["failed_pages"].append(str(page_id))
                 _notify_failure(db, page_id, str(exc))
                 logger.warning("[ORDER EXPORT] page %s failed: %s", page_id, exc)
+        if only_finished:
+            continue
         stale = [g for g in due if g.created_at and g.created_at < stale_before]
         summary["orders_deleted_unsaved"] += order_cleanup.delete_groups(db, stale)["deleted"]
         summary["orders_kept"] += len(due) - len(stale)
