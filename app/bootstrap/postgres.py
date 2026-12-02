@@ -210,6 +210,7 @@ def add_missing_columns(engine: Engine) -> None:
         "ALTER TABLE bundle_packs DROP COLUMN IF EXISTS worker_weight",
         # Home-page visibility is separate from "active" (assignable) — N56.
         "ALTER TABLE bundle_packs ADD COLUMN IF NOT EXISTS show_on_home BOOLEAN NOT NULL DEFAULT true",
+        "ALTER TABLE bundle_packs ADD COLUMN IF NOT EXISTS min_days_with_us INTEGER",
         # Self-serve Meta connection (Facebook Login for Business).
         # N61 — page profile photo (copied from Meta on connect).
         "ALTER TABLE pages ADD COLUMN IF NOT EXISTS profile_picture TEXT",
