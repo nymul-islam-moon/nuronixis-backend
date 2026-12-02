@@ -29,6 +29,7 @@ class BundlePackCreate(BaseModel):
     max_products: int = Field(ge=0)
     is_active: bool = True
     show_on_home: bool = True
+    min_days_with_us: Optional[int] = Field(default=None, ge=1, le=36500)   # only Pages with us this long see the plan
     sort_order: int = 0
     description: Optional[str] = None
 
@@ -45,6 +46,7 @@ class BundlePackUpdate(BaseModel):
     max_products: Optional[int] = Field(default=None, ge=0)
     is_active: Optional[bool] = None
     show_on_home: Optional[bool] = None
+    min_days_with_us: Optional[int] = Field(default=None, ge=1, le=36500)
     sort_order: Optional[int] = None
     description: Optional[str] = None
 
@@ -60,6 +62,7 @@ class BundlePackOut(BaseModel):
     msg_per_skipped_product: int
     is_active: bool
     show_on_home: bool = True
+    min_days_with_us: Optional[int] = None
     sort_order: int
     description: Optional[str] = None
     created_at: datetime

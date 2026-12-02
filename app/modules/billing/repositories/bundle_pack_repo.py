@@ -1,6 +1,6 @@
 import uuid
 from typing import Optional
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 from app import models
 
@@ -31,6 +31,14 @@ def list_paginated(db: Session, offset: int, limit: int,
     return (_query(db, search, only_active, only_public)
             .order_by(models.BundlePack.sort_order.asc(), models.BundlePack.price_bdt.asc())
             .offset(offset).limit(limit).all())
+
+
+def list_for_page(db: Session, days_with_us: int) -> list:
+    """Active plans the shop owner may see: shown to owners, and the Page has been with us long enough."""
+    P = models.BundlePack
+    return (db.query(P).filter(P.is_active.is_(True), P.show_on_home.is_(True),
+                               or_(P.min_days_with_us.is_(None), P.min_days_with_us <= days_with_us))
+            .order_by(P.sort_order.asc(), P.price_bdt.asc()).all())
 
 
 def count_filtered(db: Session, search: Optional[str] = None, only_active: bool = False,

@@ -24,7 +24,7 @@ from app.modules.admin.routers import admin
 from app.modules.pages.routers import page, page_business_profile, page_inbox, page_live_products, page_orders, page_notifications
 from app.modules.billing.routers import (
     admin_page_account, page_purchases, admin_bundle_pack, page_subscription,
-    admin_server_config, public_pricing,
+    admin_server_config,
 )
 from app.modules.catalog.routers import (
     admin_failed_products, admin_adaptive, page_product_upload, admin_attributes, page_attributes,
@@ -106,7 +106,6 @@ app.include_router(auth_routes.router)          # /api/auth/*
 app.include_router(docs_routes.router)            # /docs, /redoc, /openapi.json (admin login)
 app.include_router(admin.router)                # /api/admin/*
 app.include_router(admin_bundle_pack.router)    # /api/admin/bundle-packs/*
-app.include_router(public_pricing.router)       # /api/public/bundle-packs — unauthenticated, homepage pricing
 app.include_router(admin_page_account.router)   # /api/admin/pages/{id}/account, /purchases, /costs/summary
 app.include_router(page_purchases.router)       # /api/page/purchases/*, /invoice.pdf
 app.include_router(page_subscription.router)    # /api/page/subscription, /bundle-packs
