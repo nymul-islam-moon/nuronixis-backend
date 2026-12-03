@@ -30,8 +30,9 @@ put a real secret into this file, the code, a log or a commit.
   that Page.
 - Admin/manager tokens are re-checked against the `admins` row on each request (missing or `is_active=false` → 401;
   wrong role → 403).
-- Query-string tokens are accepted only on SSE streams and job-status routes (`admin_from_query_token`,
-  `page_from_query_token`), because EventSource cannot send headers.
+- Live streams (SSE) use a one-time stream ticket (`POST …/stream-ticket` → `?ticket=`, valid for one connection
+  for 60 s, `integrations/stream_tickets.py`), so access tokens stay out of URLs and proxy logs. Job-progress streams
+  and job-status routes still accept the legacy `?token=` (`admin_from_query_token`, `page_from_query_token`).
 
 ## 3. Authorization rules
 

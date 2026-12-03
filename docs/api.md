@@ -42,8 +42,11 @@ found (also for another Page's records), `409` conflicts, `422` validation (incl
 - `POST /api/auth/refresh {refresh_token}` rotates the pair; the old refresh `jti` is revoked in Redis.
   `POST /api/auth/logout {refresh_token}` revokes it and always answers 200.
 - A refresh token is refused as a bearer token (`token_use` must be `access`).
-- EventSource streams and job-status routes cannot send headers; they take `?token=<access token>` and run the
-  same checks in the handler (`admin_from_query_token`, `page_from_query_token` in `app/core/auth.py`).
+- Live streams (SSE) cannot send headers. The client first calls `POST …/stream-ticket` with its bearer token and
+  gets a one-time ticket (one connection, 60 s, `app/integrations/stream_tickets.py`), then opens
+  `GET …/stream?ticket=`. Notification streams accept only a ticket. Job-progress streams and the job-status routes
+  (`/api/{page,admin}/jobs/{id}`) also still accept the legacy `?token=<access token>` (checked with
+  `admin_from_query_token` / `page_from_query_token` in `app/core/auth.py`).
 - A **QA** access token (`nxops_…`, scope `qa`) also passes `get_current_admin` / `get_current_page` /
   `get_current_manager` for reads (GET/HEAD/OPTIONS); writes are refused except the Bot Tester order/flag routes
   listed in `app/modules/ops/services/qa_access.py`.
@@ -90,8 +93,8 @@ endpoint returns raw arrays or does its own paging.
 ## 6. Endpoint reference
 
 Generated from the running app's routes (281 endpoints). **Auth**: `super admin`, `manager`, `page owner` = the
-dependencies above; `admin / qa token` and `admin / tester·qa token` = the ops dependencies; `token in handler` =
-`?token=` checked inside the handler; `public` = no login. **Paged** = takes `ListParams`. Handler paths are under
+dependencies above; `admin / qa token` and `admin / tester·qa token` = the ops dependencies; `ticket/token in handler` = stream
+ticket or `?token=` checked inside the handler; `public` = no login. **Paged** = takes `ListParams`. Handler paths are under
 `app/modules/` unless they start with `app/`. Request and response bodies are in the OpenAPI schema at `/docs`.
 
 When you add, remove or change an endpoint, update this table in the same PR.
@@ -161,9 +164,9 @@ When you add, remove or change an endpoint, update this table in the same PR.
 | GET | `/api/admin/google` | super admin |  | `sheets/routers/google_routes.py` | admin google |
 | GET | `/api/admin/google/connect` | super admin |  | `sheets/routers/google_routes.py` | admin google connect |
 | GET | `/api/admin/jobs/active` | super admin |  | `catalog/routers/job_tracking.py` | Return all pending/processing jobs, optionally filtered by page_id. |
-| DELETE | `/api/admin/jobs/{job_id}` | token in handler |  | `catalog/routers/job_tracking.py` | Delete a completed or failed job record (cleanup after dismiss). |
-| GET | `/api/admin/jobs/{job_id}` | token in handler |  | `catalog/routers/job_tracking.py` | Get status of admin's job. Admin can view any job. |
-| GET | `/api/admin/jobs/{job_id}/stream` | token in handler |  | `catalog/routers/job_tracking.py` | SSE stream of admin's job progress. |
+| DELETE | `/api/admin/jobs/{job_id}` | super admin |  | `catalog/routers/job_tracking.py` | Delete a completed or failed job record (cleanup after dismiss). |
+| GET | `/api/admin/jobs/{job_id}` | ticket/token in handler |  | `catalog/routers/job_tracking.py` | Get status of admin's job. Admin can view any job. |
+| GET | `/api/admin/jobs/{job_id}/stream` | ticket/token in handler |  | `catalog/routers/job_tracking.py` | SSE stream of admin's job progress. |
 | POST | `/api/admin/jobs/{job_id}/stream-ticket` | super admin |  | `catalog/routers/job_tracking.py` | issue admin stream ticket |
 | GET | `/api/admin/manager-requests` | super admin | yes | `admin/routers/admin_managers.py` | One page of manager requests: ?offset&limit&q&sort&order&status. `pending` counts all waiting requests. |
 | POST | `/api/admin/manager-requests/{request_id}/approve` | super admin |  | `admin/routers/admin_managers.py` | approve |
@@ -179,7 +182,7 @@ When you add, remove or change an endpoint, update this table in the same PR.
 | GET | `/api/admin/notifications` | super admin |  | `admin/routers/notification_routes.py` | list notifications |
 | POST | `/api/admin/notifications/delete` | super admin |  | `admin/routers/notification_routes.py` | delete selected |
 | POST | `/api/admin/notifications/read` | super admin |  | `admin/routers/notification_routes.py` | mark read |
-| GET | `/api/admin/notifications/stream` | token in handler |  | `admin/routers/notification_routes.py` | stream |
+| GET | `/api/admin/notifications/stream` | ticket/token in handler |  | `admin/routers/notification_routes.py` | stream |
 | POST | `/api/admin/notifications/stream-ticket` | super admin |  | `admin/routers/notification_routes.py` | issue stream ticket |
 | GET | `/api/admin/notifications/summary` | super admin |  | `admin/routers/notification_routes.py` | summary |
 | DELETE | `/api/admin/notifications/{notification_id}` | super admin |  | `admin/routers/notification_routes.py` | delete one |
@@ -284,7 +287,7 @@ When you add, remove or change an endpoint, update this table in the same PR.
 | GET | `/api/manager/notifications` | manager |  | `admin/routers/notification_routes.py` | list notifications |
 | POST | `/api/manager/notifications/delete` | manager |  | `admin/routers/notification_routes.py` | delete selected |
 | POST | `/api/manager/notifications/read` | manager |  | `admin/routers/notification_routes.py` | mark read |
-| GET | `/api/manager/notifications/stream` | token in handler |  | `admin/routers/notification_routes.py` | stream |
+| GET | `/api/manager/notifications/stream` | ticket/token in handler |  | `admin/routers/notification_routes.py` | stream |
 | POST | `/api/manager/notifications/stream-ticket` | manager |  | `admin/routers/notification_routes.py` | issue stream ticket |
 | GET | `/api/manager/notifications/summary` | manager |  | `admin/routers/notification_routes.py` | summary |
 | DELETE | `/api/manager/notifications/{notification_id}` | manager |  | `admin/routers/notification_routes.py` | delete one |
@@ -331,8 +334,8 @@ When you add, remove or change an endpoint, update this table in the same PR.
 | POST | `/api/page/inbox/{psid}/typing` | page owner |  | `pages/routers/page_inbox.py` | The owner is typing (on: true) or stopped (on: false): Messenger shows the customer "typing…". |
 | GET | `/api/page/inventory/snapshot` | page owner |  | `pages/routers/page_live_products.py` | get inventory snapshot |
 | GET | `/api/page/jobs/latest` | page owner |  | `catalog/routers/job_tracking.py` | Get the most recent job for this page owner. |
-| GET | `/api/page/jobs/{job_id:uuid}` | token in handler |  | `catalog/routers/job_tracking.py` | Get status of page owner's job. |
-| GET | `/api/page/jobs/{job_id}/stream` | token in handler |  | `catalog/routers/job_tracking.py` | SSE stream of page owner's job progress. |
+| GET | `/api/page/jobs/{job_id:uuid}` | ticket/token in handler |  | `catalog/routers/job_tracking.py` | Get status of page owner's job. |
+| GET | `/api/page/jobs/{job_id}/stream` | ticket/token in handler |  | `catalog/routers/job_tracking.py` | SSE stream of page owner's job progress. |
 | POST | `/api/page/jobs/{job_id}/stream-ticket` | page owner |  | `catalog/routers/job_tracking.py` | issue page stream ticket |
 | GET | `/api/page/journey` | page owner |  | `site/routers/site.py` | my journey |
 | GET | `/api/page/me` | page owner |  | `pages/routers/page.py` | page me |
@@ -348,7 +351,7 @@ When you add, remove or change an endpoint, update this table in the same PR.
 | GET | `/api/page/notifications` | page owner |  | `admin/routers/notification_routes.py` | list notifications |
 | POST | `/api/page/notifications/delete` | page owner |  | `admin/routers/notification_routes.py` | delete selected |
 | POST | `/api/page/notifications/read` | page owner |  | `admin/routers/notification_routes.py` | mark read |
-| GET | `/api/page/notifications/stream` | token in handler |  | `admin/routers/notification_routes.py` | stream |
+| GET | `/api/page/notifications/stream` | ticket/token in handler |  | `admin/routers/notification_routes.py` | stream |
 | POST | `/api/page/notifications/stream-ticket` | page owner |  | `admin/routers/notification_routes.py` | issue stream ticket |
 | GET | `/api/page/notifications/summary` | page owner |  | `admin/routers/notification_routes.py` | summary |
 | DELETE | `/api/page/notifications/{notification_id}` | page owner |  | `admin/routers/notification_routes.py` | delete one |
@@ -416,4 +419,3 @@ When you add, remove or change an endpoint, update this table in the same PR.
 | POST | `/api/ops/tester/scenario` | admin / tester·qa token |  | `ops/routers/tester.py` | Run several customer messages in one conversation, in order, and return the whole transcript |
 | GET | `/api/ops/version` | admin / qa token |  | `ops/routers/ops.py` | get version |
 | GET | `/api/ops/workers` | admin / qa token |  | `ops/routers/ops.py` | get workers |
-
