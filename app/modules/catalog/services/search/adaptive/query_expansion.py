@@ -1,0 +1,63 @@
+"""Query expansion for the adaptive search path — now the identity (no LLM call; see expand_query_cached).
+
+Query expansion (adding synonyms + Bengali/Banglish variants to a raw
+query) helps semantic search find products that are worded differently
+than the user typed. Naively, every search calls the LLM — at 100K
+searches/day that would burn ~$20/day. Aggressive caching removes almost
+all of that spend because a small vocabulary of queries dominates traffic
+in practice.
+
+Cache policy:
+- Global (not per-customer): expansions are linguistic, not business-specific.
+- Keyed by the normalized query text (lowercased + stripped).
+- LRU eviction at CACHE_MAX_SIZE, TTL at CACHE_TTL_SECONDS.
+- On expansion failure, we cache the identity result briefly so a broken
+  LLM key doesn't cause a hot-loop of retries.
+
+Entry point:
+    expand_query_cached(query) -> dict   # same shape as ingest.expand_query
+"""
+from __future__ import annotations
+
+import os
+from collections import OrderedDict
+from threading import Lock
+from typing import Any
+
+CACHE_MAX_SIZE = int(os.getenv("QUERY_EXPANSION_CACHE_SIZE", "2000"))
+CACHE_TTL_SECONDS = int(os.getenv("QUERY_EXPANSION_TTL_SECONDS", str(24 * 60 * 60)))
+
+_cache: "OrderedDict[str, tuple[float, dict[str, Any]]]" = OrderedDict()
+_lock = Lock()
+
+_stats = {"hits": 0, "misses": 0, "sets": 0}
+
+
+def expand_query_cached(query: str) -> dict[str, Any]:
+    """The query as it is. The LLM expansion (one gpt-4o call per new question, a few seconds each) was
+    removed: every product now carries its own English / Bangla / Banglish search words from its enrichment
+    profile, and the question AI maps the customer's words onto the shop's kinds."""
+    return {"original": query, "keywords": [], "expanded_text": query}
+
+
+def cache_stats() -> dict[str, Any]:
+    with _lock:
+        total = _stats["hits"] + _stats["misses"]
+        hit_rate = (_stats["hits"] / total) if total else 0.0
+        return {
+            "size": len(_cache),
+            "max_size": CACHE_MAX_SIZE,
+            "ttl_seconds": CACHE_TTL_SECONDS,
+            "hits": _stats["hits"],
+            "misses": _stats["misses"],
+            "sets": _stats["sets"],
+            "hit_rate": hit_rate,
+        }
+
+
+def clear_cache() -> int:
+    with _lock:
+        n = len(_cache)
+        _cache.clear()
+        _stats.update({"hits": 0, "misses": 0, "sets": 0})
+        return n

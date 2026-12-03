@@ -1,0 +1,501 @@
+product_name,post_link,category,description,price,discount_price,stock
+Rice - Miniket (1kg/L),https://grocerystore.example/products/rice-miniket-1kg-l-001,Grains & Rice,Miniket rice in a convenient 1kg/L pack for everyday grocery needs.,83,79,37
+Rice - Miniket (2kg/L),https://grocerystore.example/products/rice-miniket-2kg-l-002,Grains & Rice,Miniket rice in a convenient 2kg/L pack for everyday grocery needs.,156,144,74
+Rice - Miniket (5kg/L),https://grocerystore.example/products/rice-miniket-5kg-l-003,Grains & Rice,Miniket rice in a convenient 5kg/L pack for everyday grocery needs.,418,376,111
+Rice - Miniket (10kg/L),https://grocerystore.example/products/rice-miniket-10kg-l-004,Grains & Rice,Miniket rice in a convenient 10kg/L pack for everyday grocery needs.,787,693,148
+Rice - Miniket (25kg/L),https://grocerystore.example/products/rice-miniket-25kg-l-005,Grains & Rice,Miniket rice in a convenient 25kg/L pack for everyday grocery needs.,2112,2112,185
+Rice - Nazirshail (1kg/L),https://grocerystore.example/products/rice-nazirshail-1kg-l-006,Grains & Rice,Nazirshail rice in a convenient 1kg/L pack for everyday grocery needs.,80,76,222
+Rice - Nazirshail (2kg/L),https://grocerystore.example/products/rice-nazirshail-2kg-l-007,Grains & Rice,Nazirshail rice in a convenient 2kg/L pack for everyday grocery needs.,171,157,18
+Rice - Nazirshail (5kg/L),https://grocerystore.example/products/rice-nazirshail-5kg-l-008,Grains & Rice,Nazirshail rice in a convenient 5kg/L pack for everyday grocery needs.,402,362,55
+Rice - Nazirshail (10kg/L),https://grocerystore.example/products/rice-nazirshail-10kg-l-009,Grains & Rice,Nazirshail rice in a convenient 10kg/L pack for everyday grocery needs.,861,758,92
+Rice - Nazirshail (25kg/L),https://grocerystore.example/products/rice-nazirshail-25kg-l-010,Grains & Rice,Nazirshail rice in a convenient 25kg/L pack for everyday grocery needs.,2030,2030,129
+Rice - Basmati (1kg/L),https://grocerystore.example/products/rice-basmati-1kg-l-011,Grains & Rice,Basmati rice in a convenient 1kg/L pack for everyday grocery needs.,87,83,166
+Rice - Basmati (2kg/L),https://grocerystore.example/products/rice-basmati-2kg-l-012,Grains & Rice,Basmati rice in a convenient 2kg/L pack for everyday grocery needs.,164,151,203
+Rice - Basmati (5kg/L),https://grocerystore.example/products/rice-basmati-5kg-l-013,Grains & Rice,Basmati rice in a convenient 5kg/L pack for everyday grocery needs.,385,347,240
+Rice - Basmati (10kg/L),https://grocerystore.example/products/rice-basmati-10kg-l-014,Grains & Rice,Basmati rice in a convenient 10kg/L pack for everyday grocery needs.,828,729,36
+Rice - Basmati (25kg/L),https://grocerystore.example/products/rice-basmati-25kg-l-015,Grains & Rice,Basmati rice in a convenient 25kg/L pack for everyday grocery needs.,1948,1948,73
+Rice - Chinigura (1kg/L),https://grocerystore.example/products/rice-chinigura-1kg-l-016,Grains & Rice,Chinigura rice in a convenient 1kg/L pack for everyday grocery needs.,84,80,110
+Rice - Chinigura (2kg/L),https://grocerystore.example/products/rice-chinigura-2kg-l-017,Grains & Rice,Chinigura rice in a convenient 2kg/L pack for everyday grocery needs.,157,144,147
+Rice - Chinigura (5kg/L),https://grocerystore.example/products/rice-chinigura-5kg-l-018,Grains & Rice,Chinigura rice in a convenient 5kg/L pack for everyday grocery needs.,422,380,184
+Rice - Chinigura (10kg/L),https://grocerystore.example/products/rice-chinigura-10kg-l-019,Grains & Rice,Chinigura rice in a convenient 10kg/L pack for everyday grocery needs.,795,700,221
+Rice - Chinigura (25kg/L),https://grocerystore.example/products/rice-chinigura-25kg-l-020,Grains & Rice,Chinigura rice in a convenient 25kg/L pack for everyday grocery needs.,2132,2132,17
+Atta Flour - Whole Wheat (1kg/L),https://grocerystore.example/products/atta-flour-whole-wheat-1kg-l-021,Flour & Baking,Whole Wheat atta flour in a convenient 1kg/L pack for everyday grocery needs.,67,64,54
+Atta Flour - Whole Wheat (2kg/L),https://grocerystore.example/products/atta-flour-whole-wheat-2kg-l-022,Flour & Baking,Whole Wheat atta flour in a convenient 2kg/L pack for everyday grocery needs.,143,132,91
+Atta Flour - Whole Wheat (5kg/L),https://grocerystore.example/products/atta-flour-whole-wheat-5kg-l-023,Flour & Baking,Whole Wheat atta flour in a convenient 5kg/L pack for everyday grocery needs.,337,303,128
+Atta Flour - Whole Wheat (10kg/L),https://grocerystore.example/products/atta-flour-whole-wheat-10kg-l-024,Flour & Baking,Whole Wheat atta flour in a convenient 10kg/L pack for everyday grocery needs.,721,634,165
+Atta Flour - Whole Wheat (20kg/L),https://grocerystore.example/products/atta-flour-whole-wheat-20kg-l-025,Flour & Baking,Whole Wheat atta flour in a convenient 20kg/L pack for everyday grocery needs.,1360,1360,202
+Atta Flour - Fine (1kg/L),https://grocerystore.example/products/atta-flour-fine-1kg-l-026,Flour & Baking,Fine atta flour in a convenient 1kg/L pack for everyday grocery needs.,64,61,239
+Atta Flour - Fine (2kg/L),https://grocerystore.example/products/atta-flour-fine-2kg-l-027,Flour & Baking,Fine atta flour in a convenient 2kg/L pack for everyday grocery needs.,137,126,35
+Atta Flour - Fine (5kg/L),https://grocerystore.example/products/atta-flour-fine-5kg-l-028,Flour & Baking,Fine atta flour in a convenient 5kg/L pack for everyday grocery needs.,323,291,72
+Atta Flour - Fine (10kg/L),https://grocerystore.example/products/atta-flour-fine-10kg-l-029,Flour & Baking,Fine atta flour in a convenient 10kg/L pack for everyday grocery needs.,694,611,109
+Atta Flour - Fine (20kg/L),https://grocerystore.example/products/atta-flour-fine-20kg-l-030,Flour & Baking,Fine atta flour in a convenient 20kg/L pack for everyday grocery needs.,1306,1306,146
+Atta Flour - Multigrain (1kg/L),https://grocerystore.example/products/atta-flour-multigrain-1kg-l-031,Flour & Baking,Multigrain atta flour in a convenient 1kg/L pack for everyday grocery needs.,70,67,183
+Atta Flour - Multigrain (2kg/L),https://grocerystore.example/products/atta-flour-multigrain-2kg-l-032,Flour & Baking,Multigrain atta flour in a convenient 2kg/L pack for everyday grocery needs.,132,121,220
+Atta Flour - Multigrain (5kg/L),https://grocerystore.example/products/atta-flour-multigrain-5kg-l-033,Flour & Baking,Multigrain atta flour in a convenient 5kg/L pack for everyday grocery needs.,354,319,16
+Atta Flour - Multigrain (10kg/L),https://grocerystore.example/products/atta-flour-multigrain-10kg-l-034,Flour & Baking,Multigrain atta flour in a convenient 10kg/L pack for everyday grocery needs.,666,586,53
+Atta Flour - Multigrain (20kg/L),https://grocerystore.example/products/atta-flour-multigrain-20kg-l-035,Flour & Baking,Multigrain atta flour in a convenient 20kg/L pack for everyday grocery needs.,1428,1428,90
+Atta Flour - Stone Ground (1kg/L),https://grocerystore.example/products/atta-flour-stone-ground-1kg-l-036,Flour & Baking,Stone Ground atta flour in a convenient 1kg/L pack for everyday grocery needs.,67,64,127
+Atta Flour - Stone Ground (2kg/L),https://grocerystore.example/products/atta-flour-stone-ground-2kg-l-037,Flour & Baking,Stone Ground atta flour in a convenient 2kg/L pack for everyday grocery needs.,144,132,164
+Atta Flour - Stone Ground (5kg/L),https://grocerystore.example/products/atta-flour-stone-ground-5kg-l-038,Flour & Baking,Stone Ground atta flour in a convenient 5kg/L pack for everyday grocery needs.,340,306,201
+Atta Flour - Stone Ground (10kg/L),https://grocerystore.example/products/atta-flour-stone-ground-10kg-l-039,Flour & Baking,Stone Ground atta flour in a convenient 10kg/L pack for everyday grocery needs.,639,562,238
+Atta Flour - Stone Ground (20kg/L),https://grocerystore.example/products/atta-flour-stone-ground-20kg-l-040,Flour & Baking,Stone Ground atta flour in a convenient 20kg/L pack for everyday grocery needs.,1374,1374,34
+Cooking Oil - Soybean (500g/ml),https://grocerystore.example/products/cooking-oil-soybean-500g-ml-041,Oil & Ghee,Soybean cooking oil in a convenient 500g/ml pack for everyday grocery needs.,90,86,71
+Cooking Oil - Soybean (1kg/L),https://grocerystore.example/products/cooking-oil-soybean-1kg-l-042,Oil & Ghee,Soybean cooking oil in a convenient 1kg/L pack for everyday grocery needs.,194,178,108
+Cooking Oil - Soybean (2kg/L),https://grocerystore.example/products/cooking-oil-soybean-2kg-l-043,Oil & Ghee,Soybean cooking oil in a convenient 2kg/L pack for everyday grocery needs.,365,329,145
+Cooking Oil - Soybean (3kg/L),https://grocerystore.example/products/cooking-oil-soybean-3kg-l-044,Oil & Ghee,Soybean cooking oil in a convenient 3kg/L pack for everyday grocery needs.,587,517,182
+Cooking Oil - Soybean (5kg/L),https://grocerystore.example/products/cooking-oil-soybean-5kg-l-045,Oil & Ghee,Soybean cooking oil in a convenient 5kg/L pack for everyday grocery needs.,922,922,219
+Cooking Oil - Mustard (500g/ml),https://grocerystore.example/products/cooking-oil-mustard-500g-ml-046,Oil & Ghee,Mustard cooking oil in a convenient 500g/ml pack for everyday grocery needs.,99,94,15
+Cooking Oil - Mustard (1kg/L),https://grocerystore.example/products/cooking-oil-mustard-1kg-l-047,Oil & Ghee,Mustard cooking oil in a convenient 1kg/L pack for everyday grocery needs.,186,171,52
+Cooking Oil - Mustard (2kg/L),https://grocerystore.example/products/cooking-oil-mustard-2kg-l-048,Oil & Ghee,Mustard cooking oil in a convenient 2kg/L pack for everyday grocery needs.,399,359,89
+Cooking Oil - Mustard (3kg/L),https://grocerystore.example/products/cooking-oil-mustard-3kg-l-049,Oil & Ghee,Mustard cooking oil in a convenient 3kg/L pack for everyday grocery needs.,564,496,126
+Cooking Oil - Mustard (5kg/L),https://grocerystore.example/products/cooking-oil-mustard-5kg-l-050,Oil & Ghee,Mustard cooking oil in a convenient 5kg/L pack for everyday grocery needs.,1007,1007,163
+Cooking Oil - Sunflower (500g/ml),https://grocerystore.example/products/cooking-oil-sunflower-500g-ml-051,Oil & Ghee,Sunflower cooking oil in a convenient 500g/ml pack for everyday grocery needs.,95,90,200
+Cooking Oil - Sunflower (1kg/L),https://grocerystore.example/products/cooking-oil-sunflower-1kg-l-052,Oil & Ghee,Sunflower cooking oil in a convenient 1kg/L pack for everyday grocery needs.,179,165,237
+Cooking Oil - Sunflower (2kg/L),https://grocerystore.example/products/cooking-oil-sunflower-2kg-l-053,Oil & Ghee,Sunflower cooking oil in a convenient 2kg/L pack for everyday grocery needs.,384,346,33
+Cooking Oil - Sunflower (3kg/L),https://grocerystore.example/products/cooking-oil-sunflower-3kg-l-054,Oil & Ghee,Sunflower cooking oil in a convenient 3kg/L pack for everyday grocery needs.,542,477,70
+Cooking Oil - Sunflower (5kg/L),https://grocerystore.example/products/cooking-oil-sunflower-5kg-l-055,Oil & Ghee,Sunflower cooking oil in a convenient 5kg/L pack for everyday grocery needs.,969,969,107
+Cooking Oil - Rice Bran (500g/ml),https://grocerystore.example/products/cooking-oil-rice-bran-500g-ml-056,Oil & Ghee,Rice Bran cooking oil in a convenient 500g/ml pack for everyday grocery needs.,91,86,144
+Cooking Oil - Rice Bran (1kg/L),https://grocerystore.example/products/cooking-oil-rice-bran-1kg-l-057,Oil & Ghee,Rice Bran cooking oil in a convenient 1kg/L pack for everyday grocery needs.,196,180,181
+Cooking Oil - Rice Bran (2kg/L),https://grocerystore.example/products/cooking-oil-rice-bran-2kg-l-058,Oil & Ghee,Rice Bran cooking oil in a convenient 2kg/L pack for everyday grocery needs.,369,332,218
+Cooking Oil - Rice Bran (3kg/L),https://grocerystore.example/products/cooking-oil-rice-bran-3kg-l-059,Oil & Ghee,Rice Bran cooking oil in a convenient 3kg/L pack for everyday grocery needs.,593,522,14
+Cooking Oil - Rice Bran (5kg/L),https://grocerystore.example/products/cooking-oil-rice-bran-5kg-l-060,Oil & Ghee,Rice Bran cooking oil in a convenient 5kg/L pack for everyday grocery needs.,931,931,51
+Lentils - Red Masoor (500g/ml),https://grocerystore.example/products/lentils-red-masoor-500g-ml-061,Pulses & Lentils,Red Masoor lentils in a convenient 500g/ml pack for everyday grocery needs.,76,72,88
+Lentils - Red Masoor (1kg/L),https://grocerystore.example/products/lentils-red-masoor-1kg-l-062,Pulses & Lentils,Red Masoor lentils in a convenient 1kg/L pack for everyday grocery needs.,144,132,125
+Lentils - Red Masoor (2kg/L),https://grocerystore.example/products/lentils-red-masoor-2kg-l-063,Pulses & Lentils,Red Masoor lentils in a convenient 2kg/L pack for everyday grocery needs.,307,276,162
+Lentils - Red Masoor (3kg/L),https://grocerystore.example/products/lentils-red-masoor-3kg-l-064,Pulses & Lentils,Red Masoor lentils in a convenient 3kg/L pack for everyday grocery needs.,435,383,199
+Lentils - Red Masoor (5kg/L),https://grocerystore.example/products/lentils-red-masoor-5kg-l-065,Pulses & Lentils,Red Masoor lentils in a convenient 5kg/L pack for everyday grocery needs.,682,682,236
+Lentils - Moong (500g/ml),https://grocerystore.example/products/lentils-moong-500g-ml-066,Pulses & Lentils,Moong lentils in a convenient 500g/ml pack for everyday grocery needs.,73,69,32
+Lentils - Moong (1kg/L),https://grocerystore.example/products/lentils-moong-1kg-l-067,Pulses & Lentils,Moong lentils in a convenient 1kg/L pack for everyday grocery needs.,138,127,69
+Lentils - Moong (2kg/L),https://grocerystore.example/products/lentils-moong-2kg-l-068,Pulses & Lentils,Moong lentils in a convenient 2kg/L pack for everyday grocery needs.,296,266,106
+Lentils - Moong (3kg/L),https://grocerystore.example/products/lentils-moong-3kg-l-069,Pulses & Lentils,Moong lentils in a convenient 3kg/L pack for everyday grocery needs.,418,368,143
+Lentils - Moong (5kg/L),https://grocerystore.example/products/lentils-moong-5kg-l-070,Pulses & Lentils,Moong lentils in a convenient 5kg/L pack for everyday grocery needs.,747,747,180
+Lentils - Chana (500g/ml),https://grocerystore.example/products/lentils-chana-500g-ml-071,Pulses & Lentils,Chana lentils in a convenient 500g/ml pack for everyday grocery needs.,70,67,217
+Lentils - Chana (1kg/L),https://grocerystore.example/products/lentils-chana-1kg-l-072,Pulses & Lentils,Chana lentils in a convenient 1kg/L pack for everyday grocery needs.,151,139,13
+Lentils - Chana (2kg/L),https://grocerystore.example/products/lentils-chana-2kg-l-073,Pulses & Lentils,Chana lentils in a convenient 2kg/L pack for everyday grocery needs.,284,256,50
+Lentils - Chana (3kg/L),https://grocerystore.example/products/lentils-chana-3kg-l-074,Pulses & Lentils,Chana lentils in a convenient 3kg/L pack for everyday grocery needs.,457,402,87
+Lentils - Chana (5kg/L),https://grocerystore.example/products/lentils-chana-5kg-l-075,Pulses & Lentils,Chana lentils in a convenient 5kg/L pack for everyday grocery needs.,718,718,124
+Lentils - Black Gram (500g/ml),https://grocerystore.example/products/lentils-black-gram-500g-ml-076,Pulses & Lentils,Black Gram lentils in a convenient 500g/ml pack for everyday grocery needs.,77,73,161
+Lentils - Black Gram (1kg/L),https://grocerystore.example/products/lentils-black-gram-1kg-l-077,Pulses & Lentils,Black Gram lentils in a convenient 1kg/L pack for everyday grocery needs.,145,133,198
+Lentils - Black Gram (2kg/L),https://grocerystore.example/products/lentils-black-gram-2kg-l-078,Pulses & Lentils,Black Gram lentils in a convenient 2kg/L pack for everyday grocery needs.,273,246,235
+Lentils - Black Gram (3kg/L),https://grocerystore.example/products/lentils-black-gram-3kg-l-079,Pulses & Lentils,Black Gram lentils in a convenient 3kg/L pack for everyday grocery needs.,439,386,31
+Lentils - Black Gram (5kg/L),https://grocerystore.example/products/lentils-black-gram-5kg-l-080,Pulses & Lentils,Black Gram lentils in a convenient 5kg/L pack for everyday grocery needs.,689,689,68
+Sugar - White (500g/ml),https://grocerystore.example/products/sugar-white-500g-ml-081,Sugar & Sweeteners,White sugar in a convenient 500g/ml pack for everyday grocery needs.,65,62,105
+Sugar - White (1kg/L),https://grocerystore.example/products/sugar-white-1kg-l-082,Sugar & Sweeteners,White sugar in a convenient 1kg/L pack for everyday grocery needs.,123,113,142
+Sugar - White (2kg/L),https://grocerystore.example/products/sugar-white-2kg-l-083,Sugar & Sweeteners,White sugar in a convenient 2kg/L pack for everyday grocery needs.,264,238,179
+Sugar - White (3kg/L),https://grocerystore.example/products/sugar-white-3kg-l-084,Sugar & Sweeteners,White sugar in a convenient 3kg/L pack for everyday grocery needs.,372,327,216
+Sugar - White (5kg/L),https://grocerystore.example/products/sugar-white-5kg-l-085,Sugar & Sweeteners,White sugar in a convenient 5kg/L pack for everyday grocery needs.,666,666,12
+Sugar - Brown (500g/ml),https://grocerystore.example/products/sugar-brown-500g-ml-086,Sugar & Sweeteners,Brown sugar in a convenient 500g/ml pack for everyday grocery needs.,63,60,49
+Sugar - Brown (1kg/L),https://grocerystore.example/products/sugar-brown-1kg-l-087,Sugar & Sweeteners,Brown sugar in a convenient 1kg/L pack for everyday grocery needs.,134,123,86
+Sugar - Brown (2kg/L),https://grocerystore.example/products/sugar-brown-2kg-l-088,Sugar & Sweeteners,Brown sugar in a convenient 2kg/L pack for everyday grocery needs.,253,228,123
+Sugar - Brown (3kg/L),https://grocerystore.example/products/sugar-brown-3kg-l-089,Sugar & Sweeteners,Brown sugar in a convenient 3kg/L pack for everyday grocery needs.,407,358,160
+Sugar - Brown (5kg/L),https://grocerystore.example/products/sugar-brown-5kg-l-090,Sugar & Sweeteners,Brown sugar in a convenient 5kg/L pack for everyday grocery needs.,640,640,197
+Sugar - Cane (500g/ml),https://grocerystore.example/products/sugar-cane-500g-ml-091,Sugar & Sweeteners,Cane sugar in a convenient 500g/ml pack for everyday grocery needs.,60,57,234
+Sugar - Cane (1kg/L),https://grocerystore.example/products/sugar-cane-1kg-l-092,Sugar & Sweeteners,Cane sugar in a convenient 1kg/L pack for everyday grocery needs.,129,119,30
+Sugar - Cane (2kg/L),https://grocerystore.example/products/sugar-cane-2kg-l-093,Sugar & Sweeteners,Cane sugar in a convenient 2kg/L pack for everyday grocery needs.,243,219,67
+Sugar - Cane (3kg/L),https://grocerystore.example/products/sugar-cane-3kg-l-094,Sugar & Sweeteners,Cane sugar in a convenient 3kg/L pack for everyday grocery needs.,392,345,104
+Sugar - Cane (5kg/L),https://grocerystore.example/products/sugar-cane-5kg-l-095,Sugar & Sweeteners,Cane sugar in a convenient 5kg/L pack for everyday grocery needs.,614,614,141
+Sugar - Low-Calorie (500g/ml),https://grocerystore.example/products/sugar-low-calorie-500g-ml-096,Sugar & Sweeteners,Low-Calorie sugar in a convenient 500g/ml pack for everyday grocery needs.,66,63,178
+Sugar - Low-Calorie (1kg/L),https://grocerystore.example/products/sugar-low-calorie-1kg-l-097,Sugar & Sweeteners,Low-Calorie sugar in a convenient 1kg/L pack for everyday grocery needs.,124,114,215
+Sugar - Low-Calorie (2kg/L),https://grocerystore.example/products/sugar-low-calorie-2kg-l-098,Sugar & Sweeteners,Low-Calorie sugar in a convenient 2kg/L pack for everyday grocery needs.,266,239,11
+Sugar - Low-Calorie (3kg/L),https://grocerystore.example/products/sugar-low-calorie-3kg-l-099,Sugar & Sweeteners,Low-Calorie sugar in a convenient 3kg/L pack for everyday grocery needs.,376,331,48
+Sugar - Low-Calorie (5kg/L),https://grocerystore.example/products/sugar-low-calorie-5kg-l-100,Sugar & Sweeteners,Low-Calorie sugar in a convenient 5kg/L pack for everyday grocery needs.,672,672,85
+Salt - Iodized (500g/ml),https://grocerystore.example/products/salt-iodized-500g-ml-101,Spices & Seasoning,Iodized salt in a convenient 500g/ml pack for everyday grocery needs.,21,20,122
+Salt - Iodized (1kg/L),https://grocerystore.example/products/salt-iodized-1kg-l-102,Spices & Seasoning,Iodized salt in a convenient 1kg/L pack for everyday grocery needs.,45,41,159
+Salt - Iodized (2kg/L),https://grocerystore.example/products/salt-iodized-2kg-l-103,Spices & Seasoning,Iodized salt in a convenient 2kg/L pack for everyday grocery needs.,84,76,196
+Salt - Iodized (3kg/L),https://grocerystore.example/products/salt-iodized-3kg-l-104,Spices & Seasoning,Iodized salt in a convenient 3kg/L pack for everyday grocery needs.,118,104,233
+Salt - Iodized (5kg/L),https://grocerystore.example/products/salt-iodized-5kg-l-105,Spices & Seasoning,Iodized salt in a convenient 5kg/L pack for everyday grocery needs.,212,212,29
+Salt - Sea (500g/ml),https://grocerystore.example/products/salt-sea-500g-ml-106,Spices & Seasoning,Sea salt in a convenient 500g/ml pack for everyday grocery needs.,20,19,66
+Salt - Sea (1kg/L),https://grocerystore.example/products/salt-sea-1kg-l-107,Spices & Seasoning,Sea salt in a convenient 1kg/L pack for everyday grocery needs.,43,40,103
+Salt - Sea (2kg/L),https://grocerystore.example/products/salt-sea-2kg-l-108,Spices & Seasoning,Sea salt in a convenient 2kg/L pack for everyday grocery needs.,81,73,140
+Salt - Sea (3kg/L),https://grocerystore.example/products/salt-sea-3kg-l-109,Spices & Seasoning,Sea salt in a convenient 3kg/L pack for everyday grocery needs.,130,114,177
+Salt - Sea (5kg/L),https://grocerystore.example/products/salt-sea-5kg-l-110,Spices & Seasoning,Sea salt in a convenient 5kg/L pack for everyday grocery needs.,204,204,214
+Salt - Pink (500g/ml),https://grocerystore.example/products/salt-pink-500g-ml-111,Spices & Seasoning,Pink salt in a convenient 500g/ml pack for everyday grocery needs.,22,21,10
+Salt - Pink (1kg/L),https://grocerystore.example/products/salt-pink-1kg-l-112,Spices & Seasoning,Pink salt in a convenient 1kg/L pack for everyday grocery needs.,41,38,47
+Salt - Pink (2kg/L),https://grocerystore.example/products/salt-pink-2kg-l-113,Spices & Seasoning,Pink salt in a convenient 2kg/L pack for everyday grocery needs.,88,79,84
+Salt - Pink (3kg/L),https://grocerystore.example/products/salt-pink-3kg-l-114,Spices & Seasoning,Pink salt in a convenient 3kg/L pack for everyday grocery needs.,125,110,121
+Salt - Pink (5kg/L),https://grocerystore.example/products/salt-pink-5kg-l-115,Spices & Seasoning,Pink salt in a convenient 5kg/L pack for everyday grocery needs.,223,223,158
+Salt - Low Sodium (500g/ml),https://grocerystore.example/products/salt-low-sodium-500g-ml-116,Spices & Seasoning,Low Sodium salt in a convenient 500g/ml pack for everyday grocery needs.,21,20,195
+Salt - Low Sodium (1kg/L),https://grocerystore.example/products/salt-low-sodium-1kg-l-117,Spices & Seasoning,Low Sodium salt in a convenient 1kg/L pack for everyday grocery needs.,39,36,232
+Salt - Low Sodium (2kg/L),https://grocerystore.example/products/salt-low-sodium-2kg-l-118,Spices & Seasoning,Low Sodium salt in a convenient 2kg/L pack for everyday grocery needs.,85,77,28
+Salt - Low Sodium (3kg/L),https://grocerystore.example/products/salt-low-sodium-3kg-l-119,Spices & Seasoning,Low Sodium salt in a convenient 3kg/L pack for everyday grocery needs.,120,106,65
+Salt - Low Sodium (5kg/L),https://grocerystore.example/products/salt-low-sodium-5kg-l-120,Spices & Seasoning,Low Sodium salt in a convenient 5kg/L pack for everyday grocery needs.,214,214,102
+Milk - Full Cream (250g/ml),https://grocerystore.example/products/milk-full-cream-250g-ml-121,Dairy,Full Cream milk in a convenient 250g/ml pack for everyday grocery needs.,23,22,139
+Milk - Full Cream (500g/ml),https://grocerystore.example/products/milk-full-cream-500g-ml-122,Dairy,Full Cream milk in a convenient 500g/ml pack for everyday grocery needs.,49,45,176
+Milk - Full Cream (1kg/L),https://grocerystore.example/products/milk-full-cream-1kg-l-123,Dairy,Full Cream milk in a convenient 1kg/L pack for everyday grocery needs.,92,83,213
+Milk - Full Cream (1.5kg/L),https://grocerystore.example/products/milk-full-cream-1-5kg-l-124,Dairy,Full Cream milk in a convenient 1.5kg/L pack for everyday grocery needs.,148,130,9
+Milk - Full Cream (2kg/L),https://grocerystore.example/products/milk-full-cream-2kg-l-125,Dairy,Full Cream milk in a convenient 2kg/L pack for everyday grocery needs.,186,186,46
+Milk - Low Fat (250g/ml),https://grocerystore.example/products/milk-low-fat-250g-ml-126,Dairy,Low Fat milk in a convenient 250g/ml pack for everyday grocery needs.,25,24,83
+Milk - Low Fat (500g/ml),https://grocerystore.example/products/milk-low-fat-500g-ml-127,Dairy,Low Fat milk in a convenient 500g/ml pack for everyday grocery needs.,47,43,120
+Milk - Low Fat (1kg/L),https://grocerystore.example/products/milk-low-fat-1kg-l-128,Dairy,Low Fat milk in a convenient 1kg/L pack for everyday grocery needs.,101,91,157
+Milk - Low Fat (1.5kg/L),https://grocerystore.example/products/milk-low-fat-1-5kg-l-129,Dairy,Low Fat milk in a convenient 1.5kg/L pack for everyday grocery needs.,143,126,194
+Milk - Low Fat (2kg/L),https://grocerystore.example/products/milk-low-fat-2kg-l-130,Dairy,Low Fat milk in a convenient 2kg/L pack for everyday grocery needs.,179,179,231
+Milk - UHT (250g/ml),https://grocerystore.example/products/milk-uht-250g-ml-131,Dairy,UHT milk in a convenient 250g/ml pack for everyday grocery needs.,24,23,27
+Milk - UHT (500g/ml),https://grocerystore.example/products/milk-uht-500g-ml-132,Dairy,UHT milk in a convenient 500g/ml pack for everyday grocery needs.,45,41,64
+Milk - UHT (1kg/L),https://grocerystore.example/products/milk-uht-1kg-l-133,Dairy,UHT milk in a convenient 1kg/L pack for everyday grocery needs.,97,87,101
+Milk - UHT (1.5kg/L),https://grocerystore.example/products/milk-uht-1-5kg-l-134,Dairy,UHT milk in a convenient 1.5kg/L pack for everyday grocery needs.,137,121,138
+Milk - UHT (2kg/L),https://grocerystore.example/products/milk-uht-2kg-l-135,Dairy,UHT milk in a convenient 2kg/L pack for everyday grocery needs.,196,196,175
+Milk - Lactose Free (250g/ml),https://grocerystore.example/products/milk-lactose-free-250g-ml-136,Dairy,Lactose Free milk in a convenient 250g/ml pack for everyday grocery needs.,23,22,212
+Milk - Lactose Free (500g/ml),https://grocerystore.example/products/milk-lactose-free-500g-ml-137,Dairy,Lactose Free milk in a convenient 500g/ml pack for everyday grocery needs.,49,45,8
+Milk - Lactose Free (1kg/L),https://grocerystore.example/products/milk-lactose-free-1kg-l-138,Dairy,Lactose Free milk in a convenient 1kg/L pack for everyday grocery needs.,93,84,45
+Milk - Lactose Free (1.5kg/L),https://grocerystore.example/products/milk-lactose-free-1-5kg-l-139,Dairy,Lactose Free milk in a convenient 1.5kg/L pack for everyday grocery needs.,150,132,82
+Milk - Lactose Free (2kg/L),https://grocerystore.example/products/milk-lactose-free-2kg-l-140,Dairy,Lactose Free milk in a convenient 2kg/L pack for everyday grocery needs.,188,188,119
+Tea - Black (100g/ml),https://grocerystore.example/products/tea-black-100g-ml-141,Beverages,Black tea in a convenient 100g/ml pack for everyday grocery needs.,51,48,156
+Tea - Black (200g/ml),https://grocerystore.example/products/tea-black-200g-ml-142,Beverages,Black tea in a convenient 200g/ml pack for everyday grocery needs.,96,88,193
+Tea - Black (400g/ml),https://grocerystore.example/products/tea-black-400g-ml-143,Beverages,Black tea in a convenient 400g/ml pack for everyday grocery needs.,180,162,230
+Tea - Black (500g/ml),https://grocerystore.example/products/tea-black-500g-ml-144,Beverages,Black tea in a convenient 500g/ml pack for everyday grocery needs.,242,213,26
+Tea - Black (1kg/L),https://grocerystore.example/products/tea-black-1kg-l-145,Beverages,Black tea in a convenient 1kg/L pack for everyday grocery needs.,456,456,63
+Tea - Green (100g/ml),https://grocerystore.example/products/tea-green-100g-ml-146,Beverages,Green tea in a convenient 100g/ml pack for everyday grocery needs.,49,47,100
+Tea - Green (200g/ml),https://grocerystore.example/products/tea-green-200g-ml-147,Beverages,Green tea in a convenient 200g/ml pack for everyday grocery needs.,92,85,137
+Tea - Green (400g/ml),https://grocerystore.example/products/tea-green-400g-ml-148,Beverages,Green tea in a convenient 400g/ml pack for everyday grocery needs.,198,178,174
+Tea - Green (500g/ml),https://grocerystore.example/products/tea-green-500g-ml-149,Beverages,Green tea in a convenient 500g/ml pack for everyday grocery needs.,233,205,211
+Tea - Green (1kg/L),https://grocerystore.example/products/tea-green-1kg-l-150,Beverages,Green tea in a convenient 1kg/L pack for everyday grocery needs.,499,499,7
+Tea - Masala (100g/ml),https://grocerystore.example/products/tea-masala-100g-ml-151,Beverages,Masala tea in a convenient 100g/ml pack for everyday grocery needs.,47,45,44
+Tea - Masala (200g/ml),https://grocerystore.example/products/tea-masala-200g-ml-152,Beverages,Masala tea in a convenient 200g/ml pack for everyday grocery needs.,101,93,81
+Tea - Masala (400g/ml),https://grocerystore.example/products/tea-masala-400g-ml-153,Beverages,Masala tea in a convenient 400g/ml pack for everyday grocery needs.,190,171,118
+Tea - Masala (500g/ml),https://grocerystore.example/products/tea-masala-500g-ml-154,Beverages,Masala tea in a convenient 500g/ml pack for everyday grocery needs.,254,224,155
+Tea - Masala (1kg/L),https://grocerystore.example/products/tea-masala-1kg-l-155,Beverages,Masala tea in a convenient 1kg/L pack for everyday grocery needs.,480,480,192
+Tea - Lemon (100g/ml),https://grocerystore.example/products/tea-lemon-100g-ml-156,Beverages,Lemon tea in a convenient 100g/ml pack for everyday grocery needs.,45,43,229
+Tea - Lemon (200g/ml),https://grocerystore.example/products/tea-lemon-200g-ml-157,Beverages,Lemon tea in a convenient 200g/ml pack for everyday grocery needs.,97,89,25
+Tea - Lemon (400g/ml),https://grocerystore.example/products/tea-lemon-400g-ml-158,Beverages,Lemon tea in a convenient 400g/ml pack for everyday grocery needs.,182,164,62
+Tea - Lemon (500g/ml),https://grocerystore.example/products/tea-lemon-500g-ml-159,Beverages,Lemon tea in a convenient 500g/ml pack for everyday grocery needs.,245,216,99
+Tea - Lemon (1kg/L),https://grocerystore.example/products/tea-lemon-1kg-l-160,Beverages,Lemon tea in a convenient 1kg/L pack for everyday grocery needs.,461,461,136
+Coffee - Classic (50g/ml),https://grocerystore.example/products/coffee-classic-50g-ml-161,Beverages,Classic coffee in a convenient 50g/ml pack for everyday grocery needs.,50,48,173
+Coffee - Classic (100g/ml),https://grocerystore.example/products/coffee-classic-100g-ml-162,Beverages,Classic coffee in a convenient 100g/ml pack for everyday grocery needs.,95,87,210
+Coffee - Classic (200g/ml),https://grocerystore.example/products/coffee-classic-200g-ml-163,Beverages,Classic coffee in a convenient 200g/ml pack for everyday grocery needs.,204,184,6
+Coffee - Classic (500g/ml),https://grocerystore.example/products/coffee-classic-500g-ml-164,Beverages,Classic coffee in a convenient 500g/ml pack for everyday grocery needs.,480,422,43
+Coffee - Classic (1kg/L),https://grocerystore.example/products/coffee-classic-1kg-l-165,Beverages,Classic coffee in a convenient 1kg/L pack for everyday grocery needs.,1029,1029,80
+Coffee - Strong (50g/ml),https://grocerystore.example/products/coffee-strong-50g-ml-166,Beverages,Strong coffee in a convenient 50g/ml pack for everyday grocery needs.,49,47,117
+Coffee - Strong (100g/ml),https://grocerystore.example/products/coffee-strong-100g-ml-167,Beverages,Strong coffee in a convenient 100g/ml pack for everyday grocery needs.,104,96,154
+Coffee - Strong (200g/ml),https://grocerystore.example/products/coffee-strong-200g-ml-168,Beverages,Strong coffee in a convenient 200g/ml pack for everyday grocery needs.,196,176,191
+Coffee - Strong (500g/ml),https://grocerystore.example/products/coffee-strong-500g-ml-169,Beverages,Strong coffee in a convenient 500g/ml pack for everyday grocery needs.,461,406,228
+Coffee - Strong (1kg/L),https://grocerystore.example/products/coffee-strong-1kg-l-170,Beverages,Strong coffee in a convenient 1kg/L pack for everyday grocery needs.,990,990,24
+Coffee - Gold (50g/ml),https://grocerystore.example/products/coffee-gold-50g-ml-171,Beverages,Gold coffee in a convenient 50g/ml pack for everyday grocery needs.,47,45,61
+Coffee - Gold (100g/ml),https://grocerystore.example/products/coffee-gold-100g-ml-172,Beverages,Gold coffee in a convenient 100g/ml pack for everyday grocery needs.,100,92,98
+Coffee - Gold (200g/ml),https://grocerystore.example/products/coffee-gold-200g-ml-173,Beverages,Gold coffee in a convenient 200g/ml pack for everyday grocery needs.,188,169,135
+Coffee - Gold (500g/ml),https://grocerystore.example/products/coffee-gold-500g-ml-174,Beverages,Gold coffee in a convenient 500g/ml pack for everyday grocery needs.,505,444,172
+Coffee - Gold (1kg/L),https://grocerystore.example/products/coffee-gold-1kg-l-175,Beverages,Gold coffee in a convenient 1kg/L pack for everyday grocery needs.,951,951,209
+Coffee - Decaf (50g/ml),https://grocerystore.example/products/coffee-decaf-50g-ml-176,Beverages,Decaf coffee in a convenient 50g/ml pack for everyday grocery needs.,51,48,5
+Coffee - Decaf (100g/ml),https://grocerystore.example/products/coffee-decaf-100g-ml-177,Beverages,Decaf coffee in a convenient 100g/ml pack for everyday grocery needs.,96,88,42
+Coffee - Decaf (200g/ml),https://grocerystore.example/products/coffee-decaf-200g-ml-178,Beverages,Decaf coffee in a convenient 200g/ml pack for everyday grocery needs.,206,185,79
+Coffee - Decaf (500g/ml),https://grocerystore.example/products/coffee-decaf-500g-ml-179,Beverages,Decaf coffee in a convenient 500g/ml pack for everyday grocery needs.,485,427,116
+Coffee - Decaf (1kg/L),https://grocerystore.example/products/coffee-decaf-1kg-l-180,Beverages,Decaf coffee in a convenient 1kg/L pack for everyday grocery needs.,1039,1039,153
+Biscuits - Butter (100g/ml),https://grocerystore.example/products/biscuits-butter-100g-ml-181,Snacks,Butter biscuits in a convenient 100g/ml pack for everyday grocery needs.,36,34,190
+Biscuits - Butter (200g/ml),https://grocerystore.example/products/biscuits-butter-200g-ml-182,Snacks,Butter biscuits in a convenient 200g/ml pack for everyday grocery needs.,68,63,227
+Biscuits - Butter (300g/ml),https://grocerystore.example/products/biscuits-butter-300g-ml-183,Snacks,Butter biscuits in a convenient 300g/ml pack for everyday grocery needs.,109,98,23
+Biscuits - Butter (500g/ml),https://grocerystore.example/products/biscuits-butter-500g-ml-184,Snacks,Butter biscuits in a convenient 500g/ml pack for everyday grocery needs.,171,150,60
+Biscuits - Butter (1kg/L),https://grocerystore.example/products/biscuits-butter-1kg-l-185,Snacks,Butter biscuits in a convenient 1kg/L pack for everyday grocery needs.,367,367,97
+Biscuits - Digestive (100g/ml),https://grocerystore.example/products/biscuits-digestive-100g-ml-186,Snacks,Digestive biscuits in a convenient 100g/ml pack for everyday grocery needs.,35,33,134
+Biscuits - Digestive (200g/ml),https://grocerystore.example/products/biscuits-digestive-200g-ml-187,Snacks,Digestive biscuits in a convenient 200g/ml pack for everyday grocery needs.,74,68,171
+Biscuits - Digestive (300g/ml),https://grocerystore.example/products/biscuits-digestive-300g-ml-188,Snacks,Digestive biscuits in a convenient 300g/ml pack for everyday grocery needs.,105,95,208
+Biscuits - Digestive (500g/ml),https://grocerystore.example/products/biscuits-digestive-500g-ml-189,Snacks,Digestive biscuits in a convenient 500g/ml pack for everyday grocery needs.,187,165,4
+Biscuits - Digestive (1kg/L),https://grocerystore.example/products/biscuits-digestive-1kg-l-190,Snacks,Digestive biscuits in a convenient 1kg/L pack for everyday grocery needs.,353,353,41
+Biscuits - Chocolate (100g/ml),https://grocerystore.example/products/biscuits-chocolate-100g-ml-191,Snacks,Chocolate biscuits in a convenient 100g/ml pack for everyday grocery needs.,38,36,78
+Biscuits - Chocolate (200g/ml),https://grocerystore.example/products/biscuits-chocolate-200g-ml-192,Snacks,Chocolate biscuits in a convenient 200g/ml pack for everyday grocery needs.,71,65,115
+Biscuits - Chocolate (300g/ml),https://grocerystore.example/products/biscuits-chocolate-300g-ml-193,Snacks,Chocolate biscuits in a convenient 300g/ml pack for everyday grocery needs.,114,103,152
+Biscuits - Chocolate (500g/ml),https://grocerystore.example/products/biscuits-chocolate-500g-ml-194,Snacks,Chocolate biscuits in a convenient 500g/ml pack for everyday grocery needs.,180,158,189
+Biscuits - Chocolate (1kg/L),https://grocerystore.example/products/biscuits-chocolate-1kg-l-195,Snacks,Chocolate biscuits in a convenient 1kg/L pack for everyday grocery needs.,338,338,226
+Biscuits - Salted (100g/ml),https://grocerystore.example/products/biscuits-salted-100g-ml-196,Snacks,Salted biscuits in a convenient 100g/ml pack for everyday grocery needs.,36,34,22
+Biscuits - Salted (200g/ml),https://grocerystore.example/products/biscuits-salted-200g-ml-197,Snacks,Salted biscuits in a convenient 200g/ml pack for everyday grocery needs.,68,63,59
+Biscuits - Salted (300g/ml),https://grocerystore.example/products/biscuits-salted-300g-ml-198,Snacks,Salted biscuits in a convenient 300g/ml pack for everyday grocery needs.,110,99,96
+Biscuits - Salted (500g/ml),https://grocerystore.example/products/biscuits-salted-500g-ml-199,Snacks,Salted biscuits in a convenient 500g/ml pack for everyday grocery needs.,173,152,133
+Biscuits - Salted (1kg/L),https://grocerystore.example/products/biscuits-salted-1kg-l-200,Snacks,Salted biscuits in a convenient 1kg/L pack for everyday grocery needs.,371,371,170
+Noodles - Chicken (60g/ml),https://grocerystore.example/products/noodles-chicken-60g-ml-201,Instant Food,Chicken noodles in a convenient 60g/ml pack for everyday grocery needs.,30,29,207
+Noodles - Chicken (120g/ml),https://grocerystore.example/products/noodles-chicken-120g-ml-202,Instant Food,Chicken noodles in a convenient 120g/ml pack for everyday grocery needs.,65,60,3
+Noodles - Chicken (240g/ml),https://grocerystore.example/products/noodles-chicken-240g-ml-203,Instant Food,Chicken noodles in a convenient 240g/ml pack for everyday grocery needs.,122,110,40
+Noodles - Chicken (480g/ml),https://grocerystore.example/products/noodles-chicken-480g-ml-204,Instant Food,Chicken noodles in a convenient 480g/ml pack for everyday grocery needs.,262,231,77
+Noodles - Chicken (960g/ml),https://grocerystore.example/products/noodles-chicken-960g-ml-205,Instant Food,Chicken noodles in a convenient 960g/ml pack for everyday grocery needs.,494,494,114
+Noodles - Masala (60g/ml),https://grocerystore.example/products/noodles-masala-60g-ml-206,Instant Food,Masala noodles in a convenient 60g/ml pack for everyday grocery needs.,33,31,151
+Noodles - Masala (120g/ml),https://grocerystore.example/products/noodles-masala-120g-ml-207,Instant Food,Masala noodles in a convenient 120g/ml pack for everyday grocery needs.,62,57,188
+Noodles - Masala (240g/ml),https://grocerystore.example/products/noodles-masala-240g-ml-208,Instant Food,Masala noodles in a convenient 240g/ml pack for everyday grocery needs.,117,105,225
+Noodles - Masala (480g/ml),https://grocerystore.example/products/noodles-masala-480g-ml-209,Instant Food,Masala noodles in a convenient 480g/ml pack for everyday grocery needs.,252,222,21
+Noodles - Masala (960g/ml),https://grocerystore.example/products/noodles-masala-960g-ml-210,Instant Food,Masala noodles in a convenient 960g/ml pack for everyday grocery needs.,474,474,58
+Noodles - Vegetable (60g/ml),https://grocerystore.example/products/noodles-vegetable-60g-ml-211,Instant Food,Vegetable noodles in a convenient 60g/ml pack for everyday grocery needs.,32,30,95
+Noodles - Vegetable (120g/ml),https://grocerystore.example/products/noodles-vegetable-120g-ml-212,Instant Food,Vegetable noodles in a convenient 120g/ml pack for everyday grocery needs.,60,55,132
+Noodles - Vegetable (240g/ml),https://grocerystore.example/products/noodles-vegetable-240g-ml-213,Instant Food,Vegetable noodles in a convenient 240g/ml pack for everyday grocery needs.,129,116,169
+Noodles - Vegetable (480g/ml),https://grocerystore.example/products/noodles-vegetable-480g-ml-214,Instant Food,Vegetable noodles in a convenient 480g/ml pack for everyday grocery needs.,242,213,206
+Noodles - Vegetable (960g/ml),https://grocerystore.example/products/noodles-vegetable-960g-ml-215,Instant Food,Vegetable noodles in a convenient 960g/ml pack for everyday grocery needs.,519,519,2
+Noodles - Spicy (60g/ml),https://grocerystore.example/products/noodles-spicy-60g-ml-216,Instant Food,Spicy noodles in a convenient 60g/ml pack for everyday grocery needs.,31,29,39
+Noodles - Spicy (120g/ml),https://grocerystore.example/products/noodles-spicy-120g-ml-217,Instant Food,Spicy noodles in a convenient 120g/ml pack for everyday grocery needs.,66,61,76
+Noodles - Spicy (240g/ml),https://grocerystore.example/products/noodles-spicy-240g-ml-218,Instant Food,Spicy noodles in a convenient 240g/ml pack for everyday grocery needs.,124,112,113
+Noodles - Spicy (480g/ml),https://grocerystore.example/products/noodles-spicy-480g-ml-219,Instant Food,Spicy noodles in a convenient 480g/ml pack for everyday grocery needs.,265,233,150
+Noodles - Spicy (960g/ml),https://grocerystore.example/products/noodles-spicy-960g-ml-220,Instant Food,Spicy noodles in a convenient 960g/ml pack for everyday grocery needs.,499,499,187
+Pasta - Spaghetti (200g/ml),https://grocerystore.example/products/pasta-spaghetti-200g-ml-221,Instant Food,Spaghetti pasta in a convenient 200g/ml pack for everyday grocery needs.,58,55,224
+Pasta - Spaghetti (400g/ml),https://grocerystore.example/products/pasta-spaghetti-400g-ml-222,Instant Food,Spaghetti pasta in a convenient 400g/ml pack for everyday grocery needs.,125,115,20
+Pasta - Spaghetti (500g/ml),https://grocerystore.example/products/pasta-spaghetti-500g-ml-223,Instant Food,Spaghetti pasta in a convenient 500g/ml pack for everyday grocery needs.,147,132,57
+Pasta - Spaghetti (1kg/L),https://grocerystore.example/products/pasta-spaghetti-1kg-l-224,Instant Food,Spaghetti pasta in a convenient 1kg/L pack for everyday grocery needs.,316,278,94
+Pasta - Spaghetti (2kg/L),https://grocerystore.example/products/pasta-spaghetti-2kg-l-225,Instant Food,Spaghetti pasta in a convenient 2kg/L pack for everyday grocery needs.,595,595,131
+Pasta - Macaroni (200g/ml),https://grocerystore.example/products/pasta-macaroni-200g-ml-226,Instant Food,Macaroni pasta in a convenient 200g/ml pack for everyday grocery needs.,64,61,168
+Pasta - Macaroni (400g/ml),https://grocerystore.example/products/pasta-macaroni-400g-ml-227,Instant Food,Macaroni pasta in a convenient 400g/ml pack for everyday grocery needs.,120,110,205
+Pasta - Macaroni (500g/ml),https://grocerystore.example/products/pasta-macaroni-500g-ml-228,Instant Food,Macaroni pasta in a convenient 500g/ml pack for everyday grocery needs.,161,145,1
+Pasta - Macaroni (1kg/L),https://grocerystore.example/products/pasta-macaroni-1kg-l-229,Instant Food,Macaroni pasta in a convenient 1kg/L pack for everyday grocery needs.,304,268,38
+Pasta - Macaroni (2kg/L),https://grocerystore.example/products/pasta-macaroni-2kg-l-230,Instant Food,Macaroni pasta in a convenient 2kg/L pack for everyday grocery needs.,651,651,75
+Pasta - Penne (200g/ml),https://grocerystore.example/products/pasta-penne-200g-ml-231,Instant Food,Penne pasta in a convenient 200g/ml pack for everyday grocery needs.,61,58,112
+Pasta - Penne (400g/ml),https://grocerystore.example/products/pasta-penne-400g-ml-232,Instant Food,Penne pasta in a convenient 400g/ml pack for everyday grocery needs.,131,121,149
+Pasta - Penne (500g/ml),https://grocerystore.example/products/pasta-penne-500g-ml-233,Instant Food,Penne pasta in a convenient 500g/ml pack for everyday grocery needs.,155,140,186
+Pasta - Penne (1kg/L),https://grocerystore.example/products/pasta-penne-1kg-l-234,Instant Food,Penne pasta in a convenient 1kg/L pack for everyday grocery needs.,291,256,223
+Pasta - Penne (2kg/L),https://grocerystore.example/products/pasta-penne-2kg-l-235,Instant Food,Penne pasta in a convenient 2kg/L pack for everyday grocery needs.,626,626,19
+Pasta - Fusilli (200g/ml),https://grocerystore.example/products/pasta-fusilli-200g-ml-236,Instant Food,Fusilli pasta in a convenient 200g/ml pack for everyday grocery needs.,59,56,56
+Pasta - Fusilli (400g/ml),https://grocerystore.example/products/pasta-fusilli-400g-ml-237,Instant Food,Fusilli pasta in a convenient 400g/ml pack for everyday grocery needs.,126,116,93
+Pasta - Fusilli (500g/ml),https://grocerystore.example/products/pasta-fusilli-500g-ml-238,Instant Food,Fusilli pasta in a convenient 500g/ml pack for everyday grocery needs.,149,134,130
+Pasta - Fusilli (1kg/L),https://grocerystore.example/products/pasta-fusilli-1kg-l-239,Instant Food,Fusilli pasta in a convenient 1kg/L pack for everyday grocery needs.,319,281,167
+Pasta - Fusilli (2kg/L),https://grocerystore.example/products/pasta-fusilli-2kg-l-240,Instant Food,Fusilli pasta in a convenient 2kg/L pack for everyday grocery needs.,601,601,204
+Eggs - White (6 pcs),https://grocerystore.example/products/eggs-white-6-pcs-241,Dairy & Eggs,White eggs in a convenient 6 pcs pack for everyday grocery needs.,81,77,0
+Eggs - White (10 pcs),https://grocerystore.example/products/eggs-white-10-pcs-242,Dairy & Eggs,White eggs in a convenient 10 pcs pack for everyday grocery needs.,127,117,37
+Eggs - White (12 pcs),https://grocerystore.example/products/eggs-white-12-pcs-243,Dairy & Eggs,White eggs in a convenient 12 pcs pack for everyday grocery needs.,164,148,74
+Eggs - White (24 pcs),https://grocerystore.example/products/eggs-white-24-pcs-244,Dairy & Eggs,White eggs in a convenient 24 pcs pack for everyday grocery needs.,309,272,111
+Eggs - White (30 pcs),https://grocerystore.example/products/eggs-white-30-pcs-245,Dairy & Eggs,White eggs in a convenient 30 pcs pack for everyday grocery needs.,413,413,148
+Eggs - Brown (6 pcs),https://grocerystore.example/products/eggs-brown-6-pcs-246,Dairy & Eggs,Brown eggs in a convenient 6 pcs pack for everyday grocery needs.,78,74,185
+Eggs - Brown (10 pcs),https://grocerystore.example/products/eggs-brown-10-pcs-247,Dairy & Eggs,Brown eggs in a convenient 10 pcs pack for everyday grocery needs.,122,112,222
+Eggs - Brown (12 pcs),https://grocerystore.example/products/eggs-brown-12-pcs-248,Dairy & Eggs,Brown eggs in a convenient 12 pcs pack for everyday grocery needs.,158,142,18
+Eggs - Brown (24 pcs),https://grocerystore.example/products/eggs-brown-24-pcs-249,Dairy & Eggs,Brown eggs in a convenient 24 pcs pack for everyday grocery needs.,296,260,55
+Eggs - Brown (30 pcs),https://grocerystore.example/products/eggs-brown-30-pcs-250,Dairy & Eggs,Brown eggs in a convenient 30 pcs pack for everyday grocery needs.,398,398,92
+Eggs - Omega-3 (6 pcs),https://grocerystore.example/products/eggs-omega-3-6-pcs-251,Dairy & Eggs,Omega-3 eggs in a convenient 6 pcs pack for everyday grocery needs.,75,71,129
+Eggs - Omega-3 (10 pcs),https://grocerystore.example/products/eggs-omega-3-10-pcs-252,Dairy & Eggs,Omega-3 eggs in a convenient 10 pcs pack for everyday grocery needs.,134,123,166
+Eggs - Omega-3 (12 pcs),https://grocerystore.example/products/eggs-omega-3-12-pcs-253,Dairy & Eggs,Omega-3 eggs in a convenient 12 pcs pack for everyday grocery needs.,151,136,203
+Eggs - Omega-3 (24 pcs),https://grocerystore.example/products/eggs-omega-3-24-pcs-254,Dairy & Eggs,Omega-3 eggs in a convenient 24 pcs pack for everyday grocery needs.,324,285,240
+Eggs - Omega-3 (30 pcs),https://grocerystore.example/products/eggs-omega-3-30-pcs-255,Dairy & Eggs,Omega-3 eggs in a convenient 30 pcs pack for everyday grocery needs.,382,382,36
+Eggs - Free Range (6 pcs),https://grocerystore.example/products/eggs-free-range-6-pcs-256,Dairy & Eggs,Free Range eggs in a convenient 6 pcs pack for everyday grocery needs.,82,78,73
+Eggs - Free Range (10 pcs),https://grocerystore.example/products/eggs-free-range-10-pcs-257,Dairy & Eggs,Free Range eggs in a convenient 10 pcs pack for everyday grocery needs.,129,119,110
+Eggs - Free Range (12 pcs),https://grocerystore.example/products/eggs-free-range-12-pcs-258,Dairy & Eggs,Free Range eggs in a convenient 12 pcs pack for everyday grocery needs.,165,149,147
+Eggs - Free Range (24 pcs),https://grocerystore.example/products/eggs-free-range-24-pcs-259,Dairy & Eggs,Free Range eggs in a convenient 24 pcs pack for everyday grocery needs.,312,275,184
+Eggs - Free Range (30 pcs),https://grocerystore.example/products/eggs-free-range-30-pcs-260,Dairy & Eggs,Free Range eggs in a convenient 30 pcs pack for everyday grocery needs.,367,367,221
+Chicken - Whole (500g/ml),https://grocerystore.example/products/chicken-whole-500g-ml-261,Meat & Poultry,Whole chicken in a convenient 500g/ml pack for everyday grocery needs.,134,127,17
+Chicken - Whole (1kg/L),https://grocerystore.example/products/chicken-whole-1kg-l-262,Meat & Poultry,Whole chicken in a convenient 1kg/L pack for everyday grocery needs.,252,232,54
+Chicken - Whole (1.5kg/L),https://grocerystore.example/products/chicken-whole-1-5kg-l-263,Meat & Poultry,Whole chicken in a convenient 1.5kg/L pack for everyday grocery needs.,405,365,91
+Chicken - Whole (2kg/L),https://grocerystore.example/products/chicken-whole-2kg-l-264,Meat & Poultry,Whole chicken in a convenient 2kg/L pack for everyday grocery needs.,509,448,128
+Chicken - Whole (3kg/L),https://grocerystore.example/products/chicken-whole-3kg-l-265,Meat & Poultry,Whole chicken in a convenient 3kg/L pack for everyday grocery needs.,819,819,165
+Chicken - Breast (500g/ml),https://grocerystore.example/products/chicken-breast-500g-ml-266,Meat & Poultry,Breast chicken in a convenient 500g/ml pack for everyday grocery needs.,129,123,202
+Chicken - Breast (1kg/L),https://grocerystore.example/products/chicken-breast-1kg-l-267,Meat & Poultry,Breast chicken in a convenient 1kg/L pack for everyday grocery needs.,276,254,239
+Chicken - Breast (1.5kg/L),https://grocerystore.example/products/chicken-breast-1-5kg-l-268,Meat & Poultry,Breast chicken in a convenient 1.5kg/L pack for everyday grocery needs.,390,351,35
+Chicken - Breast (2kg/L),https://grocerystore.example/products/chicken-breast-2kg-l-269,Meat & Poultry,Breast chicken in a convenient 2kg/L pack for everyday grocery needs.,557,490,72
+Chicken - Breast (3kg/L),https://grocerystore.example/products/chicken-breast-3kg-l-270,Meat & Poultry,Breast chicken in a convenient 3kg/L pack for everyday grocery needs.,787,787,109
+Chicken - Leg (500g/ml),https://grocerystore.example/products/chicken-leg-500g-ml-271,Meat & Poultry,Leg chicken in a convenient 500g/ml pack for everyday grocery needs.,140,133,146
+Chicken - Leg (1kg/L),https://grocerystore.example/products/chicken-leg-1kg-l-272,Meat & Poultry,Leg chicken in a convenient 1kg/L pack for everyday grocery needs.,265,244,183
+Chicken - Leg (1.5kg/L),https://grocerystore.example/products/chicken-leg-1-5kg-l-273,Meat & Poultry,Leg chicken in a convenient 1.5kg/L pack for everyday grocery needs.,374,337,220
+Chicken - Leg (2kg/L),https://grocerystore.example/products/chicken-leg-2kg-l-274,Meat & Poultry,Leg chicken in a convenient 2kg/L pack for everyday grocery needs.,535,471,16
+Chicken - Leg (3kg/L),https://grocerystore.example/products/chicken-leg-3kg-l-275,Meat & Poultry,Leg chicken in a convenient 3kg/L pack for everyday grocery needs.,755,755,53
+Chicken - Boneless (500g/ml),https://grocerystore.example/products/chicken-boneless-500g-ml-276,Meat & Poultry,Boneless chicken in a convenient 500g/ml pack for everyday grocery needs.,135,128,90
+Chicken - Boneless (1kg/L),https://grocerystore.example/products/chicken-boneless-1kg-l-277,Meat & Poultry,Boneless chicken in a convenient 1kg/L pack for everyday grocery needs.,254,234,127
+Chicken - Boneless (1.5kg/L),https://grocerystore.example/products/chicken-boneless-1-5kg-l-278,Meat & Poultry,Boneless chicken in a convenient 1.5kg/L pack for everyday grocery needs.,409,368,164
+Chicken - Boneless (2kg/L),https://grocerystore.example/products/chicken-boneless-2kg-l-279,Meat & Poultry,Boneless chicken in a convenient 2kg/L pack for everyday grocery needs.,514,452,201
+Chicken - Boneless (3kg/L),https://grocerystore.example/products/chicken-boneless-3kg-l-280,Meat & Poultry,Boneless chicken in a convenient 3kg/L pack for everyday grocery needs.,827,827,238
+Fish - Rui (500g/ml),https://grocerystore.example/products/fish-rui-500g-ml-281,Fish & Seafood,Rui fish in a convenient 500g/ml pack for everyday grocery needs.,154,146,34
+Fish - Rui (1kg/L),https://grocerystore.example/products/fish-rui-1kg-l-282,Fish & Seafood,Rui fish in a convenient 1kg/L pack for everyday grocery needs.,331,305,71
+Fish - Rui (1.5kg/L),https://grocerystore.example/products/fish-rui-1-5kg-l-283,Fish & Seafood,Rui fish in a convenient 1.5kg/L pack for everyday grocery needs.,468,421,108
+Fish - Rui (2kg/L),https://grocerystore.example/products/fish-rui-2kg-l-284,Fish & Seafood,Rui fish in a convenient 2kg/L pack for everyday grocery needs.,668,588,145
+Fish - Rui (3kg/L),https://grocerystore.example/products/fish-rui-3kg-l-285,Fish & Seafood,Rui fish in a convenient 3kg/L pack for everyday grocery needs.,945,945,182
+Fish - Katla (500g/ml),https://grocerystore.example/products/fish-katla-500g-ml-286,Fish & Seafood,Katla fish in a convenient 500g/ml pack for everyday grocery needs.,148,141,219
+Fish - Katla (1kg/L),https://grocerystore.example/products/fish-katla-1kg-l-287,Fish & Seafood,Katla fish in a convenient 1kg/L pack for everyday grocery needs.,318,293,15
+Fish - Katla (1.5kg/L),https://grocerystore.example/products/fish-katla-1-5kg-l-288,Fish & Seafood,Katla fish in a convenient 1.5kg/L pack for everyday grocery needs.,449,404,52
+Fish - Katla (2kg/L),https://grocerystore.example/products/fish-katla-2kg-l-289,Fish & Seafood,Katla fish in a convenient 2kg/L pack for everyday grocery needs.,643,566,89
+Fish - Katla (3kg/L),https://grocerystore.example/products/fish-katla-3kg-l-290,Fish & Seafood,Katla fish in a convenient 3kg/L pack for everyday grocery needs.,907,907,126
+Fish - Tilapia (500g/ml),https://grocerystore.example/products/fish-tilapia-500g-ml-291,Fish & Seafood,Tilapia fish in a convenient 500g/ml pack for everyday grocery needs.,162,154,163
+Fish - Tilapia (1kg/L),https://grocerystore.example/products/fish-tilapia-1kg-l-292,Fish & Seafood,Tilapia fish in a convenient 1kg/L pack for everyday grocery needs.,306,282,200
+Fish - Tilapia (1.5kg/L),https://grocerystore.example/products/fish-tilapia-1-5kg-l-293,Fish & Seafood,Tilapia fish in a convenient 1.5kg/L pack for everyday grocery needs.,491,442,237
+Fish - Tilapia (2kg/L),https://grocerystore.example/products/fish-tilapia-2kg-l-294,Fish & Seafood,Tilapia fish in a convenient 2kg/L pack for everyday grocery needs.,617,543,33
+Fish - Tilapia (3kg/L),https://grocerystore.example/products/fish-tilapia-3kg-l-295,Fish & Seafood,Tilapia fish in a convenient 3kg/L pack for everyday grocery needs.,992,992,70
+Fish - Pangas (500g/ml),https://grocerystore.example/products/fish-pangas-500g-ml-296,Fish & Seafood,Pangas fish in a convenient 500g/ml pack for everyday grocery needs.,156,148,107
+Fish - Pangas (1kg/L),https://grocerystore.example/products/fish-pangas-1kg-l-297,Fish & Seafood,Pangas fish in a convenient 1kg/L pack for everyday grocery needs.,334,307,144
+Fish - Pangas (1.5kg/L),https://grocerystore.example/products/fish-pangas-1-5kg-l-298,Fish & Seafood,Pangas fish in a convenient 1.5kg/L pack for everyday grocery needs.,473,426,181
+Fish - Pangas (2kg/L),https://grocerystore.example/products/fish-pangas-2kg-l-299,Fish & Seafood,Pangas fish in a convenient 2kg/L pack for everyday grocery needs.,592,521,218
+Fish - Pangas (3kg/L),https://grocerystore.example/products/fish-pangas-3kg-l-300,Fish & Seafood,Pangas fish in a convenient 3kg/L pack for everyday grocery needs.,954,954,14
+Potatoes - Regular (1kg/L),https://grocerystore.example/products/potatoes-regular-1kg-l-301,Fresh Produce,Regular potatoes in a convenient 1kg/L pack for everyday grocery needs.,46,44,51
+Potatoes - Regular (2kg/L),https://grocerystore.example/products/potatoes-regular-2kg-l-302,Fresh Produce,Regular potatoes in a convenient 2kg/L pack for everyday grocery needs.,98,90,88
+Potatoes - Regular (3kg/L),https://grocerystore.example/products/potatoes-regular-3kg-l-303,Fresh Produce,Regular potatoes in a convenient 3kg/L pack for everyday grocery needs.,138,124,125
+Potatoes - Regular (5kg/L),https://grocerystore.example/products/potatoes-regular-5kg-l-304,Fresh Produce,Regular potatoes in a convenient 5kg/L pack for everyday grocery needs.,247,217,162
+Potatoes - Regular (10kg/L),https://grocerystore.example/products/potatoes-regular-10kg-l-305,Fresh Produce,Regular potatoes in a convenient 10kg/L pack for everyday grocery needs.,466,466,199
+Potatoes - Red (1kg/L),https://grocerystore.example/products/potatoes-red-1kg-l-306,Fresh Produce,Red potatoes in a convenient 1kg/L pack for everyday grocery needs.,50,48,236
+Potatoes - Red (2kg/L),https://grocerystore.example/products/potatoes-red-2kg-l-307,Fresh Produce,Red potatoes in a convenient 2kg/L pack for everyday grocery needs.,94,86,32
+Potatoes - Red (3kg/L),https://grocerystore.example/products/potatoes-red-3kg-l-308,Fresh Produce,Red potatoes in a convenient 3kg/L pack for everyday grocery needs.,151,136,69
+Potatoes - Red (5kg/L),https://grocerystore.example/products/potatoes-red-5kg-l-309,Fresh Produce,Red potatoes in a convenient 5kg/L pack for everyday grocery needs.,238,209,106
+Potatoes - Red (10kg/L),https://grocerystore.example/products/potatoes-red-10kg-l-310,Fresh Produce,Red potatoes in a convenient 10kg/L pack for everyday grocery needs.,509,509,143
+Potatoes - Baby (1kg/L),https://grocerystore.example/products/potatoes-baby-1kg-l-311,Fresh Produce,Baby potatoes in a convenient 1kg/L pack for everyday grocery needs.,48,46,180
+Potatoes - Baby (2kg/L),https://grocerystore.example/products/potatoes-baby-2kg-l-312,Fresh Produce,Baby potatoes in a convenient 2kg/L pack for everyday grocery needs.,90,83,217
+Potatoes - Baby (3kg/L),https://grocerystore.example/products/potatoes-baby-3kg-l-313,Fresh Produce,Baby potatoes in a convenient 3kg/L pack for everyday grocery needs.,145,131,13
+Potatoes - Baby (5kg/L),https://grocerystore.example/products/potatoes-baby-5kg-l-314,Fresh Produce,Baby potatoes in a convenient 5kg/L pack for everyday grocery needs.,228,201,50
+Potatoes - Baby (10kg/L),https://grocerystore.example/products/potatoes-baby-10kg-l-315,Fresh Produce,Baby potatoes in a convenient 10kg/L pack for everyday grocery needs.,490,490,87
+Potatoes - Washed (1kg/L),https://grocerystore.example/products/potatoes-washed-1kg-l-316,Fresh Produce,Washed potatoes in a convenient 1kg/L pack for everyday grocery needs.,46,44,124
+Potatoes - Washed (2kg/L),https://grocerystore.example/products/potatoes-washed-2kg-l-317,Fresh Produce,Washed potatoes in a convenient 2kg/L pack for everyday grocery needs.,99,91,161
+Potatoes - Washed (3kg/L),https://grocerystore.example/products/potatoes-washed-3kg-l-318,Fresh Produce,Washed potatoes in a convenient 3kg/L pack for everyday grocery needs.,140,126,198
+Potatoes - Washed (5kg/L),https://grocerystore.example/products/potatoes-washed-5kg-l-319,Fresh Produce,Washed potatoes in a convenient 5kg/L pack for everyday grocery needs.,250,220,235
+Potatoes - Washed (10kg/L),https://grocerystore.example/products/potatoes-washed-10kg-l-320,Fresh Produce,Washed potatoes in a convenient 10kg/L pack for everyday grocery needs.,470,470,31
+Onions - Local Red (1kg/L),https://grocerystore.example/products/onions-local-red-1kg-l-321,Fresh Produce,Local Red onions in a convenient 1kg/L pack for everyday grocery needs.,76,72,68
+Onions - Local Red (2kg/L),https://grocerystore.example/products/onions-local-red-2kg-l-322,Fresh Produce,Local Red onions in a convenient 2kg/L pack for everyday grocery needs.,143,132,105
+Onions - Local Red (3kg/L),https://grocerystore.example/products/onions-local-red-3kg-l-323,Fresh Produce,Local Red onions in a convenient 3kg/L pack for everyday grocery needs.,229,206,142
+Onions - Local Red (5kg/L),https://grocerystore.example/products/onions-local-red-5kg-l-324,Fresh Produce,Local Red onions in a convenient 5kg/L pack for everyday grocery needs.,360,317,179
+Onions - Local Red (10kg/L),https://grocerystore.example/products/onions-local-red-10kg-l-325,Fresh Produce,Local Red onions in a convenient 10kg/L pack for everyday grocery needs.,677,677,216
+Onions - Imported (1kg/L),https://grocerystore.example/products/onions-imported-1kg-l-326,Fresh Produce,Imported onions in a convenient 1kg/L pack for everyday grocery needs.,73,69,12
+Onions - Imported (2kg/L),https://grocerystore.example/products/onions-imported-2kg-l-327,Fresh Produce,Imported onions in a convenient 2kg/L pack for everyday grocery needs.,137,126,49
+Onions - Imported (3kg/L),https://grocerystore.example/products/onions-imported-3kg-l-328,Fresh Produce,Imported onions in a convenient 3kg/L pack for everyday grocery needs.,220,198,86
+Onions - Imported (5kg/L),https://grocerystore.example/products/onions-imported-5kg-l-329,Fresh Produce,Imported onions in a convenient 5kg/L pack for everyday grocery needs.,346,304,123
+Onions - Imported (10kg/L),https://grocerystore.example/products/onions-imported-10kg-l-330,Fresh Produce,Imported onions in a convenient 10kg/L pack for everyday grocery needs.,742,742,160
+Onions - White (1kg/L),https://grocerystore.example/products/onions-white-1kg-l-331,Fresh Produce,White onions in a convenient 1kg/L pack for everyday grocery needs.,70,67,197
+Onions - White (2kg/L),https://grocerystore.example/products/onions-white-2kg-l-332,Fresh Produce,White onions in a convenient 2kg/L pack for everyday grocery needs.,150,138,234
+Onions - White (3kg/L),https://grocerystore.example/products/onions-white-3kg-l-333,Fresh Produce,White onions in a convenient 3kg/L pack for everyday grocery needs.,212,191,30
+Onions - White (5kg/L),https://grocerystore.example/products/onions-white-5kg-l-334,Fresh Produce,White onions in a convenient 5kg/L pack for everyday grocery needs.,378,333,67
+Onions - White (10kg/L),https://grocerystore.example/products/onions-white-10kg-l-335,Fresh Produce,White onions in a convenient 10kg/L pack for everyday grocery needs.,713,713,104
+Onions - Small (1kg/L),https://grocerystore.example/products/onions-small-1kg-l-336,Fresh Produce,Small onions in a convenient 1kg/L pack for everyday grocery needs.,76,72,141
+Onions - Small (2kg/L),https://grocerystore.example/products/onions-small-2kg-l-337,Fresh Produce,Small onions in a convenient 2kg/L pack for everyday grocery needs.,144,132,178
+Onions - Small (3kg/L),https://grocerystore.example/products/onions-small-3kg-l-338,Fresh Produce,Small onions in a convenient 3kg/L pack for everyday grocery needs.,203,183,215
+Onions - Small (5kg/L),https://grocerystore.example/products/onions-small-5kg-l-339,Fresh Produce,Small onions in a convenient 5kg/L pack for everyday grocery needs.,364,320,11
+Onions - Small (10kg/L),https://grocerystore.example/products/onions-small-10kg-l-340,Fresh Produce,Small onions in a convenient 10kg/L pack for everyday grocery needs.,684,684,48
+Tomatoes - Local (500g/ml),https://grocerystore.example/products/tomatoes-local-500g-ml-341,Fresh Produce,Local tomatoes in a convenient 500g/ml pack for everyday grocery needs.,43,41,85
+Tomatoes - Local (1kg/L),https://grocerystore.example/products/tomatoes-local-1kg-l-342,Fresh Produce,Local tomatoes in a convenient 1kg/L pack for everyday grocery needs.,82,75,122
+Tomatoes - Local (2kg/L),https://grocerystore.example/products/tomatoes-local-2kg-l-343,Fresh Produce,Local tomatoes in a convenient 2kg/L pack for everyday grocery needs.,175,158,159
+Tomatoes - Local (3kg/L),https://grocerystore.example/products/tomatoes-local-3kg-l-344,Fresh Produce,Local tomatoes in a convenient 3kg/L pack for everyday grocery needs.,247,217,196
+Tomatoes - Local (5kg/L),https://grocerystore.example/products/tomatoes-local-5kg-l-345,Fresh Produce,Local tomatoes in a convenient 5kg/L pack for everyday grocery needs.,442,442,233
+Tomatoes - Roma (500g/ml),https://grocerystore.example/products/tomatoes-roma-500g-ml-346,Fresh Produce,Roma tomatoes in a convenient 500g/ml pack for everyday grocery needs.,42,40,29
+Tomatoes - Roma (1kg/L),https://grocerystore.example/products/tomatoes-roma-1kg-l-347,Fresh Produce,Roma tomatoes in a convenient 1kg/L pack for everyday grocery needs.,89,82,66
+Tomatoes - Roma (2kg/L),https://grocerystore.example/products/tomatoes-roma-2kg-l-348,Fresh Produce,Roma tomatoes in a convenient 2kg/L pack for everyday grocery needs.,168,151,103
+Tomatoes - Roma (3kg/L),https://grocerystore.example/products/tomatoes-roma-3kg-l-349,Fresh Produce,Roma tomatoes in a convenient 3kg/L pack for everyday grocery needs.,270,238,140
+Tomatoes - Roma (5kg/L),https://grocerystore.example/products/tomatoes-roma-5kg-l-350,Fresh Produce,Roma tomatoes in a convenient 5kg/L pack for everyday grocery needs.,425,425,177
+Tomatoes - Cherry (500g/ml),https://grocerystore.example/products/tomatoes-cherry-500g-ml-351,Fresh Produce,Cherry tomatoes in a convenient 500g/ml pack for everyday grocery needs.,40,38,214
+Tomatoes - Cherry (1kg/L),https://grocerystore.example/products/tomatoes-cherry-1kg-l-352,Fresh Produce,Cherry tomatoes in a convenient 1kg/L pack for everyday grocery needs.,86,79,10
+Tomatoes - Cherry (2kg/L),https://grocerystore.example/products/tomatoes-cherry-2kg-l-353,Fresh Produce,Cherry tomatoes in a convenient 2kg/L pack for everyday grocery needs.,162,146,47
+Tomatoes - Cherry (3kg/L),https://grocerystore.example/products/tomatoes-cherry-3kg-l-354,Fresh Produce,Cherry tomatoes in a convenient 3kg/L pack for everyday grocery needs.,260,229,84
+Tomatoes - Cherry (5kg/L),https://grocerystore.example/products/tomatoes-cherry-5kg-l-355,Fresh Produce,Cherry tomatoes in a convenient 5kg/L pack for everyday grocery needs.,408,408,121
+Tomatoes - Green (500g/ml),https://grocerystore.example/products/tomatoes-green-500g-ml-356,Fresh Produce,Green tomatoes in a convenient 500g/ml pack for everyday grocery needs.,44,42,158
+Tomatoes - Green (1kg/L),https://grocerystore.example/products/tomatoes-green-1kg-l-357,Fresh Produce,Green tomatoes in a convenient 1kg/L pack for everyday grocery needs.,82,75,195
+Tomatoes - Green (2kg/L),https://grocerystore.example/products/tomatoes-green-2kg-l-358,Fresh Produce,Green tomatoes in a convenient 2kg/L pack for everyday grocery needs.,177,159,232
+Tomatoes - Green (3kg/L),https://grocerystore.example/products/tomatoes-green-3kg-l-359,Fresh Produce,Green tomatoes in a convenient 3kg/L pack for everyday grocery needs.,250,220,28
+Tomatoes - Green (5kg/L),https://grocerystore.example/products/tomatoes-green-5kg-l-360,Fresh Produce,Green tomatoes in a convenient 5kg/L pack for everyday grocery needs.,446,446,65
+Apples - Fuji (500g/ml),https://grocerystore.example/products/apples-fuji-500g-ml-361,Fruits,Fuji apples in a convenient 500g/ml pack for everyday grocery needs.,146,139,102
+Apples - Fuji (1kg/L),https://grocerystore.example/products/apples-fuji-1kg-l-362,Fruits,Fuji apples in a convenient 1kg/L pack for everyday grocery needs.,313,288,139
+Apples - Fuji (2kg/L),https://grocerystore.example/products/apples-fuji-2kg-l-363,Fruits,Fuji apples in a convenient 2kg/L pack for everyday grocery needs.,590,531,176
+Apples - Fuji (3kg/L),https://grocerystore.example/products/apples-fuji-3kg-l-364,Fruits,Fuji apples in a convenient 3kg/L pack for everyday grocery needs.,832,732,213
+Apples - Fuji (5kg/L),https://grocerystore.example/products/apples-fuji-5kg-l-365,Fruits,Fuji apples in a convenient 5kg/L pack for everyday grocery needs.,1490,1490,9
+Apples - Gala (500g/ml),https://grocerystore.example/products/apples-gala-500g-ml-366,Fruits,Gala apples in a convenient 500g/ml pack for everyday grocery needs.,140,133,46
+Apples - Gala (1kg/L),https://grocerystore.example/products/apples-gala-1kg-l-367,Fruits,Gala apples in a convenient 1kg/L pack for everyday grocery needs.,301,277,83
+Apples - Gala (2kg/L),https://grocerystore.example/products/apples-gala-2kg-l-368,Fruits,Gala apples in a convenient 2kg/L pack for everyday grocery needs.,566,509,120
+Apples - Gala (3kg/L),https://grocerystore.example/products/apples-gala-3kg-l-369,Fruits,Gala apples in a convenient 3kg/L pack for everyday grocery needs.,912,803,157
+Apples - Gala (5kg/L),https://grocerystore.example/products/apples-gala-5kg-l-370,Fruits,Gala apples in a convenient 5kg/L pack for everyday grocery needs.,1431,1431,194
+Apples - Green (500g/ml),https://grocerystore.example/products/apples-green-500g-ml-371,Fruits,Green apples in a convenient 500g/ml pack for everyday grocery needs.,153,145,231
+Apples - Green (1kg/L),https://grocerystore.example/products/apples-green-1kg-l-372,Fruits,Green apples in a convenient 1kg/L pack for everyday grocery needs.,289,266,27
+Apples - Green (2kg/L),https://grocerystore.example/products/apples-green-2kg-l-373,Fruits,Green apples in a convenient 2kg/L pack for everyday grocery needs.,620,558,64
+Apples - Green (3kg/L),https://grocerystore.example/products/apples-green-3kg-l-374,Fruits,Green apples in a convenient 3kg/L pack for everyday grocery needs.,876,771,101
+Apples - Green (5kg/L),https://grocerystore.example/products/apples-green-5kg-l-375,Fruits,Green apples in a convenient 5kg/L pack for everyday grocery needs.,1564,1564,138
+Apples - Red Delicious (500g/ml),https://grocerystore.example/products/apples-red-delicious-500g-ml-376,Fruits,Red Delicious apples in a convenient 500g/ml pack for everyday grocery needs.,148,141,175
+Apples - Red Delicious (1kg/L),https://grocerystore.example/products/apples-red-delicious-1kg-l-377,Fruits,Red Delicious apples in a convenient 1kg/L pack for everyday grocery needs.,277,255,212
+Apples - Red Delicious (2kg/L),https://grocerystore.example/products/apples-red-delicious-2kg-l-378,Fruits,Red Delicious apples in a convenient 2kg/L pack for everyday grocery needs.,596,536,8
+Apples - Red Delicious (3kg/L),https://grocerystore.example/products/apples-red-delicious-3kg-l-379,Fruits,Red Delicious apples in a convenient 3kg/L pack for everyday grocery needs.,841,740,45
+Apples - Red Delicious (5kg/L),https://grocerystore.example/products/apples-red-delicious-5kg-l-380,Fruits,Red Delicious apples in a convenient 5kg/L pack for everyday grocery needs.,1505,1505,82
+Bananas - Sagar (4 pcs),https://grocerystore.example/products/bananas-sagar-4-pcs-381,Fruits,Sagar bananas in a convenient 4 pcs pack for everyday grocery needs.,46,44,119
+Bananas - Sagar (6 pcs),https://grocerystore.example/products/bananas-sagar-6-pcs-382,Fruits,Sagar bananas in a convenient 6 pcs pack for everyday grocery needs.,74,68,156
+Bananas - Sagar (12 pcs),https://grocerystore.example/products/bananas-sagar-12-pcs-383,Fruits,Sagar bananas in a convenient 12 pcs pack for everyday grocery needs.,140,126,193
+Bananas - Sagar (18 pcs),https://grocerystore.example/products/bananas-sagar-18-pcs-384,Fruits,Sagar bananas in a convenient 18 pcs pack for everyday grocery needs.,225,198,230
+Bananas - Sagar (24 pcs),https://grocerystore.example/products/bananas-sagar-24-pcs-385,Fruits,Sagar bananas in a convenient 24 pcs pack for everyday grocery needs.,282,282,26
+Bananas - Sabri (4 pcs),https://grocerystore.example/products/bananas-sabri-4-pcs-386,Fruits,Sabri bananas in a convenient 4 pcs pack for everyday grocery needs.,50,48,63
+Bananas - Sabri (6 pcs),https://grocerystore.example/products/bananas-sabri-6-pcs-387,Fruits,Sabri bananas in a convenient 6 pcs pack for everyday grocery needs.,71,65,100
+Bananas - Sabri (12 pcs),https://grocerystore.example/products/bananas-sabri-12-pcs-388,Fruits,Sabri bananas in a convenient 12 pcs pack for everyday grocery needs.,153,138,137
+Bananas - Sabri (18 pcs),https://grocerystore.example/products/bananas-sabri-18-pcs-389,Fruits,Sabri bananas in a convenient 18 pcs pack for everyday grocery needs.,216,190,174
+Bananas - Sabri (24 pcs),https://grocerystore.example/products/bananas-sabri-24-pcs-390,Fruits,Sabri bananas in a convenient 24 pcs pack for everyday grocery needs.,271,271,211
+Bananas - Champagne (4 pcs),https://grocerystore.example/products/bananas-champagne-4-pcs-391,Fruits,Champagne bananas in a convenient 4 pcs pack for everyday grocery needs.,48,46,7
+Bananas - Champagne (6 pcs),https://grocerystore.example/products/bananas-champagne-6-pcs-392,Fruits,Champagne bananas in a convenient 6 pcs pack for everyday grocery needs.,68,63,44
+Bananas - Champagne (12 pcs),https://grocerystore.example/products/bananas-champagne-12-pcs-393,Fruits,Champagne bananas in a convenient 12 pcs pack for everyday grocery needs.,147,132,81
+Bananas - Champagne (18 pcs),https://grocerystore.example/products/bananas-champagne-18-pcs-394,Fruits,Champagne bananas in a convenient 18 pcs pack for everyday grocery needs.,207,182,118
+Bananas - Champagne (24 pcs),https://grocerystore.example/products/bananas-champagne-24-pcs-395,Fruits,Champagne bananas in a convenient 24 pcs pack for everyday grocery needs.,297,297,155
+Bananas - Plantain (4 pcs),https://grocerystore.example/products/bananas-plantain-4-pcs-396,Fruits,Plantain bananas in a convenient 4 pcs pack for everyday grocery needs.,47,45,192
+Bananas - Plantain (6 pcs),https://grocerystore.example/products/bananas-plantain-6-pcs-397,Fruits,Plantain bananas in a convenient 6 pcs pack for everyday grocery needs.,75,69,229
+Bananas - Plantain (12 pcs),https://grocerystore.example/products/bananas-plantain-12-pcs-398,Fruits,Plantain bananas in a convenient 12 pcs pack for everyday grocery needs.,141,127,25
+Bananas - Plantain (18 pcs),https://grocerystore.example/products/bananas-plantain-18-pcs-399,Fruits,Plantain bananas in a convenient 18 pcs pack for everyday grocery needs.,227,200,62
+Bananas - Plantain (24 pcs),https://grocerystore.example/products/bananas-plantain-24-pcs-400,Fruits,Plantain bananas in a convenient 24 pcs pack for everyday grocery needs.,285,285,99
+Juice - Mango (200g/ml),https://grocerystore.example/products/juice-mango-200g-ml-401,Beverages,Mango juice in a convenient 200g/ml pack for everyday grocery needs.,37,35,136
+Juice - Mango (500g/ml),https://grocerystore.example/products/juice-mango-500g-ml-402,Beverages,Mango juice in a convenient 500g/ml pack for everyday grocery needs.,88,81,173
+Juice - Mango (1kg/L),https://grocerystore.example/products/juice-mango-1kg-l-403,Beverages,Mango juice in a convenient 1kg/L pack for everyday grocery needs.,165,149,210
+Juice - Mango (1.5kg/L),https://grocerystore.example/products/juice-mango-1-5kg-l-404,Beverages,Mango juice in a convenient 1.5kg/L pack for everyday grocery needs.,265,233,6
+Juice - Mango (2kg/L),https://grocerystore.example/products/juice-mango-2kg-l-405,Beverages,Mango juice in a convenient 2kg/L pack for everyday grocery needs.,333,333,43
+Juice - Orange (200g/ml),https://grocerystore.example/products/juice-orange-200g-ml-406,Beverages,Orange juice in a convenient 200g/ml pack for everyday grocery needs.,36,34,80
+Juice - Orange (500g/ml),https://grocerystore.example/products/juice-orange-500g-ml-407,Beverages,Orange juice in a convenient 500g/ml pack for everyday grocery needs.,84,77,117
+Juice - Orange (1kg/L),https://grocerystore.example/products/juice-orange-1kg-l-408,Beverages,Orange juice in a convenient 1kg/L pack for everyday grocery needs.,180,162,154
+Juice - Orange (1.5kg/L),https://grocerystore.example/products/juice-orange-1-5kg-l-409,Beverages,Orange juice in a convenient 1.5kg/L pack for everyday grocery needs.,255,224,191
+Juice - Orange (2kg/L),https://grocerystore.example/products/juice-orange-2kg-l-410,Beverages,Orange juice in a convenient 2kg/L pack for everyday grocery needs.,364,364,228
+Juice - Apple (200g/ml),https://grocerystore.example/products/juice-apple-200g-ml-411,Beverages,Apple juice in a convenient 200g/ml pack for everyday grocery needs.,34,32,24
+Juice - Apple (500g/ml),https://grocerystore.example/products/juice-apple-500g-ml-412,Beverages,Apple juice in a convenient 500g/ml pack for everyday grocery needs.,92,85,61
+Juice - Apple (1kg/L),https://grocerystore.example/products/juice-apple-1kg-l-413,Beverages,Apple juice in a convenient 1kg/L pack for everyday grocery needs.,173,156,98
+Juice - Apple (1.5kg/L),https://grocerystore.example/products/juice-apple-1-5kg-l-414,Beverages,Apple juice in a convenient 1.5kg/L pack for everyday grocery needs.,278,245,135
+Juice - Apple (2kg/L),https://grocerystore.example/products/juice-apple-2kg-l-415,Beverages,Apple juice in a convenient 2kg/L pack for everyday grocery needs.,350,350,172
+Juice - Mixed Fruit (200g/ml),https://grocerystore.example/products/juice-mixed-fruit-200g-ml-416,Beverages,Mixed Fruit juice in a convenient 200g/ml pack for everyday grocery needs.,33,31,209
+Juice - Mixed Fruit (500g/ml),https://grocerystore.example/products/juice-mixed-fruit-500g-ml-417,Beverages,Mixed Fruit juice in a convenient 500g/ml pack for everyday grocery needs.,88,81,5
+Juice - Mixed Fruit (1kg/L),https://grocerystore.example/products/juice-mixed-fruit-1kg-l-418,Beverages,Mixed Fruit juice in a convenient 1kg/L pack for everyday grocery needs.,166,149,42
+Juice - Mixed Fruit (1.5kg/L),https://grocerystore.example/products/juice-mixed-fruit-1-5kg-l-419,Beverages,Mixed Fruit juice in a convenient 1.5kg/L pack for everyday grocery needs.,268,236,79
+Juice - Mixed Fruit (2kg/L),https://grocerystore.example/products/juice-mixed-fruit-2kg-l-420,Beverages,Mixed Fruit juice in a convenient 2kg/L pack for everyday grocery needs.,336,336,116
+Yogurt - Plain (100g/ml),https://grocerystore.example/products/yogurt-plain-100g-ml-421,Dairy,Plain yogurt in a convenient 100g/ml pack for everyday grocery needs.,25,24,153
+Yogurt - Plain (200g/ml),https://grocerystore.example/products/yogurt-plain-200g-ml-422,Dairy,Plain yogurt in a convenient 200g/ml pack for everyday grocery needs.,47,43,190
+Yogurt - Plain (500g/ml),https://grocerystore.example/products/yogurt-plain-500g-ml-423,Dairy,Plain yogurt in a convenient 500g/ml pack for everyday grocery needs.,125,113,227
+Yogurt - Plain (1kg/L),https://grocerystore.example/products/yogurt-plain-1kg-l-424,Dairy,Plain yogurt in a convenient 1kg/L pack for everyday grocery needs.,235,207,23
+Yogurt - Plain (2kg/L),https://grocerystore.example/products/yogurt-plain-2kg-l-425,Dairy,Plain yogurt in a convenient 2kg/L pack for everyday grocery needs.,504,504,60
+Yogurt - Sweet (100g/ml),https://grocerystore.example/products/yogurt-sweet-100g-ml-426,Dairy,Sweet yogurt in a convenient 100g/ml pack for everyday grocery needs.,24,23,97
+Yogurt - Sweet (200g/ml),https://grocerystore.example/products/yogurt-sweet-200g-ml-427,Dairy,Sweet yogurt in a convenient 200g/ml pack for everyday grocery needs.,51,47,134
+Yogurt - Sweet (500g/ml),https://grocerystore.example/products/yogurt-sweet-500g-ml-428,Dairy,Sweet yogurt in a convenient 500g/ml pack for everyday grocery needs.,120,108,171
+Yogurt - Sweet (1kg/L),https://grocerystore.example/products/yogurt-sweet-1kg-l-429,Dairy,Sweet yogurt in a convenient 1kg/L pack for everyday grocery needs.,226,199,208
+Yogurt - Sweet (2kg/L),https://grocerystore.example/products/yogurt-sweet-2kg-l-430,Dairy,Sweet yogurt in a convenient 2kg/L pack for everyday grocery needs.,485,485,4
+Yogurt - Mango (100g/ml),https://grocerystore.example/products/yogurt-mango-100g-ml-431,Dairy,Mango yogurt in a convenient 100g/ml pack for everyday grocery needs.,23,22,41
+Yogurt - Mango (200g/ml),https://grocerystore.example/products/yogurt-mango-200g-ml-432,Dairy,Mango yogurt in a convenient 200g/ml pack for everyday grocery needs.,49,45,78
+Yogurt - Mango (500g/ml),https://grocerystore.example/products/yogurt-mango-500g-ml-433,Dairy,Mango yogurt in a convenient 500g/ml pack for everyday grocery needs.,115,104,115
+Yogurt - Mango (1kg/L),https://grocerystore.example/products/yogurt-mango-1kg-l-434,Dairy,Mango yogurt in a convenient 1kg/L pack for everyday grocery needs.,247,217,152
+Yogurt - Mango (2kg/L),https://grocerystore.example/products/yogurt-mango-2kg-l-435,Dairy,Mango yogurt in a convenient 2kg/L pack for everyday grocery needs.,466,466,189
+Yogurt - Strawberry (100g/ml),https://grocerystore.example/products/yogurt-strawberry-100g-ml-436,Dairy,Strawberry yogurt in a convenient 100g/ml pack for everyday grocery needs.,25,24,226
+Yogurt - Strawberry (200g/ml),https://grocerystore.example/products/yogurt-strawberry-200g-ml-437,Dairy,Strawberry yogurt in a convenient 200g/ml pack for everyday grocery needs.,47,43,22
+Yogurt - Strawberry (500g/ml),https://grocerystore.example/products/yogurt-strawberry-500g-ml-438,Dairy,Strawberry yogurt in a convenient 500g/ml pack for everyday grocery needs.,126,113,59
+Yogurt - Strawberry (1kg/L),https://grocerystore.example/products/yogurt-strawberry-1kg-l-439,Dairy,Strawberry yogurt in a convenient 1kg/L pack for everyday grocery needs.,238,209,96
+Yogurt - Strawberry (2kg/L),https://grocerystore.example/products/yogurt-strawberry-2kg-l-440,Dairy,Strawberry yogurt in a convenient 2kg/L pack for everyday grocery needs.,509,509,133
+Soap - Lemon (75g/ml),https://grocerystore.example/products/soap-lemon-75g-ml-441,Household,Lemon soap in a convenient 75g/ml pack for everyday grocery needs.,39,37,170
+Soap - Lemon (100g/ml),https://grocerystore.example/products/soap-lemon-100g-ml-442,Household,Lemon soap in a convenient 100g/ml pack for everyday grocery needs.,49,45,207
+Soap - Lemon (125g/ml),https://grocerystore.example/products/soap-lemon-125g-ml-443,Household,Lemon soap in a convenient 125g/ml pack for everyday grocery needs.,66,59,3
+Soap - Lemon (150g/ml),https://grocerystore.example/products/soap-lemon-150g-ml-444,Household,Lemon soap in a convenient 150g/ml pack for everyday grocery needs.,74,65,40
+Soap - Lemon (200g/ml),https://grocerystore.example/products/soap-lemon-200g-ml-445,Household,Lemon soap in a convenient 200g/ml pack for everyday grocery needs.,106,106,77
+Soap - Floral (75g/ml),https://grocerystore.example/products/soap-floral-75g-ml-446,Household,Floral soap in a convenient 75g/ml pack for everyday grocery needs.,37,35,114
+Soap - Floral (100g/ml),https://grocerystore.example/products/soap-floral-100g-ml-447,Household,Floral soap in a convenient 100g/ml pack for everyday grocery needs.,54,50,151
+Soap - Floral (125g/ml),https://grocerystore.example/products/soap-floral-125g-ml-448,Household,Floral soap in a convenient 125g/ml pack for everyday grocery needs.,63,57,188
+Soap - Floral (150g/ml),https://grocerystore.example/products/soap-floral-150g-ml-449,Household,Floral soap in a convenient 150g/ml pack for everyday grocery needs.,81,71,225
+Soap - Floral (200g/ml),https://grocerystore.example/products/soap-floral-200g-ml-450,Household,Floral soap in a convenient 200g/ml pack for everyday grocery needs.,102,102,21
+Soap - Aloe Vera (75g/ml),https://grocerystore.example/products/soap-aloe-vera-75g-ml-451,Household,Aloe Vera soap in a convenient 75g/ml pack for everyday grocery needs.,41,39,58
+Soap - Aloe Vera (100g/ml),https://grocerystore.example/products/soap-aloe-vera-100g-ml-452,Household,Aloe Vera soap in a convenient 100g/ml pack for everyday grocery needs.,51,47,95
+Soap - Aloe Vera (125g/ml),https://grocerystore.example/products/soap-aloe-vera-125g-ml-453,Household,Aloe Vera soap in a convenient 125g/ml pack for everyday grocery needs.,69,62,132
+Soap - Aloe Vera (150g/ml),https://grocerystore.example/products/soap-aloe-vera-150g-ml-454,Household,Aloe Vera soap in a convenient 150g/ml pack for everyday grocery needs.,78,69,169
+Soap - Aloe Vera (200g/ml),https://grocerystore.example/products/soap-aloe-vera-200g-ml-455,Household,Aloe Vera soap in a convenient 200g/ml pack for everyday grocery needs.,98,98,206
+Soap - Antibacterial (75g/ml),https://grocerystore.example/products/soap-antibacterial-75g-ml-456,Household,Antibacterial soap in a convenient 75g/ml pack for everyday grocery needs.,39,37,2
+Soap - Antibacterial (100g/ml),https://grocerystore.example/products/soap-antibacterial-100g-ml-457,Household,Antibacterial soap in a convenient 100g/ml pack for everyday grocery needs.,49,45,39
+Soap - Antibacterial (125g/ml),https://grocerystore.example/products/soap-antibacterial-125g-ml-458,Household,Antibacterial soap in a convenient 125g/ml pack for everyday grocery needs.,66,59,76
+Soap - Antibacterial (150g/ml),https://grocerystore.example/products/soap-antibacterial-150g-ml-459,Household,Antibacterial soap in a convenient 150g/ml pack for everyday grocery needs.,75,66,113
+Soap - Antibacterial (200g/ml),https://grocerystore.example/products/soap-antibacterial-200g-ml-460,Household,Antibacterial soap in a convenient 200g/ml pack for everyday grocery needs.,107,107,150
+Detergent - Regular (500g/ml),https://grocerystore.example/products/detergent-regular-500g-ml-461,Household,Regular detergent in a convenient 500g/ml pack for everyday grocery needs.,80,76,187
+Detergent - Regular (1kg/L),https://grocerystore.example/products/detergent-regular-1kg-l-462,Household,Regular detergent in a convenient 1kg/L pack for everyday grocery needs.,172,158,224
+Detergent - Regular (2kg/L),https://grocerystore.example/products/detergent-regular-2kg-l-463,Household,Regular detergent in a convenient 2kg/L pack for everyday grocery needs.,323,291,20
+Detergent - Regular (3kg/L),https://grocerystore.example/products/detergent-regular-3kg-l-464,Household,Regular detergent in a convenient 3kg/L pack for everyday grocery needs.,520,458,57
+Detergent - Regular (5kg/L),https://grocerystore.example/products/detergent-regular-5kg-l-465,Household,Regular detergent in a convenient 5kg/L pack for everyday grocery needs.,817,817,94
+Detergent - Lemon (500g/ml),https://grocerystore.example/products/detergent-lemon-500g-ml-466,Household,Lemon detergent in a convenient 500g/ml pack for everyday grocery needs.,87,83,131
+Detergent - Lemon (1kg/L),https://grocerystore.example/products/detergent-lemon-1kg-l-467,Household,Lemon detergent in a convenient 1kg/L pack for everyday grocery needs.,165,152,168
+Detergent - Lemon (2kg/L),https://grocerystore.example/products/detergent-lemon-2kg-l-468,Household,Lemon detergent in a convenient 2kg/L pack for everyday grocery needs.,310,279,205
+Detergent - Lemon (3kg/L),https://grocerystore.example/products/detergent-lemon-3kg-l-469,Household,Lemon detergent in a convenient 3kg/L pack for everyday grocery needs.,500,440,1
+Detergent - Lemon (5kg/L),https://grocerystore.example/products/detergent-lemon-5kg-l-470,Household,Lemon detergent in a convenient 5kg/L pack for everyday grocery needs.,784,784,38
+Detergent - Front Load (500g/ml),https://grocerystore.example/products/detergent-front-load-500g-ml-471,Household,Front Load detergent in a convenient 500g/ml pack for everyday grocery needs.,84,80,75
+Detergent - Front Load (1kg/L),https://grocerystore.example/products/detergent-front-load-1kg-l-472,Household,Front Load detergent in a convenient 1kg/L pack for everyday grocery needs.,158,145,112
+Detergent - Front Load (2kg/L),https://grocerystore.example/products/detergent-front-load-2kg-l-473,Household,Front Load detergent in a convenient 2kg/L pack for everyday grocery needs.,340,306,149
+Detergent - Front Load (3kg/L),https://grocerystore.example/products/detergent-front-load-3kg-l-474,Household,Front Load detergent in a convenient 3kg/L pack for everyday grocery needs.,480,422,186
+Detergent - Front Load (5kg/L),https://grocerystore.example/products/detergent-front-load-5kg-l-475,Household,Front Load detergent in a convenient 5kg/L pack for everyday grocery needs.,858,858,223
+Detergent - Top Load (500g/ml),https://grocerystore.example/products/detergent-top-load-500g-ml-476,Household,Top Load detergent in a convenient 500g/ml pack for everyday grocery needs.,81,77,19
+Detergent - Top Load (1kg/L),https://grocerystore.example/products/detergent-top-load-1kg-l-477,Household,Top Load detergent in a convenient 1kg/L pack for everyday grocery needs.,173,159,56
+Detergent - Top Load (2kg/L),https://grocerystore.example/products/detergent-top-load-2kg-l-478,Household,Top Load detergent in a convenient 2kg/L pack for everyday grocery needs.,327,294,93
+Detergent - Top Load (3kg/L),https://grocerystore.example/products/detergent-top-load-3kg-l-479,Household,Top Load detergent in a convenient 3kg/L pack for everyday grocery needs.,525,462,130
+Detergent - Top Load (5kg/L),https://grocerystore.example/products/detergent-top-load-5kg-l-480,Household,Top Load detergent in a convenient 5kg/L pack for everyday grocery needs.,825,825,167
+Shampoo - Anti-Dandruff (100g/ml),https://grocerystore.example/products/shampoo-anti-dandruff-100g-ml-481,Personal Care,Anti-Dandruff shampoo in a convenient 100g/ml pack for everyday grocery needs.,65,62,204
+Shampoo - Anti-Dandruff (200g/ml),https://grocerystore.example/products/shampoo-anti-dandruff-200g-ml-482,Personal Care,Anti-Dandruff shampoo in a convenient 200g/ml pack for everyday grocery needs.,139,128,0
+Shampoo - Anti-Dandruff (350g/ml),https://grocerystore.example/products/shampoo-anti-dandruff-350g-ml-483,Personal Care,Anti-Dandruff shampoo in a convenient 350g/ml pack for everyday grocery needs.,229,206,37
+Shampoo - Anti-Dandruff (500g/ml),https://grocerystore.example/products/shampoo-anti-dandruff-500g-ml-484,Personal Care,Anti-Dandruff shampoo in a convenient 500g/ml pack for everyday grocery needs.,352,310,74
+Shampoo - Anti-Dandruff (1kg/L),https://grocerystore.example/products/shampoo-anti-dandruff-1kg-l-485,Personal Care,Anti-Dandruff shampoo in a convenient 1kg/L pack for everyday grocery needs.,662,662,111
+Shampoo - Hair Fall (100g/ml),https://grocerystore.example/products/shampoo-hair-fall-100g-ml-486,Personal Care,Hair Fall shampoo in a convenient 100g/ml pack for everyday grocery needs.,71,67,148
+Shampoo - Hair Fall (200g/ml),https://grocerystore.example/products/shampoo-hair-fall-200g-ml-487,Personal Care,Hair Fall shampoo in a convenient 200g/ml pack for everyday grocery needs.,134,123,185
+Shampoo - Hair Fall (350g/ml),https://grocerystore.example/products/shampoo-hair-fall-350g-ml-488,Personal Care,Hair Fall shampoo in a convenient 350g/ml pack for everyday grocery needs.,251,226,222
+Shampoo - Hair Fall (500g/ml),https://grocerystore.example/products/shampoo-hair-fall-500g-ml-489,Personal Care,Hair Fall shampoo in a convenient 500g/ml pack for everyday grocery needs.,338,297,18
+Shampoo - Hair Fall (1kg/L),https://grocerystore.example/products/shampoo-hair-fall-1kg-l-490,Personal Care,Hair Fall shampoo in a convenient 1kg/L pack for everyday grocery needs.,725,725,55
+Shampoo - Smooth (100g/ml),https://grocerystore.example/products/shampoo-smooth-100g-ml-491,Personal Care,Smooth shampoo in a convenient 100g/ml pack for everyday grocery needs.,68,65,92
+Shampoo - Smooth (200g/ml),https://grocerystore.example/products/shampoo-smooth-200g-ml-492,Personal Care,Smooth shampoo in a convenient 200g/ml pack for everyday grocery needs.,146,134,129
+Shampoo - Smooth (350g/ml),https://grocerystore.example/products/shampoo-smooth-350g-ml-493,Personal Care,Smooth shampoo in a convenient 350g/ml pack for everyday grocery needs.,241,217,166
+Shampoo - Smooth (500g/ml),https://grocerystore.example/products/shampoo-smooth-500g-ml-494,Personal Care,Smooth shampoo in a convenient 500g/ml pack for everyday grocery needs.,324,285,203
+Shampoo - Smooth (1kg/L),https://grocerystore.example/products/shampoo-smooth-1kg-l-495,Personal Care,Smooth shampoo in a convenient 1kg/L pack for everyday grocery needs.,697,697,240
+Shampoo - Herbal (100g/ml),https://grocerystore.example/products/shampoo-herbal-100g-ml-496,Personal Care,Herbal shampoo in a convenient 100g/ml pack for everyday grocery needs.,66,63,36
+Shampoo - Herbal (200g/ml),https://grocerystore.example/products/shampoo-herbal-200g-ml-497,Personal Care,Herbal shampoo in a convenient 200g/ml pack for everyday grocery needs.,141,130,73
+Shampoo - Herbal (350g/ml),https://grocerystore.example/products/shampoo-herbal-350g-ml-498,Personal Care,Herbal shampoo in a convenient 350g/ml pack for everyday grocery needs.,232,209,110
+Shampoo - Herbal (500g/ml),https://grocerystore.example/products/shampoo-herbal-500g-ml-499,Personal Care,Herbal shampoo in a convenient 500g/ml pack for everyday grocery needs.,355,312,147
+Shampoo - Herbal (1kg/L),https://grocerystore.example/products/shampoo-herbal-1kg-l-500,Personal Care,Herbal shampoo in a convenient 1kg/L pack for everyday grocery needs.,669,669,184

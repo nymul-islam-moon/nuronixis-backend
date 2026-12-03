@@ -1,0 +1,154 @@
+# N50 — Docker keeps every container's console output forever by default.
+# Cap it: 10 MB x 3 files per container (the Log Portal under logs/ is the
+# real log store).
+x-logging: &capped-logs
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  backend:
+    build: .
+    image: nuronixis-backend:latest
+    container_name: nuronixis-backend
+    logging: *capped-logs
+    restart: unless-stopped
+    ports:
+      # Bound to 127.0.0.1 by default: uvicorn trusts X-Forwarded-For from any
+      # sender (--forwarded-allow-ips=*, see Dockerfile) so that rate limits see
+      # the real visitor IP, which is only safe while nginx is the only way in.
+      # Do NOT set BACKEND_BIND_ADDR=0.0.0.0 on a public server.
+      - "${BACKEND_BIND_ADDR:-127.0.0.1}:8000:8000"
+    volumes:
+      - .:/app
+      - ./media:/app/media
+    environment:
+      - PYTHONUNBUFFERED=1
+      - TZ=${APP_TIMEZONE:-Asia/Dhaka}
+    env_file:
+      - .env
+    depends_on:
+      - postgres
+      - redis
+      - redis-chat
+      - redis-cache
+    networks:
+      - nuronixis-network
+
+  # S7.M1 — ARQ worker consumes enrichment jobs from Redis. Same image as
+  # backend; different command. Both connect to the same DB + Redis, so the
+  # API enqueues and the worker executes. Scale via
+  # `docker compose up -d --scale arq-worker=N`.
+  arq-worker:
+    build: .
+    image: nuronixis-backend:latest
+    container_name: nuronixis-arq-worker
+    logging: *capped-logs
+    restart: unless-stopped
+    command: arq app.worker_settings.WorkerSettings
+    volumes:
+      - .:/app
+      - ./media:/app/media
+    environment:
+      - PYTHONUNBUFFERED=1
+      - TZ=${APP_TIMEZONE:-Asia/Dhaka}
+    env_file:
+      - .env
+    depends_on:
+      - postgres
+      - redis
+      - redis-chat
+      - redis-cache
+    networks:
+      - nuronixis-network
+
+  redis:
+    image: redis:7.4.12-alpine
+    container_name: nuronixis-redis
+    logging: *capped-logs
+    restart: unless-stopped
+    volumes:
+      - redis_data:/data
+    command: ["redis-server", "--appendonly", "yes"]
+    networks:
+      - nuronixis-network
+
+  # The bot's short conversation memory (integrations/chat_memory.py): memory only,
+  # nothing is written to disk, oldest keys are dropped if the cap is reached.
+  redis-chat:
+    image: redis:7.4.12-alpine
+    container_name: nuronixis-redis-chat
+    logging: *capped-logs
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    networks:
+      - nuronixis-network
+
+  # First page of default list views (core/list_cache.py): memory only, oldest keys dropped at the cap.
+  # Kept apart from `redis` (the ARQ job queue must never lose keys). If this is down, lists answer from Postgres.
+  redis-cache:
+    image: redis:7-alpine
+    container_name: nuronixis-redis-cache
+    logging: *capped-logs
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    networks:
+      - nuronixis-network
+
+  nginx:
+    image: nginx:1.31.10
+    container_name: nuronixis-nginx
+    logging: *capped-logs
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+      # N50 — nginx access/error logs land in the Log Portal.
+      - ./logs/system/nginx:/var/log/nginx/portal
+      # Cloudflare Origin CA cert/key — host-only, never committed. Generated
+      # in the Cloudflare dashboard (SSL/TLS -> Origin Server) and placed at
+      # these exact paths on every server that runs this stack.
+      - /etc/ssl/cloudflare/nuronixis.com.pem:/etc/ssl/cloudflare/nuronixis.com.pem:ro
+      - /etc/ssl/cloudflare/nuronixis.com.key:/etc/ssl/cloudflare/nuronixis.com.key:ro
+    depends_on:
+      - backend
+    networks:
+      - nuronixis-network
+
+  postgres:
+    image: pgvector/pgvector:0.8.7-pg16
+    container_name: nuronixis-postgres
+    logging: *capped-logs
+    restart: unless-stopped
+    ports:
+      # host:container — high port to avoid conflict with any local Postgres.
+      # Bound to 127.0.0.1 so the database is reachable from this machine
+      # (pgAdmin, psql, check_db.py) but never from the network.
+      - "127.0.0.1:55432:5432"
+    environment:
+      POSTGRES_USER: postgres
+      # Read from .env (compose substitution); falls back to the old value so
+      # nothing changes until POSTGRES_PASSWORD + DATABASE_URL are set there.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres123}
+      POSTGRES_DB: nuronixisdb
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - nuronixis-network
+
+networks:
+  nuronixis-network:
+    driver: bridge
+    # Fixed name so Compose doesn't prefix it with the project/folder name —
+    # nuronixis-frontend's docker-compose.yml joins this network by this
+    # exact external name (see nuronixis-frontend#16/#17).
+    name: nuronixis-network
+
+volumes:
+  postgres_data:
+    name: nuronixis_postgres_data
+  redis_data:
+    name: nuronixis_redis_data
