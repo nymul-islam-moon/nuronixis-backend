@@ -46,6 +46,14 @@ def list_pages(db: Session) -> list[models.Page]:
     return page_repo.list_all(db)
 
 
+def list_pages_page(db: Session, params, *, manager_id=None, meta=None):
+    return page_repo.list_page(db, params, manager_id=manager_id, meta=meta)
+
+
+def page_options(db: Session, params, *, manager_id=None):
+    return page_repo.options(db, params, manager_id=manager_id)
+
+
 def get_page_by_username(db: Session, page_username: str) -> Optional[models.Page]:
     """Auth uses this for page-owner login."""
     return page_operator_repo.get_page_by_username(db, page_username)
