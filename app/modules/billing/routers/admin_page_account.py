@@ -116,13 +116,13 @@ def assign_subscription(page_id: uuid.UUID, data: SubscriptionAssignRequest,
 
 @router.get("/{page_id}/purchases", response_model=ApiResponse)
 def list_purchases(page_id: uuid.UUID,
-                   offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=500),
+                   params: ListParams = Depends(list_params),
                    admin: models.Admin = Depends(_ADMIN),
                    db: Session = Depends(get_db)):
-    items = purchase_repo.list_for_page(db, page_id, offset, limit)
-    total = purchase_repo.count_for_page(db, page_id)
+    """One page of the Page's purchases: ?offset&limit&q&sort&order (sort: created_at, amount)."""
+    items, total = purchase_repo.list_page_rows(db, page_id, params)
     out = [PurchaseOut.model_validate(p).model_dump() for p in items]
-    return paginated(out, total, offset, limit, "Purchases retrieved.")
+    return paginated(out, total, params.offset, params.limit, "Purchases retrieved.")
 
 
 @router.get("/{page_id}/purchases/{purchase_id}/invoice.pdf")

@@ -80,6 +80,21 @@ def list_for_page(
     return query.order_by(models.FailedProduct.created_at.desc()).offset(offset).limit(limit).all()
 
 
+FAILED_SORTS = {"created_at": models.FailedProduct.created_at, "product_name": models.FailedProduct.product_name}
+
+
+def list_page_rows(db: Session, page_id: uuid.UUID, params):
+    """(one page of failed product rows, total), soft-deleted ones left out: search name, category and stage;
+    sort created_at (default, newest first) or product_name."""
+    from sqlalchemy import String, cast  # noqa: PLC0415
+    from app.core.list_query import paginate, search, sorted_by  # noqa: PLC0415
+    F = models.FailedProduct
+    q = db.query(F).filter(F.page_id == page_id, F.soft_deleted_at.is_(None))
+    q = search(q, params.q, F.product_name, F.category, cast(F.stage, String))
+    q = sorted_by(q, params, FAILED_SORTS, default="created_at", tiebreak=F.id)
+    return paginate(q, params)
+
+
 def count_for_page(db: Session, page_id: uuid.UUID) -> int:
     """Count active failed products for a page."""
     return (db.query(func.count(models.FailedProduct.id))

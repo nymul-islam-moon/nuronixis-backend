@@ -11,6 +11,7 @@ from app.schemas_admin import FailedProductOut
 from app.modules.catalog.repositories import failed_product_repo
 from app.modules.catalog.services import failed_product_service
 from app.core.api_response import ApiResponse, ok, paginated
+from app.core.list_query import ListParams, list_params
 
 router = APIRouter(prefix="/api/admin/pages", tags=["admin:failed-products"])
 _ADMIN = auth.get_current_admin
@@ -18,13 +19,13 @@ _ADMIN = auth.get_current_admin
 
 @router.get("/{page_id}/failed-products", response_model=ApiResponse)
 def list_failed(page_id: uuid.UUID,
-                offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=500),
+                params: ListParams = Depends(list_params),
                 admin: models.Admin = Depends(_ADMIN),
                 db: Session = Depends(get_db)):
-    items = failed_product_repo.list_for_page(db, page_id, offset, limit)
-    total = failed_product_repo.count_for_page(db, page_id)
+    """One page of failed product rows: ?offset&limit&q&sort&order (sort: created_at, product_name)."""
+    items, total = failed_product_repo.list_page_rows(db, page_id, params)
     out = [FailedProductOut.model_validate(fp).model_dump() for fp in items]
-    return paginated(out, total, offset, limit, "Failed products retrieved.")
+    return paginated(out, total, params.offset, params.limit, "Failed products retrieved.")
 
 
 @router.delete("/{page_id}/failed-products/{fp_id}", response_model=ApiResponse)
