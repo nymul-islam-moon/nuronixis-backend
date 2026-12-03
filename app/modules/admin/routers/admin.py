@@ -26,7 +26,10 @@ from app.modules.pages.services import bot_switch_service, meta_data_check_servi
 from app.modules.catalog.services import product_service
 from app.modules.admin.services import ttfv_service
 from app.core.api_response import ok, paginated
+from app.core import list_cache
 from app.core.list_query import ListParams, list_params
+
+_FIRST_PAGE = ListParams(offset=0, limit=0, q="", sort=None, order="desc")     # a view with no paging of its own
 
 logger = logging.getLogger(__name__)
 
@@ -113,15 +116,21 @@ def list_pages(params: ListParams = Depends(list_params),
 
 @router.get("/pages/stats", summary="Page counts for the dashboard")
 def page_stats(admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
-    return ok(page_service.page_stats(db), "Page stats retrieved.")
+    data = list_cache.get_or_build("admin-page-stats", "admin", "admin", _FIRST_PAGE,
+                                   lambda: page_service.page_stats(db), ttl=30)
+    return ok(data, "Page stats retrieved.")
 
 
 @router.get("/pages/options", summary="Searchable Page picker (id + name)")
 def page_options(params: ListParams = Depends(list_params),
                  admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
-    rows, total = page_service.page_options(db, params)
-    items = [{"id": r.id, "page_name": r.page_name, "page_username": r.page_username} for r in rows]
-    return paginated(items, total, params.offset, params.limit, "Pages retrieved.")
+    def build() -> dict:
+        rows, total = page_service.page_options(db, params)
+        items = [{"id": r.id, "page_name": r.page_name, "page_username": r.page_username} for r in rows]
+        return paginated(items, total, params.offset, params.limit, "Pages retrieved.").data
+
+    # The picker opens on its first 20 pages with nothing typed: served from Redis for a short while.
+    return ok(list_cache.get_or_build("admin-page-options", "admin", "admin", params, build, ttl=60), "Pages retrieved.")
 
 
 @router.delete("/pages/{page_id:uuid}")

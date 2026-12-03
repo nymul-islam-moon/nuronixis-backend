@@ -15,7 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.orm import Session
 
 from app import models, schemas
-from app.core import auth, cache, rate_limiting
+from app.core import auth, cache, list_cache, rate_limiting
 from app.modules.catalog.services.search import cascade as search
 from app.modules.catalog.services.search import search_cache
 from app.modules.customers.services import inventory
@@ -80,37 +80,43 @@ def list_product_groups(
     Search is word by word over name, option values and category, or a product / option code (P101, P1012).
     Each item is {key, name, code, category, option_count, parent_matches, rows: [...]} with EVERY option
     of the product; a row carries `selling_match` (passes the selling filter) and `matches` (matches the search). `counts` (all products, ignoring the search) feed the stat cards."""
-    keys, total = product_list_repo.list_groups(db, page.id, params, selling=selling)
-    rows = product_list_repo.rows_for_groups(db, page.id, keys)
-    serialized = _serialize_products(db, page.id, rows)
-    for row, out in zip(rows, serialized):
-        out["selling_match"] = product_list_repo.passes_selling(row, selling)
-    words = product_list_repo.search_words(params.q)
-    digits = product_list_repo.typed_code(params.q)
+    def build() -> dict:
+        keys, total = product_list_repo.list_groups(db, page.id, params, selling=selling)
+        rows = product_list_repo.rows_for_groups(db, page.id, keys)
+        serialized = _serialize_products(db, page.id, rows)
+        for row, out in zip(rows, serialized):
+            out["selling_match"] = product_list_repo.passes_selling(row, selling)
+        words = product_list_repo.search_words(params.q)
+        digits = product_list_repo.typed_code(params.q)
 
-    def has_words(*parts) -> bool:
-        text = " ".join(p for p in parts if p).lower()
-        return all(w in text for w in words)
+        def has_words(*parts) -> bool:
+            text = " ".join(p for p in parts if p).lower()
+            return all(w in text for w in words)
 
-    by_key: dict[str, list[dict]] = {}
-    for r in serialized:
-        by_key.setdefault(r["group_key"] or r["id"], []).append(r)
-    items = []
-    for key in keys:
-        group_rows = by_key.get(key, [])
-        head = group_rows[0] if group_rows else {}
-        code = next((r["code"] for r in group_rows if r["code"] is not None), None)
-        parent_ok = bool(words) and (has_words(head.get("base_name") or head.get("product_name"), head.get("category"))
-                                     or (digits is not None and code is not None and str(code) == digits))
-        for r in group_rows:
-            r["matches"] = (not words) or parent_ok or has_words(
-                r["product_name"], r["base_name"], r["category"], " ".join(str(v) for v in (r["variant_attrs"] or {}).values())
-            ) or (digits is not None and digits in (str(r["option_code"]), str(r["code"]) if not r["option_code"] else ""))
-        items.append({"key": key, "name": head.get("base_name") or head.get("product_name"), "code": code,
-                      "category": head.get("category"), "option_count": len(group_rows), "parent_matches": parent_ok or not words, "rows": group_rows})
-    response = paginated(items, total, params.offset, params.limit, "Products retrieved.")
-    response.data["counts"] = product_list_repo.counts(db, page.id)
-    return response
+        by_key: dict[str, list[dict]] = {}
+        for r in serialized:
+            by_key.setdefault(r["group_key"] or r["id"], []).append(r)
+        items = []
+        for key in keys:
+            group_rows = by_key.get(key, [])
+            head = group_rows[0] if group_rows else {}
+            code = next((r["code"] for r in group_rows if r["code"] is not None), None)
+            parent_ok = bool(words) and (has_words(head.get("base_name") or head.get("product_name"), head.get("category"))
+                                         or (digits is not None and code is not None and str(code) == digits))
+            for r in group_rows:
+                r["matches"] = (not words) or parent_ok or has_words(
+                    r["product_name"], r["base_name"], r["category"], " ".join(str(v) for v in (r["variant_attrs"] or {}).values())
+                ) or (digits is not None and digits in (str(r["option_code"]), str(r["code"]) if not r["option_code"] else ""))
+            items.append({"key": key, "name": head.get("base_name") or head.get("product_name"), "code": code,
+                          "category": head.get("category"), "option_count": len(group_rows), "parent_matches": parent_ok or not words, "rows": group_rows})
+        response = paginated(items, total, params.offset, params.limit, "Products retrieved.")
+        response.data["counts"] = product_list_repo.counts(db, page.id)
+        return response.data
+
+    # Page 1 of the default view is what the owner opens every time: served from Redis for a short while.
+    data = list_cache.get_or_build("page-products-groups", "page", str(page.id), params, build,
+                                   filters={"selling": selling}, ttl=30)
+    return ok(data, "Products retrieved.")
 
 
 @router.patch("/products/{product_id}/price-stock", response_model=ApiResponse)

@@ -18,6 +18,7 @@ from collections import OrderedDict
 from threading import Lock
 from typing import Any
 
+from app.core import list_cache
 from app.core.settings import settings
 from app.integrations import search_cache_store as _store
 
@@ -117,6 +118,7 @@ def invalidate_page(page_id: str) -> None:
     result. Takes effect in every process (Redis version bump)."""
     with _lock:
         _pages.pop(page_id, None)
+    list_cache.bump(str(page_id))      # the shop's cached list views go stale with the products
     try:
         _store.invalidate_page(page_id)
     except Exception as exc:  # noqa: BLE001

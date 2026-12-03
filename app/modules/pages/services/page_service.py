@@ -5,7 +5,7 @@ from typing import Optional
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 from app import models, schemas
-from app.core import auth
+from app.core import auth, list_cache
 from app.core.settings import settings
 from app.integrations.meta_graph import subscribe_page_to_webhook, unsubscribe_page_from_webhook, get_page_picture
 from app.modules.pages.repositories import page_repo, page_operator_repo, business_profile_repo
@@ -205,6 +205,7 @@ def register_page(db: Session, data: schemas.PageCreate,
     db.commit()
     db.refresh(business_profile)
 
+    list_cache.bump("admin")           # Page counts and the Page picker change
     return {
         "status": "success",
         "message": f"Page '{data.page_username}' registered. Page owner will complete business profile after login.",
@@ -512,6 +513,7 @@ def delete_page(db: Session, page_id: uuid.UUID, admin: models.Admin | None = No
                "meta_webhook_unsubscribed": meta.get("webhook_unsubscribed", False)}
     logger.warning("[AUDIT] page deleted page_id=%s name=%r by=%s cascade=%s",
                    page_id, page_name, getattr(admin, "email", None) or "page owner", cascade)
+    list_cache.bump("admin")
     return {
         "status": "success",
         "message": f"Page '{page_name}' and all of its data deleted",

@@ -61,6 +61,11 @@ class Settings(BaseSettings):
     REDIS_URL: str = "redis://redis:6379/0"
     # Separate Redis for the bot's conversation memory: memory only, no disk (integrations/chat_memory.py).
     CHAT_REDIS_URL: str = "redis://redis-chat:6379/0"
+    # Third Redis: only the first page of default list views (core/list_cache.py). Memory only, evicts oldest,
+    # so the ARQ queue in REDIS_URL is never touched. If it is unreachable the lists answer from Postgres.
+    LIST_CACHE_URL: str = "redis://redis-cache:6379/0"
+    LIST_CACHE_ENABLED: bool = True
+    LIST_CACHE_TTL_SECONDS: int = 60
 
     # --- Search / tuning ---
     HNSW_EF_SEARCH: int = 100
