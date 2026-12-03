@@ -107,15 +107,24 @@ def list_groups(db: Session, page_id: uuid.UUID, params: ListParams, *, selling:
     return [r.gk for r in rows], total
 
 
-def rows_for_groups(db: Session, page_id: uuid.UUID, keys: list[str], *, selling: str = "all") -> list[models.Product]:
-    """Every option row of these products that passes the selling filter, options in order."""
+def rows_for_groups(db: Session, page_id: uuid.UUID, keys: list[str]) -> list[models.Product]:
+    """EVERY option row of these products (a product action, like hold or delete, acts on all of them),
+    options in order. The selling filter only decides which products are listed, not which options exist."""
     if not keys:
         return []
-    q = db.query(P).filter(P.page_id == page_id, group_key().in_(keys))
-    sel = selling_clause(selling)
-    if sel is not None:
-        q = q.filter(sel)
-    return q.order_by(P.option_no.asc().nulls_last(), P.created_at, P.id).all()
+    return (db.query(P).filter(P.page_id == page_id, group_key().in_(keys))
+            .order_by(P.option_no.asc().nulls_last(), P.created_at, P.id).all())
+
+
+def passes_selling(row, selling: str) -> bool:
+    """Python twin of `selling_clause` for a row already loaded (flags the options of a listed product)."""
+    if selling == "hold":
+        return (row.sale_status or "continue") == "hold"
+    if selling == "continue":
+        return (row.sale_status or "continue") != "hold"
+    if selling == "out":
+        return row.stock == 0
+    return True
 
 
 def counts(db: Session, page_id: uuid.UUID) -> dict:

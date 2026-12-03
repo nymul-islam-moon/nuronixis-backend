@@ -78,11 +78,13 @@ def list_product_groups(
 ):
     """One page of PRODUCTS (a product with its options is one item): ?offset&limit&q&sort&order&selling.
     Search is word by word over name, option values and category, or a product / option code (P101, P1012).
-    Each item is {key, name, code, category, parent_matches, rows: [...]}; each row carries `matches`
-    while a search is active. `counts` (all products, ignoring the search) feed the stat cards."""
+    Each item is {key, name, code, category, option_count, parent_matches, rows: [...]} with EVERY option
+    of the product; a row carries `selling_match` (passes the selling filter) and `matches` (matches the search). `counts` (all products, ignoring the search) feed the stat cards."""
     keys, total = product_list_repo.list_groups(db, page.id, params, selling=selling)
-    rows = product_list_repo.rows_for_groups(db, page.id, keys, selling=selling)
+    rows = product_list_repo.rows_for_groups(db, page.id, keys)
     serialized = _serialize_products(db, page.id, rows)
+    for row, out in zip(rows, serialized):
+        out["selling_match"] = product_list_repo.passes_selling(row, selling)
     words = product_list_repo.search_words(params.q)
     digits = product_list_repo.typed_code(params.q)
 
@@ -105,7 +107,7 @@ def list_product_groups(
                 r["product_name"], r["base_name"], r["category"], " ".join(str(v) for v in (r["variant_attrs"] or {}).values())
             ) or (digits is not None and digits in (str(r["option_code"]), str(r["code"]) if not r["option_code"] else ""))
         items.append({"key": key, "name": head.get("base_name") or head.get("product_name"), "code": code,
-                      "category": head.get("category"), "parent_matches": parent_ok or not words, "rows": group_rows})
+                      "category": head.get("category"), "option_count": len(group_rows), "parent_matches": parent_ok or not words, "rows": group_rows})
     response = paginated(items, total, params.offset, params.limit, "Products retrieved.")
     response.data["counts"] = product_list_repo.counts(db, page.id)
     return response
