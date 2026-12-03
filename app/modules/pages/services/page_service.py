@@ -50,6 +50,10 @@ def list_pages_page(db: Session, params, *, manager_id=None, meta=None):
     return page_repo.list_page(db, params, manager_id=manager_id, meta=meta)
 
 
+def page_stats(db: Session) -> dict:
+    return page_repo.stats(db)
+
+
 def page_options(db: Session, params, *, manager_id=None):
     return page_repo.options(db, params, manager_id=manager_id)
 

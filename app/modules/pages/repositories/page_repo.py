@@ -35,6 +35,16 @@ def list_page(db: Session, params: ListParams, *, manager_id: Optional[uuid.UUID
     return paginate(q, params)
 
 
+def stats(db: Session) -> dict:
+    """Page counts for the admin dashboard: all, and those under a live paying subscription."""
+    from sqlalchemy import func  # noqa: PLC0415
+    total = db.query(func.count(models.Page.id)).scalar() or 0
+    active = (db.query(func.count(models.Page.id))
+              .join(models.PageAccount, models.PageAccount.page_id == models.Page.id)
+              .filter(models.PageAccount.subscription_state == "active").scalar()) or 0
+    return {"total": int(total), "active": int(active), "inactive": int(total) - int(active)}
+
+
 def options(db: Session, params: ListParams, *, manager_id: Optional[uuid.UUID] = None):
     """Id + name rows for a searchable picker, name order."""
     q = db.query(models.Page.id, models.Page.page_name, models.Page.page_username)

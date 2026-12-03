@@ -111,6 +111,11 @@ def list_pages(params: ListParams = Depends(list_params),
     return paginated(items, total, params.offset, params.limit, "Pages retrieved.")
 
 
+@router.get("/pages/stats", summary="Page counts for the dashboard")
+def page_stats(admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
+    return ok(page_service.page_stats(db), "Page stats retrieved.")
+
+
 @router.get("/pages/options", summary="Searchable Page picker (id + name)")
 def page_options(params: ListParams = Depends(list_params),
                  admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
