@@ -109,10 +109,11 @@ def _for_manager(result: dict) -> dict:
 
 
 @router.get("/pages/{page_id}/products")
-def page_products(page_id: uuid.UUID, offset: int = Query(0, ge=0), limit: int = Query(20, ge=1, le=100),
+def page_products(page_id: uuid.UUID, params: ListParams = Depends(list_params),
                   manager: models.Admin = Depends(_M), db: Session = Depends(get_db)):
     page_service.get_manager_page_or_404(db, page_id, manager.id)
-    return ok(manager_view_service.products(db, page_id, offset, limit), "Products retrieved.")
+    items, total = manager_view_service.products(db, page_id, params)
+    return paginated(items, total, params.offset, params.limit, "Products retrieved.")
 
 
 class BotOff(BaseModel):

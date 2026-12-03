@@ -122,6 +122,11 @@ def list_page_products(
     return product_repo.list_for_page(db, page_id, offset=offset, limit=limit, only_ok=only_ok)
 
 
+def list_page_rows(db: Session, page_id: uuid.UUID, params):
+    """(rows, total) for the admin / manager product tables."""
+    return product_repo.list_page_rows(db, page_id, params)
+
+
 def dashboard_rows(db: Session, page_id: uuid.UUID) -> list:
     return product_repo.dashboard_rows(db, page_id)
 

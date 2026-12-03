@@ -140,3 +140,73 @@ def counts(db: Session, page_id: uuid.UUID) -> dict:
     ).filter(P.page_id == page_id).one()
     total, live, cont, hold, out_of_stock = (int(v or 0) for v in row)
     return {"total": total, "live": live, "continue": cont, "hold": hold, "out": out_of_stock}
+
+
+# ── Admin product review: submissions awaiting approval, one entry per product ──────────────────────────────
+
+def _review_key():
+    """The product a submitted row belongs to: its group_key, or `id:<id>` for a plain product (the form the
+    group approve / reject endpoints take)."""
+    return func.coalesce(P.group_key, func.concat("id:", cast(P.id, Text)))
+
+
+def _submitted(page_id: uuid.UUID | None, term: str | None):
+    clauses = [P.review_status == "submitted"]
+    if page_id is not None:
+        clauses.append(P.page_id == page_id)
+    word = search_words(term)
+    if word:
+        text = func.lower(
+            func.coalesce(P.product_name, "") + " " + func.coalesce(P.base_name, "") + " "
+            + func.coalesce(P.category, "") + " " + func.coalesce(P.description, "")
+        )
+        clauses.extend(text.like(_contains_pattern(w), escape="\\") for w in word)
+    return and_(*clauses)
+
+
+def review_group_page(db: Session, params: ListParams, *, page_id: uuid.UUID | None = None):
+    """(page of (page_id, group key) pairs awaiting review, total products), newest activity first."""
+    key = _review_key()
+    q = (db.query(P.page_id.label("page_id"), key.label("gk"))
+         .filter(_submitted(page_id, params.q))
+         .group_by(P.page_id, key)
+         .order_by(func.max(P.updated_at).desc(), key))
+    rows, total = paginate(q, params)
+    return [(r.page_id, r.gk) for r in rows], total
+
+
+def review_group_rows(db: Session, pairs: list[tuple]) -> list[models.Product]:
+    """The submitted option rows of these (page_id, group key) products, oldest first."""
+    if not pairs:
+        return []
+    from sqlalchemy import tuple_  # noqa: PLC0415
+    return (db.query(P).filter(P.review_status == "submitted", tuple_(P.page_id, _review_key()).in_(pairs))
+            .order_by(P.created_at, P.id).all())
+
+
+def review_totals(db: Session, page_id: uuid.UUID | None = None) -> dict:
+    """Products awaiting review (for one page, or all) and how many pages have any."""
+    key = _review_key()
+    products = (db.query(P.page_id, key).filter(_submitted(page_id, None)).distinct().count())
+    pages = db.query(func.count(func.distinct(P.page_id))).filter(P.review_status == "submitted").scalar() or 0
+    return {"total_pending": int(products), "pages_with_pending": int(pages)}
+
+
+def review_pages(db: Session, params: ListParams):
+    """(page of Pages with pending submissions {page_id, page_name, page_username, pending}, total Pages)."""
+    key = _review_key()
+    pending = func.count(func.distinct(key)).label("pending")
+    q = (db.query(models.Page.id.label("page_id"), models.Page.page_name, models.Page.page_username, pending)
+         .join(P, P.page_id == models.Page.id).filter(P.review_status == "submitted"))
+    word = search_words(params.q)
+    for w in word:
+        pat = _contains_pattern(w)
+        q = q.filter(or_(func.lower(func.coalesce(models.Page.page_name, "")).like(pat, escape="\\"),
+                         func.lower(models.Page.page_username).like(pat, escape="\\")))
+    q = q.group_by(models.Page.id).order_by(models.Page.page_name.asc().nulls_last(), models.Page.id)
+    return paginate(q, params)
+
+
+def submitted_ids(db: Session, page_id: uuid.UUID, term: str | None) -> list[uuid.UUID]:
+    """Ids of every submitted row of a page that matches the search: what "approve all" acts on."""
+    return [r[0] for r in db.query(P.id).filter(_submitted(page_id, term)).order_by(P.created_at, P.id).all()]

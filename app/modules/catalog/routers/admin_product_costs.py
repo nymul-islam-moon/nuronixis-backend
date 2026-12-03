@@ -11,7 +11,8 @@ from app.core.auth import get_current_admin
 from app import models
 from app.modules.pages.services import page_service
 from app.modules.catalog.services import product_service
-from app.core.api_response import ok
+from app.core.api_response import ok, paginated
+from app.core.list_query import ListParams, list_params
 from pydantic import BaseModel
 from typing import Optional
 from datetime import datetime
@@ -54,22 +55,19 @@ class ProductWithoutCostResponse(BaseModel):
 
 
 @router.get("")
-def list_products_admin(page_id: uuid.UUID, offset: int = 0, limit: int = 20,
+def list_products_admin(page_id: uuid.UUID, params: ListParams = Depends(list_params),
                         admin: models.Admin = Depends(get_current_admin),
                         db: Session = Depends(get_db)):
-    """Admin lists all products in a page WITH costs displayed.
-
-    Only admin can see cost_usd and cost_bdt columns.
-    """
+    """One page of a Page's products WITH costs: ?offset&limit&q&sort&order (sort: created_at, product_name,
+    price, stock, cost_usd). Only admin can see cost_usd and cost_bdt."""
     page = page_service.get_page(db, page_id)
     if not page:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
 
-    products = product_service.list_page_products(db, page_id, offset=offset, limit=limit)
-
-    return ok(
+    products, total = product_service.list_page_rows(db, page_id, params)
+    return paginated(
         [ProductWithCostResponse.model_validate(p) for p in products],
-        f"Found {len(products)} products with costs."
+        total, params.offset, params.limit, "Products retrieved.",
     )
 
 
