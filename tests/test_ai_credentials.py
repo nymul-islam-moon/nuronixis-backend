@@ -161,3 +161,49 @@ def test_refuses_to_store_without_encryption_key(world, monkeypatch):
     monkeypatch.setattr(secret_box, "encryption_available", lambda: False)
     r = world["c"].post("/api/admin/ai-api", json={"label": "x", "api_key": "sk-" + "a" * 30}, headers=world["sa"])
     assert r.status_code == 503
+
+
+# ── Server-side lists: keys and errors answer one page at a time ───────────────────────────────
+
+@db_only
+def test_keys_are_listed_one_page_at_a_time_with_search_and_sort(world):
+    w = world
+    for label in ("Zeta key", "Alpha key", "Mid key"):
+        _add(w, label=label)
+    r = w["c"].get("/api/admin/ai-api?limit=2&offset=0&sort=label&order=asc", headers=w["sa"]).json()["data"]
+    assert [i["label"] for i in r["items"]] == ["Alpha key", "Mid key"]
+    assert r["pagination"]["count"] == 3 and r["pagination"]["has_next"] is True and r["pagination"]["limit"] == 2
+    nxt = w["c"].get("/api/admin/ai-api?limit=2&offset=2&sort=label&order=asc", headers=w["sa"]).json()["data"]
+    assert [i["label"] for i in nxt["items"]] == ["Zeta key"] and nxt["pagination"]["has_next"] is False
+    found = w["c"].get("/api/admin/ai-api?q=mid", headers=w["sa"]).json()["data"]
+    assert [i["label"] for i in found["items"]] == ["Mid key"] and "api_key" not in found["items"][0]
+
+
+@db_only
+def test_a_list_sorted_by_an_unknown_field_is_refused(world):
+    for url in ("/api/admin/ai-api?sort=api_key", "/api/admin/ai-api/errors?sort=message"):
+        assert world["c"].get(url, headers=world["sa"]).status_code == 422
+    assert world["c"].get("/api/admin/ai-api/errors", headers=world["mg"]).status_code in (401, 403)
+
+
+@db_only
+def test_errors_are_listed_one_page_at_a_time_newest_first(world):
+    w = world
+    tag = uuid.uuid4().hex[:8]
+    from datetime import datetime, timedelta
+    now = datetime.utcnow()
+    rows = [models.AiApiError(fingerprint=f"{tag}:{k}", key_label=f"Key {tag}", kind=k, message=f"{k} happened",
+                              count=n, first_seen=now - timedelta(hours=h), last_seen=now - timedelta(minutes=h))
+            for k, n, h in (("invalid_key", 5, 3), ("no_credit", 1, 2), ("rate_limited", 9, 1))]
+    w["db"].add_all(rows)
+    w["db"].commit()
+    try:
+        url = f"/api/admin/ai-api/errors?q={tag}"
+        r = w["c"].get(url + "&limit=2", headers=w["sa"]).json()["data"]
+        assert [i["kind"] for i in r["items"]] == ["rate_limited", "no_credit"]          # last_seen, newest first
+        assert r["pagination"]["count"] == 3 and r["pagination"]["has_next"] is True
+        top = w["c"].get(url + "&sort=count&order=desc&limit=1", headers=w["sa"]).json()["data"]
+        assert [i["kind"] for i in top["items"]] == ["rate_limited"] and top["items"][0]["count"] == 9
+    finally:
+        w["db"].query(models.AiApiError).filter(models.AiApiError.fingerprint.like(f"{tag}:%")).delete(synchronize_session=False)
+        w["db"].commit()

@@ -167,10 +167,10 @@ def test_endpoints_and_clear(world):
     health = c.get("/api/admin/ai-api/health", headers=hdr).json()["data"]
     assert health["state"] == "down" and health["status"] == "no_credit"
     errs = c.get("/api/admin/ai-api/errors", headers=hdr).json()["data"]
-    assert errs["count"] == 1 and errs["items"][0]["kind"] == "no_credit"
+    assert errs["pagination"]["count"] == 1 and errs["items"][0]["kind"] == "no_credit"
     assert "sk-" not in c.get("/api/admin/ai-api/errors", headers=hdr).text
     assert c.delete("/api/admin/ai-api/errors", headers=hdr).json()["data"]["cleared"] == 1
-    assert c.get("/api/admin/ai-api/errors", headers=hdr).json()["data"]["count"] == 0
+    assert c.get("/api/admin/ai-api/errors", headers=hdr).json()["data"]["pagination"]["count"] == 0
 
 
 @db_only
