@@ -9,7 +9,7 @@ import re
 import uuid
 from typing import Optional
 
-from sqlalchemy import Integer, Text, and_, cast, exists, func, or_, select
+from sqlalchemy import Text, and_, cast, exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from app import models

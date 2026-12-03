@@ -5,7 +5,7 @@ Purchase creation is admin-only via the subscription-assignment flow
 what they own and download PDF invoices.
 """
 import uuid
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 

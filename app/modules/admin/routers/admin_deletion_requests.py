@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app import models
 from app.core import auth
-from app.core.api_response import ok, paginated
+from app.core.api_response import paginated
 from app.core.list_query import ListParams, list_params
 from app.core.database import get_db
 from app.modules.pages.services import deletion_request_service as svc

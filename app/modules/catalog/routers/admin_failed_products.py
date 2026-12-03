@@ -1,7 +1,7 @@
 """Admin endpoints for reviewing and deleting failed product-upload rows.
 Master plan section 3.6."""
 import uuid
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app import models

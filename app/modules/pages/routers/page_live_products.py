@@ -18,7 +18,7 @@ from app.modules.customers.services import inventory
 from app.core.database import get_db
 from app.core.api_response import ApiResponse, ok, paginated
 from app.core.list_query import ListParams, list_params
-from app.modules.catalog.repositories import product_list_repo
+from app.modules.catalog.services import product_list_service as product_list_service
 from app.modules.pages.repositories import page_operator_repo
 import logging
 
@@ -77,13 +77,13 @@ def list_product_groups(
     Each item is {key, name, code, category, option_count, parent_matches, rows: [...]} with EVERY option
     of the product; a row carries `selling_match` (passes the selling filter) and `matches` (matches the search). `counts` (all products, ignoring the search) feed the stat cards."""
     def build() -> dict:
-        keys, total = product_list_repo.list_groups(db, page.id, params, selling=selling)
-        rows = product_list_repo.rows_for_groups(db, page.id, keys)
+        keys, total = product_list_service.list_groups(db, page.id, params, selling=selling)
+        rows = product_list_service.rows_for_groups(db, page.id, keys)
         serialized = _serialize_products(db, page.id, rows)
         for row, out in zip(rows, serialized):
-            out["selling_match"] = product_list_repo.passes_selling(row, selling)
-        words = product_list_repo.search_words(params.q)
-        digits = product_list_repo.typed_code(params.q)
+            out["selling_match"] = product_list_service.passes_selling(row, selling)
+        words = product_list_service.search_words(params.q)
+        digits = product_list_service.typed_code(params.q)
 
         def has_words(*parts) -> bool:
             text = " ".join(p for p in parts if p).lower()
@@ -106,7 +106,7 @@ def list_product_groups(
             items.append({"key": key, "name": head.get("base_name") or head.get("product_name"), "code": code,
                           "category": head.get("category"), "option_count": len(group_rows), "parent_matches": parent_ok or not words, "rows": group_rows})
         response = paginated(items, total, params.offset, params.limit, "Products retrieved.")
-        response.data["counts"] = product_list_repo.counts(db, page.id)
+        response.data["counts"] = product_list_service.counts(db, page.id)
         return response.data
 
     # Page 1 of the default view is what the owner opens every time: served from Redis for a short while.
