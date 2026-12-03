@@ -30,15 +30,21 @@ def counts_by_status(db: Session, page_id: uuid.UUID | None = None) -> dict[str,
     return {(status_ or "unprocessed"): int(count) for status_, count in q.all()}
 
 
+ADAPTIVE_SORTS = {"updated_at": models.Product.updated_at, "product_name": models.Product.product_name,
+                  "created_at": models.Product.created_at}
+
+
 def list_products(
     db: Session,
+    params,
     *,
     page_id: uuid.UUID | None,
     status: str | None,
     tier: str | None,
-    offset: int,
-    limit: int,
 ) -> tuple[list[models.Product], int]:
+    """(one page of products, total): search name and category; sort updated_at (default, newest first),
+    product_name, created_at."""
+    from app.core.list_query import paginate, search, sorted_by  # noqa: PLC0415
     q = db.query(models.Product)
     if page_id is not None:
         q = q.filter(models.Product.page_id == page_id)
@@ -48,9 +54,9 @@ def list_products(
         q = q.filter(models.Product.normalization_status == status)
     if tier is not None:
         q = q.filter(models.Product.normalization_tier == tier)
-    total = q.count()
-    items = q.order_by(models.Product.updated_at.desc()).offset(offset).limit(limit).all()
-    return items, total
+    q = search(q, params.q, models.Product.product_name, models.Product.category)
+    q = sorted_by(q, params, ADAPTIVE_SORTS, default="updated_at", tiebreak=models.Product.id)
+    return paginate(q, params)
 
 
 def select_for_reprocess(

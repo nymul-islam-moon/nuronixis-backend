@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from app import models
 from app.core import auth
+from app.core.list_query import ListParams, list_params
 from app.core.api_response import ApiResponse, ok, paginated
 from app.core.database import get_db
 from app.modules.catalog.repositories import adaptive_repo
@@ -47,19 +48,12 @@ def products(
     page_id: uuid.UUID | None = Query(default=None),
     status: str | None = Query(default=None, description="ok | partial | failed | unprocessed"),
     tier: str | None = Query(default=None, description="thin | normal | heavy"),
-    offset: int = Query(default=0, ge=0),
-    limit: int = Query(default=50, ge=1, le=500),
+    params: ListParams = Depends(list_params),
     admin: models.Admin = Depends(_ADMIN),
     db: Session = Depends(get_db),
 ):
-    items, total = adaptive_repo.list_products(
-        db,
-        page_id=page_id,
-        status=status,
-        tier=tier,
-        offset=offset,
-        limit=limit,
-    )
+    """One page of products: ?offset&limit&q&sort&order&page_id&status&tier."""
+    items, total = adaptive_repo.list_products(db, params, page_id=page_id, status=status, tier=tier)
     out = [
         {
             "id": str(p.id),
@@ -75,7 +69,7 @@ def products(
         }
         for p in items
     ]
-    return paginated(out, total, offset, limit, "Adaptive product list retrieved.")
+    return paginated(out, total, params.offset, params.limit, "Adaptive product list retrieved.")
 
 
 @router.post("/reprocess", response_model=ApiResponse)
