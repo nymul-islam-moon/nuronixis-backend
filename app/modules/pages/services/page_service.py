@@ -172,8 +172,8 @@ def set_manager(db: Session, page_id: uuid.UUID, manager_id: Optional[uuid.UUID]
     return page_repo.update_meta(db, page, {"manager_id": manager_id})
 
 
-def pages_per_manager(db: Session) -> dict:
-    return page_repo.count_by_manager(db)
+def pages_per_manager(db: Session, manager_ids=None) -> dict:
+    return page_repo.count_by_manager(db, manager_ids)
 
 
 def register_page(db: Session, data: schemas.PageCreate,

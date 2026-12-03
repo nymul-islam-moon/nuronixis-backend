@@ -10,7 +10,8 @@ from sqlalchemy.orm import Session
 
 from app import models
 from app.core import auth
-from app.core.api_response import ok
+from app.core.api_response import ok, paginated
+from app.core.list_query import ListParams, list_params
 from app.core.database import get_db
 from app.modules.ops.services import qa_access
 from app.modules.pages.services import deletion_request_service as svc
@@ -23,10 +24,13 @@ class RejectBody(BaseModel):
 
 
 @router.get("")
-def list_requests(admin: models.Admin = Depends(auth.get_current_admin), db: Session = Depends(get_db)):
-    items = svc.list_for_admin(db)
-    return ok({"items": items, "pending": sum(1 for i in items if i["status"] == "pending")},
-              "Deletion requests retrieved.")
+def list_requests(params: ListParams = Depends(list_params), status: Optional[str] = None,
+                  admin: models.Admin = Depends(auth.get_current_admin), db: Session = Depends(get_db)):
+    """One page of deletion requests: ?offset&limit&q&sort&order&status. `pending` counts all waiting requests."""
+    items, total, pending = svc.list_for_admin(db, params, status)
+    response = paginated(items, total, params.offset, params.limit, "Deletion requests retrieved.")
+    response.data["pending"] = pending
+    return response
 
 
 @router.post("/{request_id}/approve")

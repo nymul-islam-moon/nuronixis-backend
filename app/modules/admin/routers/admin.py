@@ -86,8 +86,8 @@ def list_pages(params: ListParams = Depends(list_params),
     page_username, is_meta_connected)."""
     from app.modules.billing.services import page_account_service
     from app.modules.admin.services import manager_service
-    manager_names = manager_service.names(db)
     pages, total = page_service.list_pages_page(db, params, manager_id=manager_id, meta=meta)
+    manager_names = manager_service.names(db, [p.manager_id for p in pages])
     accounts = page_account_service.get_for_pages(db, [p.id for p in pages])
     items = []
     for p in pages:

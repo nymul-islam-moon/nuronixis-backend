@@ -91,10 +91,12 @@ def is_approved(db: Session, page_id: uuid.UUID) -> bool:
     return row is not None and row.status == "approved"
 
 
-def list_for_admin(db: Session) -> list[dict]:
-    rows = repo.list_with_pages(db)
-    return [{"id": str(r.id), "page_id": str(r.page_id), "page_name": name or username, **payload(r)}
-            for r, name, username in rows]
+def list_for_admin(db: Session, params, status: str | None = None) -> tuple[list[dict], int, int]:
+    """(one page of deletion requests, total matching, pending overall)."""
+    rows, total = repo.list_with_pages_page(db, params, status)
+    items = [{"id": str(r.id), "page_id": str(r.page_id), "page_name": name or username, **payload(r)}
+             for r, name, username in rows]
+    return items, total, repo.pending_count(db)
 
 
 def _pending(db: Session, request_id: uuid.UUID) -> R:

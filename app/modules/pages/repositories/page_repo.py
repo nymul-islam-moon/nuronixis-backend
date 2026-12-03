@@ -153,8 +153,12 @@ def get_for_manager(db: Session, page_id: uuid.UUID, manager_id: uuid.UUID) -> O
             .filter(models.Page.id == page_id, models.Page.manager_id == manager_id).first())
 
 
-def count_by_manager(db: Session) -> dict:
+def count_by_manager(db: Session, manager_ids=None) -> dict:
+    """{manager id: Pages} (only the given managers when `manager_ids` is set)."""
     from sqlalchemy import func
-    rows = (db.query(models.Page.manager_id, func.count(models.Page.id))
-            .filter(models.Page.manager_id.isnot(None)).group_by(models.Page.manager_id).all())
+    q = (db.query(models.Page.manager_id, func.count(models.Page.id))
+         .filter(models.Page.manager_id.isnot(None)))
+    if manager_ids is not None:
+        q = q.filter(models.Page.manager_id.in_(list(manager_ids)))
+    rows = q.group_by(models.Page.manager_id).all()
     return {mid: n for mid, n in rows}

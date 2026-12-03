@@ -10,7 +10,8 @@ from sqlalchemy.orm import Session
 
 from app import models
 from app.core import auth
-from app.core.api_response import ok
+from app.core.api_response import ok, paginated
+from app.core.list_query import ListParams, list_params
 from app.core.database import get_db
 from app.modules.admin.services import manager_request_service, manager_service
 from app.modules.ops.services import qa_access
@@ -45,9 +46,11 @@ def _no_qa(request: Request, db: Session) -> None:
 
 
 @router.get("/managers")
-def list_managers(admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
-    items = manager_service.list_managers(db)
-    return ok({"items": items, "count": len(items)}, "Managers retrieved.")
+def list_managers(params: ListParams = Depends(list_params), active: Optional[bool] = None,
+                  admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
+    """One page of managers: ?offset&limit&q&sort&order&active (sort: created_at, full_name, email, is_active)."""
+    items, total = manager_service.list_managers_page(db, params, active)
+    return paginated(items, total, params.offset, params.limit, "Managers retrieved.")
 
 
 @router.post("/managers")
@@ -90,9 +93,13 @@ def reassign_page(page_id: uuid.UUID, body: ReassignBody, request: Request,
 
 
 @router.get("/manager-requests")
-def list_requests(status: Optional[str] = None, admin: models.Admin = Depends(_ADMIN),
-                  db: Session = Depends(get_db)):
-    return ok(manager_request_service.list_for_admin(db, status), "Requests retrieved.")
+def list_requests(params: ListParams = Depends(list_params), status: Optional[str] = None,
+                  admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
+    """One page of manager requests: ?offset&limit&q&sort&order&status. `pending` counts all waiting requests."""
+    items, total, pending = manager_request_service.list_for_admin(db, params, status)
+    response = paginated(items, total, params.offset, params.limit, "Requests retrieved.")
+    response.data["pending"] = pending
+    return response
 
 
 @router.post("/manager-requests/{request_id}/approve")
