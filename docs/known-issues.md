@@ -8,12 +8,6 @@ Severity: **High** (security or data risk), **Medium** (wrong behaviour or misle
 
 ## Confirmed
 
-### K1. Insecure fallback for `SECRET_KEY` — High
-- Where: `app/core/auth.py` (`os.getenv("SECRET_KEY", "<placeholder>")`) and the same default in
-  `app/core/settings.py`.
-- Impact: if `SECRET_KEY` is missing from the environment, the API starts and signs JWTs with a key that is public in
-  the repository, so anyone could forge admin tokens. It should refuse to start instead.
-
 ### K2. Weak fallback for `POSTGRES_PASSWORD` — Medium
 - Where: `docker-compose.yml` (`POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-…}`).
 - Impact: without the variable the database uses a default password that is in the repository. Postgres is bound to

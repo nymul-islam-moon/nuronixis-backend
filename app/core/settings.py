@@ -7,7 +7,12 @@ All `.env`-backed values live here. Import as:
 
 `.env` remains read-only (see CLAUDE.md). This module reads it, nothing more.
 """
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# The value older versions fell back to. It is public, so it is never accepted.
+_OLD_PLACEHOLDER = "your-very-secret-random-key-minimum-32-characters-make-it-very-random-and-secure"
+_MIN_SECRET_LEN = 32
 
 
 class Settings(BaseSettings):
@@ -22,9 +27,19 @@ class Settings(BaseSettings):
     DATABASE_URL: str = "postgresql://postgres:postgres123@postgres:5432/nuronixisdb"
 
     # --- Auth / JWT ---
-    SECRET_KEY: str = "your-very-secret-random-key-minimum-32-characters-make-it-very-random-and-secure"
+    SECRET_KEY: str   # signs every login token; no default on purpose (see the validator below)
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 1440
+
+    @field_validator("SECRET_KEY")
+    @classmethod
+    def _real_secret_key(cls, value: str) -> str:
+        if value == _OLD_PLACEHOLDER or len(value) < _MIN_SECRET_LEN:
+            raise ValueError(
+                f"SECRET_KEY must be a random value of at least {_MIN_SECRET_LEN} characters, not the old placeholder. "
+                "Generate one with: python -c \"import secrets; print(secrets.token_urlsafe(48))\""
+            )
+        return value
 
     # --- Admin seed (from .env, applied on every startup by main.seed_admin) ---
     ADMIN_EMAIL: str = "admin@example.com"
