@@ -38,7 +38,8 @@ found (also for another Page's records), `409` conflicts, `422` validation (incl
 | Page owner | `POST /api/auth/page/login` `{page_username, page_password, turnstile_token?}` | `{page_id, type:"page", session_epoch}` | `get_current_page` (epoch must match `pages.session_epoch`) |
 | System Monitor / Bot Tester | access token `nxops_…` created in the console | — (SHA-256 lookup) | `ops_reader`, `system_reader`, `tester_caller`, `admin_only` in `app/modules/ops/routers/` |
 
-- Logins return `{access_token, refresh_token, token_type:"bearer"}`. Send `Authorization: Bearer <access_token>`.
+- Logins return `{access_token, refresh_token, token_type:"bearer"}`; the admin login also returns `role`
+  (`super_admin` or `manager`), which the frontend uses to pick the console view. Send `Authorization: Bearer <access_token>`.
 - `POST /api/auth/refresh {refresh_token}` rotates the pair; the old refresh `jti` is revoked in Redis.
   `POST /api/auth/logout {refresh_token}` revokes it and always answers 200.
 - A refresh token is refused as a bearer token (`token_use` must be `access`).
