@@ -210,3 +210,107 @@ def review_pages(db: Session, params: ListParams):
 def submitted_ids(db: Session, page_id: uuid.UUID, term: str | None) -> list[uuid.UUID]:
     """Ids of every submitted row of a page that matches the search: what "approve all" acts on."""
     return [r[0] for r in db.query(P.id).filter(_submitted(page_id, term)).order_by(P.created_at, P.id).all()]
+
+
+# ── Page owner upload queue: products not live yet, one entry per product ───────────────────────────────────
+
+HOLDS_SLOT = ("submitted", "processing", "live", "failed")
+QUEUE_STATUSES = ("pending", "submitted", "processing", "rejected", "failed")
+_LEAD_RANK = {"rejected": 0, "failed": 1, "pending": 2, "submitted": 3, "processing": 4}
+
+
+def _queue_scope(page_id: uuid.UUID, term: str | None, status: str | None):
+    clauses = [P.page_id == page_id, P.review_status != "live"]
+    if status in QUEUE_STATUSES:
+        clauses.append(P.review_status == status)
+    extra = search_clause(term)
+    if extra is not None:
+        clauses.append(extra)
+    return and_(*clauses)
+
+
+def queue_group_page(db: Session, page_id: uuid.UUID, params: ListParams, status: str | None = None):
+    """(page of group keys, total products): products with a row that is not live (optionally a row in `status`),
+    the ones that need the owner first (rejected, failed, pending ...), then by name."""
+    from sqlalchemy import case  # noqa: PLC0415
+    gk = group_key()
+    lead = func.min(case(_LEAD_RANK, value=cast(P.review_status, Text), else_=9))
+    name = func.min(func.lower(func.coalesce(P.base_name, P.product_name)))
+    q = (db.query(gk.label("gk")).filter(_queue_scope(page_id, params.q, status))
+         .group_by(gk).order_by(lead, name, gk))
+    rows, total = paginate(q, params)
+    return [r.gk for r in rows], total
+
+
+def queue_counts(db: Session, page_id: uuid.UUID) -> dict:
+    """Products per status in the queue (a product counts once per status it has a row in), ignoring any search."""
+    gk = group_key()
+    rows = (db.query(cast(P.review_status, Text), func.count(func.distinct(gk)))
+            .filter(P.page_id == page_id, P.review_status != "live").group_by(cast(P.review_status, Text)).all())
+    out = {s: 0 for s in QUEUE_STATUSES}
+    out.update({str(s): int(n) for s, n in rows})
+    out["all"] = int(db.query(func.count(func.distinct(gk)))
+                     .filter(P.page_id == page_id, P.review_status != "live").scalar() or 0)
+    return out
+
+
+def queue_slots(db: Session, page_id: uuid.UUID) -> dict:
+    """Plan slot use for the queue header: products holding a slot, products on the list, products waiting to be sent
+    that need a new slot (a pending variant of a product already sent needs none)."""
+    gk = group_key()
+    holding = select(gk).where(P.page_id == page_id, cast(P.review_status, Text).in_(HOLDS_SLOT))
+    return {
+        "occupied": int(db.query(func.count(func.distinct(gk)))
+                        .filter(P.page_id == page_id, cast(P.review_status, Text).in_(HOLDS_SLOT)).scalar() or 0),
+        "listed": int(db.query(func.count(func.distinct(gk)))
+                      .filter(P.page_id == page_id, cast(P.review_status, Text).in_(("pending",) + HOLDS_SLOT)).scalar() or 0),
+        "waiting": int(db.query(func.count(func.distinct(gk)))
+                       .filter(P.page_id == page_id, P.review_status == "pending", gk.notin_(holding)).scalar() or 0),
+    }
+
+
+def pending_ids(db: Session, page_id: uuid.UUID) -> list[uuid.UUID]:
+    """Every pending option row of the page (what 'Send all for review' sends)."""
+    return [r.id for r in db.query(P.id).filter(P.page_id == page_id, P.review_status == "pending").all()]
+
+
+def _norm_name(name: str | None) -> str:
+    return re.sub(r"[^a-z0-9ঀ-৿]+", "", (name or "").lower())
+
+
+def _distance(a: str, b: str) -> int:
+    if abs(len(a) - len(b)) > 2:
+        return 3
+    prev = list(range(len(b) + 1))
+    for i in range(1, len(a) + 1):
+        last, prev[0] = prev[0], i
+        for j in range(1, len(b) + 1):
+            cur = prev[j]
+            prev[j] = min(prev[j] + 1, prev[j - 1] + 1, last + (a[i - 1] != b[j - 1]))
+            last = cur
+    return prev[len(b)]
+
+
+def look_alikes(db: Session, page_id: uuid.UUID, keys: list[str]) -> dict:
+    """{group key: name of a different product whose name is almost the same} for the shown products only: a likely
+    misspelling. The smaller product points at the bigger one (the misspelling is usually the odd one out)."""
+    if not keys:
+        return {}
+    gk = group_key()
+    every = (db.query(gk.label("gk"), func.min(func.coalesce(P.base_name, P.product_name)).label("name"),
+                      func.count(P.id).label("n"))
+             .filter(P.page_id == page_id).group_by(gk).all())
+    named = [(r.gk, r.name, _norm_name(r.name), r.n) for r in every]
+    named = [x for x in named if len(x[2]) >= 4]
+    shown = set(keys)
+    out = {}
+    for key, _name, n_a, count_a in named:
+        if key not in shown:
+            continue
+        for other_key, other_name, n_b, count_b in named:
+            if other_key == key:
+                continue
+            if n_a == n_b or _distance(n_a, n_b) <= 2:
+                if count_a < count_b or (count_a == count_b and key > other_key):
+                    out[key] = other_name
+    return out
