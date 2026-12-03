@@ -28,7 +28,7 @@ from app.integrations import customer_behavior, order_lookup_cache, top_selling_
 from app.modules.bot.services import intent
 from app.modules.catalog.services import product_service
 from app.modules.customers.repositories import inventory_repo, orders_repo
-from app.modules.customers.services import inventory
+from app.modules.customers.services import inventory, order_totals
 
 
 META_MESSAGING_WINDOW = timedelta(hours=24)
@@ -110,6 +110,8 @@ def approve_for_page(db: Session, order_id: uuid.UUID, page_id: uuid.UUID) -> Op
     if order.section == "normal" and order.group is not None:
         order.group.normal_confirmed_at = now
     psid = order.group.psid
+    if not psid.startswith("test-"):                    # the Bot Tester's orders are not real
+        order_totals.record_completed(db, page_id, order.total_price, order.group.customer_phone)
     db.commit()
     db.refresh(order)
     order_lookup_cache.invalidate_for_psid(page_id, psid)

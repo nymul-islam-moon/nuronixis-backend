@@ -325,11 +325,6 @@ def _hit_price(hit: dict) -> float:
     return float(hit.get("discount_price") or hit.get("price") or 0)
 
 
-def group_key_for_code(db: Session, page_id: uuid.UUID, code: int) -> str | None:
-    row = product_code_repo.get_by_code(db, page_id, code)
-    return row.group_key if row is not None else None
-
-
 def group_named_at_start(db: Session, page_id: uuid.UUID, text: str) -> tuple[str, str | None] | None:
     """(group_key, the rest of the text) when `text` starts with a sellable product's name (case and spacing
     ignored, whole words), the longest name winning; else None. `Miniket Rice 1kg` -> (key, "1kg")."""

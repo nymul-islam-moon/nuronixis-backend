@@ -4,6 +4,7 @@ from __future__ import annotations
 import uuid
 from typing import Optional
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app import models
@@ -27,20 +28,29 @@ def delete(db: Session, row: R) -> None:
     db.delete(row)
 
 
-DELETION_SORTS = {"requested_at": R.requested_at, "status": R.status, "decided_at": R.decided_at}
+DELETION_SORTS = {"requested_at": R.requested_at, "expires_at": R.expires_at}
 
 
-def list_with_pages_page(db: Session, params, status: Optional[str] = None):
-    """(one page of (request, page name, page username), total), newest request first."""
+def list_scheduled_page(db: Session, params):
+    """(one page of (request, page name, page username), total): the scheduled deletions, soonest due first."""
     from app.core.list_query import paginate, search, sorted_by  # noqa: PLC0415
     q = (db.query(R, models.Page.page_name, models.Page.page_username)
-         .join(models.Page, models.Page.id == R.page_id))
-    if status and status != "all":
-        q = q.filter(R.status == status)
+         .join(models.Page, models.Page.id == R.page_id)
+         .filter(R.status == "scheduled"))
     q = search(q, params.q, models.Page.page_name, models.Page.page_username)
-    q = sorted_by(q, params, DELETION_SORTS, default="requested_at", tiebreak=R.id)
+    q = sorted_by(q, params, DELETION_SORTS, default="expires_at", default_order="asc", tiebreak=R.id)
     return paginate(q, params)
 
 
-def pending_count(db: Session) -> int:
-    return db.query(R).filter(R.status == "pending").count()
+def scheduled_count(db: Session) -> int:
+    return db.query(R).filter(R.status == "scheduled").count()
+
+
+def list_due(db: Session, now) -> list[R]:
+    """Scheduled removals whose time has come."""
+    return db.query(R).filter(R.status == "scheduled", R.expires_at <= now).all()
+
+
+def next_expiry(db: Session):
+    """The soonest time a scheduled Page deletion is due (None when there is none)."""
+    return db.query(func.min(R.expires_at)).filter(R.status == "scheduled").scalar()

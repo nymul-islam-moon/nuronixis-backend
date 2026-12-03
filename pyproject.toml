@@ -1,0 +1,20 @@
+# Tool settings only (the app is installed from requirements.txt).
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+extend-exclude = ["alembic", "logs", "media"]
+
+[tool.ruff.lint]
+# Rules that catch real problems: pyflakes (F), syntax and statement errors (E4, E7, E9), bugbear (B).
+select = ["F", "E4", "E7", "E9", "B"]
+ignore = [
+    "B008",  # FastAPI uses Depends() / File() in default arguments by design
+    "B904",  # raise ... from err inside except: style, not a bug here
+    "B905",  # zip(strict=) on lists of equal length by construction
+]
+
+[tool.ruff.lint.per-file-ignores]
+"__init__.py" = ["F401"]   # package re-exports
+"app/main.py" = ["E402"]                  # imports follow the app's start-up order on purpose
+"app/core/rate_limiting.py" = ["E402"]    # settings imported after the limit constants on purpose

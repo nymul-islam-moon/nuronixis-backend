@@ -1,5 +1,4 @@
 from app.shared import llm_cost_tracker
-from app.integrations import top_selling_cache
 from app.modules.bot.messages import msg
 from app.modules.bot.repositories import conversation_session_repo
 from app.modules.bot.services import intent
@@ -14,42 +13,6 @@ from app.shared.log_redact import mask_psid, summarize_text
 import logging
 
 logger = logging.getLogger(__name__)
-
-
-def _sort_choose_results(db, page_id, results: list[dict], limit: int = 5) -> tuple[list[dict], bool]:
-    """D4 — pick the top `limit` results for a tier="choose" reply.
-
-    If any of the candidate products has `sold_count > 0` (i.e. appears in
-    the page's cached top-selling list), sort by (top-selling rank asc, price
-    asc) and return `used_top_selling=True` so the caller renders the
-    "🔥 best-sellers" header. Otherwise fall back to price-asc — same
-    behavior as before D4, for pages with no confirmed sales yet.
-    """
-    if not results:
-        return [], False
-
-    ids = top_selling_cache.get(page_id)
-    if ids is None:
-        rows = product_service.top_selling_for_page(db, page_id, limit=100)
-        ids = [str(r.id) for r in rows if (r.sold_count or 0) > 0]
-        top_selling_cache.set_ids(page_id, ids)
-
-    def _price(p: dict) -> float:
-        return float(p.get("discount_price") or p.get("price") or 0)
-
-    rank = {pid: idx for idx, pid in enumerate(ids)}
-    overlap = [p for p in results if str(p.get("id") or "") in rank]
-
-    if overlap:
-        sorted_hits = sorted(overlap, key=lambda p: (rank[str(p["id"])], _price(p)))
-        # Fill remaining slots with non-selling matches by price
-        remaining = sorted(
-            (p for p in results if str(p.get("id") or "") not in rank),
-            key=_price,
-        )
-        return (sorted_hits + remaining)[:limit], True
-
-    return sorted(results, key=_price)[:limit], False
 
 
 def _serialize_product(row) -> dict:

@@ -1,12 +1,20 @@
 """ops tables."""
 import uuid
-from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Text
+from sqlalchemy import Column, Integer, Numeric, String, DateTime, ForeignKey, Text
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import relationship
 from datetime import datetime
 from app.core.database import Base
 
 
+
+
+class SystemStat(Base):
+    """Lifetime totals of the whole system (one row per key): they must not drop when orders are exported or a
+    Page is deleted. Keys: orders_completed, sales_completed, customers_completed."""
+    __tablename__ = "system_stats"
+    key = Column(String, primary_key=True)
+    value = Column(Numeric(16, 2), nullable=False, default=0, server_default="0")
 
 
 # ── Log Portal / System Monitor (N50) ─────────────────────────────────────

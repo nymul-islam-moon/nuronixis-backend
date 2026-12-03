@@ -11,7 +11,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request,
 from sqlalchemy.orm import Session
 
 from app import models, schemas
-from app.core import auth, rate_limiting
+from app.core import auth
 from app.core.database import get_db
 from app.core.api_response import ApiResponse, ok
 from app.modules.pages.repositories import page_operator_repo
@@ -122,11 +122,13 @@ def my_delete_request(page: models.Page = Depends(auth.get_current_page), db: Se
 
 
 @router.post("/me/delete-request")
-def create_delete_request(request: Request, page: models.Page = Depends(auth.get_current_page),
-                          db: Session = Depends(get_db)):
+def create_delete_request(request: Request, data: schemas.PageAccountDelete,
+                          page: models.Page = Depends(auth.get_current_page), db: Session = Depends(get_db)):
+    """Ask to delete the Page and all of its data. It is removed within 24 hours."""
     from app.modules.pages.services import deletion_request_service as svc
     qa_access.guard_test_target(request, db, page_id=page.id)
-    return ok(svc.payload(svc.request(db, page.id)), "Your deletion request was sent. We will review it.")
+    row = svc.schedule(db, page, data.password, data.confirm_name)
+    return ok(svc.payload(row), "Your Page will be deleted within 24 hours. You can cancel until then.")
 
 
 @router.delete("/me/delete-request")
@@ -138,18 +140,6 @@ def cancel_delete_request(request: Request, page: models.Page = Depends(auth.get
     return ok({"status": "none"}, "Deletion request cancelled.")
 
 
-@router.post("/me/delete-account")
-@rate_limiting.limiter.limit(rate_limiting.LOGIN_RATE_LIMIT)
-def delete_my_account(request: Request, data: schemas.PageAccountDelete,
-                      page: models.Page = Depends(auth.get_current_page), db: Session = Depends(get_db)):
-    """Owner deletes their own account and ALL of its data (products, orders, customers,
-    business profile, subscription, Meta connection). Needs the password and the Page name."""
-    qa_access.guard_test_target(request, db, page_id=page.id)     # a QA token can never delete a Page
-    page_service.delete_own_account(db, page, data.password, data.confirm_name)
-    return ok(None, "Your account and all of its data were deleted.")
-
-
-# ==================== MY ACCOUNT ====================
 @router.get("/me/account", response_model=ApiResponse)
 def my_account(page: models.Page = Depends(auth.get_current_page),
                db: Session = Depends(get_db)):

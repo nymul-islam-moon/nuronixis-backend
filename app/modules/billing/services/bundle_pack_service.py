@@ -1,5 +1,6 @@
 import re
 import uuid
+from datetime import datetime
 from typing import List, Optional, Tuple
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
@@ -16,6 +17,13 @@ def list_packs_paginated(db: Session, offset: int, limit: int,
     items = bundle_pack_repo.list_paginated(db, offset, limit, search, only_active, only_public, sort, order, active)
     total = bundle_pack_repo.count_filtered(db, search, only_active, only_public, active)
     return items, total
+
+
+def list_packs_for_page(db: Session, page: models.Page) -> List[models.BundlePack]:
+    """The plans this shop owner sees: those with no rule, plus those whose "with us for at least N days" the Page meets.
+    Days are counted as on the shop dashboard ("With Nuronixis"), from the day the Page was added."""
+    from app.modules.site.services import journey_service
+    return bundle_pack_repo.list_for_page(db, journey_service.days_since(page.created_at or datetime.utcnow()))
 
 
 def get_pack(db: Session, pack_id: uuid.UUID) -> models.BundlePack:

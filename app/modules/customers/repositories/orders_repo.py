@@ -11,10 +11,6 @@ from sqlalchemy.orm import Session
 from app import models
 
 
-def similarity_score(db: Session, product_name: str, normalized: str) -> Optional[float]:
-    return db.query(func.similarity(product_name, normalized)).scalar()
-
-
 def get_order_by_id(db: Session, order_id: uuid.UUID) -> Optional[models.Order]:
     return db.query(models.Order).filter(models.Order.id == order_id).first()
 
@@ -43,25 +39,6 @@ def delete_empty_groups_for_psid(db: Session, page_id: uuid.UUID, psid: str) -> 
             db.delete(g)
             removed += 1
     return removed
-
-
-def find_group_by_code_for_psid(
-    db: Session, page_id: uuid.UUID, psid: str, code: str,
-) -> Optional[models.OrderGroup]:
-    """Resolve an 11-digit Luhn code to its OrderGroup, scoped to
-    (page, psid) so a caller guessing someone else's code gets None."""
-    needle = (code or "").strip()
-    if not needle:
-        return None
-    return (
-        db.query(models.OrderGroup)
-        .filter(
-            models.OrderGroup.page_id == page_id,
-            models.OrderGroup.psid == psid,
-            models.OrderGroup.order_code == needle,
-        )
-        .first()
-    )
 
 
 def find_group_by_code_or_phone(
@@ -179,20 +156,6 @@ def find_recent_section_by_psid(
     return _primary_section(find_recent_group_by_psid(db, page_id, psid))
 
 
-def get_section_by_status_for_group(
-    db: Session, group_id: uuid.UUID, statuses: Iterable[str],
-) -> Optional[models.Order]:
-    """First section under the given group matching any of `statuses`."""
-    return (
-        db.query(models.Order)
-        .filter(
-            models.Order.group_id == group_id,
-            models.Order.status.in_(list(statuses)),
-        )
-        .first()
-    )
-
-
 def find_test_group_by_code(db: Session, page_id: uuid.UUID, code: str, psid_like: str) -> Optional[models.OrderGroup]:
     """The order with this code on this Page, only if it belongs to a customer matching
     `psid_like` (the Bot Tester's `test-%`) — so a real customer's order is never found."""
@@ -275,3 +238,9 @@ def status_counts_for_page(db: Session, page_id: uuid.UUID) -> dict:
     rows = (db.query(models.Order.status, func.count(models.Order.id))
             .filter(models.Order.page_id == page_id).group_by(models.Order.status).all())
     return {status: cnt for status, cnt in rows}
+
+
+def oldest_group_created_like(db: Session, psid_like: str):
+    """When the oldest order group of customers whose psid matches psid_like was created."""
+    G = models.OrderGroup
+    return db.query(func.min(G.created_at)).filter(G.psid.like(psid_like)).scalar()

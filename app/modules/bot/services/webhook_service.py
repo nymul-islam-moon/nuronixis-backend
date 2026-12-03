@@ -1,15 +1,16 @@
 """Webhook processing service with proper error handling and logging."""
 import json
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Optional, Dict, Any
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import SQLAlchemyError
 
 from app import models
 from app.constants import WebhookEventStatus
 from app.core.logger import webhook_logger, error_logger, database_logger
-from app.modules.bot.repositories import webhook_event_repo
+from app.integrations import scheduler_state, webhook_recent
 from app.modules.bot.services import inbox_recorder
 from app.modules.pages.services import page_service
 from app.modules.customers.services import waiting_service
@@ -29,98 +30,43 @@ class SignatureValidationError(WebhookProcessingError):
         super().__init__(message, "SIGNATURE_INVALID")
 
 
-class PageNotFoundError(WebhookProcessingError):
-    """Raised when page is not found in database."""
-    def __init__(self, page_id: str):
-        super().__init__(f"Page {page_id} not found", "PAGE_NOT_FOUND")
+def record_webhook_events(db: Session, rows: list[dict]) -> None:
+    """Save finished webhook records. Handled messages go to Redis (integrations/webhook_recent, no database
+    work); failed ones go to Postgres in ONE statement and ONE commit. If Redis is down, everything goes to Postgres.
+
+    Each row: id, page_id (Meta's), event_type, sender_psid, status, error_message (optional)."""
+    if not rows:
+        return
+    now = datetime.utcnow()
+    scheduler_state.mark_due_at(scheduler_state.CUSTOMER_DATA, now + timedelta(hours=24))
+    ok = [r for r in rows if r["status"] != WebhookEventStatus.FAILED.value]
+    to_db = [r for r in rows if r["status"] == WebhookEventStatus.FAILED.value]
+    if ok and not webhook_recent.add(ok):
+        to_db += ok
+    if to_db:
+        _save_rows(db, to_db, now)
+    webhook_logger.info(f"Saved {len(rows)} webhook event(s): status={rows[0]['status']}")
 
 
-def create_webhook_event_record(
-    db: Session,
-    page_id: str,
-    event_type: str,
-    sender_psid: Optional[str] = None,
-    status: WebhookEventStatus = WebhookEventStatus.RECEIVED,
-    signature_valid: bool = True,
-) -> models.WebhookEvent:
-    """Create a webhook event record for tracking and debugging.
-
-    Args:
-        db: Database session
-        page_id: Meta page ID
-        event_type: Type of webhook event (message, postback, etc)
-        sender_psid: Customer PSID
-        status: Current processing status
-        signature_valid: Whether signature was valid
-
-    Returns:
-        Created WebhookEvent record
-    """
+def _save_rows(db: Session, rows: list[dict], now: datetime) -> None:
+    """One INSERT ... ON CONFLICT: a row left open by the older receive-time insert is updated, not duplicated."""
+    from sqlalchemy.dialects.postgresql import insert
+    stmt = insert(models.WebhookEvent).values([{
+        "id": r["id"], "page_id": r["page_id"], "event_type": r["event_type"], "sender_psid": r.get("sender_psid"),
+        "status": r["status"], "error_message": r.get("error_message"), "signature_valid": True,
+        "response_sent": False, "created_at": now, "processed_at": now,
+    } for r in rows])
+    stmt = stmt.on_conflict_do_update(index_elements=[models.WebhookEvent.id], set_={
+        "status": stmt.excluded.status, "processed_at": stmt.excluded.processed_at,
+        "error_message": func.coalesce(stmt.excluded.error_message, models.WebhookEvent.error_message),
+    })
     try:
-        event = models.WebhookEvent(
-            id=uuid.uuid4(),
-            page_id=page_id,
-            event_type=event_type,
-            sender_psid=sender_psid,
-            status=status,
-            signature_valid=signature_valid,
-        )
-        db.add(event)
+        db.execute(stmt)
         db.commit()
-        db.refresh(event)
-        webhook_logger.info(
-            f"Created webhook event: id={event.id} page_id={page_id} "
-            f"type={event_type} status={status}"
-        )
-        return event
     except SQLAlchemyError as e:
-        database_logger.error(f"Failed to create webhook event: {str(e)}")
+        database_logger.error(f"Failed to save webhook events: {str(e)}")
         db.rollback()
         raise
-
-
-def update_webhook_event(
-    db: Session,
-    event_id: uuid.UUID,
-    status: str,
-    error_message: Optional[str] = None,
-    error_details: Optional[Dict[str, Any]] = None,
-    response_sent: bool = False,
-) -> None:
-    """Update webhook event status and error information.
-
-    Args:
-        db: Database session
-        event_id: WebhookEvent ID
-        status: New status
-        error_message: Error message if failed
-        error_details: Detailed error info
-        response_sent: Whether response was sent
-    """
-    try:
-        event = webhook_event_repo.get_by_id(db, event_id)
-
-        if not event:
-            webhook_logger.warning(f"WebhookEvent {event_id} not found for update")
-            return
-
-        event.status = status
-        event.processed_at = datetime.utcnow()
-        if error_message:
-            event.error_message = error_message
-        if error_details:
-            event.error_details = error_details
-        event.response_sent = response_sent
-        db.commit()
-        db.refresh(event)
-
-        webhook_logger.info(
-            f"Updated webhook event: id={event_id} status={status} "
-            f"has_error={bool(error_message)}"
-        )
-    except SQLAlchemyError as e:
-        database_logger.error(f"Failed to update webhook event {event_id}: {str(e)}")
-        db.rollback()
 
 
 def process_webhook_payload(
@@ -236,6 +182,9 @@ def process_webhook_payload(
 def _process_message_event(db: Session, page_id: str, event_data: Dict) -> Dict:
     """Process a single message event.
 
+    Nothing is written when the message arrives: it only gets an id (`event_id`), which travels with the queued job.
+    The one webhook record is saved when the message has been handled, with its final status (record_webhook_events).
+
     Returns:
         Dict with success status and optional error info
     """
@@ -243,101 +192,65 @@ def _process_message_event(db: Session, page_id: str, event_data: Dict) -> Dict:
     message = event_data.get("message") or {}
     text = message.get("text")
     is_echo = message.get("is_echo")
+    event_id = uuid.uuid4()
 
     webhook_logger.debug(
         f"Processing message event: page={page_id} sender={sender} "
         f"text_len={len(text) if text else 0} is_echo={is_echo}"
     )
 
-    # Create webhook event record
-    try:
-        webhook_event = create_webhook_event_record(
-            db,
-            page_id=page_id,
-            event_type="message",
-            sender_psid=sender,
-            status=WebhookEventStatus.PROCESSING,
-        )
-    except Exception as e:
-        return {
-            "success": False,
-            "error": {"page_id": page_id, "error": f"Failed to create event record: {str(e)}"},
-        }
+    def finished(status: str, error_message: Optional[str] = None) -> None:
+        try:
+            record_webhook_events(db, [{"id": event_id, "page_id": page_id, "event_type": "message",
+                                        "sender_psid": sender, "status": status, "error_message": error_message}])
+        except Exception:  # noqa: BLE001 — the audit record must never break ingest
+            pass
 
     # Validate event — text or attachment-only (photo/sticker) messages are
     # both answered by the bot.
     if not sender or (text is None and not message.get("attachments")):
-        webhook_logger.debug(f"Skipping event: missing sender or text")
-        try:
-            update_webhook_event(
-                db,
-                webhook_event.id,
-                status=WebhookEventStatus.PROCESSED,
-            )
-        except Exception:
-            pass
+        webhook_logger.debug("Skipping event: missing sender or text")
+        finished(WebhookEventStatus.PROCESSED.value)
         return {"success": False, "error": {"page_id": page_id, "error": "Missing sender or text"}}
 
     if is_echo:
         webhook_logger.debug(f"Skipping echo message from {sender}")
-        try:
-            update_webhook_event(
-                db,
-                webhook_event.id,
-                status=WebhookEventStatus.PROCESSED,
-            )
-        except Exception:
-            pass
+        finished(WebhookEventStatus.PROCESSED.value)
         return {"success": False, "error": {"page_id": page_id, "error": "Echo message skipped"}}
 
     # Queue message processing
     try:
-        webhook_logger.info(
-            f"Queueing message processing: event={webhook_event.id} "
-            f"sender={sender} page={page_id}"
-        )
-        # Message will be processed asynchronously by the webhook handler
-        # via background_tasks.add_task(process_messaging_event, event_data, page_id)
+        webhook_logger.info(f"Queueing message processing: event={event_id} sender={sender} page={page_id}")
+        # Message will be processed asynchronously by the ARQ worker (webhook_worker.process_webhook_event_task).
         return {
             "success": True,
-            "event_id": str(webhook_event.id),
+            "event_id": str(event_id),
         }
     except Exception as e:
         error_logger.error(f"Error queueing message: {str(e)}")
-        try:
-            update_webhook_event(
-                db,
-                webhook_event.id,
-                status=WebhookEventStatus.FAILED,
-                error_message=str(e),
-            )
-        except Exception:
-            pass
+        finished(WebhookEventStatus.FAILED.value, str(e))
         return {
             "success": False,
             "error": {"page_id": page_id, "error": str(e)},
         }
 
 
-def close_webhook_events(updates: list[tuple[str, str, Optional[str]]]) -> None:
-    """Finalize webhook_events rows from outside a request session.
+def close_webhook_events(updates: list[tuple[str, str, Optional[str], str, Optional[str]]]) -> None:
+    """Save the final webhook records from outside a request session, in ONE statement and ONE commit.
 
-    `updates` is a list of (event_id, status, error_message). Runs in a
-    worker thread (router) or the ARQ worker; opens its own session."""
+    `updates` is a list of (event_id, page_id, sender_psid, status, error_message). Runs in a worker thread
+    (router) or the ARQ worker; opens its own session."""
     if not updates:
         return
     from app.core.database import SessionLocal
     db = SessionLocal()
     try:
-        for event_id, status, error_message in updates:
-            try:
-                update_webhook_event(
-                    db,
-                    uuid.UUID(str(event_id)),
-                    status=status,
-                    error_message=error_message,
-                )
-            except Exception as exc:  # noqa: BLE001 — audit trail must never break ingest
-                database_logger.error(f"Failed to close webhook event {event_id}: {exc}")
+        record_webhook_events(db, [
+            {"id": uuid.UUID(str(event_id)), "page_id": page_id, "event_type": "message", "sender_psid": sender,
+             "status": status, "error_message": error_message}
+            for event_id, page_id, sender, status, error_message in updates
+        ])
+    except Exception as exc:  # noqa: BLE001 — audit trail must never break ingest
+        database_logger.error(f"Failed to save webhook events: {exc}")
     finally:
         db.close()

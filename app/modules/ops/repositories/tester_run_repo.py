@@ -4,6 +4,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timedelta
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app import models
@@ -52,3 +53,9 @@ def stale_running(db: Session, now: datetime | None = None) -> list[models.Teste
 
 def save(db: Session) -> None:
     db.commit()
+
+
+def next_log_expiry(db: Session):
+    """The soonest expiry of a Test Lab log file still on disk (None when there is none)."""
+    T = models.TesterRun
+    return db.query(func.min(T.log_expires_at)).filter(T.log_file.isnot(None)).scalar()

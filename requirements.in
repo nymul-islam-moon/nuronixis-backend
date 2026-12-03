@@ -1,24 +1,25 @@
-# Direct dependencies. Edit this file, then regenerate the pinned lock:
+# Direct dependencies, each at an exact version (the same as in requirements.txt). To upgrade one, change it
+# here, then regenerate the pinned lock that Docker installs from:
 #   uv pip compile requirements.in --python-version 3.12 -o requirements.txt
-fastapi
-uvicorn[standard]
-python-dotenv
-pydantic-settings
-httpx
-sqlalchemy
-psycopg2-binary
-psycopg[binary]
-bcrypt>=4.0.0,<5.0.0
-python-jose
-cryptography
-openai
-tiktoken
-pandas
-pgvector
-python-multipart
-slowapi
-reportlab
-arq
-redis
-alembic
-nh3
+fastapi==0.142.2
+uvicorn[standard]==0.54.0
+python-dotenv==1.2.4
+pydantic-settings==2.15.0
+httpx==0.28.1
+sqlalchemy==2.1.3
+psycopg2-binary==2.9.13
+psycopg[binary]==3.3.6
+bcrypt==4.3.0
+python-jose==3.5.0
+cryptography==50.0.2
+openai==3.24.0
+tiktoken==0.14.0
+pgvector==0.5.0
+python-multipart==0.0.32
+slowapi==0.1.10
+reportlab==5.0.1
+arq==0.28.0
+redis==5.3.1
+alembic==1.20.0
+nh3==0.3.7
+pillow==12.3.0

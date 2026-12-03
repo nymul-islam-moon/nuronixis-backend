@@ -1,6 +1,6 @@
 import uuid
 from typing import Optional
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 from app import models
 
@@ -50,6 +50,14 @@ def list_paginated(db: Session, offset: int, limit: int,
             .order_by(*ordered).offset(offset).limit(limit).all())
 
 
+def list_for_page(db: Session, days_with_us: int) -> list:
+    """Active plans the shop owner may see: shown to owners, and the Page has been with us long enough."""
+    P = models.BundlePack
+    return (db.query(P).filter(P.is_active.is_(True), P.show_on_home.is_(True),
+                               or_(P.min_days_with_us.is_(None), P.min_days_with_us <= days_with_us))
+            .order_by(P.sort_order.asc(), P.price_bdt.asc()).all())
+
+
 def count_filtered(db: Session, search: Optional[str] = None, only_active: bool = False,
                    only_public: bool = False, active: Optional[bool] = None) -> int:
     return _filtered(db, search, only_active, only_public, active).with_entities(func.count(models.BundlePack.id)).scalar()
@@ -63,14 +71,20 @@ def active_counts(db: Session) -> dict:
 
 
 def create(db: Session, pack: models.BundlePack) -> models.BundlePack:
-    db.add(pack); db.commit(); db.refresh(pack); return pack
+    db.add(pack)
+    db.commit()
+    db.refresh(pack)
+    return pack
 
 
 def update(db: Session, pack: models.BundlePack, changes: dict) -> models.BundlePack:
     for k, v in changes.items():
         setattr(pack, k, v)
-    db.commit(); db.refresh(pack); return pack
+    db.commit()
+    db.refresh(pack)
+    return pack
 
 
 def delete(db: Session, pack: models.BundlePack) -> None:
-    db.delete(pack); db.commit()
+    db.delete(pack)
+    db.commit()

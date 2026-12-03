@@ -69,9 +69,3 @@ def _product_link_line(product) -> str:
     return f"\n  🔗 {link}" if link else ""
 
 
-def _format_charge(value) -> str:
-    """Render a Numeric charge field for display — falls back to a "—" so a
-    fresh business with unset settings still gets a readable form."""
-    if value is None:
-        return "—"
-    return format_currency(value)

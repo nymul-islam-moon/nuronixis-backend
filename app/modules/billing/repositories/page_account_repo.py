@@ -1,5 +1,6 @@
 import uuid
 from typing import List, Optional
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from app import models
 from app.constants import SubscriptionState, CatalogStatus, LedgerKind, LedgerReason
@@ -52,12 +53,12 @@ def get_by_page_id(db: Session, page_id: uuid.UUID) -> Optional[models.PageAccou
             .filter(models.PageAccount.page_id == page_id).first())
 
 
-def get_by_page_ids(db: Session, page_ids: list) -> dict:
-    """{page id: PageAccount} for these pages, one query."""
+def get_by_page_ids(db: Session, page_ids: list[uuid.UUID]) -> dict[uuid.UUID, models.PageAccount]:
+    """The accounts of many Pages in one query, by page id."""
     if not page_ids:
         return {}
     rows = db.query(models.PageAccount).filter(models.PageAccount.page_id.in_(page_ids)).all()
-    return {r.page_id: r for r in rows}
+    return {row.page_id: row for row in rows}
 
 
 def list_all(db: Session) -> List[models.PageAccount]:
@@ -77,37 +78,6 @@ def get_or_create(db: Session, page_id: uuid.UUID) -> models.PageAccount:
 
 
 def save(db: Session, acc: models.PageAccount) -> models.PageAccount:
-    db.commit()
-    db.refresh(acc)
-    return acc
-
-
-def increment_product_slots_used(db: Session, page_id: uuid.UUID,
-                                 ref_id: Optional[uuid.UUID] = None) -> Optional[models.PageAccount]:
-    """S6 product-slot cap enforcement — increment `product_slots_used` by 1
-    only if a free slot exists. Returns the account on success; returns None
-    if the account row is missing or the cap is already reached (caller must
-    treat None as "slot rejected").
-    """
-    # Lock the account row so a concurrent upload can't race past the cap.
-    acc = (db.query(models.PageAccount)
-           .filter(models.PageAccount.page_id == page_id)
-           .with_for_update()
-           .first())
-    if acc is None:
-        return None
-    if acc.product_slots_used >= acc.product_slots_purchased:
-        return None
-    acc.product_slots_used += 1
-
-    from app.modules.billing.repositories import entitlement_ledger_repo
-    period = entitlement_ledger_repo.get_active_period(db, page_id)
-    if period is not None:
-        entitlement_ledger_repo.add_entry(
-            db, page_id, period.id, LedgerKind.PRODUCT_SLOT, -1,
-            LedgerReason.UPLOAD_CONSUME, ref_id=ref_id,
-        )
-
     db.commit()
     db.refresh(acc)
     return acc
@@ -200,3 +170,18 @@ def allocated_product_slots(db: Session, states, exclude_page_id: uuid.UUID | No
     if exclude_page_id is not None:
         q = q.filter(models.PageAccount.page_id != exclude_page_id)
     return sum(r[0] or 0 for r in q.all())
+
+
+def next_period_end(db: Session):
+    """The soonest end of a paid period among accounts that can still move to grace."""
+    A = models.PageAccount
+    return (db.query(func.min(A.server_paid_until))
+            .filter(A.subscription_state.in_((SubscriptionState.ACTIVE, SubscriptionState.HALTED)),
+                    A.server_paid_until.isnot(None)).scalar())
+
+
+def oldest_grace_start(db: Session):
+    """The earliest start of a grace period still running (None when no account is in grace)."""
+    A = models.PageAccount
+    return (db.query(func.min(A.grace_started_at))
+            .filter(A.subscription_state == SubscriptionState.GRACE, A.grace_started_at.isnot(None)).scalar())

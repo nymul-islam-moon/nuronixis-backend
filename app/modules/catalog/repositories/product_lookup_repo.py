@@ -7,7 +7,6 @@ import uuid
 from sqlalchemy.orm import Session
 
 from app import models
-from app.constants import ReviewStatus
 from .product_repo import sellable_filter
 
 # Query parameters that identify the post itself (permalink.php,
@@ -181,25 +180,3 @@ def find_by_post_link_for_page(
     return None
 
 
-def list_product_names_for_page(db: Session, page_id: uuid.UUID) -> list[str]:
-    """Return every live product_name for a page (used for slot counting)."""
-    return [
-        pname for (pname,) in
-        db.query(models.Product.product_name)
-        .filter(
-            models.Product.page_id == page_id,
-            models.Product.review_status == ReviewStatus.LIVE,
-        )
-        .all()
-    ]
-
-
-def find_by_lower_name(db: Session, page_id: uuid.UUID, needle: str,
-                       exclude_id: uuid.UUID | None = None) -> models.Product | None:
-    """A product of this page whose name equals `needle` ignoring case (any status)."""
-    from sqlalchemy import func
-    q = db.query(models.Product).filter(models.Product.page_id == page_id,
-                                        func.lower(models.Product.product_name) == needle.lower())
-    if exclude_id:
-        q = q.filter(models.Product.id != exclude_id)
-    return q.first()

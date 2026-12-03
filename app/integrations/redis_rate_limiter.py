@@ -14,14 +14,12 @@ Override via env vars if the OpenAI account tier changes:
 """
 from __future__ import annotations
 
-import asyncio
 import logging
 import os
 import time
 import uuid
 
 import redis
-import redis.asyncio as aioredis
 
 logger = logging.getLogger(__name__)
 
@@ -54,7 +52,6 @@ return 0
 _REDIS_URL = os.getenv("REDIS_URL", "redis://redis:6379/0")
 
 _sync_pool:  redis.ConnectionPool | None       = None
-_async_pool: aioredis.ConnectionPool | None    = None
 
 
 def _sync_client() -> redis.Redis:
@@ -62,13 +59,6 @@ def _sync_client() -> redis.Redis:
     if _sync_pool is None:
         _sync_pool = redis.ConnectionPool.from_url(_REDIS_URL, max_connections=20)
     return redis.Redis(connection_pool=_sync_pool)
-
-
-def _async_client() -> aioredis.Redis:
-    global _async_pool
-    if _async_pool is None:
-        _async_pool = aioredis.ConnectionPool.from_url(_REDIS_URL, max_connections=20)
-    return aioredis.Redis(connection_pool=_async_pool)
 
 
 # ── Public helpers ────────────────────────────────────────────────────────────
@@ -81,16 +71,6 @@ def acquire_llm_sync() -> None:
 def acquire_embed_sync() -> None:
     """Block (in thread) until an embedding rate-limit slot is available."""
     _claim_sync("rl:embed", EMBED_LIMIT_PER_MIN)
-
-
-async def acquire_llm() -> None:
-    """Block (async) until a GPT rate-limit slot is available."""
-    await _claim_async("rl:llm", LLM_LIMIT_PER_MIN)
-
-
-async def acquire_embed() -> None:
-    """Block (async) until an embedding rate-limit slot is available."""
-    await _claim_async("rl:embed", EMBED_LIMIT_PER_MIN)
 
 
 # ── Internals ─────────────────────────────────────────────────────────────────
@@ -109,14 +89,3 @@ def _claim_sync(key: str, limit: int) -> None:
         time.sleep(_POLL_INTERVAL)
 
 
-async def _claim_async(key: str, limit: int) -> None:
-    r = _async_client()
-    while True:
-        try:
-            ok = await r.eval(_LUA, 1, key, time.time(), limit, uuid.uuid4().hex, _WINDOW)
-            if ok == 1:
-                return
-        except Exception as exc:
-            logger.warning("[RATE_LIMITER] Redis error (%s) — allowing call", exc)
-            return
-        await asyncio.sleep(_POLL_INTERVAL)

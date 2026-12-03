@@ -177,7 +177,7 @@ def call_openai(fn: Callable[[], T], *,
     _check_subscription_active()
     if openai_breaker.is_open():
         raise CircuitOpenError(
-            f"OpenAI circuit breaker is open — cool-down in progress"
+            "OpenAI circuit breaker is open — cool-down in progress"
         )
     try:
         result = fn()

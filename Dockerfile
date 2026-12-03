@@ -1,4 +1,4 @@
-FROM python:3.12-slim
+FROM python:3.12.16-slim
 
 # uv — fast Python installer/resolver (replaces pip).
 # Copies the prebuilt `uv` and `uvx` binaries from Astral's distroless image.

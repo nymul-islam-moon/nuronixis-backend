@@ -17,8 +17,9 @@ from typing import Optional
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
+from app.integrations import scheduler_state
+
 from app import models
-from app.core import global_config
 from app.modules.billing.repositories import (
     bundle_pack_repo,
     entitlement_ledger_repo,
@@ -86,6 +87,7 @@ def assign_to_page(
     acc.bundle_pack_name = pack.name
     acc.selected_products = data.selected_products
     acc.server_paid_until = now + timedelta(days=grant["duration_days_granted"])
+    scheduler_state.mark_due_at(scheduler_state.SUBSCRIPTIONS, acc.server_paid_until)
     acc.messages_remaining = grant["messages_granted"]
     acc.messages_total_granted = grant["messages_granted"]
     acc.messages_depleted_at = None
@@ -172,17 +174,3 @@ def assign_to_page(
     }
 
 
-def get_subscription_summary(db: Session, page_id: uuid.UUID) -> dict:
-    """Return the page's current subscription snapshot enriched with
-    BundlePack code + name + grace-days-remaining."""
-    page_service.get_page_or_404(db, page_id)
-    acc = page_account_repo.get_or_create(db, page_id)
-    grace_days = None
-    if acc.subscription_state == SubscriptionState.GRACE and acc.grace_started_at:
-        window = global_config.grace_period_days(db)
-        elapsed = (datetime.utcnow() - acc.grace_started_at).days
-        grace_days = max(0, window - elapsed)
-    return {
-        "account": acc,
-        "grace_days_remaining": grace_days,
-    }

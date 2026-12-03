@@ -23,7 +23,9 @@ class BundlePack(Base):
     max_products = Column(Integer, nullable=False)          # slider upper bound (upload slots)
     msg_per_skipped_product = Column(Integer, nullable=False, default=0)  # bonus msg per unused slot
     is_active = Column(Boolean, default=True, nullable=False)   # can be assigned to pages
-    show_on_home = Column(Boolean, default=True, nullable=False)  # listed publicly (home page, owner plan list)
+    show_on_home = Column(Boolean, default=True, nullable=False)  # listed in the shop owner's plan list
+    # Optional rule: shown only to Pages that have been with us at least this many days (null = every Page)
+    min_days_with_us = Column(Integer, nullable=True)
     sort_order = Column(Integer, default=0, nullable=False)     # display order
     description = Column(Text, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)

@@ -30,7 +30,8 @@ from app.modules.pages.services.meta_compliance_service import meta_data_deletio
 from app.modules.ops.services import error_tracker
 from app.modules.ops.services import log_maintenance
 from app.modules.ops.services.scheduler_service import (
-    AUTO_CRON, AUTO_TASKS, run_scheduled_job_task, scheduler_tick_task,
+    AUTO_CRON, AUTO_TASKS, dispatch_exact, exact_steps_task, run_scheduled_job_task, scheduled_run_task,
+    EXACT_CHECK_SECONDS, check_guards, logs_guard_task,
 )
 
 # N50 — this process's logs go to logs/system/worker/, its errors (including
@@ -81,10 +82,25 @@ async def _heartbeat_loop(redis) -> None:
         await asyncio.sleep(WORKER_HEARTBEAT_INTERVAL_SECONDS)
 
 
+async def _exact_loop(redis) -> None:
+    """Every EXACT_CHECK_SECONDS, with no database work: read the Maintenance due list in Redis and start Page
+    deletions / subscription changes when one is due, and check the log guards (free disk, log folder size)."""
+    tick = 0
+    while True:
+        try:
+            await dispatch_exact(redis)
+            await check_guards(redis, tick)
+        except Exception as exc:  # noqa: BLE001 — Redis blip: try again next time
+            logger.warning("[ARQ:worker] exact-time check failed: %s", exc)
+        tick += 1
+        await asyncio.sleep(EXACT_CHECK_SECONDS)
+
+
 async def on_startup(ctx: dict) -> None:
     logger.info("[ARQ:worker] startup — functions=%s max_jobs=%d",
                 [_task_name(f) for f in WorkerSettings.functions], WorkerSettings.max_jobs)
     ctx["heartbeat_task"] = asyncio.create_task(_heartbeat_loop(ctx["redis"]))
+    ctx["exact_task"] = asyncio.create_task(_exact_loop(ctx["redis"]))
     # Conversation Logs were removed: erase any message files left on disk.
     erased = await asyncio.to_thread(log_maintenance.erase_legacy_page_logs)
     if erased:
@@ -92,12 +108,19 @@ async def on_startup(ctx: dict) -> None:
     # Pages connected before message echoes existed are subscribed to them once.
     from app.modules.pages.services import webhook_subscription_service
     await asyncio.to_thread(webhook_subscription_service.resubscribe_connected_pages)
+    # Maintenance: read every step's next due time from Postgres into Redis (the due list is only a reminder;
+    # Postgres stays the source, so a lost list is rebuilt here and before any run).
+    from app.modules.ops.services import maintenance_service, scheduler_service
+    await asyncio.to_thread(maintenance_service.recompute_due_on_start)
+    # The order export's one-time queue job (the same time queues nothing twice, so every worker may ask).
+    await scheduler_service.ensure_scheduled(ctx["redis"])
 
 
 async def on_shutdown(ctx: dict) -> None:
-    task = ctx.get("heartbeat_task")
-    if task:
-        task.cancel()
+    for name in ("heartbeat_task", "exact_task"):
+        task = ctx.get(name)
+        if task:
+            task.cancel()
     logger.info("[ARQ:worker] shutdown")
 
 
@@ -112,16 +135,16 @@ class WorkerSettings:
         func(flush_combined_messages_task, max_tries=200),
         meta_data_deletion_task,
         func(run_scheduled_job_task, timeout=3600),
+        func(scheduled_run_task, timeout=3600),     # the order export, queued for its exact time
+        func(exact_steps_task, timeout=3600),       # Page deletions and plan changes at their exact time
+        func(logs_guard_task, timeout=600),         # early log cleanup when the disk or the log budget is over
     ]
 
-    # S8b — every 15 minutes, fail products stuck in `processing` (lost
-    # enqueue or dead job) so they reach the admin's failed/retry list.
-    # Console → System → Schedulers lists every one of these. The order export runs at the daily time the
-    # super admin sets (a tick every minute starts it); every other job is an automatic system job with a
-    # fixed cron (scheduler_service.JOBS) that records its last run for the panel. No run_at_startup: that is
-    # NOT de-duplicated, so every worker container would run it.
+    # Console → System → Schedulers lists every one of these. The order export is not a cron: it is a one-time
+    # queue job set for the exact time the super admin chose (scheduler_service.ensure_scheduled). The hourly
+    # Maintenance job runs every cleanup step in turn (maintenance_service) and is the safety net for the
+    # export. No run_at_startup: that is NOT de-duplicated, so every worker would run it.
     cron_jobs = [
-        cron(scheduler_tick_task, minute=set(range(60)), run_at_startup=False, timeout=3600),
         *[cron(task, run_at_startup=False, timeout=3600, **AUTO_CRON(key)) for key, task in AUTO_TASKS.items()],
     ]
 

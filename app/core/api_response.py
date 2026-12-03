@@ -20,18 +20,6 @@ class ErrorDetail(BaseModel):
     message: str
 
 
-class Pagination(BaseModel):
-    count: int
-    offset: int
-    limit: int
-    has_next: bool
-
-
-class PaginatedData(BaseModel, Generic[T]):
-    items: List[T]
-    pagination: Pagination
-
-
 class ApiResponse(BaseModel, Generic[T]):
     success: bool = True
     message: str

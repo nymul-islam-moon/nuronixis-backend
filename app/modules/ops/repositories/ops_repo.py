@@ -78,9 +78,8 @@ def delete_error(db: Session, error_id: uuid.UUID) -> bool:
 
 
 def prune_errors(db: Session, before: datetime) -> int:
-    n = db.query(models.SystemErrorGroup).filter(models.SystemErrorGroup.last_seen < before).delete()
-    db.commit()
-    return n
+    """Delete old error groups. Caller commits."""
+    return db.query(models.SystemErrorGroup).filter(models.SystemErrorGroup.last_seen < before).delete()
 
 
 # ── Access tokens ──────────────────────────────────────────────────────────
@@ -131,9 +130,8 @@ def list_access_logs(db: Session, token_id: uuid.UUID, limit: int = 50) -> list[
 
 
 def prune_access_logs(db: Session, before: datetime) -> int:
-    n = db.query(models.OpsAccessLog).filter(models.OpsAccessLog.created_at < before).delete()
-    db.commit()
-    return n
+    """Delete old token audit rows. Caller commits."""
+    return db.query(models.OpsAccessLog).filter(models.OpsAccessLog.created_at < before).delete()
 
 
 # ── Settings (GlobalConfig keys) ───────────────────────────────────────────

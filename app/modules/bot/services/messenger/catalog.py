@@ -42,35 +42,6 @@ def _collect_urls(message: dict) -> list[str]:
     return out
 
 
-def _detect_target_category(db, page_id, query_text: str) -> str | None:
-    """Match the query against the page's actual category names from the DB.
-    Returns a category only when exactly one category matches — multiple or
-    zero matches both return None so we never guess wrong."""
-    if not query_text:
-        return None
-    categories = product_service.list_distinct_categories_for_page(db, page_id)
-    if not categories:
-        return None
-
-    q_low = query_text.lower()
-    q_words = {w for w in re.sub(r"[^\w\s]", " ", q_low).split() if len(w) >= 3}
-
-    matches = set()
-    for cat in categories:
-        if not cat:
-            continue
-        cat_low = cat.lower()
-        cat_words = {w for w in re.sub(r"[^\w\s]", " ", cat_low).split() if len(w) >= 3}
-        # Hit if: a category word appears in the query OR the full category
-        # name is a substring of the query (handles multi-word categories).
-        if cat_words & q_words or cat_low in q_low:
-            matches.add(cat)
-
-    if len(matches) == 1:
-        return next(iter(matches))
-    return None
-
-
 def _load_business_settings(db, page_id: str) -> dict:
     """Read business settings from BusinessProfile for checkout form pre-fill."""
     page = page_service.get_page_by_meta_id(db, page_id)

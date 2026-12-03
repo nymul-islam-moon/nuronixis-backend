@@ -1,0 +1,79 @@
+# Runs on every pull request and on every push to develop / production. Deploying stays manual.
+#   checks - lint, architecture rules, compile (fast)
+#   tests  - the test suite against a real Postgres (pgvector, same version as production) and two Redis
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [develop, production]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install ruff
+        run: pip install ruff==0.17.6
+      - name: Ruff (lint)
+        run: ruff check app scripts
+      - name: Architecture rules
+        run: python scripts/arch_lint.py
+      - name: Python compiles
+        run: python -m compileall -q app scripts
+
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.7-pg16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: nuronixisdb
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7.4.12-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+      redis-chat:
+        image: redis:7.4.12-alpine
+        ports: ["6380:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/nuronixisdb
+      REDIS_URL: redis://localhost:6379/0
+      CHAT_REDIS_URL: redis://localhost:6380/0
+      SECRET_KEY: ci-test-secret-key-0123456789abcdef0123456789abcdef
+      ADMIN_EMAIL: admin@test.local
+      ADMIN_PASSWORD: CiTestAdmin#2026
+      META_APP_SECRET: ci-meta-secret
+      OPEN_AI_API_KEY: sk-ci-not-real
+      NX_FAIL_ON_SKIP: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+      - name: Install the pinned requirements
+        run: pip install -r requirements.txt -r requirements-dev.txt
+      - name: Run the tests
+        run: python -m pytest tests -q -p no:warnings

@@ -1,7 +1,6 @@
 import uuid
 import logging
 from typing import List, Optional
-from datetime import datetime
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 from app import models
@@ -44,15 +43,6 @@ def create(
 
     logger.info(f"[FAILED_PRODUCT] {product_name}: {stage}/{error_type} - {reason}")
     return fp
-
-
-def bulk_create(db: Session, rows: list[dict]) -> int:
-    """Insert many failed_products rows in one commit. Returns count inserted."""
-    if not rows:
-        return 0
-    db.bulk_save_objects([models.FailedProduct(**r) for r in rows])
-    db.commit()
-    return len(rows)
 
 
 def get_by_id(db: Session, fp_id: uuid.UUID, include_deleted: bool = False) -> Optional[models.FailedProduct]:
@@ -101,58 +91,6 @@ def count_for_page(db: Session, page_id: uuid.UUID) -> int:
             .filter(models.FailedProduct.page_id == page_id,
                     models.FailedProduct.soft_deleted_at.is_(None))
             .scalar())
-
-
-def get_retryable(db: Session, page_id: uuid.UUID) -> List[models.FailedProduct]:
-    """Get all retryable failed products for a page."""
-    return db.query(models.FailedProduct).filter(
-        models.FailedProduct.page_id == page_id,
-        models.FailedProduct.can_retry.is_(True),
-        models.FailedProduct.soft_deleted_at.is_(None),
-    ).all()
-
-
-def increment_retry_count(db: Session, fp_id: uuid.UUID) -> Optional[models.FailedProduct]:
-    """Increment retry count and update last retry time."""
-    fp = get_by_id(db, fp_id)
-    if fp:
-        fp.retry_count += 1
-        fp.last_retry_at = datetime.utcnow()
-        db.commit()
-        db.refresh(fp)
-    return fp
-
-
-def set_can_retry(db: Session, fp_id: uuid.UUID, can_retry: bool) -> Optional[models.FailedProduct]:
-    """Set retry capability flag."""
-    fp = get_by_id(db, fp_id)
-    if fp:
-        fp.can_retry = can_retry
-        db.commit()
-        db.refresh(fp)
-    return fp
-
-
-def soft_delete(db: Session, fp_id: uuid.UUID) -> bool:
-    """Soft-delete a failed product."""
-    fp = get_by_id(db, fp_id)
-    if fp:
-        fp.soft_deleted_at = datetime.utcnow()
-        db.commit()
-        return True
-    return False
-
-
-def soft_delete_old_records(db: Session, days_old: int = 90) -> int:
-    """Soft-delete failed products older than N days (admin maintenance)."""
-    cutoff_timestamp = (datetime.utcnow().timestamp() - (days_old * 86400))
-    count = db.query(models.FailedProduct).filter(
-        models.FailedProduct.created_at.timestamp() < cutoff_timestamp,
-        models.FailedProduct.soft_deleted_at.is_(None),
-    ).update({"soft_deleted_at": datetime.utcnow()})
-    db.commit()
-    logger.info(f"[MAINTENANCE] Soft-deleted {count} failed products older than {days_old} days")
-    return count
 
 
 def delete(db: Session, fp: models.FailedProduct) -> None:

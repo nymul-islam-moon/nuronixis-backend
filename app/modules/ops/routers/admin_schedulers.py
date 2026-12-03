@@ -33,8 +33,11 @@ def list_jobs(admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_d
 
 
 @router.put("/{key}")
-def update_job(key: str, body: JobUpdate, admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
-    return ok(svc.update(db, key, body.daily_time, body.options), "Schedule saved.")
+async def update_job(key: str, body: JobUpdate, admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
+    out = svc.update(db, key, body.daily_time, body.options)
+    if key == svc.ORDER_EXPORT and body.daily_time is not None:
+        await svc.ensure_scheduled(await get_arq_pool())          # the new time applies at once
+    return ok(out, "Schedule saved.")
 
 
 @router.post("/{key}/run")

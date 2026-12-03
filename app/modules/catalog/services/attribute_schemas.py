@@ -64,8 +64,6 @@ class SchemaRegistry:
                     merged[key] = spec
         return merged
 
-    def is_sensitive(self, vertical: str) -> bool:
-        return vertical in self._sensitive
 
     def sensitive_hits(self, verticals: list[str]) -> list[str]:
         return [v for v in (verticals or []) if v in self._sensitive]

@@ -8,6 +8,7 @@ from __future__ import annotations
 import uuid
 from typing import Optional
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app import models
@@ -70,6 +71,20 @@ def count_slot_occupying_for_page(db: Session, page_id: uuid.UUID) -> int:
     """Products that hold a plan slot — the single source for both the
     review cap and the "slots used" shown on the subscription page."""
     return _count_groups(db, page_id, SLOT_OCCUPYING_STATUSES)
+
+
+def count_slot_occupying_by_page(db: Session, page_ids: list[uuid.UUID]) -> dict[uuid.UUID, int]:
+    """count_slot_occupying_for_page for many Pages in one query (Pages with none are left out)."""
+    from sqlalchemy import func
+    if not page_ids:
+        return {}
+    rows = (
+        db.query(models.Product.page_id, func.count(func.distinct(_slot_key())))
+        .filter(models.Product.page_id.in_(page_ids), models.Product.review_status.in_(SLOT_OCCUPYING_STATUSES))
+        .group_by(models.Product.page_id)
+        .all()
+    )
+    return {page_id: count for page_id, count in rows}
 
 
 def count_listed_for_page(db: Session, page_id: uuid.UUID) -> int:
@@ -371,27 +386,6 @@ def list_distinct_categories_for_page(
     return [cat for (cat,) in rows]
 
 
-def list_by_category_for_page(
-    db: Session,
-    page_id: uuid.UUID,
-    category: str,
-    limit: int = 6,
-) -> list[models.Product]:
-    """Return up to `limit` live products in a specific category for a page,
-    highest-stock first (ties broken by id). Used by the bot's category upsell."""
-    return (
-        db.query(models.Product)
-        .filter(
-            models.Product.page_id == page_id,
-            models.Product.category == category,
-            *sellable_filter(),
-        )
-        .order_by(models.Product.stock.desc(), models.Product.id)
-        .limit(limit)
-        .all()
-    )
-
-
 def get_by_id(db: Session, product_id: uuid.UUID) -> models.Product | None:
     return db.query(models.Product).filter(models.Product.id == product_id).first()
 
@@ -466,3 +460,9 @@ def list_stale_processing(db: Session, older_than) -> list[models.Product]:
         )
         .all()
     )
+
+
+def oldest_processing_updated_at(db: Session):
+    """The oldest change time of a product still in `processing` (None when there is none)."""
+    P = models.Product
+    return db.query(func.min(P.updated_at)).filter(P.review_status == ReviewStatus.PROCESSING).scalar()

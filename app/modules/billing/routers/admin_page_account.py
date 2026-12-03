@@ -48,6 +48,7 @@ def list_page_subscriptions(params: ListParams = Depends(list_params),
     """One page of Pages with their subscription snapshot: ?offset&limit&q&sort&order&state.
     `counts` holds the number of Pages per state over all Pages (for the filter tabs)."""
     rows, total = page_account_repo.list_subscription_page(db, params, state)
+    slots_used = page_account_service.product_slots_used_by_page(db, [p.id for p, _ in rows])
     items = []
     for p, acc in rows:
         row = {
@@ -69,12 +70,20 @@ def list_page_subscriptions(params: ListParams = Depends(list_params),
             "delete_button_enabled": False,
         }
         if acc is not None:
-            snap = page_account_service.as_out_dict(acc, db)
-            row.update({k: snap[k] for k in (
-                "subscription_state", "bundle_pack_code", "bundle_pack_name", "messages_remaining",
-                "product_slots_remaining", "product_slots_purchased", "server_paid_until",
-                "grace_days_remaining", "catalog_status", "product_slots_used")})
-            row["delete_button_enabled"] = acc.delete_button_enabled
+            snap = page_account_service.as_out_dict(acc, db, slots_used=slots_used.get(p.id, 0))
+            row.update({
+                "subscription_state": snap["subscription_state"],
+                "bundle_pack_code": snap["bundle_pack_code"],
+                "bundle_pack_name": snap["bundle_pack_name"],
+                "messages_remaining": snap["messages_remaining"],
+                "product_slots_remaining": snap["product_slots_remaining"],
+                "product_slots_purchased": snap["product_slots_purchased"],
+                "server_paid_until": snap["server_paid_until"],
+                "grace_days_remaining": snap["grace_days_remaining"],
+                "catalog_status": snap["catalog_status"],
+                "product_slots_used": snap["product_slots_used"],
+                "delete_button_enabled": acc.delete_button_enabled,
+            })
         items.append(row)
     response = paginated(items, total, params.offset, params.limit, "Page subscription snapshots retrieved.")
     response.data["counts"] = page_account_repo.state_counts(db)

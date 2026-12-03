@@ -27,11 +27,6 @@ class QueryVariants:
     bn_form: str | None     # original Bangla-script text if detected, else None
 
 
-def has_bangla_script(text: str) -> bool:
-    """True when at least one character falls in the Bengali Unicode block."""
-    return any(_BENGALI_RANGE_START <= ord(c) <= _BENGALI_RANGE_END for c in text or "")
-
-
 def detect_script(text: str) -> str:
     """Return "bangla" when Bengali codepoints dominate, else "english_or_banglish".
 

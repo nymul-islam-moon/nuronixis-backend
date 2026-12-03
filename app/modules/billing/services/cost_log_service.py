@@ -23,19 +23,6 @@ def record_product_cost(db: Session, *, page_id: uuid.UUID, product_id: uuid.UUI
     )
 
 
-def record_batch_cost(db: Session, *, page_id: uuid.UUID,
-                      cost_usd: Decimal, cost_bdt: Decimal) -> Optional[models.PageCostSummary]:
-    """Roll a bulk-upload batch's cost into its page's current subscription
-    period summary (total only, no per-product max/min from this path)."""
-    period = entitlement_ledger_repo.get_active_period(db, page_id)
-    if period is None:
-        return None
-    return page_cost_summary_repo.add_batch_cost(
-        db, page_id=page_id, subscription_period_id=period.id,
-        cost_usd=cost_usd, cost_bdt=cost_bdt,
-    )
-
-
 def get_current_summary(db: Session, page_id: uuid.UUID) -> dict:
     """Total/max/min/avg cost for the page's CURRENT subscription period.
     Returns zeroed fields if the page has no active period or no cost yet."""

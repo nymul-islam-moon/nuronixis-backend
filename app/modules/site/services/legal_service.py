@@ -18,7 +18,6 @@ import nh3
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
-from app.integrations import chat_memory
 from app.modules.site.repositories import site_setting_repo
 from app.modules.site.services import company_service, legal_defaults
 
@@ -59,8 +58,10 @@ def _today() -> str:
 
 
 def _default_document(db: Session, doc: str) -> dict:
-    html = legal_defaults.RENDERERS[doc](company_service.get_company(db), chat_memory.TTL_HOURS)
-    return {"doc": doc, "title": DOCS[doc], "html": sanitize(html),
+    company = company_service.get_company(db)
+    render = legal_defaults.RENDERERS[doc]
+    return {"doc": doc, "title": DOCS[doc], "html": sanitize(render(company, "en")),
+            "html_bn": sanitize(render(company, "bn")),
             "effective_date": legal_defaults.EFFECTIVE_DATE, "updated_at": None, "updated_by": None,
             "is_default": True}
 

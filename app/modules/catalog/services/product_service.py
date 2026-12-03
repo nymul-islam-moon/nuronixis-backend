@@ -68,6 +68,10 @@ def count_slot_occupying_products(db: Session, page_id: uuid.UUID) -> int:
     return product_repo.count_slot_occupying_for_page(db, page_id)
 
 
+def count_slot_occupying_by_page(db: Session, page_ids: list[uuid.UUID]) -> dict[uuid.UUID, int]:
+    return product_repo.count_slot_occupying_by_page(db, page_ids)
+
+
 def count_listed_products(db: Session, page_id: uuid.UUID) -> int:
     return product_repo.count_listed_for_page(db, page_id)
 
@@ -142,20 +146,6 @@ def get_page_product(
     return product_repo.get_by_id_for_page(db, product_id, page_id)
 
 
-def find_duplicate_for_page(
-    db: Session, page_id: uuid.UUID, product_name: str, exclude_product_id: uuid.UUID | None = None
-) -> dict | None:
-    """Return a product with the same name on this page, if one exists.
-    Returns None if no duplicate."""
-    needle = (product_name or "").strip()
-    if not needle:
-        return None
-    existing = product_lookup_repo.find_by_lower_name(db, page_id, needle, exclude_product_id)
-    if existing is not None:
-        return {"match_type": "product", "record": existing}
-    return None
-
-
 # Fields overlaid by S7.M2 merge — pure page-owner-editable data. Enrichment
 # outputs (enriched_metadata, embeddings, normalization_*) are intentionally
 # NOT touched so the row keeps its existing bot behaviour. Embeddings can
@@ -197,16 +187,6 @@ def first_product_created_at_by_page(db, page_ids):
     """S3.M6 pass-through so admin metrics service can compute TTFV
     without touching catalog.repositories directly (rule 2)."""
     return product_repo.first_created_at_by_page(db, page_ids)
-
-
-def list_products_by_category(
-    db: Session,
-    page_id: uuid.UUID,
-    category: str,
-    limit: int = 6,
-) -> list[models.Product]:
-    """Highest-stock-first products in a specific category on a page."""
-    return product_repo.list_by_category_for_page(db, page_id, category, limit=limit)
 
 
 # ── Bulk admin actions (S3.M2) ────────────────────────────────────────────

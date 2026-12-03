@@ -1,17 +1,9 @@
 """Repository for WebhookEvent — admin views this to audit inbound
 webhook traffic. Bot ingest writes events; admin router reads them."""
-import uuid
 from typing import Optional
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from app import models
-
-
-def get_by_id(db: Session, event_id: uuid.UUID) -> Optional[models.WebhookEvent]:
-    return (
-        db.query(models.WebhookEvent)
-        .filter(models.WebhookEvent.id == event_id)
-        .first()
-    )
 
 
 def delete_for_sender(db: Session, meta_page_id: str, psid: str) -> int:
@@ -61,3 +53,8 @@ def delete_for_page(db: Session, meta_page_id: str) -> int:
         .filter(models.WebhookEvent.page_id == str(meta_page_id))
         .delete(synchronize_session=False)
     )
+
+
+def oldest_created_at(db: Session):
+    """When the oldest webhook record was stored (None when there is none)."""
+    return db.query(func.min(models.WebhookEvent.created_at)).scalar()
