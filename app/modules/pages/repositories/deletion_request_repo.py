@@ -28,10 +28,22 @@ def delete(db: Session, row: R) -> None:
     db.delete(row)
 
 
-def list_with_pages(db: Session) -> list[tuple]:
-    return (db.query(R, models.Page.page_name, models.Page.page_username)
-            .join(models.Page, models.Page.id == R.page_id)
-            .order_by(R.requested_at.desc()).all())
+DELETION_SORTS = {"requested_at": R.requested_at, "expires_at": R.expires_at}
+
+
+def list_scheduled_page(db: Session, params):
+    """(one page of (request, page name, page username), total): the scheduled deletions, soonest due first."""
+    from app.core.list_query import paginate, search, sorted_by  # noqa: PLC0415
+    q = (db.query(R, models.Page.page_name, models.Page.page_username)
+         .join(models.Page, models.Page.id == R.page_id)
+         .filter(R.status == "scheduled"))
+    q = search(q, params.q, models.Page.page_name, models.Page.page_username)
+    q = sorted_by(q, params, DELETION_SORTS, default="expires_at", default_order="asc", tiebreak=R.id)
+    return paginate(q, params)
+
+
+def scheduled_count(db: Session) -> int:
+    return db.query(R).filter(R.status == "scheduled").count()
 
 
 def list_due(db: Session, now) -> list[R]:

@@ -9,6 +9,7 @@ from app.core import auth
 from app.core.database import get_db
 from app.schemas_admin import BundlePackCreate, BundlePackUpdate, BundlePackOut
 from app.modules.billing.services import bundle_pack_service, server_capacity_service, plan_cost_service
+from app.modules.billing.repositories import bundle_pack_repo
 from app.core.api_response import ApiResponse, ok, paginated
 
 router = APIRouter(prefix="/api/admin/bundle-packs", tags=["admin:bundle-packs"])
@@ -47,15 +48,21 @@ def list_packs(
     offset: int = Query(0, ge=0), limit: int = Query(20, ge=1, le=200),
     search: Optional[str] = Query(None),
     only_active: bool = Query(False),
+    active: Optional[bool] = Query(None, description="true = active packs only, false = inactive only"),
+    sort: str = Query("sort_order", pattern="^(sort_order|created_at|price|name)$"),
+    order: str = Query("asc", pattern="^(asc|desc)$"),
     for_page_id: Optional[uuid.UUID] = Query(
         None, description="Exclude this page's own current allocation from capacity math (re-assignment)."
     ),
     admin: models.Admin = Depends(_ADMIN),
     db: Session = Depends(get_db),
 ):
-    packs, total = bundle_pack_service.list_packs_paginated(db, offset, limit, search, only_active)
+    packs, total = bundle_pack_service.list_packs_paginated(db, offset, limit, search, only_active,
+                                                            sort=sort, order=order, active=active)
     items = [_with_capacity(db, p, exclude_page_id=for_page_id) for p in packs]
-    return paginated(items, total, offset, limit, "Bundle packs retrieved.")
+    response = paginated(items, total, offset, limit, "Bundle packs retrieved.")
+    response.data["counts"] = bundle_pack_repo.active_counts(db)
+    return response
 
 
 @router.get("/cost-preview", response_model=ApiResponse)

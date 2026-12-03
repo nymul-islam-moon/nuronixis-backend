@@ -13,7 +13,7 @@ import uuid
 import io
 import csv
 import logging
-from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, status, UploadFile, File, Response
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.core.database import get_db
@@ -23,7 +23,8 @@ from app.modules.catalog.repositories import product_repo
 from app.modules.catalog.services import csv_import_service, job_tracker_service, review_notices, slot_service
 from app.modules.catalog.services.csv_import_service import MAX_REJECTED_RETURNED
 from app.modules.catalog.services.product_upload_validation import validate_product_upload
-from app.core.api_response import ok
+from app.core.api_response import ok, paginated
+from app.core.list_query import ListParams, list_params
 from pydantic import BaseModel
 from typing import Optional
 from app.constants import ReviewStatus
@@ -369,6 +370,9 @@ def bulk_request_review(payload: dict,
     All or nothing on slots: refused (409) when the products, grouped, need more slots than are free.
     """
     raw_ids = payload.get("upload_ids", [])
+    if payload.get("all_pending"):      # "send all": the server picks the rows, the browser never lists them
+        from app.modules.catalog.repositories import product_list_repo  # noqa: PLC0415
+        raw_ids = product_list_repo.pending_ids(db, page.id)
     if not raw_ids:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No product IDs provided")
 
@@ -442,6 +446,36 @@ def list_products(offset: int = 0, limit: int = 20,
     from app.modules.catalog.services import variant_service
     codes = variant_service.codes_for(db, page.id, [p.group_key for p in products])
     return ok([_serialize(p, codes.get(p.group_key)) for p in products], f"Found {len(products)} products.")
+
+
+@router.get("/queue")
+def list_queue(params: ListParams = Depends(list_params),
+               status_filter: Optional[str] = Query(None, alias="status"),
+               page: models.Page = Depends(get_current_page),
+               db: Session = Depends(get_db)):
+    """The upload queue, one PRODUCT per item (a product with its variants): ?offset&limit&q&status. Products with a
+    row that is not live yet, those needing the owner first. Each item is {key, name, code, rows: [every option]}.
+    `counts` = products per status, `slots` = {occupied, listed, waiting} for the plan bar, `like_names` = likely
+    misspellings among the shown products."""
+    from app.modules.catalog.repositories import product_list_repo as repo
+    from app.modules.catalog.services import variant_service
+    keys, total = repo.queue_group_page(db, page.id, params, status_filter)
+    rows = repo.rows_for_groups(db, page.id, keys)
+    codes = variant_service.codes_for(db, page.id, [p.group_key for p in rows])
+    by_key: dict[str, list[dict]] = {}
+    for p in rows:
+        by_key.setdefault(p.group_key or str(p.id), []).append(_serialize(p, codes.get(p.group_key)))
+    items = []
+    for key in keys:
+        group_rows = by_key.get(key, [])
+        head = group_rows[0] if group_rows else {}
+        items.append({"key": key, "name": head.get("base_name") or head.get("product_name"),
+                      "code": next((r["code"] for r in group_rows if r["code"] is not None), None), "rows": group_rows})
+    response = paginated(items, total, params.offset, params.limit, "Upload queue retrieved.")
+    response.data["counts"] = repo.queue_counts(db, page.id)
+    response.data["slots"] = repo.queue_slots(db, page.id)
+    response.data["like_names"] = repo.look_alikes(db, page.id, keys)
+    return response
 
 
 @router.get("/{product_id}")

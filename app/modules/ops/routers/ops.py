@@ -19,7 +19,8 @@ from slowapi.util import get_remote_address
 from sqlalchemy.orm import Session
 
 from app.core import auth, log_portal
-from app.core.api_response import ok
+from app.core.api_response import ok, paginated
+from app.core.list_query import ListParams, list_params
 from app.core.database import get_db
 from app.core.rate_limiting import LOGIN_RATE_LIMIT, limiter
 from app.modules.ops.repositories import ops_repo
@@ -172,12 +173,13 @@ def get_logs(source: str = "all", level: str | None = None, q: str | None = None
 
 
 @router.get("/errors")
-def get_errors(source: str | None = None, hours: int = Query(168, ge=1, le=24 * 7),
-               limit: int = Query(100, ge=1, le=500),
+def get_errors(params: ListParams = Depends(list_params), source: str | None = None,
+               hours: int = Query(168, ge=1, le=24 * 7),
                caller: OpsCaller = _SYSTEM, db: Session = Depends(get_db)):
-    rows = ops_repo.list_errors(db, source=source, since=datetime.utcnow() - timedelta(hours=hours), limit=limit)
+    """One page of error groups: ?offset&limit&q&sort&order&source&hours."""
+    rows, total = ops_repo.list_errors_page(db, params, source=source, since=datetime.utcnow() - timedelta(hours=hours))
     items = [error_tracker.to_dict(r) for r in rows]
-    return ok({"items": items, "count": len(items)}, "Errors listed.")
+    return paginated(items, total, params.offset, params.limit, "Errors listed.")
 
 
 @router.get("/errors/{error_id}")

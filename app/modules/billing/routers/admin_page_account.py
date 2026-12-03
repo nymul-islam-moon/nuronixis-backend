@@ -3,6 +3,7 @@ cost summary. Purchase creation is now folded into subscription_service
 (bundle pack assignment); the legacy 3-SKU record_purchase surface was
 removed with S6.C1."""
 import uuid
+from typing import Optional
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
@@ -21,7 +22,8 @@ from app.modules.billing.services import (
     topup_service, subscription_history_service,
     message_cost_service,
 )
-from app.modules.billing.repositories import purchase_repo
+from app.core.list_query import ListParams, list_params
+from app.modules.billing.repositories import page_account_repo, purchase_repo
 from app.core.api_response import ApiResponse, ok, paginated
 
 router = APIRouter(prefix="/api/admin/pages", tags=["admin:page-accounts"])
@@ -39,18 +41,16 @@ def sweep_subscription_lifecycle(admin: models.Admin = Depends(_ADMIN),
 
 
 @router.get("/subscriptions", response_model=ApiResponse)
-def list_page_subscriptions(admin: models.Admin = Depends(_ADMIN),
+def list_page_subscriptions(params: ListParams = Depends(list_params),
+                            state: Optional[str] = Query(None),
+                            admin: models.Admin = Depends(_ADMIN),
                             db: Session = Depends(get_db)):
-    """S6.M17 — bulk overview: every page + its subscription snapshot in one
-    round-trip so the admin subscriptions dashboard doesn't fan out N calls."""
-    from app.modules.pages.services import page_service
-    pages = page_service.list_pages(db)
-    page_ids = [p.id for p in pages]
-    accounts = page_account_service.get_for_pages(db, page_ids)
-    slots_used = page_account_service.product_slots_used_by_page(db, page_ids)
+    """One page of Pages with their subscription snapshot: ?offset&limit&q&sort&order&state.
+    `counts` holds the number of Pages per state over all Pages (for the filter tabs)."""
+    rows, total = page_account_repo.list_subscription_page(db, params, state)
+    slots_used = page_account_service.product_slots_used_by_page(db, [p.id for p, _ in rows])
     items = []
-    for p in pages:
-        acc = accounts.get(p.id)
+    for p, acc in rows:
         row = {
             "page_id": p.id,
             "page_name": p.page_name,
@@ -85,8 +85,9 @@ def list_page_subscriptions(admin: models.Admin = Depends(_ADMIN),
                 "delete_button_enabled": acc.delete_button_enabled,
             })
         items.append(row)
-    return ok({"items": items, "count": len(items)},
-              "Page subscription snapshots retrieved.")
+    response = paginated(items, total, params.offset, params.limit, "Page subscription snapshots retrieved.")
+    response.data["counts"] = page_account_repo.state_counts(db)
+    return response
 
 
 @router.get("/{page_id}/account", response_model=ApiResponse[PageAccountOut])
@@ -124,13 +125,13 @@ def assign_subscription(page_id: uuid.UUID, data: SubscriptionAssignRequest,
 
 @router.get("/{page_id}/purchases", response_model=ApiResponse)
 def list_purchases(page_id: uuid.UUID,
-                   offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=500),
+                   params: ListParams = Depends(list_params),
                    admin: models.Admin = Depends(_ADMIN),
                    db: Session = Depends(get_db)):
-    items = purchase_repo.list_for_page(db, page_id, offset, limit)
-    total = purchase_repo.count_for_page(db, page_id)
+    """One page of the Page's purchases: ?offset&limit&q&sort&order (sort: created_at, amount)."""
+    items, total = purchase_repo.list_page_rows(db, page_id, params)
     out = [PurchaseOut.model_validate(p).model_dump() for p in items]
-    return paginated(out, total, offset, limit, "Purchases retrieved.")
+    return paginated(out, total, params.offset, params.limit, "Purchases retrieved.")
 
 
 @router.get("/{page_id}/purchases/{purchase_id}/invoice.pdf")

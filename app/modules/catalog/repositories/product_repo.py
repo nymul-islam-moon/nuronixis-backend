@@ -270,6 +270,24 @@ def list_for_page(
     return q.order_by(models.Product.created_at.desc()).offset(offset).limit(limit).all()
 
 
+PAGE_SORTS = {
+    "created_at": models.Product.created_at,
+    "product_name": models.Product.product_name,
+    "price": models.Product.price,
+    "stock": models.Product.stock,
+    "cost_usd": models.Product.cost_usd,
+}
+
+
+def list_page_rows(db: Session, page_id: uuid.UUID, params) -> tuple[list[models.Product], int]:
+    """One page of a Page's option rows for the admin and manager panels: ?q (name, category) &sort &order."""
+    from app.core.list_query import paginate, search, sorted_by  # noqa: PLC0415
+    q = db.query(models.Product).filter(models.Product.page_id == page_id)
+    q = search(q, params.q, models.Product.product_name, models.Product.category)
+    q = sorted_by(q, params, PAGE_SORTS, default="created_at", tiebreak=models.Product.id)
+    return paginate(q, params)
+
+
 def list_all_for_page(db: Session, page_id: uuid.UUID) -> list[models.Product]:
     """Return every product for a page (used by admin cost summary)."""
     return (
@@ -372,12 +390,13 @@ def get_by_id(db: Session, product_id: uuid.UUID) -> models.Product | None:
     return db.query(models.Product).filter(models.Product.id == product_id).first()
 
 
-def list_submitted_page(db: Session, offset: int = 0, limit: int = 20) -> list[models.Product]:
-    """Products awaiting admin review, newest activity first, one page of them."""
-    return (db.query(models.Product)
-            .filter(models.Product.review_status == ReviewStatus.SUBMITTED)
-            .order_by(models.Product.updated_at.desc())
-            .offset(offset).limit(limit).all())
+def list_submitted_page(db: Session, params) -> tuple[list[models.Product], int]:
+    """One page of products awaiting admin review, newest activity first, with the total."""
+    from app.core.list_query import paginate, search  # noqa: PLC0415
+    q = db.query(models.Product).filter(models.Product.review_status == ReviewStatus.SUBMITTED)
+    q = search(q, params.q, models.Product.product_name, models.Product.category)
+    q = q.order_by(models.Product.updated_at.desc(), models.Product.id)
+    return paginate(q, params)
 
 
 def get_name(db: Session, product_id: uuid.UUID) -> str | None:

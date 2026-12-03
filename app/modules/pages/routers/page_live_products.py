@@ -7,16 +7,18 @@ import time
 import random
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.orm import Session
 
 from app import models, schemas
-from app.core import auth, cache, rate_limiting
+from app.core import auth, cache, list_cache, rate_limiting
 from app.modules.catalog.services.search import cascade as search
 from app.modules.catalog.services.search import search_cache
 from app.modules.customers.services import inventory
 from app.core.database import get_db
 from app.core.api_response import ApiResponse, ok, paginated
+from app.core.list_query import ListParams, list_params
+from app.modules.catalog.services import product_list_service as product_list_service
 from app.modules.pages.repositories import page_operator_repo
 import logging
 
@@ -32,35 +34,11 @@ router = APIRouter(prefix="/api/page", tags=["page"])
 
 
 # ==================== PRODUCTS ====================
-def _build_products_summary(db: Session, page_id) -> dict:
-    """Thin wrapper around page_operator_repo.products_summary — kept as a
-    router helper so `include_summary=true` composition stays inline."""
-    summary = page_operator_repo.products_summary(db, page_id)
-    if summary.get("last_upload_at") is not None:
-        summary["last_upload_at"] = summary["last_upload_at"].isoformat() + "Z"
-    return summary
-
-
-@router.get("/products")
-def list_products(
-    skip: int = 0,
-    limit: int = 50,
-    include_summary: bool = False,
-    page: models.Page = Depends(auth.get_current_page),
-    db: Session = Depends(get_db),
-):
-    """Paginated product list for the calling page.
-
-    Default response is a bare list of products. Pass `include_summary=true`
-    to wrap the response as `{summary: {...}, items: [...]}` — useful on the
-    first load of a products page so the frontend gets totals + filters in a
-    single call. Omit it on subsequent paginated scrolls to avoid recomputing
-    the summary."""
-    from app.modules.catalog.services import product_service  # noqa: PLC0415
-    items = page_operator_repo.list_products_for_page(db, page.id, offset=skip, limit=limit)
-    pending_map = product_service.pending_quantity_map(db, page.id)
-    from app.modules.catalog.services import variant_service
-    codes = variant_service.codes_for(db, page.id, [p.group_key for p in items])
+def _serialize_products(db: Session, page_id, items) -> list[dict]:
+    """Product rows as the page panel shows them: the row, its product code, option code and pending pre-orders."""
+    from app.modules.catalog.services import product_service, variant_service  # noqa: PLC0415
+    pending_map = product_service.pending_quantity_map(db, page_id)
+    codes = variant_service.codes_for(db, page_id, [p.group_key for p in items])
     items_out = []
     for p in items:
         row = schemas.ProductResponse.model_validate(p).model_dump(mode="json")
@@ -72,9 +50,69 @@ def list_products(
             nxt = product_service.next_preorder_line(db, p.id)
             row["next_refill_qty"] = int(nxt.quantity) if nxt else None
         items_out.append(row)
-    if include_summary:
-        return ok({"summary": _build_products_summary(db, page.id), "items": items_out}, "Products retrieved.")
-    return paginated(items_out, len(items_out), skip, limit, "Products retrieved.")
+    return items_out
+
+
+@router.get("/products")
+def list_products(
+    params: ListParams = Depends(list_params),
+    page: models.Page = Depends(auth.get_current_page),
+    db: Session = Depends(get_db),
+):
+    """One page of the calling page's option rows (?offset&limit&q&sort&order; sort: created_at, product_name,
+    price, stock). My Products uses /products/groups, which pages whole products."""
+    items, total = page_operator_repo.list_products_page(db, page.id, params)
+    return paginated(_serialize_products(db, page.id, items), total, params.offset, params.limit, "Products retrieved.")
+
+
+@router.get("/products/groups", summary="My Products: one row per product, options inside")
+def list_product_groups(
+    params: ListParams = Depends(list_params),
+    selling: str = Query("all", description="all | continue | hold | out"),
+    page: models.Page = Depends(auth.get_current_page),
+    db: Session = Depends(get_db),
+):
+    """One page of PRODUCTS (a product with its options is one item): ?offset&limit&q&sort&order&selling.
+    Search is word by word over name, option values and category, or a product / option code (P101, P1012).
+    Each item is {key, name, code, category, option_count, parent_matches, rows: [...]} with EVERY option
+    of the product; a row carries `selling_match` (passes the selling filter) and `matches` (matches the search). `counts` (all products, ignoring the search) feed the stat cards."""
+    def build() -> dict:
+        keys, total = product_list_service.list_groups(db, page.id, params, selling=selling)
+        rows = product_list_service.rows_for_groups(db, page.id, keys)
+        serialized = _serialize_products(db, page.id, rows)
+        for row, out in zip(rows, serialized):
+            out["selling_match"] = product_list_service.passes_selling(row, selling)
+        words = product_list_service.search_words(params.q)
+        digits = product_list_service.typed_code(params.q)
+
+        def has_words(*parts) -> bool:
+            text = " ".join(p for p in parts if p).lower()
+            return all(w in text for w in words)
+
+        by_key: dict[str, list[dict]] = {}
+        for r in serialized:
+            by_key.setdefault(r["group_key"] or r["id"], []).append(r)
+        items = []
+        for key in keys:
+            group_rows = by_key.get(key, [])
+            head = group_rows[0] if group_rows else {}
+            code = next((r["code"] for r in group_rows if r["code"] is not None), None)
+            parent_ok = bool(words) and (has_words(head.get("base_name") or head.get("product_name"), head.get("category"))
+                                         or (digits is not None and code is not None and str(code) == digits))
+            for r in group_rows:
+                r["matches"] = (not words) or parent_ok or has_words(
+                    r["product_name"], r["base_name"], r["category"], " ".join(str(v) for v in (r["variant_attrs"] or {}).values())
+                ) or (digits is not None and digits in (str(r["option_code"]), str(r["code"]) if not r["option_code"] else ""))
+            items.append({"key": key, "name": head.get("base_name") or head.get("product_name"), "code": code,
+                          "category": head.get("category"), "option_count": len(group_rows), "parent_matches": parent_ok or not words, "rows": group_rows})
+        response = paginated(items, total, params.offset, params.limit, "Products retrieved.")
+        response.data["counts"] = product_list_service.counts(db, page.id)
+        return response.data
+
+    # Page 1 of the default view is what the owner opens every time: served from Redis for a short while.
+    data = list_cache.get_or_build("page-products-groups", "page", str(page.id), params, build,
+                                   filters={"selling": selling}, ttl=30)
+    return ok(data, "Products retrieved.")
 
 
 @router.patch("/products/{product_id}/price-stock", response_model=ApiResponse)

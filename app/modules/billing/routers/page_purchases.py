@@ -5,13 +5,14 @@ Purchase creation is admin-only via the subscription-assignment flow
 what they own and download PDF invoices.
 """
 import uuid
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from app import models
 from app.core import auth
 from app.core.database import get_db
+from app.core.list_query import ListParams, list_params
 from app.core.api_response import ApiResponse, paginated
 from app.schemas_admin import PurchaseOut
 from app.modules.billing.repositories import purchase_repo
@@ -24,15 +25,14 @@ _PAGE = auth.get_current_page
 
 
 @router.get("", response_model=ApiResponse)
-def list_my_purchases(offset: int = Query(0, ge=0),
-                      limit: int = Query(50, ge=1, le=200),
+def list_my_purchases(params: ListParams = Depends(list_params),
                       page: models.Page = Depends(_PAGE),
                       db: Session = Depends(get_db)):
+    """One page of the owner's purchases: ?offset&limit&q&sort&order (sort: created_at, amount)."""
     page_service.get_page_or_404(db, page.id)
-    items = purchase_repo.list_for_page(db, page.id, offset, limit)
-    total = purchase_repo.count_for_page(db, page.id)
+    items, total = purchase_repo.list_page_rows(db, page.id, params)
     out = [PurchaseOut.model_validate(p).model_dump() for p in items]
-    return paginated(out, total, offset, limit, "Purchases retrieved.")
+    return paginated(out, total, params.offset, params.limit, "Purchases retrieved.")
 
 
 @router.get("/{purchase_id}/invoice.pdf")

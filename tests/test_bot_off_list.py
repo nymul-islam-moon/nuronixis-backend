@@ -84,7 +84,7 @@ def test_the_subscription_side_still_counts_and_a_manager_only_reaches_own_pages
 def test_admin_and_manager_pages_carry_the_state(world):
     c, page = world["c"], world["page"]
     c.put(f"/api/admin/pages/{page.id}/bot", json={"off": True}, headers=world["adm"])
-    detail = next(p for p in c.get("/api/admin/pages?limit=500", headers=world["adm"]).json()["data"]["items"]
+    detail = next(p for p in c.get(f"/api/admin/pages?limit=100&q={page.page_username}", headers=world["adm"]).json()["data"]["items"]
                   if p["id"] == str(page.id))
     assert detail["bot_active"] is False and detail["bot_shown_reason"] == "admin"
     mine = next(p for p in c.get("/api/manager/pages", headers=world["mgr"]).json()["data"]["items"]

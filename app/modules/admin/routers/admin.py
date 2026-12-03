@@ -10,7 +10,9 @@ Auth is via the AdminBearer JWT scheme in `app.auth`.
 import uuid
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, BackgroundTasks
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status, UploadFile, File, BackgroundTasks
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -24,6 +26,10 @@ from app.modules.pages.services import bot_switch_service, meta_data_check_servi
 from app.modules.catalog.services import product_service
 from app.modules.admin.services import ttfv_service
 from app.core.api_response import ok, paginated
+from app.core import list_cache
+from app.core.list_query import ListParams, list_params
+
+_FIRST_PAGE = ListParams(offset=0, limit=0, q="", sort=None, order="desc")     # a view with no paging of its own
 
 logger = logging.getLogger(__name__)
 
@@ -75,11 +81,16 @@ def disconnect_page_meta(page_id: uuid.UUID, admin: models.Admin = Depends(_ADMI
 
 
 @router.get("/pages")
-def list_pages(admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
+def list_pages(params: ListParams = Depends(list_params),
+               meta: Optional[bool] = Query(None, description="true = Meta connected, false = pending"),
+               manager_id: Optional[uuid.UUID] = Query(None),
+               admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
+    """One page of Pages: ?offset&limit&q&sort&order&meta&manager_id (sort: created_at, page_name,
+    page_username, is_meta_connected)."""
     from app.modules.billing.services import page_account_service
     from app.modules.admin.services import manager_service
-    manager_names = manager_service.names(db)
-    pages = page_service.list_pages(db)
+    pages, total = page_service.list_pages_page(db, params, manager_id=manager_id, meta=meta)
+    manager_names = manager_service.names(db, [p.manager_id for p in pages])
     accounts = page_account_service.get_for_pages(db, [p.id for p in pages])
     items = []
     for p in pages:
@@ -103,7 +114,26 @@ def list_pages(admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_
             "subscription_state": acc.subscription_state if acc else None,
             "server_paid_until": acc.server_paid_until if acc else None,
         })
-    return paginated(items, len(items), 0, len(items), "Pages retrieved.")
+    return paginated(items, total, params.offset, params.limit, "Pages retrieved.")
+
+
+@router.get("/pages/stats", summary="Page counts for the dashboard")
+def page_stats(admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
+    data = list_cache.get_or_build("admin-page-stats", "admin", "admin", _FIRST_PAGE,
+                                   lambda: page_service.page_stats(db), ttl=30)
+    return ok(data, "Page stats retrieved.")
+
+
+@router.get("/pages/options", summary="Searchable Page picker (id + name)")
+def page_options(params: ListParams = Depends(list_params),
+                 admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
+    def build() -> dict:
+        rows, total = page_service.page_options(db, params)
+        items = [{"id": r.id, "page_name": r.page_name, "page_username": r.page_username} for r in rows]
+        return paginated(items, total, params.offset, params.limit, "Pages retrieved.").data
+
+    # The picker opens on its first 20 pages with nothing typed: served from Redis for a short while.
+    return ok(list_cache.get_or_build("admin-page-options", "admin", "admin", params, build, ttl=60), "Pages retrieved.")
 
 
 @router.delete("/pages/{page_id:uuid}")

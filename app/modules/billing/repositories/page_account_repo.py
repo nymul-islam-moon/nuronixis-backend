@@ -4,6 +4,48 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 from app import models
 from app.constants import SubscriptionState, CatalogStatus, LedgerKind, LedgerReason
+from app.core.list_query import ListParams, paginate, search, sorted_by
+
+SUBSCRIPTION_STATES = ("active", "halted", "grace", "inactive")
+SUBSCRIPTION_SORTS = {
+    "page_name": models.Page.page_name,
+    "created_at": models.Page.created_at,
+    "messages_remaining": models.PageAccount.messages_remaining,
+    "server_paid_until": models.PageAccount.server_paid_until,
+}
+
+
+def _state_expr():
+    from sqlalchemy import String, cast, func  # noqa: PLC0415
+    return func.coalesce(cast(models.PageAccount.subscription_state, String), "inactive")
+
+
+def list_subscription_page(db: Session, params: ListParams, state: Optional[str] = None):
+    """(one page of (Page, PageAccount | None), total): every Page, with its account when it has one.
+    `state` keeps one subscription state (a Page with no account counts as inactive); search matches the
+    Page name and username; sort page_name, created_at, messages_remaining, server_paid_until."""
+    q = (db.query(models.Page, models.PageAccount)
+         .outerjoin(models.PageAccount, models.PageAccount.page_id == models.Page.id))
+    if state in SUBSCRIPTION_STATES:
+        q = q.filter(_state_expr() == state)
+    q = search(q, params.q, models.Page.page_name, models.Page.page_username)
+    q = sorted_by(q, params, SUBSCRIPTION_SORTS, default="created_at", tiebreak=models.Page.id)
+    return paginate(q, params)
+
+
+def state_counts(db: Session) -> dict:
+    """{state: number of Pages, "all": total} over every Page, in one grouped query."""
+    from sqlalchemy import func  # noqa: PLC0415
+    expr = _state_expr()
+    rows = (db.query(expr, func.count(models.Page.id))
+            .select_from(models.Page)
+            .outerjoin(models.PageAccount, models.PageAccount.page_id == models.Page.id)
+            .group_by(expr).all())
+    counts = {k: 0 for k in SUBSCRIPTION_STATES}
+    for key, n in rows:
+        counts[str(key)] = n
+    counts["all"] = sum(counts.values())
+    return counts
 
 
 def get_by_page_id(db: Session, page_id: uuid.UUID) -> Optional[models.PageAccount]:

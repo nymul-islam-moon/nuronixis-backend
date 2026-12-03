@@ -75,7 +75,7 @@ def test_manager_sees_only_own_pages(world):
     w, c = world, world["c"]
     pid = _register(w, "m1", "a")
     assert [p["id"] for p in c.get("/api/manager/pages", headers=w["m1"]).json()["data"]["items"]] == [str(pid)]
-    assert c.get("/api/manager/pages", headers=w["m2"]).json()["data"]["count"] == 0
+    assert c.get("/api/manager/pages", headers=w["m2"]).json()["data"]["pagination"]["count"] == 0
     for path in (f"/api/manager/pages/{pid}", f"/api/manager/pages/{pid}/products"):
         assert c.get(path, headers=w["m2"]).status_code == 404                     # looks like it does not exist
         assert c.get(path, headers=w["m1"]).status_code == 200
@@ -143,7 +143,7 @@ def test_delete_is_a_request(world):
     assert r.status_code == 200
     rid = r.json()["data"]["id"]
     assert c.post(f"/api/admin/manager-requests/{rid}/reject", json={"note": "keep it"}, headers=w["sa"]).status_code == 200
-    mine = c.get("/api/manager/requests", headers=w["m1"]).json()["data"]
+    mine = c.get("/api/manager/requests", headers=w["m1"]).json()["data"]["items"]
     assert mine[0]["status"] == "rejected" and mine[0]["note"] == "keep it"
     assert db.get(models.Page, pid) is not None
     r = c.post(f"/api/manager/pages/{pid}/requests", json={"kind": "page_delete", "data": {}}, headers=w["m1"])
@@ -363,7 +363,7 @@ def test_manager_cancels_a_pending_request_and_deletes_a_rejected_one(world):
     assert c.delete(f"/api/manager/requests/{rid}", headers=w["sa"]).status_code == 403       # the super admin decides, never cancels
     r = c.delete(f"/api/manager/requests/{rid}", headers=w["m1"])
     assert r.status_code == 200 and r.json()["data"]["cancelled"] is True and r.json()["message"] == "Request cancelled."
-    assert c.get("/api/manager/requests", headers=w["m1"]).json()["data"] == []               # gone from My Requests
+    assert c.get("/api/manager/requests", headers=w["m1"]).json()["data"]["items"] == []               # gone from My Requests
     assert _bell(w) == []                                                                    # and from the super admin's bell
     assert c.get("/api/admin/manager-requests?status=pending", headers=w["sa"]).json()["data"]["pending"] >= 0
     assert c.post(f"/api/admin/manager-requests/{rid}/approve", headers=w["sa"]).status_code == 404   # nothing left to approve
@@ -372,7 +372,7 @@ def test_manager_cancels_a_pending_request_and_deletes_a_rejected_one(world):
     assert c.post(f"/api/admin/manager-requests/{rid2}/reject", json={"note": "no"}, headers=w["sa"]).status_code == 200
     r = c.delete(f"/api/manager/requests/{rid2}", headers=w["m1"])
     assert r.status_code == 200 and r.json()["data"]["cancelled"] is False and r.json()["message"] == "Request deleted."
-    assert c.get("/api/manager/requests", headers=w["m1"]).json()["data"] == []
+    assert c.get("/api/manager/requests", headers=w["m1"]).json()["data"]["items"] == []
 
 
 def test_an_approved_request_cannot_be_deleted(world):
@@ -382,7 +382,7 @@ def test_an_approved_request_cannot_be_deleted(world):
     db.query(models.ManagerRequest).filter_by(id=rid).update({"status": "approved"})
     db.commit()
     assert c.delete(f"/api/manager/requests/{rid}", headers=w["m1"]).status_code == 409
-    assert len(c.get("/api/manager/requests", headers=w["m1"]).json()["data"]) == 1
+    assert len(c.get("/api/manager/requests", headers=w["m1"]).json()["data"]["items"]) == 1
 
 
 def test_approving_a_request_the_manager_just_cancelled_does_not_break(world, monkeypatch):

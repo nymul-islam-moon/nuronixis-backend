@@ -58,8 +58,9 @@ def page_detail(db: Session, p: models.Page) -> dict:
     }
 
 
-def products(db: Session, page_id: uuid.UUID, offset: int, limit: int) -> dict:
-    rows = product_service.list_page_products(db, page_id, offset=offset, limit=limit)
+def products(db: Session, page_id: uuid.UUID, params) -> tuple[list[dict], int]:
+    """(one page of product rows, total) for the manager's Page."""
+    rows, total = product_service.list_page_rows(db, page_id, params)
     codes = variant_service.codes_for(db, page_id, [r.group_key for r in rows])
     items = [{
         "id": str(r.id), "name": r.product_name, "category": r.category,
@@ -70,8 +71,7 @@ def products(db: Session, page_id: uuid.UUID, offset: int, limit: int) -> dict:
         "stock": r.stock,
         "status": str(getattr(r.review_status, "value", r.review_status)),
     } for r in rows]
-    return {"items": items, "total": product_service.count_products_for_page(db, page_id),
-            "offset": offset, "limit": limit}
+    return items, total
 
 
 def packages(db: Session) -> list[dict]:

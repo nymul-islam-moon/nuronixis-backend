@@ -38,9 +38,11 @@ def serialize(a: models.Admin, pages: int | None = None) -> dict:
     return out
 
 
-def list_managers(db: Session) -> list[dict]:
-    counts = page_service.pages_per_manager(db)
-    return [serialize(m, counts.get(m.id, 0)) for m in manager_repo.list_managers(db)]
+def list_managers_page(db: Session, params, active=None) -> tuple[list[dict], int]:
+    """(one page of managers with their Page counts, total managers matching)."""
+    rows, total = manager_repo.list_managers_page(db, params, active)
+    counts = page_service.pages_per_manager(db, [m.id for m in rows])
+    return [serialize(m, counts.get(m.id, 0)) for m in rows], total
 
 
 def create_manager(db: Session, email: str, full_name: str, phone: str | None, password: str | None) -> dict:
@@ -79,9 +81,9 @@ def require_active_manager(db: Session, manager_id: uuid.UUID | None) -> models.
     return row
 
 
-def names(db: Session) -> dict:
-    """manager id -> display name, for the admin Pages screens."""
-    return {m.id: (m.full_name or m.email) for m in manager_repo.list_managers(db)}
+def names(db: Session, ids) -> dict:
+    """manager id -> display name, for the managers of the Pages being shown."""
+    return manager_repo.names_for(db, ids)
 
 
 def reassign_page(db: Session, page_id: uuid.UUID, manager_id: uuid.UUID | None) -> dict:

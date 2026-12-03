@@ -2,6 +2,7 @@ import uuid
 from typing import List, Optional
 from sqlalchemy.orm import Session
 from app import models
+from app.core.list_query import ListParams, paginate, search, sorted_by
 
 
 def get_by_id(db: Session, page_id: uuid.UUID) -> Optional[models.Page]:
@@ -10,6 +11,48 @@ def get_by_id(db: Session, page_id: uuid.UUID) -> Optional[models.Page]:
 
 def list_all(db: Session) -> List[models.Page]:
     return db.query(models.Page).order_by(models.Page.created_at.desc()).all()
+
+
+PAGE_SORTS = {
+    "created_at": models.Page.created_at,
+    "page_name": models.Page.page_name,
+    "page_username": models.Page.page_username,
+    "is_meta_connected": models.Page.is_meta_connected,
+}
+
+
+def list_page(db: Session, params: ListParams, *, manager_id: Optional[uuid.UUID] = None,
+              meta: Optional[bool] = None) -> tuple[List[models.Page], int]:
+    """One page of Pages (newest first by default). Search matches name and username;
+    `manager_id` limits to one manager's Pages; `meta` filters connected / pending."""
+    q = db.query(models.Page)
+    if manager_id is not None:
+        q = q.filter(models.Page.manager_id == manager_id)
+    if meta is not None:
+        q = q.filter(models.Page.is_meta_connected.is_(meta))
+    q = search(q, params.q, models.Page.page_name, models.Page.page_username)
+    q = sorted_by(q, params, PAGE_SORTS, default="created_at", tiebreak=models.Page.id)
+    return paginate(q, params)
+
+
+def stats(db: Session) -> dict:
+    """Page counts for the admin dashboard: all, and those under a live paying subscription."""
+    from sqlalchemy import func  # noqa: PLC0415
+    total = db.query(func.count(models.Page.id)).scalar() or 0
+    active = (db.query(func.count(models.Page.id))
+              .join(models.PageAccount, models.PageAccount.page_id == models.Page.id)
+              .filter(models.PageAccount.subscription_state == "active").scalar()) or 0
+    return {"total": int(total), "active": int(active), "inactive": int(total) - int(active)}
+
+
+def options(db: Session, params: ListParams, *, manager_id: Optional[uuid.UUID] = None):
+    """Id + name rows for a searchable picker, name order."""
+    q = db.query(models.Page.id, models.Page.page_name, models.Page.page_username)
+    if manager_id is not None:
+        q = q.filter(models.Page.manager_id == manager_id)
+    q = search(q, params.q, models.Page.page_name, models.Page.page_username)
+    q = q.order_by(models.Page.page_name.asc().nulls_last(), models.Page.id)
+    return paginate(q, params)
 
 
 def create(db: Session, page: models.Page) -> models.Page:
@@ -103,8 +146,12 @@ def get_for_manager(db: Session, page_id: uuid.UUID, manager_id: uuid.UUID) -> O
             .filter(models.Page.id == page_id, models.Page.manager_id == manager_id).first())
 
 
-def count_by_manager(db: Session) -> dict:
+def count_by_manager(db: Session, manager_ids=None) -> dict:
+    """{manager id: Pages} (only the given managers when `manager_ids` is set)."""
     from sqlalchemy import func
-    rows = (db.query(models.Page.manager_id, func.count(models.Page.id))
-            .filter(models.Page.manager_id.isnot(None)).group_by(models.Page.manager_id).all())
+    q = (db.query(models.Page.manager_id, func.count(models.Page.id))
+         .filter(models.Page.manager_id.isnot(None)))
+    if manager_ids is not None:
+        q = q.filter(models.Page.manager_id.in_(list(manager_ids)))
+    rows = q.group_by(models.Page.manager_id).all()
     return {mid: n for mid, n in rows}

@@ -32,6 +32,7 @@ services:
       - postgres
       - redis
       - redis-chat
+      - redis-cache
     networks:
       - nuronixis-network
 
@@ -58,6 +59,7 @@ services:
       - postgres
       - redis
       - redis-chat
+      - redis-cache
     networks:
       - nuronixis-network
 
@@ -77,6 +79,17 @@ services:
   redis-chat:
     image: redis:7.4.12-alpine
     container_name: nuronixis-redis-chat
+    logging: *capped-logs
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    networks:
+      - nuronixis-network
+
+  # First page of default list views (core/list_cache.py): memory only, oldest keys dropped at the cap.
+  # Kept apart from `redis` (the ARQ job queue must never lose keys). If this is down, lists answer from Postgres.
+  redis-cache:
+    image: redis:7-alpine
+    container_name: nuronixis-redis-cache
     logging: *capped-logs
     restart: unless-stopped
     command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]

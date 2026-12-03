@@ -314,7 +314,7 @@ def test_admin_reviews_a_products_variants_as_one_group(world, monkeypatch):
     assert c.post("/api/page/uploads", json=_body(w, "Sugar"), headers=w["pg"]).status_code == 200
     _submit_all(w)
 
-    groups = [g for g in c.get("/api/admin/product-uploads/pending-groups?limit=200", headers=w["sa"]).json()["data"]
+    groups = [g for g in c.get(f"/api/admin/product-uploads/pending-groups?limit=100&page_id={w['page_id']}", headers=w["sa"]).json()["data"]["items"]
               if g["page_id"] == str(w["page_id"])]
     by_name = {g["base_name"]: g for g in groups}
     assert set(by_name) == {"Miniket Rice", "Sugar"}
@@ -577,6 +577,7 @@ def test_option_codes_name_one_option(world):
 
 
 def test_product_lists_carry_the_code_and_variant_values(world):
+    from app.core.list_query import ListParams
     from app.modules.admin.services import manager_view_service
     w, c = world, world["c"]
     session = _live_world(w)
@@ -585,7 +586,7 @@ def test_product_lists_carry_the_code_and_variant_values(world):
     by_name = {r["product_name"]: r for r in rows}
     assert {r["code"] for r in rows if r["base_name"] == "Miniket Rice"} == {101} and by_name["Sugar"]["code"] == 102
     assert by_name["Miniket Rice (2kg)"]["variant_attrs"] and by_name["Sugar"]["variant_attrs"] in ({}, None)
-    seen = manager_view_service.products(w["db"], w["page_id"], 0, 50)["items"]
+    seen = manager_view_service.products(w["db"], w["page_id"], ListParams(offset=0, limit=50))[0]
     one = next(i for i in seen if i["name"] == "Miniket Rice (1kg)")
     assert one["code"] == 101 and one["base_name"] == "Miniket Rice" and one["variant_attrs"]
 
@@ -658,7 +659,7 @@ def test_shop_orders_show_each_items_product_code(world):
                      models.OrderItem(order_id=o.id, product_id=None, product_name="Deleted product", price=10, quantity=1)])
     w["db"].commit()
     try:
-        groups = c.get("/api/page/orders", headers=w["pg"]).json()["data"]["groups"]
+        groups = c.get("/api/page/orders", headers=w["pg"]).json()["data"]["items"]
         items = {i["product_name"]: i for i in groups[0]["sections"][0]["items"]}
         assert items["Miniket Rice (2kg)"]["code"] == 1012 and items["Miniket Rice (2kg)"]["product_id"] == str(rice.id)
         assert items["Deleted product"]["code"] is None and items["Deleted product"]["product_id"] is None

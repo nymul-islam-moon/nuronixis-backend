@@ -12,9 +12,10 @@ from app.schemas_admin import BundlePackCreate, BundlePackUpdate
 def list_packs_paginated(db: Session, offset: int, limit: int,
                          search: Optional[str] = None,
                          only_active: bool = False,
-                         only_public: bool = False) -> Tuple[List[models.BundlePack], int]:
-    items = bundle_pack_repo.list_paginated(db, offset, limit, search, only_active, only_public)
-    total = bundle_pack_repo.count_filtered(db, search, only_active, only_public)
+                         only_public: bool = False, sort: str = "sort_order", order: str = "asc",
+                         active: Optional[bool] = None) -> Tuple[List[models.BundlePack], int]:
+    items = bundle_pack_repo.list_paginated(db, offset, limit, search, only_active, only_public, sort, order, active)
+    total = bundle_pack_repo.count_filtered(db, search, only_active, only_public, active)
     return items, total
 
 

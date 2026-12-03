@@ -15,7 +15,8 @@ from sqlalchemy.orm import Session
 
 from app import models, schemas
 from app.core import auth
-from app.core.api_response import ok
+from app.core.api_response import ok, paginated
+from app.core.list_query import ListParams, list_params
 from app.core.database import get_db
 from app.modules.admin.services import manager_request_service, manager_service, manager_view_service
 from app.modules.pages.services import bot_switch_service, meta_data_check_service, page_service
@@ -56,9 +57,13 @@ def change_password(body: PasswordBody, manager: models.Admin = Depends(_M), db:
 
 
 @router.get("/pages")
-def list_pages(manager: models.Admin = Depends(_M), db: Session = Depends(get_db)):
-    rows = [manager_view_service.page_row(db, p) for p in page_service.list_manager_pages(db, manager.id)]
-    return ok({"items": rows, "count": len(rows)}, "Pages retrieved.")
+def list_pages(params: ListParams = Depends(list_params),
+               meta: Optional[bool] = Query(None),
+               manager: models.Admin = Depends(_M), db: Session = Depends(get_db)):
+    """The manager's own Pages, one page at a time (?offset&limit&q&sort&order&meta)."""
+    pages, total = page_service.list_pages_page(db, params, manager_id=manager.id, meta=meta)
+    rows = [manager_view_service.page_row(db, p) for p in pages]
+    return paginated(rows, total, params.offset, params.limit, "Pages retrieved.")
 
 
 @router.post("/pages")
@@ -104,10 +109,11 @@ def _for_manager(result: dict) -> dict:
 
 
 @router.get("/pages/{page_id}/products")
-def page_products(page_id: uuid.UUID, offset: int = Query(0, ge=0), limit: int = Query(20, ge=1, le=100),
+def page_products(page_id: uuid.UUID, params: ListParams = Depends(list_params),
                   manager: models.Admin = Depends(_M), db: Session = Depends(get_db)):
     page_service.get_manager_page_or_404(db, page_id, manager.id)
-    return ok(manager_view_service.products(db, page_id, offset, limit), "Products retrieved.")
+    items, total = manager_view_service.products(db, page_id, params)
+    return paginated(items, total, params.offset, params.limit, "Products retrieved.")
 
 
 class BotOff(BaseModel):
@@ -129,8 +135,12 @@ def packages(manager: models.Admin = Depends(_M), db: Session = Depends(get_db))
 
 
 @router.get("/requests")
-def my_requests(manager: models.Admin = Depends(_M), db: Session = Depends(get_db)):
-    return ok(manager_request_service.list_for_manager(db, manager.id), "Requests retrieved.")
+def my_requests(params: ListParams = Depends(list_params), status: Optional[str] = None,
+                page_id: Optional[uuid.UUID] = None, manager: models.Admin = Depends(_M),
+                db: Session = Depends(get_db)):
+    """One page of this manager's requests, newest first (?status, ?page_id narrow it)."""
+    items, total = manager_request_service.list_for_manager(db, manager.id, params, status, page_id)
+    return paginated(items, total, params.offset, params.limit, "Requests retrieved.")
 
 
 @router.delete("/requests/{request_id}")

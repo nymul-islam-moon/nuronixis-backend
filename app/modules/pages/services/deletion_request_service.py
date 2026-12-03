@@ -85,10 +85,12 @@ def run_due(db: Session) -> int:
     return removed
 
 
-def list_for_admin(db: Session) -> list[dict]:
-    rows = repo.list_with_pages(db)
-    return [{"id": str(r.id), "page_id": str(r.page_id), "page_name": name or username, **payload(r)}
-            for r, name, username in rows if r.status == SCHEDULED]
+def list_for_admin(db: Session, params) -> tuple[list[dict], int, int]:
+    """(one page of the scheduled deletions, total matching, scheduled overall)."""
+    rows, total = repo.list_scheduled_page(db, params)
+    items = [{"id": str(r.id), "page_id": str(r.page_id), "page_name": name or username, **payload(r)}
+             for r, name, username in rows]
+    return items, total, repo.scheduled_count(db)
 
 
 def next_due(db: Session) -> Optional[datetime]:

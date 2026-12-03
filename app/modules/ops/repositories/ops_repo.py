@@ -48,6 +48,25 @@ def list_errors(db: Session, *, source: str | None = None, since: datetime | Non
     return q.order_by(models.SystemErrorGroup.last_seen.desc()).limit(limit).all()
 
 
+ERROR_SORTS = {"last_seen": models.SystemErrorGroup.last_seen, "count": models.SystemErrorGroup.count,
+               "first_seen": models.SystemErrorGroup.first_seen, "error_type": models.SystemErrorGroup.error_type}
+
+
+def list_errors_page(db: Session, params, *, source: str | None = None, since: datetime | None = None):
+    """(one page of error groups, total): search type, message and location; sort last_seen (default), count,
+    first_seen, error_type."""
+    from app.core.list_query import paginate, search, sorted_by  # noqa: PLC0415
+    E = models.SystemErrorGroup
+    q = db.query(E)
+    if source:
+        q = q.filter(E.source == source)
+    if since:
+        q = q.filter(E.last_seen >= since)
+    q = search(q, params.q, E.error_type, E.message, E.location)
+    q = sorted_by(q, params, ERROR_SORTS, default="last_seen", tiebreak=E.id)
+    return paginate(q, params)
+
+
 def get_error(db: Session, error_id: uuid.UUID) -> Optional[models.SystemErrorGroup]:
     return db.query(models.SystemErrorGroup).filter(models.SystemErrorGroup.id == error_id).first()
 
