@@ -93,6 +93,23 @@ def list_products_for_page(
     )
 
 
+PRODUCT_SORTS = {
+    "created_at": models.Product.created_at,
+    "product_name": models.Product.product_name,
+    "price": models.Product.price,
+    "stock": models.Product.stock,
+}
+
+
+def list_products_page(db: Session, page_id: uuid.UUID, params):
+    """One page of a Page's product rows (oldest first unless sorted), searchable by name and category."""
+    from app.core.list_query import paginate, search, sorted_by  # noqa: PLC0415
+    q = db.query(models.Product).filter(models.Product.page_id == page_id)
+    q = search(q, params.q, models.Product.product_name, models.Product.category)
+    q = sorted_by(q, params, PRODUCT_SORTS, default="created_at", tiebreak=models.Product.id, default_order="asc")
+    return paginate(q, params)
+
+
 def find_product_for_page(
     db: Session, product_id: uuid.UUID, page_id: uuid.UUID,
 ) -> Optional[models.Product]:
