@@ -29,7 +29,7 @@ Set in `.env` (never committed). Names only; read them in `app/core/settings.py`
 | Group | Variables |
 |---|---|
 | Database / Redis | `DATABASE_URL`, `POSTGRES_PASSWORD` (compose), `REDIS_URL`, `CHAT_REDIS_URL`, `LIST_CACHE_URL`, `LIST_CACHE_ENABLED`, `LIST_CACHE_TTL_SECONDS` |
-| Auth | `SECRET_KEY`, `ALGORITHM`, `ACCESS_TOKEN_EXPIRE_MINUTES`, `REFRESH_TOKEN_EXPIRE_DAYS`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_NAME`, `TURNSTILE_SECRET_KEY` |
+| Auth | `SECRET_KEY` (**required**, 32+ random characters; generate with `python -c "import secrets; print(secrets.token_urlsafe(48))"`), `ALGORITHM`, `ACCESS_TOKEN_EXPIRE_MINUTES`, `REFRESH_TOKEN_EXPIRE_DAYS`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_NAME`, `TURNSTILE_SECRET_KEY` |
 | Encryption | `META_CREDENTIALS_KEY` (Fernet key; see [security.md](security.md#6-secrets)) |
 | Meta | `META_APP_ID`, `META_APP_SECRET`, `META_WEBHOOK_VERIFY_TOKEN`, `META_GRAPH_API_VERSION`, `META_LOGIN_CONFIG_ID`, `META_OAUTH_REDIRECT_URI` |
 | Google | `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `GOOGLE_OAUTH_REDIRECT_URI` |
