@@ -15,7 +15,8 @@ from sqlalchemy.orm import Session
 
 from app import models, schemas
 from app.core import auth
-from app.core.api_response import ok
+from app.core.api_response import ok, paginated
+from app.core.list_query import ListParams, list_params
 from app.core.database import get_db
 from app.modules.admin.services import manager_request_service, manager_service, manager_view_service
 from app.modules.pages.services import bot_switch_service, meta_data_check_service, page_service
@@ -56,9 +57,13 @@ def change_password(body: PasswordBody, manager: models.Admin = Depends(_M), db:
 
 
 @router.get("/pages")
-def list_pages(manager: models.Admin = Depends(_M), db: Session = Depends(get_db)):
-    rows = [manager_view_service.page_row(db, p) for p in page_service.list_manager_pages(db, manager.id)]
-    return ok({"items": rows, "count": len(rows)}, "Pages retrieved.")
+def list_pages(params: ListParams = Depends(list_params),
+               meta: Optional[bool] = Query(None),
+               manager: models.Admin = Depends(_M), db: Session = Depends(get_db)):
+    """The manager's own Pages, one page at a time (?offset&limit&q&sort&order&meta)."""
+    pages, total = page_service.list_pages_page(db, params, manager_id=manager.id, meta=meta)
+    rows = [manager_view_service.page_row(db, p) for p in pages]
+    return paginated(rows, total, params.offset, params.limit, "Pages retrieved.")
 
 
 @router.post("/pages")
