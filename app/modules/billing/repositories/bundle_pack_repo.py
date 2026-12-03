@@ -25,17 +25,41 @@ def _query(db: Session, search: Optional[str], only_active: bool, only_public: b
     return q
 
 
+PACK_SORTS = {
+    "sort_order": (models.BundlePack.sort_order, models.BundlePack.price_bdt),
+    "created_at": (models.BundlePack.created_at,),
+    "price": (models.BundlePack.price_bdt,),
+    "name": (func.lower(models.BundlePack.name),),
+}
+
+
+def _filtered(db: Session, search, only_active, only_public, active):
+    q = _query(db, search, only_active, only_public)
+    if active is not None:
+        q = q.filter(models.BundlePack.is_active.is_(active))
+    return q
+
+
 def list_paginated(db: Session, offset: int, limit: int,
                    search: Optional[str] = None, only_active: bool = False,
-                   only_public: bool = False):
-    return (_query(db, search, only_active, only_public)
-            .order_by(models.BundlePack.sort_order.asc(), models.BundlePack.price_bdt.asc())
-            .offset(offset).limit(limit).all())
+                   only_public: bool = False, sort: str = "sort_order", order: str = "asc",
+                   active: Optional[bool] = None):
+    cols = PACK_SORTS.get(sort, PACK_SORTS["sort_order"])
+    ordered = [c.desc() if order == "desc" else c.asc() for c in cols] + [models.BundlePack.id]
+    return (_filtered(db, search, only_active, only_public, active)
+            .order_by(*ordered).offset(offset).limit(limit).all())
 
 
 def count_filtered(db: Session, search: Optional[str] = None, only_active: bool = False,
-                   only_public: bool = False) -> int:
-    return _query(db, search, only_active, only_public).with_entities(func.count(models.BundlePack.id)).scalar()
+                   only_public: bool = False, active: Optional[bool] = None) -> int:
+    return _filtered(db, search, only_active, only_public, active).with_entities(func.count(models.BundlePack.id)).scalar()
+
+
+def active_counts(db: Session) -> dict:
+    """{"total", "active", "inactive"} over every pack, for the stat cards."""
+    total = db.query(func.count(models.BundlePack.id)).scalar() or 0
+    active = db.query(func.count(models.BundlePack.id)).filter(models.BundlePack.is_active.is_(True)).scalar() or 0
+    return {"total": total, "active": active, "inactive": total - active}
 
 
 def create(db: Session, pack: models.BundlePack) -> models.BundlePack:
