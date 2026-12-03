@@ -39,3 +39,6 @@ docker-compose.override.yml
 # Runtime conversation log — grows unbounded, contains PSIDs/message content
 logs/
 
+
+# Personal notes, never committed
+dev-docs/

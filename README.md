@@ -1,373 +1,70 @@
 # Nuronixis Backend
 
-FastAPI-based backend for the Nuronixis product management system. Handles product uploads, enrichment via LLM, embeddings, admin approvals, and intelligent search.
+FastAPI backend for Nuronixis, a SaaS that answers Facebook Messenger customers for online shops ("Pages") with
+an AI sales bot. It holds each shop's product catalog, takes orders through Messenger, and serves three panels in
+the frontend: the super admin console, the manager panel and the shop owner's panel.
+
+- Frontend: [`nymul-islam-moon/nuronixis-frontend`](https://github.com/nymul-islam-moon/nuronixis-frontend)
+- Project docs: [`docs/`](docs/) — start with [`docs/architecture.md`](docs/architecture.md)
+- AI agents: read [`AGENTS.md`](AGENTS.md)
+
+## Stack
+
+Python 3.12 · FastAPI · SQLAlchemy 2 · PostgreSQL 16 with pgvector and pg_trgm · Redis 7 (three instances) ·
+ARQ worker · OpenAI (chat + embeddings) · Meta Graph API · Google Sheets API · nginx in front (production).
 
 ## Prerequisites
 
-- Docker & Docker Compose
-- Python 3.11+ (for local development, optional with Docker)
-- PostgreSQL 15+ (provided by Docker)
-- OpenAI API key (in `.env` file)
+- Docker and Docker Compose (normal way to run it), or for running tests locally:
+  Python 3.12, PostgreSQL 16 with the `vector` extension, Redis 7.
+- A `.env` file in the repo root (never committed). The variables are listed in
+  [`docs/deployment.md`](docs/deployment.md#environment-variables).
 
-## Quick Start with Docker
-
-### 1. Start the Backend
+## Run with Docker
 
 ```bash
-cd /Projects/Python/nuronixis/nuronixis-backend
-docker compose up -d
+docker compose up -d --build          # backend, arq-worker, postgres, redis, redis-chat, redis-cache, nginx
+curl http://localhost:8000/health     # {"success":true,"message":"Service is healthy.","data":{}}
+docker compose logs -f backend        # or arq-worker
 ```
 
-This starts:
-- **Backend API** on `http://localhost:8000`
-- **ARQ Worker** (`arq-worker`) — background jobs: Meta webhook processing, product enrichment, the stale-processing reaper (every 15 min), order cleanup, and the nightly lifecycle sweep. No exposed port; check it with `docker ps` / `docker compose logs arq-worker`.
-- **PostgreSQL Database** on `127.0.0.1:55432` (host-only)
-- **pgAdmin** (optional) on `http://localhost:5050`
+The API listens on `127.0.0.1:8000`; Postgres on `127.0.0.1:55432`. Tables are created on startup (there is no
+migration tool, see [`docs/deployment.md`](docs/deployment.md#database-schema)). The super admin account is created
+from `ADMIN_EMAIL` / `ADMIN_PASSWORD` on every start. API docs (`/docs`, `/redoc`, `/openapi.json`) ask for the
+admin login.
 
-### 2. Verify Backend is Running
+## Checks and tests
+
+These are the commands CI runs (`.github/workflows/ci.yml`):
 
 ```bash
-curl http://localhost:8000/docs
+pip install ruff==0.17.6 && ruff check app scripts
+python scripts/arch_lint.py
+python -m compileall -q app scripts
+pip install -r requirements.txt -r requirements-dev.txt
+python -m pytest tests -q -p no:warnings      # needs Postgres + Redis, see docs/testing.md
 ```
 
-You should see the Swagger UI with all API endpoints documented.
-
-### 3. View Docker Logs
-
-**View all service logs:**
-```bash
-docker compose logs -f
-```
-
-**View only backend logs:**
-```bash
-docker compose logs -f backend
-```
-
-**View only database logs:**
-```bash
-docker compose logs -f postgres
-```
-
-**View only ARQ worker logs (background jobs: webhook processing, enrichment, cleanup sweeps):**
-```bash
-docker compose logs -f arq-worker
-```
-
-**View last 100 lines:**
-```bash
-docker compose logs --tail 100 backend
-```
-
-**Search for errors in logs:**
-```bash
-docker compose logs backend | grep ERROR
-```
-
-**Follow logs in real-time with timestamps:**
-```bash
-docker compose logs -f --timestamps backend
-```
-
-### 4. Stop the Backend
-
-```bash
-docker compose down
-```
-
-## File Structure
-
-This backend follows **Clean Architecture + Repository Pattern**, organized by feature module. Each module owns its `routers/` (API layer), `services/` (business logic), and `repositories/` (data access).
+## Repository layout
 
 ```
-nuronixis-backend/
-├── .env                          # Environment variables (DO NOT commit)
-├── alembic/                      # Database migrations
-├── app/
-│   ├── main.py                   # FastAPI app initialization
-│   ├── models/                   # SQLAlchemy ORM models, grouped by domain
-│   ├── schemas.py                # Shared Pydantic schemas
-│   ├── schemas_admin.py          # Admin-specific schemas
-│   ├── constants.py
-│   ├── worker_settings.py        # ARQ background worker config
-│   │
-│   ├── bootstrap/                # Startup wiring: admin seed, jobs, postgres
-│   ├── core/                     # Cross-cutting: auth, cache, database, settings,
-│   │                             #   api_response wrapper, logger, rate limiting,
-│   │                             #   circuit breaker, exception handlers
-│   ├── integrations/             # External services: OpenAI, Meta Graph API,
-│   │                             #   ARQ queue, Redis-backed caches/rate limiter
-│   ├── shared/                   # Cross-module utilities: order codes, token
-│   │                             #   estimator, LLM cost tracker
-│   │
-│   └── modules/                  # Feature modules (routers + services + repositories)
-│       ├── admin/                # Admin auth, dashboard stats, TTFV
-│       ├── auth/                 # Login/token issuance
-│       ├── billing/              # Subscriptions, purchases, invoices, page accounts
-│       ├── bot/                  # Meta webhook, conversation logging, intent detection
-│       ├── catalog/              # Product upload, enrichment, adaptive search, job tracking
-│       ├── customers/            # Orders, inventory, customer checkout info
-│       └── pages/                # Page (tenant) & business profile management
-│
-├── config/                       # bot_messages.json, product_attribute_schemas.json
-├── docs/                         # Architecture notes, plans, reports, runbooks
-├── scripts/                      # arch_lint.py and other maintenance scripts
-├── sql/                          # One-off SQL migrations
-├── nginx/                        # Reverse proxy config
-└── requirements.txt              # Python dependencies
+app/
+  main.py            wiring only: middleware, routers, static mounts
+  worker_settings.py ARQ worker entry (task registry + cron)
+  bootstrap/         startup steps: extensions, missing columns, indexes, admin sync
+  core/              settings, auth, DB session, ApiResponse, list paging, rate limits, logging
+  integrations/      every external system and Redis store (OpenAI, Meta, Google, ARQ, caches)
+  models/            SQLAlchemy tables
+  modules/<domain>/  routers/ → services/ → repositories/  (admin, auth, billing, bot, catalog,
+                     customers, ops, pages, sheets, site)
+  shared/            small pure helpers (codes, cost tracking, redaction)
+config/              bot_messages.json, product_attribute_schemas.json
+scripts/             arch_lint.py, ops/ (host helper, report)
+tests/               pytest suite
+nginx/default.conf   production reverse proxy
 ```
 
-## Key Endpoints
+## Contributing
 
-### Page Owner (Authenticated with `page_token`)
-
-**Products:**
-- `POST /api/page/uploads` — Create product draft
-- `PATCH /api/page/uploads/{upload_id}` — Edit draft
-- `POST /api/page/uploads/{upload_id}/submit-for-review` — Submit for admin review
-- `POST /api/page/uploads/bulk-submit` — Bulk submit for review
-- `GET /api/page/uploads` — List all your uploads
-- `DELETE /api/page/uploads/{upload_id}` — Delete draft/rejected product
-
-**Job Tracking (Real-time SSE):**
-- `GET /api/page/jobs/{job_id}/stream` — Stream bulk submission progress
-
-### Admin (Authenticated with `admin_token`)
-
-**Product Reviews:**
-- `GET /api/admin/product-uploads/pending` — List pending submissions with token estimates
-- `GET /api/admin/product-uploads/{upload_id}` — View product for review
-- `POST /api/admin/product-uploads/{upload_id}/approve` — Approve & trigger enrichment
-- `POST /api/admin/product-uploads/{upload_id}/reject` — Reject with feedback
-- `POST /api/admin/product-uploads/bulk-approve` — Bulk approve products
-
-**Job Tracking (Real-time SSE):**
-- `GET /api/admin/jobs/{job_id}/stream` — Stream bulk approval progress
-
-### Search (Public or Authenticated)
-
-- `GET /api/products/search` — Search across all live products
-- `GET /api/products/by-page/{page_id}` — List products by page
-
-## Authentication
-
-Two token types:
-
-**Admin Token** (`admin_token`):
-- Generated at `/api/admin/login` (email + password)
-- Grants access to admin endpoints
-- Stored in `localStorage` as `admin_token`
-
-**Page Owner Token** (`page_token`):
-- Generated at `/api/page/login` (page name + password)
-- Grants access to page-specific uploads & products
-- Stored in `localStorage` as `page_token`
-
-## Environment Variables (.env)
-
-Required variables:
-
-```
-# OpenAI: not set here. Add the key in the admin panel (AI API). META_CREDENTIALS_KEY must be set so it is stored encrypted.
-
-# Database
-DATABASE_URL=postgresql://postgres:<db-password>@nuronixis-postgres:5432/nuronixisdb
-POSTGRES_PASSWORD=<db-password>   # same value as in DATABASE_URL; read by docker-compose
-
-# JWT
-SECRET_KEY=your-very-secret-random-key-minimum-32-characters...
-ALGORITHM=HS256
-ACCESS_TOKEN_EXPIRE_MINUTES=1440
-
-# Admin Account (seeded on startup)
-ADMIN_EMAIL=admin@example.com
-ADMIN_PASSWORD=<strong-admin-password>
-ADMIN_NAME="Admin Name"
-
-# Meta Webhook
-META_APP_ID=...
-META_APP_SECRET=...
-META_PAGE_ACCESS_TOKEN=...
-META_WEBHOOK_VERIFY_TOKEN=...   # verifies Meta's webhook subscription handshake
-```
-
-⚠️ **WARNING:** Never edit `.env` via git. It contains secrets. Changes must be made locally only.
-
-Optional variables:
-
-```
-# Fernet key encrypting pages.meta_page_access_token / meta_app_secret at rest.
-# Without it, Meta credentials are stored as plain text (a warning is logged).
-# Generate with: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
-META_CREDENTIALS_KEY=
-```
-
-## Product Upload Workflow
-
-### Phase 1: Draft (Page Owner)
-1. Page owner uploads product CSV or manually enters product data
-2. System validates immediately (product_name, price, etc.)
-3. Product saved as **draft** with validation errors shown
-4. Page owner edits draft until valid ✓
-
-### Phase 2: Submission (Page Owner)
-1. Page owner clicks "Submit for Review" button
-2. Status changes: `draft` → `submitted_for_review`
-3. Sent to admin queue
-
-### Phase 3: Review (Admin)
-1. Admin views pending submissions with estimated tokens & costs
-2. Admin opens product details (status → `under_review`)
-3. Admin reviews product data
-
-### Phase 4: Approval (Admin)
-1. Admin clicks **Approve** button
-2. System:
-   - Marks as `approved`
-   - Normalizes product data via LLM (add synonyms, use cases, keywords)
-   - Generates 3 embeddings (identity, semantic, full)
-   - Inserts product into `products` table
-   - Activates LLM for page (if first product)
-   - Logs all costs to `cost_logs` table
-3. Product status changes: `approved` → `enriching` → `live`
-4. Product now searchable via `/api/products/search`
-
-### Phase 5: Rejection (Admin)
-1. Admin clicks **Reject** button + enters feedback
-2. Status changes: `under_review` → `rejected`
-3. Page owner can:
-   - Edit the product
-   - Resubmit for another review cycle
-
-## Cost Tracking
-
-All LLM and embedding operations are logged:
-
-- **LLM Normalization** (gpt-4o-mini): $0.15/1M input + $0.60/1M output tokens
-- **Embeddings** (text-embedding-3-small): $0.02/1M tokens
-
-Costs stored per product in `cost_logs` table. Admin can view costs; page owners cannot.
-
-## Bulk Operations
-
-### Bulk Submit (Page Owner)
-- Submit multiple draft products at once
-- Returns `job_id` for real-time progress tracking
-- Uses SSE at `/api/page/jobs/{job_id}/stream`
-- Shows progress % and individual product status
-
-### Bulk Approve (Admin)
-- Approve multiple products at once
-- Intelligently batches to avoid token limit errors (stays under 120k GPT limit)
-- Returns `job_id` for real-time progress tracking
-- Uses SSE at `/api/admin/jobs/{job_id}/stream`
-- Enriches products sequentially with adaptive batching
-
-## Development
-
-### Local Setup (without Docker)
-
-```bash
-# Install dependencies
-python -m venv venv
-source venv/bin/activate  # On Windows: venv\Scripts\activate
-pip install -r requirements.txt
-
-# Run backend
-uvicorn app.main:app --reload
-
-# Backend runs on http://localhost:8000
-```
-
-### Database
-
-PostgreSQL schema is auto-created on first startup via SQLAlchemy `create_all()`.
-
-**To fully reset the backend (containers + data):**
-
-```bash
-docker compose -f /Projects/Python/nuronixis/nuronixis-backend/docker-compose.yml down -v
-docker compose -f /Projects/Python/nuronixis/nuronixis-backend/docker-compose.yml up -d
-```
-
-The `-v` flag also removes the `nuronixis_postgres_data` and `nuronixis_redis_data` volumes, so Postgres re-initializes empty and the schema auto-creates again on startup.
-
-⚠️ This deletes ALL data (every subscription/order/product row). Use only for development/testing.
-
-## Troubleshooting
-
-### Backend not responding?
-
-```bash
-# Check if container is running
-docker ps
-
-# Check logs for errors
-docker compose logs backend | tail -50
-
-# Restart container
-docker compose restart nuronixis-backend
-```
-
-### Database connection error?
-
-```bash
-# Check if PostgreSQL container is running
-docker compose logs nuronixis-postgres | tail -20
-
-# Verify DATABASE_URL in .env is correct
-# Format: postgresql://postgres:<db-password>@nuronixis-postgres:5432/nuronixisdb
-```
-
-### OpenAI API key error?
-
-```bash
-# Open the admin panel -> AI API: the active key shows its status; press Check.
-# No active key: add one there and press Activate (no restart needed).
-```
-
-### Background jobs not running? (webhook replies, enrichment, cleanup sweeps stuck)
-
-```bash
-# Check if the worker container is up (not restarting)
-docker ps
-
-# Check its logs for a startup crash
-docker compose logs arq-worker | tail -50
-
-# Restart it
-docker compose restart arq-worker
-```
-
-### Module not found error?
-
-```bash
-# Rebuild the Docker image
-docker compose build --no-cache nuronixis-backend
-
-# Then restart
-docker compose up -d
-```
-
-## API Documentation
-
-Once running, visit:
-
-- **Swagger UI:** http://localhost:8000/docs
-- **ReDoc:** http://localhost:8000/redoc
-- **OpenAPI JSON:** http://localhost:8000/openapi.json
-
-All endpoints are documented with request/response examples.
-
-## Git Workflow
-
-This backend uses **git-flow**:
-
-- Work on `feature/*` branches off `develop`
-- Push to remote: `git push origin feature/your-branch`
-- Create pull request to `develop` (with `--no-ff` merge)
-- `main` is production only
-
-## Questions?
-
-Check `.env` configuration, Docker logs, and API documentation above. For detailed architectural decisions, see `CLAUDE.md` in the project root.
+git-flow: `feature/*` off `develop`, PR into `develop`, release with a `develop → production` PR. Single-line
+commit messages. Details in [`AGENTS.md`](AGENTS.md) and [`docs/plans/README.md`](docs/plans/README.md).
