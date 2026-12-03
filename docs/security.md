@@ -20,7 +20,8 @@ put a real secret into this file, the code, a log or a commit.
 
 ## 2. Tokens (`app/core/auth.py`)
 
-- HS256 JWTs signed with `SECRET_KEY`. Access token: `ACCESS_TOKEN_EXPIRE_MINUTES` (default 1440). Refresh token:
+- HS256 JWTs signed with `SECRET_KEY`. It has no default: the app refuses to start unless it is set to a random value
+  of at least 32 characters that is not the old public placeholder (`app/core/settings.py`). Access token: `ACCESS_TOKEN_EXPIRE_MINUTES` (default 1440). Refresh token:
   `REFRESH_TOKEN_EXPIRE_DAYS` (default 7), carries a `jti`.
 - Every protected route checks `token_use == "access"` and the expected `type` (`admin` or `page`), so a refresh
   token never works as a bearer token.
@@ -99,6 +100,5 @@ put a real secret into this file, the code, a log or a commit.
 
 ## 9. Known security concerns
 
-Tracked with impact in [known-issues.md](known-issues.md): insecure fallback defaults for `SECRET_KEY` and
-`POSTGRES_PASSWORD`, the JWT decode error log that includes a token prefix, and the demo sign-ins served by
+Tracked with impact in [known-issues.md](known-issues.md): the weak fallback for `POSTGRES_PASSWORD`, the JWT decode error log that includes a token prefix, and the demo sign-ins served by
 `GET /api/site/meta-review` from passwords kept in the source.
