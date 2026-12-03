@@ -75,8 +75,9 @@ def active_key(db: Session) -> str | None:
     return row.api_key if row else None
 
 
-def list_keys(db: Session) -> list[dict]:
-    return [serialize(c) for c in repo.list_all(db)]
+def list_keys_page(db: Session, params) -> tuple[list[dict], int]:
+    rows, total = repo.list_page(db, params)
+    return [serialize(c) for c in rows], total
 
 
 def create(db: Session, label: str, api_key: str) -> dict:

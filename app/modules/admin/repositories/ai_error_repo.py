@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import List, Optional
+from typing import Optional
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -20,8 +20,16 @@ def add(db: Session, row: E) -> None:
     db.add(row)
 
 
-def list_recent(db: Session, limit: int) -> List[E]:
-    return db.query(E).order_by(E.last_seen.desc()).limit(limit).all()
+ERROR_SORTS = {"last_seen": E.last_seen, "first_seen": E.first_seen, "count": E.count, "kind": E.kind}
+
+
+def list_page(db: Session, params):
+    """(one page of grouped errors, total): search message and key label; sort last_seen (default, newest first),
+    first_seen, count, kind."""
+    from app.core.list_query import paginate, search, sorted_by  # noqa: PLC0415
+    q = search(db.query(E), params.q, E.message, E.key_label)
+    q = sorted_by(q, params, ERROR_SORTS, default="last_seen", tiebreak=E.id)
+    return paginate(q, params)
 
 
 def count_since(db: Session, since: datetime) -> int:

@@ -110,10 +110,11 @@ def summary(db: Session) -> dict:
             "failed_last_hour": failed}
 
 
-def list_errors(db: Session, limit: int = 50) -> list[dict]:
+def list_errors_page(db: Session, params) -> tuple[list[dict], int]:
+    rows, total = ai_error_repo.list_page(db, params)
     return [{"id": str(e.id), "kind": e.kind, "key_label": e.key_label, "http_status": e.http_status,
              "message": e.message, "count": e.count, "first_seen": _iso(e.first_seen),
-             "last_seen": _iso(e.last_seen)} for e in ai_error_repo.list_recent(db, max(1, min(limit, 200)))]
+             "last_seen": _iso(e.last_seen)} for e in rows], total
 
 
 def clear_errors(db: Session) -> int:
