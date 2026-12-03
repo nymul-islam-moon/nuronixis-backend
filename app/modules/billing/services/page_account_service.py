@@ -31,11 +31,6 @@ def get_for_page(db: Session, page_id: uuid.UUID) -> Optional[models.PageAccount
     return page_account_repo.get_by_page_id(db, page_id)
 
 
-def get_for_pages(db: Session, page_ids: list) -> dict:
-    """{page id: PageAccount} for a page of Pages, in one query."""
-    return page_account_repo.get_by_page_ids(db, page_ids)
-
-
 def product_slots_used(db: Session, page_id: uuid.UUID) -> int:
     """Slots in use = products sent for review (submitted, processing, live
     or failed), each product with its variants counted once. Derived from the
