@@ -89,8 +89,49 @@ Only 3 of the 19 `offset`/`limit` endpoints accept a search term today.
 |---|---|---|
 | 0 | Audit | done (this file) |
 | 1 | Backend foundation: `list_query.py` and tests | done |
-| 2 | Frontend foundation: `useServerTable`, `DataTable`, query keys | next |
-| 3 | Pilot: admin Pages, then page Products (grouped by parent) | |
-| 4 | Remaining tables, one feature branch each | |
-| 5 | Redis cache module, `redis-cache` service, hit-rate logging | |
-| 6 | Guard rails: CI check against browser-side paging | |
+| 2 | Frontend foundation: `useServerTable`, `DataTable`, query keys | done |
+| 3 | Pilot: admin Pages, then page Products (grouped by parent) | done |
+| 4 | Remaining tables | done, with the exceptions below |
+| 5 | Redis cache module, `redis-cache` service, hit-rate logging | done (needs the compose change applied) |
+| 6 | Guard rails: tests against browser-side paging | done |
+
+## 6. What was converted
+
+Server-side page, search and sort (`useServerTable` + `DataTable`, or a screen-specific list on `fetchList`):
+admin Pages, Page accounts (purchases, failed products), Products and costs, product review queue, Managers,
+Manager requests, Deletion requests, Subscriptions (with per-state counts), Bundle packs (sort, status filter and
+counts now on the server), Adaptive pipeline products, System monitor errors, manager panel (Pages, Requests,
+a Page's products), page panel (My Products, Orders with tab counts, Upload queue with slot use and "send all"
+chosen by the server).
+
+**Kept as they are, on purpose** (bounded by design, not tables that grow with the shop):
+
+| Screen | Why |
+|---|---|
+| System monitor: Logs | A time-window tail read from files; the server filters (`q`, level, source) and caps the lines. |
+| Messages (inbox) | Redis keeps at most 50 customers per Page for 24 hours (`live_inbox.MAX_CUSTOMERS`). |
+| Waiting for you | Live handoff alerts, each ends after 24 hours. |
+| AI keys, AI problems, Attributes, Schedulers, Ops tokens | Admin configuration lists of a few rows; AI problems are grouped by kind and kept 14 days. |
+
+Two behaviour changes worth knowing: the Orders tab "Needs review" is now oldest-first by creation time (the
+Messenger-window countdown was computed in the browser per row), and sort/active filter on Bundle packs now apply
+to every page instead of only the page on screen.
+
+## 7. Redis list cache: what is cached
+
+| Endpoint | Key part | Invalidated by |
+|---|---|---|
+| `/api/page/products/groups` (page 1, no search) | shop id, selling filter, sort, limit | every product write (`search_cache.invalidate_page` also bumps the list version) + 30 s TTL |
+| `/api/admin/pages/stats` | `admin` | Page register / delete + 30 s TTL |
+| `/api/admin/pages/options` (picker, no search) | `admin`, limit | Page register / delete + 60 s TTL |
+
+Hit rate: `list_cache.stats()` (shared by all workers, in Redis) and an INFO log line every 200 lookups per process.
+Switch off with `LIST_CACHE_ENABLED=false`; point elsewhere with `LIST_CACHE_URL` (default `redis://redis-cache:6379/0`).
+The `redis-cache` service is in `docker-compose.yml`; until it runs, every list answers from Postgres.
+
+## 8. Guard rails
+
+- Backend: `tests/test_list_endpoints_guard.py` fails when a router declares its own `offset`/`limit`
+  (use `ListParams` + `paginate()`); exceptions are listed with a reason in the test.
+- Frontend: `src/lib/serverSideLists.test.js` (runs in `npm test`) fails on `limit` of 200 or more, `(0, 1000)`
+  style loads, `slice((page - 1) ...)`, `PER_PAGE` and `skip=`; exceptions are listed with a reason in the test.

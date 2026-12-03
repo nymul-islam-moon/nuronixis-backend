@@ -96,6 +96,13 @@ Reading is fine (`cat`, `grep`, `os.getenv`). Everything else is forbidden — n
 - Add validation at system boundaries only
 - Don't add error handling for impossible scenarios
 
+## Lists and tables
+
+Every list that can grow is paged, searched and sorted on the server. A new list endpoint takes
+`params: ListParams = Depends(list_params)` and returns `paginated(...)` (`app/core/list_query.py`); never your own
+`offset`/`limit`, never "return all rows". Counts for tabs and cards come from the server too. Page 1 of a default
+view may use `core/list_cache.py` (see `docs/plan/server-side-lists.md`). `tests/test_list_endpoints_guard.py` enforces it.
+
 ## Docs and reports
 
 - Every `.html` file created inside this backend (including anything under `docs/`, `logs/`, or ad-hoc reports) **must use a dark theme by default** — dark background, light text, muted borders. No prefers-color-scheme toggle needed; just default-dark. This keeps generated reports consistent with how the user reviews them.
