@@ -10,8 +10,9 @@ from sqlalchemy.orm import Session
 
 from app import models
 from app.core import auth
-from app.core.api_response import ok
+from app.core.api_response import ok, paginated
 from app.core.database import get_db
+from app.core.list_query import ListParams, list_params
 from app.modules.admin.services import ai_credential_service as svc, ai_health_service as health
 from app.modules.ops.services import qa_access
 
@@ -34,9 +35,11 @@ def _no_qa(request: Request, db: Session) -> None:
 
 
 @router.get("")
-def list_keys(admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
-    items = svc.list_keys(db)
-    return ok({"items": items, "count": len(items)}, "AI API keys retrieved.")
+def list_keys(params: ListParams = Depends(list_params), admin: models.Admin = Depends(_ADMIN),
+              db: Session = Depends(get_db)):
+    """One page of keys: ?offset&limit&q&sort&order (sort: created_at, label, status, is_active)."""
+    items, total = svc.list_keys_page(db, params)
+    return paginated(items, total, params.offset, params.limit, "AI API keys retrieved.")
 
 
 @router.get("/health")
@@ -45,9 +48,11 @@ def ai_health(admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_d
 
 
 @router.get("/errors")
-def ai_errors(limit: int = 50, admin: models.Admin = Depends(_ADMIN), db: Session = Depends(get_db)):
-    items = health.list_errors(db, limit)
-    return ok({"items": items, "count": len(items)}, "AI API errors retrieved.")
+def ai_errors(params: ListParams = Depends(list_params), admin: models.Admin = Depends(_ADMIN),
+              db: Session = Depends(get_db)):
+    """One page of grouped errors: ?offset&limit&q&sort&order (sort: last_seen, first_seen, count, kind)."""
+    items, total = health.list_errors_page(db, params)
+    return paginated(items, total, params.offset, params.limit, "AI API errors retrieved.")
 
 
 @router.delete("/errors")
