@@ -70,7 +70,7 @@ def delete_request(db: Session, row: R) -> None:
 
 
 def list_requests_page(db: Session, params: ListParams, manager_id: Optional[uuid.UUID] = None,
-                       status: Optional[str] = None):
+                       status: Optional[str] = None, page_id: Optional[uuid.UUID] = None):
     """(one page of (request, page name, page username, manager name, manager email), total), newest first.
     Search matches the Page and the manager; sort created_at, status, kind."""
     from app.core.list_query import _contains_pattern  # noqa: PLC0415
@@ -80,8 +80,10 @@ def list_requests_page(db: Session, params: ListParams, manager_id: Optional[uui
          .join(A, A.id == R.manager_id))
     if manager_id is not None:
         q = q.filter(R.manager_id == manager_id)
-    if status:
+    if status and status != "all":
         q = q.filter(R.status == status)
+    if page_id is not None:
+        q = q.filter(R.page_id == page_id)
     if params.q:
         pat = _contains_pattern(params.q)
         q = q.filter(or_(*[func.lower(func.coalesce(c, "")).like(pat, escape="\\")

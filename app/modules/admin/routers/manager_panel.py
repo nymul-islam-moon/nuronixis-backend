@@ -135,10 +135,11 @@ def packages(manager: models.Admin = Depends(_M), db: Session = Depends(get_db))
 
 
 @router.get("/requests")
-def my_requests(params: ListParams = Depends(list_params), manager: models.Admin = Depends(_M),
+def my_requests(params: ListParams = Depends(list_params), status: Optional[str] = None,
+                page_id: Optional[uuid.UUID] = None, manager: models.Admin = Depends(_M),
                 db: Session = Depends(get_db)):
-    """One page of this manager's requests, newest first."""
-    items, total = manager_request_service.list_for_manager(db, manager.id, params)
+    """One page of this manager's requests, newest first (?status, ?page_id narrow it)."""
+    items, total = manager_request_service.list_for_manager(db, manager.id, params, status, page_id)
     return paginated(items, total, params.offset, params.limit, "Requests retrieved.")
 
 

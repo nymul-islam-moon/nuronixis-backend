@@ -86,9 +86,10 @@ def _serialize(r: models.ManagerRequest, page_name: str | None = None, manager_n
     }
 
 
-def list_for_manager(db: Session, manager_id: uuid.UUID, params) -> tuple[list[dict], int]:
-    """(one page of this manager's requests, total)."""
-    rows, total = manager_repo.list_requests_page(db, params, manager_id=manager_id)
+def list_for_manager(db: Session, manager_id: uuid.UUID, params, status_filter: str | None = None,
+                     page_id: uuid.UUID | None = None) -> tuple[list[dict], int]:
+    """(one page of this manager's requests, total); optionally one status and/or one Page."""
+    rows, total = manager_repo.list_requests_page(db, params, manager_id=manager_id, status=status_filter, page_id=page_id)
     return [_serialize(r, name or username, full or email) for r, name, username, full, email in rows], total
 
 
