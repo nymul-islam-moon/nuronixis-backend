@@ -13,10 +13,11 @@ import uuid
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import case, func
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from app import models
+from app.core.list_query import ListParams, paginate, search, sorted_by
 
 
 # ─── Orders (S8.C6 — self-describing, no CustomerProfile join) ─────────────
@@ -34,6 +35,35 @@ def list_groups_for_page(
             models.Order.status == section_status
         ).distinct()
     return q.order_by(models.OrderGroup.created_at.desc()).all()
+
+
+ORDER_SORTS = {"created_at": models.OrderGroup.created_at, "total_price": models.OrderGroup.total_price}
+
+
+def list_groups_page(db: Session, page_id: uuid.UUID, params: ListParams,
+                     section_status: Optional[str] = None):
+    """(one page of OrderGroups, total): search order code, customer name, phone, transaction id; optional
+    section status; sort created_at (default, newest first) or total_price. Read `.sections` for the rows."""
+    q = db.query(models.OrderGroup).filter(models.OrderGroup.page_id == page_id)
+    if section_status and section_status != "all":
+        q = q.filter(models.OrderGroup.id.in_(
+            select(models.Order.group_id).where(models.Order.status == section_status)))
+    q = search(q, params.q, models.OrderGroup.order_code, models.OrderGroup.customer_name,
+               models.OrderGroup.customer_phone, models.OrderGroup.transaction_id)
+    q = sorted_by(q, params, ORDER_SORTS, default="created_at", tiebreak=models.OrderGroup.id)
+    return paginate(q, params)
+
+
+def group_counts_by_status(db: Session, page_id: uuid.UUID) -> dict:
+    """{status: number of OrderGroups with a section in it, "all": all groups} for the page's tabs."""
+    rows = (db.query(models.Order.status, func.count(func.distinct(models.Order.group_id)))
+            .join(models.OrderGroup, models.OrderGroup.id == models.Order.group_id)
+            .filter(models.OrderGroup.page_id == page_id)
+            .group_by(models.Order.status).all())
+    counts = {str(getattr(st, "value", st)): n for st, n in rows}
+    counts["all"] = (db.query(func.count(models.OrderGroup.id))
+                     .filter(models.OrderGroup.page_id == page_id).scalar() or 0)
+    return counts
 
 
 def find_owned_group(

@@ -19,7 +19,8 @@ from app.modules.customers.services import orders
 from app.core.database import get_db
 from app.integrations.meta_graph import send_text_from_page
 from app.constants import OrderStatus
-from app.core.api_response import ApiResponse, ok
+from app.core.api_response import ApiResponse, ok, paginated
+from app.core.list_query import ListParams, list_params
 from app.modules.pages.repositories import page_operator_repo
 from app.modules.pages.services import order_notice
 from app.modules.ops.services import qa_access
@@ -113,18 +114,17 @@ def _serialize_group(group: models.OrderGroup, product_stocks: dict,
 
 @router.get("/orders", response_model=ApiResponse)
 def list_orders(
+    params: ListParams = Depends(list_params),
     status_filter: Optional[str] = Query(None, alias="status"),
     page: models.Page = Depends(auth.get_current_page),
     db: Session = Depends(get_db),
 ):
-    """List OrderGroups for the page. If `status` is given, only groups
-    with at least one section in that status are returned; sections of
-    other statuses on the same group still appear underneath.
+    """One page of OrderGroups: ?offset&limit&q&sort&order&status. With `status`, only groups with at
+    least one section in that status; sections of other statuses on the same group still appear underneath.
+    `counts` holds the number of groups per status over all of the page's orders (for the tabs).
     """
     from app.modules.bot.services import intent as bot_intent
-    groups = page_operator_repo.list_groups_for_page(
-        db, page.id, section_status=status_filter,
-    )
+    groups, total = page_operator_repo.list_groups_page(db, page.id, params, section_status=status_filter)
     # Bulk-load stock for every preorder line in the payload so we can
     # decide `can_convert` per section without N+1 queries.
     pids = {
@@ -155,7 +155,9 @@ def list_orders(
         )
         payload.append(_serialize_group(g, stock_by_pid, window_seconds, codes))
 
-    return ok({"count": len(payload), "groups": payload}, "Orders retrieved.")
+    response = paginated(payload, total, params.offset, params.limit, "Orders retrieved.")
+    response.data["counts"] = page_operator_repo.group_counts_by_status(db, page.id)
+    return response
 
 
 # ==================== PAGE-OWNER APPROVAL ====================
