@@ -33,6 +33,7 @@ only says how to use it and which rules are never broken.
 - **Git**: git-flow. Branch `feature/*` (or `bugfix/*`) off `develop`; PRs target `develop`; `production` is
   released only through a `develop → production` PR. Never commit to `develop` or `production` directly, never
   force-push, never rewrite published history.
+- **Protected branches**: `develop` and `production` have a GitHub ruleset. Direct pushes are refused; changes go through a PR with the `checks` and `tests` checks passing. Never try to bypass it.
 - **Commits**: one line, `type(scope): summary`. No body. No Claude/Anthropic author or `Co-Authored-By` trailer.
 - **Code**: Clean Architecture + Repository pattern; every endpoint returns `ok(...)` or `paginated(...)`
   (`app/core/api_response.py`); validate at system boundaries only; no error handling for impossible cases.

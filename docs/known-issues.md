@@ -53,3 +53,8 @@ Not confirmed as bugs; worth a look.
   `127.0.0.1` behind nginx (`docker-compose.yml`, `Dockerfile`).
 - `tests/test_admin_lists_queries.py` gives a different query count on a database that already holds data; on an
   empty database (as in CI) it passes.
+
+## Resolved
+
+- **K1** (`SECRET_KEY` public fallback): fixed in #753 (PR #754, released in #755). The backend refuses to start without a real key.
+- **K2** (database password fallback): fixed in #756 (PR #757, released in #758). Compose and the backend refuse to start without `POSTGRES_PASSWORD` and `DATABASE_URL`.
