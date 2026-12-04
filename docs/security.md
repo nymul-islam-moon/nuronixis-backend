@@ -100,5 +100,5 @@ put a real secret into this file, the code, a log or a commit.
 
 ## 9. Known security concerns
 
-Tracked with impact in [known-issues.md](known-issues.md): the weak fallback for `POSTGRES_PASSWORD`, the JWT decode error log that includes a token prefix, and the demo sign-ins served by
+Tracked with impact in [known-issues.md](known-issues.md): the JWT decode error log that includes a token prefix, and the demo sign-ins served by
 `GET /api/site/meta-review` from passwords kept in the source.

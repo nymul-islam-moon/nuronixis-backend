@@ -24,7 +24,7 @@ class Settings(BaseSettings):
     )
 
     # --- Database ---
-    DATABASE_URL: str = "postgresql://postgres:postgres123@postgres:5432/nuronixisdb"
+    DATABASE_URL: str   # no default on purpose: the app refuses to start without it
 
     # --- Auth / JWT ---
     SECRET_KEY: str   # signs every login token; no default on purpose (see the validator below)
