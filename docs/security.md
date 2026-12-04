@@ -102,3 +102,13 @@ put a real secret into this file, the code, a log or a commit.
 
 Tracked with impact in [known-issues.md](known-issues.md): the JWT decode error log that includes a token prefix, and the demo sign-ins served by
 `GET /api/site/meta-review` from passwords kept in the source.
+
+## 10. Repository protection (GitHub ruleset)
+
+Set in GitHub → Settings → Rules → Rulesets, not in code. Ruleset name: **Protect develop and production**, active.
+
+- Targets: `develop` and `production`.
+- Blocks deletion and force pushes.
+- Requires a pull request before merging: 0 required approvals, conversations resolved, merge commits only.
+- Requires these status checks from GitHub Actions to pass: `checks` and `tests`.
+- Direct pushes to `develop` are refused. Checked on 2026-12-04 with an empty test commit, which was rejected.
