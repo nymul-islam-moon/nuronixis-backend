@@ -17,6 +17,19 @@ Add a new entry (newest first) in the same PR as the change that makes the decis
 
 ---
 
+## D17. Secrets and database connection have no public fallback
+- Status: Accepted · Date: 2026-12-04
+- Context: a missing `SECRET_KEY` or database password silently fell back to a value published in the repository.
+- Decision: the backend refuses to start without `SECRET_KEY` (32+ characters, not the old placeholder) or `DATABASE_URL`; compose refuses to run without `POSTGRES_PASSWORD`.
+- Consequences: a server must set these in `.env` before it can start. Changing a value needs no code change.
+- Source: `app/core/settings.py`, `app/core/database.py`, `docker-compose.yml`. PRs #754, #757.
+
+## D18. Protected branches are enforced by a GitHub ruleset
+- Status: Accepted · Date: 2026-12-04
+- Context: nothing stopped a direct push to `develop` or `production`, or a merge without CI.
+- Decision: a ruleset on both branches requires a pull request and the `checks` and `tests` checks, and blocks deletion and force pushes ([security.md](security.md#10-repository-protection-github-ruleset)).
+- Consequences: every change goes through a PR with green CI. The rules live in GitHub settings, not in the code.
+
 ## D16. Repository history restarted from one commit
 - Status: Accepted · Date: 2026-12-03
 - Context: secrets had been committed in the old history.
