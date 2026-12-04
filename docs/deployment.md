@@ -67,8 +67,8 @@ Deploying is manual; CI does not deploy.
 
 ## 5. Release flow
 
-1. Feature branch off `develop` → PR into `develop` (CI must pass) → merge.
-2. Release PR `develop → production` (CI must pass) → merge.
+1. Feature branch off `develop` → PR into `develop` (`checks` and `tests` must pass) → merge.
+2. Release PR `develop → production` (`checks` and `tests` must pass) → merge. Both branches are protected, see [security.md](security.md#10-repository-protection-github-ruleset).
 3. On the server, update and rebuild (below).
 
 The frontend is released the same way from its own repository. When an API response shape changes, release and
