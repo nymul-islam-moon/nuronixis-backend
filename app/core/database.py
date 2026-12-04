@@ -1,10 +1,11 @@
-import os
 from sqlalchemy import create_engine
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import QueuePool
 
-DATABASE_URL = os.getenv("DATABASE_URL", "postgresql://postgres:postgres123@postgres:5432/nuronixisdb")
+from app.core.settings import settings
+
+DATABASE_URL = settings.DATABASE_URL   # required in core/settings.py, no public fallback
 
 # Optimized connection pool for production
 # pool_size: maintain 20 idle connections
