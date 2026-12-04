@@ -75,3 +75,7 @@ Decisions and changes made during review or implementation.
 
 None yet. Older plans were removed when the docs were rewritten on 2026-12-03; what they decided is recorded in
 [`../decisions.md`](../decisions.md).
+
+## Removed plan files
+
+- `docs/ai-bot-plan.html` ("Full-AI Bot Plan", an HTML design page) was removed on 2026-12-04. Nothing referenced it. It is in git history at commit `8fe80a4`.
