@@ -1,9 +1,0 @@
-product_name,category,price,stock,description,post_link,discount_price
-Green Tea,Green Tea,300,100,"Simple green tea",https://facebook.com/post/100001,249
-Black Tea,Black Tea,280,150,"Basic black tea",https://facebook.com/post/100002,239
-Oolong Tea,Oolong Tea,400,80,"Standard oolong",https://facebook.com/post/100003,349
-Chamomile Tea,Herbal Tea,200,200,"Dried chamomile",https://facebook.com/post/100004,169
-Jasmine Mix,Blended Tea,350,120,"Tea with jasmine",https://facebook.com/post/100005,299
-White Tea,White Tea,500,60,"Premium white",https://facebook.com/post/100006,429
-Dark Pu-erh,Dark Tea,380,95,"Aged dark tea",https://facebook.com/post/100007,329
-Mint Herbal,Herbal Tea,180,250,"Dried mint leaves",https://facebook.com/post/100008,149
