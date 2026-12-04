@@ -8,11 +8,6 @@ Severity: **High** (security or data risk), **Medium** (wrong behaviour or misle
 
 ## Confirmed
 
-### K2. Weak fallback for `POSTGRES_PASSWORD` — Medium
-- Where: `docker-compose.yml` (`POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-…}`).
-- Impact: without the variable the database uses a default password that is in the repository. Postgres is bound to
-  `127.0.0.1`, which limits the exposure.
-
 ### K3. Demo sign-ins kept in source and served without login — Medium
 - Where: `app/modules/site/services/meta_review_service.py` (`REVIEW_LOGINS`), served by
   `GET /api/site/meta-review` (public, rate limited, hidden from the API docs).

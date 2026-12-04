@@ -8,6 +8,7 @@ OLD_PLACEHOLDER = "your-very-secret-random-key-minimum-32-characters-make-it-ver
 
 
 def _settings(monkeypatch, value):
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@localhost:5432/x")   # only SECRET_KEY is under test here
     monkeypatch.delenv("SECRET_KEY", raising=False)
     if value is not None:
         monkeypatch.setenv("SECRET_KEY", value)
